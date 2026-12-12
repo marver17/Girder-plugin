@@ -230,6 +230,18 @@ class DiademaWorkerPlugin:
         # anche con la CA corretta montata).
         worker_init.connect(lambda **kwargs: _apply_conf_overrides(self.app), weak=False)
 
+        # La copia di cartelle gira qui (coda `local`), non nel server: senza questo
+        # binding le copie ereditano lo stato dei job. Le immagini dei worker di
+        # calcolo non hanno il server Girder: lì non serve.
+        # Best-effort: l'import di girder esegue loadConfig() e non deve poter
+        # impedire l'avvio del worker (es. GIRDER_PORT iniettata da un Service K8s).
+        try:
+            from .copy_events import bind as _bind_copy_events
+
+            _bind_copy_events()
+        except Exception:
+            logger.warning("[diadema_pipeline] binding copy_events non registrato", exc_info=True)
+
     def task_imports(self):
         return ["girder_diadema_pipeline.tasks"]
 

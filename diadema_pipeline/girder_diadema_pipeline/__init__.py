@@ -38,6 +38,11 @@ class DiademaPlugin(GirderPlugin):
         # indici e registra exposeFields, non alla prima richiesta REST.
         DiademaBatch()
 
+        # Le copie non ereditano lo stato dei job della sorgente
+        from . import copy_events
+
+        copy_events.bind()
+
         info["apiRoot"].diadema_pipeline = DiademaResource()
 
         registerPluginStaticContent(

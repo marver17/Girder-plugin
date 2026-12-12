@@ -706,6 +706,13 @@ def run_freesurfer_task(task, **kwargs):
                 result_meta["file_name"] = gc.get(f"file/{file_id}")["name"]
 
             progress("Avvio upload risultati in background...", current=85)
+            # 'uploading' prima dell'invio: con piu' worker l'upload potrebbe
+            # concludersi prima e il suo esito verrebbe sovrascritto
+            _update_status(
+                status="uploading",
+                results={**result_meta, "stats": stats},
+            )
+
             upload_freesurfer_results.apply_async(
                 kwargs=dict(
                     item_id=item_id,
@@ -723,11 +730,6 @@ def run_freesurfer_task(task, **kwargs):
                     "girder_api_url": girder_api_url,
                 },
                 queue="freesurfer",
-            )
-
-            _update_status(
-                status="uploading",
-                results={**result_meta, "stats": stats},
             )
 
             progress("recon-all completato! Upload statistiche avviato in background.", current=100)

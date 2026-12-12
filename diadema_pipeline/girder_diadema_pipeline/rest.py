@@ -61,7 +61,7 @@ _TOOL_CONFIG = {
 
 # ── Validazione input (protezione da injection / path traversal) ─────────────
 
-_ACTIVE_STATUSES = ("running", "queued", "processing", "uploading")
+_ACTIVE_STATUSES = ("running", "queued", "processing", "uploading", "cancelling")
 _PARTICIPANT_LABEL_RE = re.compile(r"^[a-zA-Z0-9]{1,64}$")
 # Flag (-x/--x) o valore semplice (es. "-openmp 4"); niente path o shell-metachar
 _EXTRA_FLAG_RE = re.compile(r"^-{0,2}[A-Za-z0-9_=\-\.]+$")
@@ -164,10 +164,6 @@ def _worker_callback_url() -> str:
 
 _SESSION_FOLDER_NAME_RE = re.compile(r"^ses[-_][a-zA-Z0-9]+$", re.IGNORECASE)
 _SUBJECT_FOLDER_NAME_RE = re.compile(r"^sub[-_][a-zA-Z0-9]+$", re.IGNORECASE)
-# Stati terminali gestiti puntualmente dai task (risultati per-item specifici,
-# es. metriche MRIQC per modalità): un fan-out generico li sovrascriverebbe
-# con un risultato di sessione privo di dettaglio, quindi non li propaghiamo qui.
-_NON_FANOUT_STATUSES = ("completed",)
 
 
 def _find_ancestor_session_folder(start_folder_id, max_levels=8):
@@ -187,37 +183,51 @@ def _find_ancestor_session_folder(start_folder_id, max_levels=8):
     return None
 
 
-def _is_nifti_item(item):
-    name = (item.get("name") or "").lower()
-    if name.endswith(".nii.gz") or name.endswith(".nii"):
-        return True
-    files = list(Item().childFiles(item, limit=5))
-    return any((f.get("name") or "").lower().endswith((".nii.gz", ".nii")) for f in files)
+def _session_nifti_query(session_folder, extra=None):
+    """Query sugli item NIfTI di una sessione (qualunque profondita').
+
+    Scende per `parentId` solo sulle cartelle (poche), poi una sola query item
+    sull'indice `folderId` del core: niente childFiles per item. NIfTI = nome
+    .nii/.nii.gz oppure campo `nifti` (scritto da nifti_viewer).
+    """
+    fids = [session_folder["_id"]]
+    for fid in fids:  # la lista cresce durante l'iterazione: visita in ampiezza
+        fids.extend(
+            f["_id"]
+            for f in Folder().find(
+                {"parentId": fid, "parentCollection": "folder"}, fields=["_id"]
+            )
+        )
+    query = {
+        "folderId": {"$in": fids},
+        "$or": [
+            {"name": {"$regex": r"\.nii(\.gz)?$", "$options": "i"}},
+            {"nifti": {"$exists": True}},
+        ],
+    }
+    query.update(extra or {})
+    return query
 
 
-def _list_session_nifti_items(session_folder):
-    """Elenca ricorsivamente gli item NIfTI dentro una cartella sessione BIDS."""
-    items = []
-
-    def _collect(folder):
-        for item in Item().find({"folderId": folder["_id"]}):
-            if _is_nifti_item(item):
-                items.append(item)
-        for sub in Folder().find({"parentId": folder["_id"], "parentCollection": "folder"}):
-            _collect(sub)
-
-    _collect(session_folder)
-    return items
+def _list_session_nifti_items(session_folder, fields=None):
+    """Elenca gli item NIfTI di una sessione BIDS (`fields`: proiezione opzionale)."""
+    return list(Item().find(_session_nifti_query(session_folder), fields=fields))
 
 
 def _propagate_item_status_to_session(item, tool_id, data):
-    """Dopo un aggiornamento diadema a livello item, aggiorna l'aggregato sessione."""
+    """Dopo un aggiornamento diadema a livello item, aggiorna l'aggregato sessione.
+
+    Mai regressione: se la sessione non e' attiva (terminale o senza stato) la
+    run di sessione e' la fonte di verita' e l'aggiornamento item non la tocca.
+    """
     if "status" not in data:
         return
     session_folder = _find_ancestor_session_folder(item.get("folderId"))
     if not session_folder:
         return
-    session_items = _list_session_nifti_items(session_folder)
+    session_items = _list_session_nifti_items(
+        session_folder, fields=["_id", f"diadema.{tool_id}.status"]
+    )
     if not session_items:
         return
 
@@ -239,8 +249,12 @@ def _propagate_item_status_to_session(item, tool_id, data):
         # Stato non abbastanza significativo da propagare (es. misto/assente)
         return
 
+    # Filtro sullo stato sessione: update condizionale atomico (niente read-then-write)
     Folder().update(
-        {"_id": session_folder["_id"]},
+        {
+            "_id": session_folder["_id"],
+            f"diadema.{tool_id}.status": {"$in": list(_ACTIVE_STATUSES)},
+        },
         {
             "$set": {
                 f"diadema.{tool_id}.status": agg_status,
@@ -252,21 +266,27 @@ def _propagate_item_status_to_session(item, tool_id, data):
 
 
 def _propagate_session_status_to_items(folder_id, tool_id, data):
-    """Dopo un aggiornamento diadema a livello sessione, propaga lo stato non
-    terminale agli item NIfTI figli (il completamento resta gestito dai task,
-    che scrivono risultati per-item più precisi)."""
+    """Dopo un aggiornamento diadema a livello sessione, propaga lo stato agli item.
+
+    Stati attivi: a tutti gli item NIfTI (una nuova run riparte anche sopra
+    stati terminali vecchi). Stati terminali: solo agli item ancora attivi
+    ('completed' ne rimuove lo stato; gli altri campi, es. risultati per-item
+    scritti dai task, restano); gli item gia' terminali o senza stato non si toccano.
+    """
     status = data.get("status")
-    if not status or status in _NON_FANOUT_STATUSES:
+    if not status:
         return
     folder = Folder().load(folder_id, force=True, exc=False)
     if not folder:
         return
-    for sitem in _list_session_nifti_items(folder):
-        Item().update(
-            {"_id": sitem["_id"]},
-            {"$set": {f"diadema.{tool_id}.status": status}},
-            multi=False,
-        )
+    key = f"diadema.{tool_id}.status"
+    if status in _ACTIVE_STATUSES:
+        Item().update(_session_nifti_query(folder), {"$set": {key: status}}, multi=True)
+        return
+    op = {"$unset": {key: ""}} if status == "completed" else {"$set": {key: status}}
+    Item().update(
+        _session_nifti_query(folder, {key: {"$in": list(_ACTIVE_STATUSES)}}), op, multi=True
+    )
 
 
 def _internal_api_url() -> str:
@@ -329,7 +349,7 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
         if _SESSION_FOLDER_NAME_RE.match(name):
             # Sessione: non si scende oltre, gli item interni sono il payload.
             if Folder().hasAccess(folder, user, AccessType.WRITE):
-                nifti_count = len(_list_session_nifti_items(folder))
+                nifti_count = Item().collection.count_documents(_session_nifti_query(folder))
                 if nifti_count:
                     targets.append({
                         "folder_id": str(folder["_id"]),
@@ -577,6 +597,8 @@ def _release_session_claim(folder_id, tool_id):
         {"$set": {f"diadema.{tool_id}.status": "error"}},
         multi=False,
     )
+    # Gli item marcati 'queued' al dispatch tornano liberi ('error')
+    _propagate_session_status_to_items(folder_id, tool_id, {"status": "error"})
 
 
 def _load_writable_folder(folder_id, user):
@@ -609,15 +631,42 @@ def _cancel_session_job(folder, tool_id):
     if not job:
         return False, f"Job {job_id} non trovato", 404
 
-    # Update diretto: 824 (CANCELING) non è una transizione valida da ogni stato
-    # e girder_jobs rifiuterebbe l'updateJob.
-    Job().update({"_id": job["_id"]}, {"$set": {"status": 824}}, multi=False)
-    Folder().update(
-        {"_id": folder["_id"]},
-        {"$set": {f"diadema.{tool_id}.status": "cancelling"}},
+    key = f"diadema.{tool_id}.status"
+    active_items = _session_nifti_query(folder, {key: {"$in": list(_ACTIVE_STATUSES)}})
+
+    # Job già chiuso o di un'altra sessione (stato ereditato da una copia): nessun
+    # worker chiuderà più lo stato, lo chiudiamo qui senza toccare il job.
+    # Eccezione: FreeSurfer in 'uploading' ha il job terminale (di solito SUCCESS;
+    # ERROR se fallisce dopo aver accodato l'upload) ma il sotto-task di upload
+    # scriverà ancora l'esito: si resta attivi ('cancelling') fino ad allora,
+    # altrimenti una nuova run passerebbe il claim. Un secondo Cancel chiude.
+    terminal = job["status"] in (JobStatus.SUCCESS, JobStatus.ERROR, JobStatus.CANCELED)
+    close_now = _is_foreign_job(job, folder) or (terminal and status != "uploading")
+    if status == "cancelling" and not close_now:
+        return True, job_id, None  # già in annullamento: idempotente
+
+    # Update condizionale sullo stato attivo: se il worker ha chiuso la sessione
+    # dopo il load del documento, non si sovrascrive nulla.
+    new_status = "cancelled" if close_now else "cancelling"
+    res = Folder().update(
+        {"_id": folder["_id"], key: {"$in": list(_ACTIVE_STATUSES)}},
+        {"$set": {key: new_status}},
         multi=False,
     )
+    if res.matched_count == 0:
+        return False, f"Job '{tool_id}' già concluso su questa sessione", 409
+    Item().update(active_items, {"$set": {key: new_status}}, multi=True)
+    if not close_now and not terminal:
+        # Update diretto: 824 (CANCELING) non è una transizione valida da ogni stato
+        # e girder_jobs rifiuterebbe l'updateJob.
+        Job().update({"_id": job["_id"]}, {"$set": {"status": 824}}, multi=False)
     return True, job_id, None
+
+
+def _is_foreign_job(job, folder):
+    """True se il job appartiene a un'altra sessione (es. stato ereditato da una copia)."""
+    owner = job.get("sessionFolderId")
+    return bool(owner) and owner != str(folder["_id"])
 
 
 class DiademaResource(Resource):
@@ -978,14 +1027,14 @@ class DiademaResource(Resource):
 
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
-        Description("Avvia un tool DIADEMA su una sessione BIDS (cartella ses-XX o sub-XX)")
+        Description("Avvia un tool DIADEMA su una sessione BIDS (cartella ses-XX)")
         .modelParam(
             "folderId",
             model=Folder,
             level=AccessType.WRITE,
             destName="folder",
             paramType="path",
-            description="ID cartella sessione BIDS (ses-XX o sub-XX)",
+            description="ID cartella sessione BIDS (ses-XX)",
         )
         .param("toolId", "Tool da eseguire: mriqc | freesurfer | lstai", paramType="path")
         .param(
@@ -1029,6 +1078,7 @@ class DiademaResource(Resource):
         .param("flairFileId", "ID file FLAIR (override auto-detect, LST-AI)", required=False, default="")
         .param("selectedFileIds", "ID file selezionati (CSV, override auto-detect, MRIQC)", required=False, default="")
         .errorResponse("Tool non supportato", 400)
+        .errorResponse("La cartella non è una sessione ses-XX", 400)
         .errorResponse("Job già in corso per questa sessione/tool", 409)
         .errorResponse("Cartella non trovata", 404)
     )
@@ -1093,6 +1143,9 @@ class DiademaResource(Resource):
             selectedFileIds=selectedFileIds,
         )
 
+        if not _SESSION_FOLDER_NAME_RE.match(folder.get("name") or ""):
+            raise RestException("La cartella non è una sessione BIDS (ses-XX)", 400)
+
         current_user = self.getCurrentUser()
         _validate_run_params(current_user, run_params)
         _validate_override_files(current_user, folder, run_params)
@@ -1126,6 +1179,13 @@ class DiademaResource(Resource):
                              celery_task, task_kwargs, soft_time_limit=None):
         """Crea Job/token e invia il task Celery a livello sessione."""
         folder_id = str(folder["_id"])
+        # Item della sessione 'queued' subito (anche sopra vecchi stati terminali);
+        # qui, nell'helper condiviso, cosi' vale anche per il batch
+        Item().update(
+            _session_nifti_query(folder),
+            {"$set": {f"diadema.{toolId}.status": "queued"}},
+            multi=True,
+        )
         job = Job().createJob(
             title=f"{cfg['title_prefix']} – {folder['name']} (sessione)",
             type=cfg["job_type"],
@@ -1354,11 +1414,14 @@ class DiademaResource(Resource):
             from bson import ObjectId
 
             try:
-                Job().update(
-                    {"_id": ObjectId(job_id)},
-                    {"$set": {"status": 5, "updated": datetime.datetime.utcnow()}},
-                    multi=False,
-                )
+                job = Job().load(ObjectId(job_id), force=True)
+                # Mai toccare un job di un'altra sessione (stato ereditato da copia)
+                if job and not _is_foreign_job(job, folder):
+                    Job().update(
+                        {"_id": job["_id"]},
+                        {"$set": {"status": 5, "updated": datetime.datetime.utcnow()}},
+                        multi=False,
+                    )
             except Exception as exc:
                 logger.warning("resetSessionJob: force-cancel job %s non-fatal: %s", job_id, exc)
 
@@ -1366,6 +1429,12 @@ class DiademaResource(Resource):
             {"_id": folder["_id"]},
             {"$set": {f"diadema.{toolId}.status": "cancelled"}},
             multi=False,
+        )
+        # Libera anche gli item (resta job_id): altrimenti restano 'running' per sempre
+        Item().update(
+            _session_nifti_query(folder),
+            {"$unset": {f"diadema.{toolId}.status": ""}},
+            multi=True,
         )
         return {"reset": True, "tool": toolId, "job_id": job_id}
 
@@ -1492,6 +1561,10 @@ class DiademaResource(Resource):
             # Etichette dal server: quelle del client sono solo un suggerimento
             # per la resa, non vanno considerate attendibili.
             entry["sessionLabel"] = folder.get("name")
+
+            if not _SESSION_FOLDER_NAME_RE.match(folder.get("name") or ""):
+                entry["message"] = "non è una sessione BIDS (ses-XX)"
+                continue
 
             current = ((folder.get("diadema") or {}).get(toolId) or {}).get("status")
             if skip_completed and current == "completed" and not force:
@@ -1620,7 +1693,7 @@ class DiademaResource(Resource):
         summary = _count_by(out_targets, "status")
         summary["total"] = len(out_targets)
         done = not any(
-            t["status"] in _ACTIVE_STATUSES or t["status"] == "cancelling"
+            t["status"] in _ACTIVE_STATUSES
             for t in out_targets
         )
 

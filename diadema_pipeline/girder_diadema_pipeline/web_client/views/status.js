@@ -10,10 +10,10 @@
  */
 
 // Stati con un job ancora in volo: il polling continua e il Run resta bloccato.
-export const ACTIVE_STATUSES = ['queued', 'running', 'processing', 'uploading'];
+export const ACTIVE_STATUSES = ['queued', 'running', 'processing', 'uploading', 'cancelling'];
 
-// Attivi + la fase di annullamento (il job non è ancora terminato).
-export const PENDING_STATUSES = [...ACTIVE_STATUSES, 'cancelling'];
+// Alias: 'cancelling' e' attivo anche lato server (il job non è ancora terminato).
+export const PENDING_STATUSES = ACTIVE_STATUSES;
 
 // Badge compatto (pannello inline): solo un simbolo.
 export const STATUS_CLASSES = {

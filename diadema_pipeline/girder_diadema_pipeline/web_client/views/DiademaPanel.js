@@ -20,7 +20,7 @@ import FreesurferTool from './tools/freesurfer';
 import LstaiTool     from './tools/lstai';
 
 import { renderParamForm, buildParamFieldHTML } from './paramForm';
-import { STATUS_CLASSES } from './status';
+import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
 
 const TOOLS = [MriqcTool, FreesurferTool, LstaiTool];
 
@@ -113,10 +113,9 @@ const DiademaPanel = {
         const mode  = $panel.data('diadema-mode') || 'item';
         const id    = $panel.data('diadema-id') || DiademaPanel._getViewModel(view)?.id;
         const model = DiademaPanel._getViewModel(view);
-        const ACTIVE = ['running', 'queued', 'processing'];
         TOOLS.forEach(tool => {
             const { status } = DiademaPanel._getToolMetaFromModel(model, tool, mode);
-            if (ACTIVE.includes(status)) {
+            if (isPending(status)) {
                 DiademaPanel._pollForResults(view, $panel, id, tool.id, 8000, mode);
             }
         });
@@ -128,7 +127,7 @@ const DiademaPanel = {
     _updateRunButtonState(view, $panel) {
         const mode  = $panel.data('diadema-mode') || 'item';
         const model = DiademaPanel._getViewModel(view);
-        const ACTIVE = ['running', 'queued', 'processing', 'uploading', 'cancelling'];
+        const ACTIVE = ACTIVE_STATUSES;
         const CANCELLABLE = ['running', 'queued', 'processing', 'uploading'];
         const tool = DiademaPanel._getSelectedTool($panel);
         const { status } = DiademaPanel._getToolMetaFromModel(model, tool, mode);
@@ -774,10 +773,9 @@ const DiademaPanel = {
         const tool = DiademaPanel._getSelectedTool($panel);
         const $runBtn = $panel.find('.g-diadema-run-btn');
 
-        const ACTIVE = ['running', 'queued', 'processing'];
         const { status, results } = DiademaPanel._getToolMetaFromModel(DiademaPanel._getViewModel(view), tool, mode);
 
-        if (ACTIVE.includes(status)) {
+        if (isPending(status)) {
             events.trigger('g:alert', {
                 icon: 'info-circled',
                 text: `${tool.label} è già in corso (stato: ${status}). Attendi il completamento.`,
@@ -862,7 +860,7 @@ const DiademaPanel = {
                     });
                     DiademaPanel._updateRunButtonState(view, $panel);
 
-                } else if (status === 'cancelled' || status === 'cancelling') {
+                } else if (status === 'cancelled') {
                     events.trigger('g:alert', {
                         icon: 'attention',
                         text: `${tool.label} annullato.`,

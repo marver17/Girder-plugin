@@ -2,6 +2,7 @@ import View from '@girder/core/views/View';
 import { restRequest } from '@girder/core/rest';
 import events from '@girder/core/events';
 
+import { esc, errorAlertHtml } from '../utils/html';
 import NiftiFileModel from '../models/NiftiFileModel';
 import NiftiSliceImageWidget from './NiftiSliceImageWidget';
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
@@ -274,7 +275,7 @@ const NiftiView = View.extend({
                     <div class="alert alert-danger">
                         <i class="icon-warning-sign"></i>
                         <strong>Failed to load NIfTI file</strong>
-                        <p>${errorMessage}</p>
+                        <p>${esc(errorMessage)}</p>
                         <button class="btn btn-sm btn-primary g-nifti-retry">
                             <i class="icon-refresh"></i> Retry
                         </button>
@@ -616,13 +617,7 @@ const NiftiView = View.extend({
                 console.log(`[NIfTI Viewer] Rendered widget: ${widgetConfig.id}`);
             } catch (error) {
                 console.error(`[NIfTI Viewer] Failed to render widget ${widgetConfig.id}:`, error);
-                wrapperEl.innerHTML = `
-                    <div class="alert alert-danger">
-                        <i class="icon-cancel"></i>
-                        <strong>Widget Error: ${widgetConfig.title}</strong>
-                        <p>${error.message}</p>
-                    </div>
-                `;
+                wrapperEl.innerHTML = errorAlertHtml(`Widget Error: ${widgetConfig.title}`, error.message);
             }
         });
     },

@@ -21,6 +21,7 @@ import LstaiTool      from './tools/lstai';
 import BatchLaunchDialog from './BatchLaunchDialog';
 import BatchMonitor from './BatchMonitor';
 import { isPending } from './status';
+import { batchPanelHeadingHtml } from './html';
 
 const TOOLS = [MriqcTool, FreesurferTool, LstaiTool];
 
@@ -47,12 +48,7 @@ const BatchPanel = View.extend({
 
     render() {
         this.$el.html(`
-            <div class="panel-heading" style="font-weight:600;">
-              DIADEMA – analisi batch
-              <small class="text-muted" style="font-weight:normal;">
-                ${this.rootFolderName}
-              </small>
-            </div>
+            ${batchPanelHeadingHtml(this.rootFolderName)}
             <div class="panel-body">
               <div class="g-batch-summary text-muted">Ricerca sessioni BIDS…</div>
               <div class="g-batch-monitor-slot" style="margin-top:12px;"></div>

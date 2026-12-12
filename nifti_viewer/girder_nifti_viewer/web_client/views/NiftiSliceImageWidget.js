@@ -1,3 +1,4 @@
+import { computeMaxSlices } from '../utils/slices';
 import View from '@girder/core/views/View';
 import { Niivue } from '@niivue/niivue';
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
@@ -214,11 +215,7 @@ const NiftiSliceImageWidget = View.extend({
                     const vol = this.nv.volumes[0];
 
                     // Calculate max slices for each orientation
-                    this.maxSlices = {
-                        axial: vol.dims[3] || 1,
-                        coronal: vol.dims[2] || 1,
-                        sagittal: vol.dims[1] || 1
-                    };
+                    this.maxSlices = computeMaxSlices(vol);
 
                     // Apply initial settings
                     this._applyOrientation();

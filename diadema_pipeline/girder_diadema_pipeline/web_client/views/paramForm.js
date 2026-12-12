@@ -12,19 +12,14 @@
 
 import $ from 'jquery';
 
+import { esc } from './html';
+
 // Parametri intrinsecamente per-sessione: identificano un singolo file e non
 // hanno significato applicati a N sessioni diverse. In batch la risoluzione
 // resta l'auto-detect BIDS lato task.
 export const PER_SESSION_PARAMS = [
     't1wFileId', 't2wFileId', 'flairFileId', 'selectedFileIds', 'fileId',
 ];
-
-/** Escape minimale per i valori interpolati negli attributi HTML. */
-function esc(value) {
-    return String(value ?? '').replace(/[&<>"']/g, (c) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    }[c]));
-}
 
 /**
  * Rende un singolo campo del form.

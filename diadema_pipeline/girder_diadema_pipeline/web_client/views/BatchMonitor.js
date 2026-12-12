@@ -18,6 +18,7 @@ import events from '@girder/core/events';
 import { restRequest } from '@girder/core/rest';
 
 import { badgeHtml, isPending } from './status';
+import { batchRowHtml } from './html';
 
 const POLL_INTERVAL_MS = 6000;
 const POLL_BACKOFF_MAX_MS = 30000;
@@ -172,26 +173,7 @@ const BatchMonitor = View.extend({
     },
 
     _rowTemplate(t) {
-        let progress = '<span class="text-muted">—</span>';
-        if (t.progress && t.progress.total) {
-            const pct = Math.round((t.progress.current / t.progress.total) * 100);
-            progress = `<div style="min-width:120px;">
-                <div class="progress" style="height:8px;margin:0 0 2px;">
-                  <div class="progress-bar" style="width:${pct}%;"></div>
-                </div>
-                <small class="text-muted">${t.progress.message || ''}</small>
-              </div>`;
-        } else if (t.message) {
-            progress = `<small class="text-muted">${t.message}</small>`;
-        }
-
-        const label = t.sessionLabel || t.folderId;
-        return `<tr>
-            <td>${t.subjectLabel || '<span class="text-muted">—</span>'}</td>
-            <td><a href="#folder/${t.folderId}">${label}</a></td>
-            <td>${badgeHtml(t.status) || t.status || ''}</td>
-            <td>${progress}</td>
-          </tr>`;
+        return batchRowHtml(t);
     },
 
     // ── Azioni ────────────────────────────────────────────────────────────────

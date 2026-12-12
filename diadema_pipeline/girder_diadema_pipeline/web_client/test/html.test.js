@@ -1,0 +1,75 @@
+// Test (node --test) contro il modulo PURO atteso `views/html.js`, che il builder
+// deve creare estraendo dai view le stringhe HTML (nessun import di jquery/girder).
+// Firme richieste (tutte ritornano string):
+//   esc(value)
+//   sessionFileRowHtml(f)            // riga checkbox, DiademaPanel ~392
+//   fileOptionHtml(f, selected)      // <option>, DiademaPanel ~412
+//   statusFallbackBadgeHtml(status)  // badge per stato sconosciuto, DiademaPanel ~929
+//   batchPanelHeadingHtml(name)      // BatchPanel ~53
+//   batchRowHtml(t)                  // BatchMonitor _rowTemplate (374-384)
+//   lstaiSectionHtml(results, status), freesurferSectionHtml(results, status),
+//   emptyAlertHtml(message)          // ResultsWidget
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as h from '../views/html.js';
+
+const XSS = '<img src=x onerror=alert(1)>';
+const ESC = '&lt;img src=x onerror=alert(1)&gt;';
+
+function assertSafe(html) {
+    assert.ok(!html.includes('<img'), `elemento iniettato: ${html}`);
+    assert.ok(html.includes(ESC), `testo non escapato: ${html}`);
+}
+
+test('esc neutralizza i caratteri HTML', () => {
+    assert.equal(h.esc(XSS), ESC);
+    assert.equal(h.esc('"\'&'), '&quot;&#39;&amp;');
+    assert.equal(h.esc(null), '');
+});
+
+test('riga file di sessione: nome escapato', () => {
+    assertSafe(h.sessionFileRowHtml({ name: XSS, file_id: 'a1', modality: 'T1w' }));
+});
+
+test('riga file di sessione: attributi escapati', () => {
+    const html = h.sessionFileRowHtml({ name: 'x', file_id: '"><img src=x>', modality: '"><b>' });
+    assert.ok(!html.includes('<img') && !html.includes('<b>'));
+});
+
+test('option file: nome escapato', () => {
+    assertSafe(h.fileOptionHtml({ name: XSS, file_id: 'a1' }, false));
+});
+
+test('badge stato sconosciuto: escapato', () => {
+    assertSafe(h.statusFallbackBadgeHtml(XSS));
+});
+
+test('intestazione batch: nome radice escapato', () => {
+    assertSafe(h.batchPanelHeadingHtml(XSS));
+});
+
+test('riga monitor batch: etichette e messaggi escapati', () => {
+    const html = h.batchRowHtml({
+        folderId: 'f1', subjectLabel: XSS, sessionLabel: XSS, status: 'running',
+        progress: { total: 2, current: 1, message: XSS },
+    });
+    assert.ok(!html.includes('<img'));
+    const html2 = h.batchRowHtml({ folderId: 'f1', sessionLabel: 's', message: XSS, status: 'error' });
+    assertSafe(html2);
+});
+
+test('risultati FreeSurfer/LST-AI: campi diadema escapati', () => {
+    assert.ok(!h.lstaiSectionHtml({ input_type: XSS, lst_version: XSS, lesion_count: 1 }, 'completed').includes('<img'));
+    assert.ok(!h.freesurferSectionHtml({ directive: XSS, freesurfer_version: XSS, volumes: { [XSS]: 1 } }, 'completed').includes('<img'));
+});
+
+test('messaggio vuoto: escapato', () => {
+    assertSafe(h.emptyAlertHtml(XSS));
+});
+
+test('LST-AI mostra la dicitura di ricerca, non diagnosi', () => {
+    const html = h.lstaiSectionHtml({ lesion_count: 3, total_volume_ml: 1.5 }, 'completed');
+    assert.match(html, /risultati di ricerca, non diagnosi/i);
+    // anche senza risultati utili la dicitura non deve sparire
+    assert.match(h.lstaiSectionHtml({}, 'completed'), /risultati di ricerca, non diagnosi/i);
+});

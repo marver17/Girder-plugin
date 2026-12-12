@@ -19,6 +19,7 @@ import MriqcTool     from './tools/mriqc';
 import FreesurferTool from './tools/freesurfer';
 import LstaiTool     from './tools/lstai';
 
+import { sessionFileRowHtml, fileOptionHtml, statusFallbackBadgeHtml } from './html';
 import { renderParamForm, buildParamFieldHTML } from './paramForm';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
 
@@ -382,18 +383,7 @@ const DiademaPanel = {
     _buildSessionFilesHTML(toolId, files) {
         if (toolId === 'mriqc') {
             // Checkbox per ogni file NIfTI
-            const rows = files.map(f => `
-                <label style="display:flex;align-items:center;gap:6px;margin-bottom:4px;font-weight:normal;cursor:pointer;">
-                    <input type="checkbox" class="g-session-file-check"
-                           data-file-id="${f.file_id || ''}"
-                           data-modality="${f.modality || '?'}"
-                           ${f.file_id ? 'checked' : 'disabled'}>
-                    <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
-                          title="${f.name}">${f.name}</span>
-                    <span class="label label-default" style="font-size:10px;flex-shrink:0;">
-                        ${f.modality || '?'}
-                    </span>
-                </label>`).join('');
+            const rows = files.map(sessionFileRowHtml).join('');
             return `<div style="max-height:140px;overflow-y:auto;">${rows}</div>
                     <small class="text-muted">Deseleziona i file che non vuoi processare.</small>`;
         }
@@ -409,7 +399,7 @@ const DiademaPanel = {
                 required ? '' : '<option value="">— nessuno —</option>',
                 ...files.map(f => {
                     const sel = matching.length > 0 && f.file_id === matching[0].file_id ? 'selected' : '';
-                    return `<option value="${f.file_id || ''}" ${sel}>${f.name}</option>`;
+                    return fileOptionHtml(f, sel);
                 }),
             ].join('');
             return `
@@ -926,7 +916,7 @@ const DiademaPanel = {
         if (info) {
             $badge.html(`<span class="label label-${info.cls}" style="font-size: 11px;">${info.text}</span>`);
         } else {
-            $badge.html(`<span class="label label-default" style="font-size:11px;">${status}</span>`);
+            $badge.html(statusFallbackBadgeHtml(status));
         }
     },
 };

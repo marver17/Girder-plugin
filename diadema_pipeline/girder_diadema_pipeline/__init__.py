@@ -79,8 +79,4 @@ class DiademaPlugin(GirderPlugin):
             "nifti_viewer.register_widgets", "diadema_pipeline", _register_widget
         )
 
-        logger.info("[diadema_pipeline] Plugin caricato!")
-        logger.info("  - REST API: /api/v1/diadema_pipeline")
-        logger.info("  - Tool: MRI QC, FreeSurfer, LST-AI")
-        logger.info("  - Settings: diadema.output_storage, diadema.widget_enabled, ...")
-        logger.info("  - Settings: diadema.output_storage, diadema.widget_enabled, ...")
+        logger.info("[diadema_pipeline] plugin caricato (REST: /api/v1/diadema_pipeline)")

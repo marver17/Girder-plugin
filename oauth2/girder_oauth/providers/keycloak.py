@@ -6,8 +6,6 @@ from girder.api.rest import getApiUrl
 from girder.exceptions import RestException
 from girder.models.setting import Setting
 
-import jwt
-
 from ..settings import PluginSettings
 from .base import ProviderBase
 
@@ -51,14 +49,12 @@ class Keycloak(ProviderBase):
         previous = connection.headers.get('Host')
         connection.headers['Host'] = host_header
         try:
-            print(f"[DEBUG] Overriding Host header to: {host_header}")
             yield
         finally:
             if previous is None:
                 connection.headers.pop('Host', None)
             else:
                 connection.headers['Host'] = previous
-            print("[DEBUG] Restored previous Host header")
 
     @classmethod
     def getUrl(cls, state):
@@ -123,12 +119,7 @@ class Keycloak(ProviderBase):
         # Use PROVIDER_URL (internal) for server-to-server API calls
         serverUrl = Setting().get(PluginSettings.KEYCLOAK_PROVIDER_URL) or Setting().get(
             PluginSettings.KEYCLOAK_SERVER_URL)
-        
-        print(f"[DEBUG] getUser - serverUrl: {serverUrl}")
-        print(f"[DEBUG] getUser - realm: {self.getRealm()}")
-        print(f"[DEBUG] getUser - client_id: {self.getClientIdSetting()}")
-        print(f"[DEBUG] getUser - token keys: {token.keys()}")
-        
+
         keycloak_openid_args = {
             'server_url': serverUrl,
             'client_id': self.getClientIdSetting(),
@@ -142,14 +133,8 @@ class Keycloak(ProviderBase):
 
         try:
             with self._overrideHostHeader(keycloak_openid.connection):
-                decoded = jwt.decode(token['access_token'], options={"verify_signature": False})
-                print(f"[DEBUG] access_token iss: {decoded.get('iss')}")
-                print(f"[DEBUG] access_token aud: {decoded.get('aud')}")
-                print(f"[DEBUG] Calling userinfo with access_token (first 20 chars): {token['access_token'][:20]}...")
                 user_data = keycloak_openid.userinfo(token['access_token'])
-            print(f"[DEBUG] userinfo SUCCESS: {user_data}")
         except Exception as e:
-            print(f"[DEBUG] userinfo FAILED: {type(e).__name__}: {e}")
             raise RestException(f'Failed to fetch user info from Keycloak: {e}', code=502)
 
         oauthId = user_data.get('sub')

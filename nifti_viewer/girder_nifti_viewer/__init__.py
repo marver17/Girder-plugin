@@ -1,6 +1,7 @@
 import datetime
 import io
 import json
+import logging
 from pathlib import Path
 
 import nibabel as nib
@@ -60,10 +61,7 @@ class NiftiViewerPlugin(GirderPlugin):
             'register_function': register_widget_provider,
             'get_providers': get_widget_providers
         }
-        
-        print(" NIfTI Viewer Plugin loaded successfully!")
-        print("   - Widget registry: ready")
-        
+
         # Trigger event for plugins that already did events.bind()
         # This handles plugins that loaded before us
         events.trigger(
@@ -117,8 +115,11 @@ class NiftiItem(Resource):
             try:
                 jsonMeta = _parseJsonFile(jsonFile)
             except Exception as e:
-                # JSON parsing is optional, log warning but continue
-                print(f"Warning: Failed to parse JSON file: {str(e)}")
+                # Il sidecar JSON è opzionale: si prosegue. Solo il tipo d'errore,
+                # il messaggio può contenere il nome del file (dati clinici).
+                logging.getLogger("girder.plugins.nifti_viewer").warning(
+                    "Sidecar JSON non leggibile (file %s): %s", jsonFile.get("_id"), type(e).__name__
+                )
 
         # Combine metadata
         combinedMeta = {**niftiMeta}

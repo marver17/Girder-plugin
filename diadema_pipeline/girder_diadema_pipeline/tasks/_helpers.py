@@ -97,17 +97,6 @@ def make_safe_progress(task, task_name):
     return safe_progress
 
 
-def update_item_fields(gc, item_id, **fields):
-    """Salva campi di metadati sull'item Girder senza sollevare eccezioni.
-
-    DEPRECATO: usare update_diadema_tool() per i dati di elaborazione DIADEMA.
-    """
-    try:
-        gc.put(f"item/{item_id}/metadata", json=fields)
-    except Exception as exc:
-        logger.warning("[diadema] update item %s fallito: %s", item_id, exc)
-
-
 def update_diadema_tool(gc, item_id, tool_id, **data):
     """Aggiorna i dati di elaborazione per un tool DIADEMA.
 

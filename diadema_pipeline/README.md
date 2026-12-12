@@ -89,7 +89,7 @@ Il file JS compilato viene servito da Girder su:
 
 ## Docker Compose
 
-Il file `docker-compose.snippet.yml` contiene i blocchi da aggiungere al `docker-compose.yml` principale.
+I servizi worker sono definiti in `docker-compose.yml` (root), `deploy/testing/` e `deploy/full/`.
 
 Variabili d'ambiente necessarie nei worker:
 
@@ -312,7 +312,7 @@ bash start-dev.sh
 4. Registrare la vista in `web_client/views/DiademaPanel.js`
 5. Aggiornare `worker_entry.py`
 6. Creare il `Dockerfile` in `<tool>-worker/`
-7. Aggiungere il servizio in `docker-compose.snippet.yml`
+7. Aggiungere il servizio worker negli stack (`docker-compose.yml`, `deploy/testing/`, `deploy/full/`)
 
 ---
 

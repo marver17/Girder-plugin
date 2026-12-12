@@ -1,6 +1,6 @@
 # NIfTI Viewer Plugin for Girder
 
-[![Version](https://img.shields.io/badge/version-1.1.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 
 A plugin for viewing and analyzing NIfTI (Neuroimaging Informatics Technology Initiative) files in Girder, with full BIDS metadata support.

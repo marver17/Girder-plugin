@@ -149,7 +149,7 @@ Binary files (NIfTI images, report PDFs, analysis output) are not stored in Mong
 
 The plugins are **Python packages** installed in the same process as Girder. At startup Girder loads them automatically and each one can:
 
-- add its own **REST endpoints** (e.g. `/api/v1/diadema/launch`)
+- add its own **REST endpoints** (e.g. `/api/v1/diadema_pipeline/session/{folderId}/run/{toolId}`)
 - define **Celery tasks** that will be executed by the workers
 - add **widgets** to the web interface
 
@@ -211,9 +211,9 @@ Full sequence from the user's request to completion:
   ════════════════════════════════════════════════════
   Browser
     │
-    │  POST /api/v1/diadema/launch
-    │  { fileId: "abc123", analysis: "mriqc" }
-    │  Authorization: Bearer <token>
+    │  POST /api/v1/diadema_pipeline/session/{folderId}/run/mriqc
+    │  ?modality=T1w&timeout=1800 ...
+    │  Girder-Token: <user token>
     ▼
   Girder Server
     │  - verifies token and permissions
@@ -481,9 +481,11 @@ runs remotely. Full detail: `deploy/k8s-remote-worker/README.md`.
   therefore cannot see or touch the other pipelines' queues, exchanges, or the management API.
 - **No MongoDB access from remote workers**: MongoDB is Girder's own database *and* the Celery
   result backend (`CELERY_RESULT_BACKEND` in the `x-celery-env` compose anchor) — remote worker
-  manifests set `CELERY_RESULT_BACKEND=rpc://` instead (RabbitMQ-based), so MongoDB never needs
-  to be reachable from the remote site. In practice DIADEMA tasks already set
-  `task_ignore_result = True` (`worker_entry.py`), so no task result is ever written there.
+  manifests set `CELERY_RESULT_BACKEND=cache+memory://` instead (an in-process backend; `rpc://`
+  would need write rights on `amq.default`, which the restricted RabbitMQ user lacks), so MongoDB
+  never needs to be reachable from the remote site. Note: DIADEMA tasks must **not** set
+  `task_ignore_result = True` — girder_worker relies on the result state to close the Girder Job
+  (see the comment in `worker_entry.py`).
 - **Job routing requires no application code change**: which pipeline runs remotely is decided
   purely by which queue name (`--queues=...`) the remote worker container consumes — the same
   mechanism already used to dedicate one worker container per pipeline locally. Offloading

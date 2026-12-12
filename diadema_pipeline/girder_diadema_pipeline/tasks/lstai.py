@@ -41,6 +41,8 @@ from ._helpers import (
     bids_resolve_participant_label_from_folder,
     bids_resolve_session_label,
     bids_upload_derivative,
+    SafeTaskError,
+    safe_error_message,
     get_nifti_file_from_item,
     idempotency_guard,
     kill_proc,
@@ -176,7 +178,7 @@ def run_lstai_task(task, **kwargs):
                     _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
                     raise Exception(msg)
                 t1w_dl_id = str(t1w_nifti["_id"])
-                progress(f"Scaricamento T1w: {t1w_item.get('name', '')}", current=10)
+                progress(f"Scaricamento T1w: item {t1w_item.get('_id')}", current=10)
                 _download_and_compress(t1w_dl_id, t1w_path)
 
             # FLAIR: override esplicito o auto-detect
@@ -192,7 +194,7 @@ def run_lstai_task(task, **kwargs):
                     if flair_nifti:
                         actual_flair_file_id = str(flair_nifti["_id"])
                         flair_path = Path(tmpdir) / "flair.nii.gz"
-                        progress(f"Scaricamento FLAIR: {flair_item.get('name', '')}", current=13)
+                        progress(f"Scaricamento FLAIR: item {flair_item.get('_id')}", current=13)
                         _download_and_compress(actual_flair_file_id, flair_path)
         else:
             # ── Modalità item singolo ─────────────────────────────────────
@@ -271,7 +273,7 @@ def run_lstai_task(task, **kwargs):
                     raise Ignore()
 
             if proc.returncode != 0:
-                raise Exception(f"LST-AI fallito (exit {proc.returncode})")
+                raise SafeTaskError(f"LST-AI fallito (exit {proc.returncode})")
 
             progress("LST-AI completato, raccolta risultati...", current=75)
 
@@ -311,10 +313,10 @@ def run_lstai_task(task, **kwargs):
                         derivatives_root_id=derivatives_root_id,
                         derivatives_root_type=derivatives_root_type,
                         pipeline_name="lstai",
+                        session_label=session_label,
                     )
                     uploaded.append(out_file.name)
-                    if iid:
-                        derivative_item_ids.append(iid)
+                    derivative_item_ids.append(iid)
 
             results = {
                 "timestamp": now_iso(),
@@ -353,5 +355,5 @@ def run_lstai_task(task, **kwargs):
 
         except Exception as exc:
             logger.exception("[%s] Errore non gestito: %s", TASK_NAME, exc)
-            _update_status(status="error", error={"message": str(exc), "timestamp": now_iso()})
+            _update_status(status="error", error={"message": safe_error_message(exc), "timestamp": now_iso()})
             raise

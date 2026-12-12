@@ -533,7 +533,7 @@ def _build_session_task_kwargs(folder_id, tool_id, p):
                 or Setting().get(PluginSettings.SUBJECTS_DIR)
                 or None
             ),
-            keep_subjects_dir=p.get("keepSubjectsDir"),
+            keep_subjects_dir=bool(p.get("keepSubjectsDir", False)),
             timeout=p.get("fsTimeout"),
             derivatives_root_id=p.get("derivativesRootId") or None,
         )
@@ -1061,7 +1061,7 @@ class DiademaResource(Resource):
         .param("noIsrunning", "Salta check already running", required=False, dataType="boolean", default=True)
         .param("extraFlags", "Flag extra per recon-all", required=False, default="")
         .param("subjectsDir", "Directory SUBJECTS_DIR FreeSurfer", required=False, default="")
-        .param("keepSubjectsDir", "Conserva cartella soggetto", required=False, dataType="boolean", default=True)
+        .param("keepSubjectsDir", "Conserva cartella soggetto", required=False, dataType="boolean", default=False)
         .param("fsTimeout", "Timeout FreeSurfer in secondi", required=False, dataType="integer", default=14400)
         .param("threshold", "Soglia lesioni LST-AI (0.0-1.0)", required=False, dataType="float", default=0.5)
         .param("useGpu", "Usa GPU (LST-AI)", required=False, dataType="boolean", default=True)

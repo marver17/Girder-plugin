@@ -36,6 +36,8 @@ from ._helpers import (
     bids_resolve_participant_label_from_folder,
     bids_resolve_session_label,
     bids_upload_derivative,
+    SafeTaskError,
+    safe_error_message,
     get_nifti_file_from_item,
     idempotency_guard,
     kill_proc,
@@ -147,7 +149,7 @@ def run_mriqc_task(task, **kwargs):
 
     label_str = f"sub-{participant_label}" + (f"_ses-{session_label}" if session_label else "")
     progress(
-        f"MRIQC: {label_str} ({'sessione' if is_session else file_name})",
+        f"MRIQC: {label_str} ({'sessione' if is_session else 'item ' + str(item_id)})",
         total=100,
         current=5,
     )
@@ -200,7 +202,7 @@ def run_mriqc_task(task, **kwargs):
                 fname = file_item.get("name", "")
                 detected_mod, detected_dtype = bids_detect_modality(fname)
                 if not detected_mod:
-                    logger.warning("[%s] Modalità non rilevata per %s, skip", TASK_NAME, fname)
+                    logger.warning("[%s] Modalità non rilevata per %s, skip", TASK_NAME, file_item.get("_id"))
                     continue
                 if modality_filter and detected_mod.lower() != modality_filter.lower():
                     continue
@@ -243,7 +245,7 @@ def run_mriqc_task(task, **kwargs):
                     del raw
 
                 downloaded_files.append((file_item, nifti_path, detected_mod, detected_dtype))
-                progress(f"Scaricato {fname} ({detected_mod})", current=10 + len(downloaded_files) * 3)
+                progress(f"Scaricato item {file_item.get('_id')} ({detected_mod})", current=10 + len(downloaded_files) * 3)
 
             if not downloaded_files:
                 msg = "Nessun file NIfTI con modalità riconosciuta trovato nella sessione"
@@ -349,7 +351,8 @@ def run_mriqc_task(task, **kwargs):
 
             stdout, stderr = proc.communicate()
             if proc.returncode != 0:
-                raise Exception(f"MRIQC fallito (exit {proc.returncode}):\n{stderr[-2000:]}")
+                logger.error("[%s] stderr MRIQC: %s", TASK_NAME, stderr[-2000:])  # solo nel log
+                raise SafeTaskError(f"MRIQC fallito (exit {proc.returncode})")
 
             progress("MRIQC completato, raccolta risultati...", current=80)
 
@@ -394,10 +397,10 @@ def run_mriqc_task(task, **kwargs):
                             derivatives_root_id=derivatives_root_id,
                             derivatives_root_type=derivatives_root_type,
                             pipeline_name="mriqc",
+                            session_label=session_label,
                         )
                         uploaded.append(html_file.name)
-                        if did:
-                            derivative_item_ids.append(did)
+                        derivative_item_ids.append(did)
                     for jf in json_files:
                         did = bids_upload_derivative(
                             gc, None, jf,
@@ -406,10 +409,10 @@ def run_mriqc_task(task, **kwargs):
                             derivatives_root_id=derivatives_root_id,
                             derivatives_root_type=derivatives_root_type,
                             pipeline_name="mriqc",
+                            session_label=session_label,
                         )
                         uploaded.append(jf.name)
-                        if did:
-                            derivative_item_ids.append(did)
+                        derivative_item_ids.append(did)
 
                     # Aggiorna anche l'item NIfTI singolo in modo che il widget
                     # del viewer NIfTI possa mostrare le metriche per quel file
@@ -472,10 +475,10 @@ def run_mriqc_task(task, **kwargs):
                         participant_label=participant_label,
                         derivatives_root_id=derivatives_root_id,
                         pipeline_name="mriqc",
+                        session_label=session_label,
                     )
                     uploaded.append(html_file.name)
-                    if did:
-                        derivative_item_ids.append(did)
+                    derivative_item_ids.append(did)
                 for jf in json_files:
                     did = bids_upload_derivative(
                         gc, item_id, jf,
@@ -483,10 +486,10 @@ def run_mriqc_task(task, **kwargs):
                         participant_label=participant_label,
                         derivatives_root_id=derivatives_root_id,
                         pipeline_name="mriqc",
+                        session_label=session_label,
                     )
                     uploaded.append(jf.name)
-                    if did:
-                        derivative_item_ids.append(did)
+                    derivative_item_ids.append(did)
 
                 _update_status(
                     results={
@@ -517,7 +520,7 @@ def run_mriqc_task(task, **kwargs):
 
         except Exception as exc:
             logger.exception("[%s] Errore non gestito: %s", TASK_NAME, exc)
-            _update_status(status="error", error={"message": str(exc), "timestamp": now_iso()})
+            _update_status(status="error", error={"message": safe_error_message(exc), "timestamp": now_iso()})
             raise
 
         finally:

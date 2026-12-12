@@ -483,22 +483,20 @@ def bids_find_modality_file(gc, folder_id, modality_suffix):
 def bids_resolve_session_label(gc, folder_id):
     """
     Rileva il BIDS session label (ses-XX) dalla cartella o dalla gerarchia.
-    Restituisce il label senza prefisso 'ses-' (es. '01'), o None.
+    Restituisce il label senza prefisso 'ses-' (es. '01'), o None se nel percorso non c'e' una sessione.
     """
-    try:
-        fid = folder_id
-        for _ in range(6):
-            if not fid:
-                break
-            doc = gc.get(f"folder/{fid}")
-            m = re.match(r"^ses[-_]([a-zA-Z0-9]+)$", doc.get("name", ""), re.IGNORECASE)
-            if m:
-                return m.group(1)
-            if doc.get("parentCollection", "folder") != "folder":
-                break
-            fid = str(doc.get("parentId", ""))
-    except Exception as exc:
-        logger.warning("[bids] bids_resolve_session_label fallito: %s", exc)
+    # Gli errori di rete si propagano: un None per errore farebbe caricare i derivati senza ses-.
+    fid = folder_id
+    for _ in range(6):
+        if not fid:
+            break
+        doc = gc.get(f"folder/{fid}")
+        m = re.match(r"^ses[-_]([a-zA-Z0-9]+)$", doc.get("name", ""), re.IGNORECASE)
+        if m:
+            return m.group(1)
+        if doc.get("parentCollection", "folder") != "folder":
+            break
+        fid = str(doc.get("parentId", ""))
     return None
 
 
@@ -579,6 +577,18 @@ def update_diadema_tool_on_folder(gc, folder_id, tool_id, **data):
         raise
 
 
+class SafeTaskError(Exception):
+    """Errore il cui messaggio e' sicuro da salvare (niente dati clinici, stderr o percorsi)."""
+
+
+def safe_error_message(exc):
+    """Messaggio salvabile in diadema.<tool>.error: solo tipo ed exit code, mai stderr/percorsi."""
+    if isinstance(exc, SafeTaskError):
+        return str(exc)
+    status = getattr(exc, "status", None)  # HttpError di girder_client
+    return f"Errore {type(exc).__name__}" + (f" {status}" if status else "")
+
+
 def bids_upload_derivative(
     gc,
     item_id,
@@ -589,84 +599,81 @@ def bids_upload_derivative(
     derivatives_root_type=None,
     pipeline_name="mriqc",
     overwrite=True,
+    session_label=None,
 ):
     """
     Uploada un file nella struttura BIDS derivatives di Girder:
-        <dataset_root>/derivatives/<pipeline_name>/sub-<label>/<datatype>/<filename>
+        <dataset_root>/derivatives/<pipeline_name>/sub-<label>[/ses-<label>]/<datatype>/<filename>
 
     Se derivatives_root_id è None, chiama bids_find_dataset_root per stimarlo.
     Se overwrite=True e l'item esiste già, sovrascrive i file.
 
     Returns:
-        str: Girder item ID dell'item derivato, oppure None in caso di errore.
+        str: Girder item ID dell'item derivato.
+
+    Raises:
+        Exception: qualsiasi errore di upload si propaga (il task deve fallire,
+        non chiudersi "completed" con derivati mancanti).
     """
     from pathlib import Path as _Path
 
-    try:
-        fpath = _Path(file_path)
+    fpath = _Path(file_path)
 
-        # Radice dataset
-        if not derivatives_root_id:
-            derivatives_root_id, derivatives_root_type = bids_find_dataset_root(
-                gc, item_id
-            )
-
-        if not derivatives_root_id:
-            logger.warning(
-                "[bids] Impossibile determinare dataset root, skip upload derivato %s",
-                fpath.name,
-            )
-            return None
-
-        root_type = derivatives_root_type or "folder"
-
-        # Costruisce la gerarchia: derivatives / pipeline / sub-xxx / datatype
-        deriv_id = bids_get_or_create_folder(
-            gc, derivatives_root_id, root_type, "derivatives"
-        )
-        pipe_id = bids_get_or_create_folder(gc, deriv_id, "folder", pipeline_name)
-        sub_id = bids_get_or_create_folder(
-            gc, pipe_id, "folder", f"sub-{participant_label}"
-        )
-        dtype_id = bids_get_or_create_folder(gc, sub_id, "folder", datatype)
-
-        fname = fpath.name
-
-        # Cerca item esistente con lo stesso nome
-        existing_items = gc.get(
-            "item",
-            parameters={"folderId": dtype_id, "name": fname, "limit": 1},
+    # Radice dataset
+    if not derivatives_root_id:
+        derivatives_root_id, derivatives_root_type = bids_find_dataset_root(
+            gc, item_id
         )
 
-        if existing_items and overwrite:
-            target_item_id = str(existing_items[0]["_id"])
-            # Cancella i file esistenti sull'item prima di ricaricare
-            old_files = gc.get(f"item/{target_item_id}/files", parameters={"limit": 50})
-            for of in old_files:
-                try:
-                    gc.delete(f"file/{of['_id']}")
-                except Exception:
-                    pass
-            logger.info("[bids] Sovrascrittura %s (item %s)", fname, target_item_id)
-        elif existing_items:
-            target_item_id = str(existing_items[0]["_id"])
-            logger.info("[bids] Item esistente, skip (overwrite=False): %s", fname)
-            return target_item_id
-        else:
-            # Crea nuovo item nella folder
-            new_item = gc.post(
-                "item",
-                parameters={"folderId": dtype_id, "name": fname},
-            )
-            target_item_id = str(new_item["_id"])
-            logger.info("[bids] Nuovo item derivato %s", fname)
+    if not derivatives_root_id:
+        raise SafeTaskError("dataset root non determinabile per l'upload derivato")
 
-        gc.uploadFileToItem(target_item_id, str(fpath))
-        logger.info("[bids] Upload completato: %s → item %s", fname, target_item_id)
+    root_type = derivatives_root_type or "folder"
+
+    # Costruisce la gerarchia: derivatives / pipeline / sub-xxx / datatype
+    deriv_id = bids_get_or_create_folder(
+        gc, derivatives_root_id, root_type, "derivatives"
+    )
+    pipe_id = bids_get_or_create_folder(gc, deriv_id, "folder", pipeline_name)
+    sub_id = bids_get_or_create_folder(
+        gc, pipe_id, "folder", f"sub-{participant_label}"
+    )
+    parent_id = sub_id
+    if session_label:
+        parent_id = bids_get_or_create_folder(gc, sub_id, "folder", f"ses-{session_label}")
+    dtype_id = bids_get_or_create_folder(gc, parent_id, "folder", datatype)
+
+    fname = fpath.name
+
+    # Cerca item esistente con lo stesso nome
+    existing_items = gc.get(
+        "item",
+        parameters={"folderId": dtype_id, "name": fname, "limit": 1},
+    )
+
+    if existing_items and overwrite:
+        target_item_id = str(existing_items[0]["_id"])
+        # Cancella i file esistenti sull'item prima di ricaricare
+        old_files = gc.get(f"item/{target_item_id}/files", parameters={"limit": 50})
+        for of in old_files:
+            try:
+                gc.delete(f"file/{of['_id']}")
+            except Exception:
+                pass
+        logger.info("[bids] Sovrascrittura %s (item %s)", fname, target_item_id)
+    elif existing_items:
+        target_item_id = str(existing_items[0]["_id"])
+        logger.info("[bids] Item esistente, skip (overwrite=False): %s", fname)
         return target_item_id
-
-    except Exception as exc:
-        logger.warning(
-            "[bids] bids_upload_derivative fallito per %s: %s", file_path, exc
+    else:
+        # Crea nuovo item nella folder
+        new_item = gc.post(
+            "item",
+            parameters={"folderId": dtype_id, "name": fname},
         )
-        return None
+        target_item_id = str(new_item["_id"])
+        logger.info("[bids] Nuovo item derivato %s", fname)
+
+    gc.uploadFileToItem(target_item_id, str(fpath))
+    logger.info("[bids] Upload completato: %s → item %s", fname, target_item_id)
+    return target_item_id

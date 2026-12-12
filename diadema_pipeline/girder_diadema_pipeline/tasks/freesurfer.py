@@ -21,7 +21,7 @@ Parametri recon-all supportati:
                           raccomandato in container)   (default: True)
   extra_flags      str  : flag aggiuntivi passati verbatim a recon-all
   subjects_dir     str  : override SUBJECTS_DIR
-  keep_subjects_dir bool: non cancellare la dir soggetto dopo upload (default: True)
+  keep_subjects_dir bool: non cancellare la dir soggetto dopo upload (default: False)
   timeout          int  : secondi max, default 14400 (4 ore)
 
 Output caricato su Girder:
@@ -59,6 +59,8 @@ from ._helpers import (
     bids_resolve_participant_label_from_folder,
     bids_resolve_session_label,
     bids_upload_derivative,
+    SafeTaskError,
+    safe_error_message,
     get_nifti_file_from_item,
     idempotency_guard,
     kill_proc,
@@ -229,7 +231,7 @@ def upload_freesurfer_results(task, **kwargs):
     subject_dir_str = kwargs.get("subject_dir")
     stats = kwargs.get("stats", {})
     result_meta = kwargs.get("result_meta", {})
-    keep_subjects_dir = bool(kwargs.get("keep_subjects_dir", True))
+    keep_subjects_dir = bool(kwargs.get("keep_subjects_dir", False))
     derivatives_root_id = kwargs.get("derivatives_root_id") or None
     derivatives_root_type = kwargs.get("derivatives_root_type") or None
     participant_label_hint = kwargs.get("participant_label", "")
@@ -283,10 +285,10 @@ def upload_freesurfer_results(task, **kwargs):
                 derivatives_root_id=derivatives_root_id,
                 derivatives_root_type=derivatives_root_type,
                 pipeline_name="freesurfer",
+                session_label=result_meta.get("session_label"),
             )
             uploaded.append("recon-all.log")
-            if iid:
-                derivative_item_ids.append(iid)
+            derivative_item_ids.append(iid)
             progress("Log recon-all caricato.", current=30)
 
         # File *.stats
@@ -302,12 +304,12 @@ def upload_freesurfer_results(task, **kwargs):
                     participant_label=participant_label,
                     derivatives_root_id=derivatives_root_id,
                     pipeline_name="freesurfer",
+                    session_label=result_meta.get("session_label"),
                 )
                 uploaded.append(sf.name)
-                if iid:
-                    derivative_item_ids.append(iid)
+                derivative_item_ids.append(iid)
                 pct = 30 + int((i + 1) / max(len(stat_files), 1) * 40)
-                progress(f"Caricato {sf.name}", current=pct)
+                progress(f"Caricato file {i + 1}/{len(stat_files)}", current=pct)
 
         # JSON statistiche (serializza il dict già parsato)
         with tempfile.NamedTemporaryFile(
@@ -325,10 +327,10 @@ def upload_freesurfer_results(task, **kwargs):
                 derivatives_root_id=derivatives_root_id,
                 derivatives_root_type=derivatives_root_type,
                 pipeline_name="freesurfer",
+                session_label=result_meta.get("session_label"),
             )
             uploaded.append("freesurfer_stats.json")
-            if iid:
-                derivative_item_ids.append(iid)
+            derivative_item_ids.append(iid)
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -382,7 +384,7 @@ def upload_freesurfer_results(task, **kwargs):
         try:
             _update_result(
                 status="error",
-                error={"message": str(exc), "timestamp": now_iso()},
+                error={"message": safe_error_message(exc), "timestamp": now_iso()},
             )
         except Exception as _report_exc:
             logger.error(
@@ -428,7 +430,7 @@ def run_freesurfer_task(task, **kwargs):
     no_isrunning = bool(kwargs.get("no_isrunning", True))
     extra_flags = kwargs.get("extra_flags", "")
     subjects_dir_kwarg = kwargs.get("subjects_dir")
-    keep_subjects_dir = bool(kwargs.get("keep_subjects_dir", True))
+    keep_subjects_dir = bool(kwargs.get("keep_subjects_dir", False))
     timeout = int(kwargs.get("timeout", 14400))
     derivatives_root_id = kwargs.get("derivatives_root_id") or None
     override_t1w_file_id = kwargs.get("override_t1w_file_id") or None
@@ -468,7 +470,7 @@ def run_freesurfer_task(task, **kwargs):
 
     label_str = f"sub-{participant_label}" + (f"_ses-{session_label}" if session_label else "")
     progress(
-        f"FreeSurfer recon-all: {label_str} ({'sessione' if is_session else file_name})",
+        f"FreeSurfer recon-all: {label_str} ({'sessione' if is_session else 'item ' + str(item_id)})",
         total=100,
         current=5,
     )
@@ -518,7 +520,7 @@ def run_freesurfer_task(task, **kwargs):
             if override_t1w_file_id:
                 t1w_file_id = override_t1w_file_id
                 file_name = gc.get(f"file/{t1w_file_id}").get("name", "T1w.nii.gz")
-                progress(f"T1w (override): {file_name}", current=8)
+                progress(f"T1w (override): file {t1w_file_id}", current=8)
             else:
                 progress("Ricerca file T1w nella sessione...", current=8)
                 t1w_item = bids_find_modality_file(gc, session_folder_id, "T1w")
@@ -534,7 +536,7 @@ def run_freesurfer_task(task, **kwargs):
                 t1w_file_id = str(t1w_nifti["_id"])
                 file_name = t1w_item.get("name", "T1w.nii.gz")
 
-            progress(f"Scaricamento T1w: {file_name}", current=10)
+            progress(f"Scaricamento T1w: file {t1w_file_id}", current=10)
             gc.downloadFile(t1w_file_id, str(nifti_path))
 
             # T2w: usa override esplicito oppure auto-detect
@@ -550,7 +552,7 @@ def run_freesurfer_task(task, **kwargs):
                     if t2w_nifti:
                         t2w_file_id = str(t2w_nifti["_id"])
                         t2w_path = Path(tmpdir) / "t2w.nii.gz"
-                        progress(f"Scaricamento T2w: {t2w_item.get('name', '')}", current=12)
+                        progress(f"Scaricamento T2w: file {t2w_file_id}", current=12)
                         gc.downloadFile(t2w_file_id, str(t2w_path))
 
             # Comprimi T2w se necessario
@@ -682,7 +684,8 @@ def run_freesurfer_task(task, **kwargs):
                 if log_file.exists():
                     lines = log_file.read_text(errors="replace").splitlines()
                     tail = "\n".join(lines[-50:])
-                raise Exception(f"recon-all fallito (exit {proc.returncode}):\n{tail}")
+                logger.error("[%s] coda log recon-all:\n%s", TASK_NAME, tail)  # solo nel log
+                raise SafeTaskError(f"recon-all fallito (exit {proc.returncode})")
 
             progress("recon-all completato, raccolta statistiche...", current=80)
 
@@ -750,5 +753,5 @@ def run_freesurfer_task(task, **kwargs):
 
         except Exception as exc:
             logger.exception("[%s] Errore non gestito: %s", TASK_NAME, exc)
-            _update_status(status="error", error={"message": str(exc), "timestamp": now_iso()})
+            _update_status(status="error", error={"message": safe_error_message(exc), "timestamp": now_iso()})
             raise

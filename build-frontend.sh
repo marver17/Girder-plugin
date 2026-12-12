@@ -12,6 +12,7 @@ WORKSPACE="$(cd "$(dirname "$0")" && pwd)"
 PLUGINS=(
     "nifti_viewer"
     "diadema_pipeline"
+    "oauth2"
 )
 
 build_plugin() {
@@ -31,7 +32,7 @@ build_plugin() {
     echo "──── Build $plugin ──────────────────────────────────────────────"
     echo "     $web_dir"
     cd "$web_dir"
-    npm install --silent
+    npm install --no-audit --no-fund
     npm run build
     echo "  ✓  $plugin OK"
 }

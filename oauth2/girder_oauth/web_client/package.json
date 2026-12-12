@@ -31,9 +31,6 @@
       "dev": "vite build --watch"
     },
     "author": "",
-    "dependencies": {
-      "@girder/core": "file:../../../../girder/girder/web"
-    },
     "devDependencies": {
       "pug": "^3.0.2",
       "stylus": "^0.59.0",

@@ -82,9 +82,9 @@ export default defineConfig({
             return `girder.${path.replace(/\//g, '.')}`;
           }
           const globalMap: Record<string, string> = {
-            'jquery': 'jQuery',
-            'backbone': 'Backbone',
-            'underscore': '_',
+            'jquery': 'girder.$',
+            'backbone': 'girder.Backbone',
+            'underscore': 'girder._',
             '@girder/core': 'girder',
           };
           return globalMap[id] || id;

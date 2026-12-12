@@ -52,8 +52,8 @@ ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel "uvicorn[standard]"
 
 RUN mkdir /girder && \
-    mkdir -p /home/girder/.local/share/girder /workspace && \
-    chown -R girder:girder /girder /home/girder /workspace /opt/venv
+    mkdir -p /home/girder/.local/share/girder /workspace /data/assetstore && \
+    chown -R girder:girder /girder /home/girder /workspace /data /opt/venv
 
 # Girder (pinned commit)
 RUN git config --global --add safe.directory /girder && \

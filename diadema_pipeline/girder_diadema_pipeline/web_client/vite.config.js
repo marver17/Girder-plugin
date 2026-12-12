@@ -32,9 +32,9 @@ export default defineConfig({
                     }
                     const globalMap = {
                         '@girder/core': 'girder',
-                        'backbone':     'Backbone',
-                        'underscore':   '_',
-                        'jquery':       'jQuery',
+                        'backbone':     'girder.Backbone',
+                        'underscore':   'girder._',
+                        'jquery':       'girder.$',
                     };
                     return globalMap[id] || id;
                 },

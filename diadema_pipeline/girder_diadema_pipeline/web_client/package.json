@@ -21,10 +21,6 @@
     "name": "diadema_pipeline",
     "main": "./main.js"
   },
-  "dependencies": {
-    "@girder/core": "file:../../../../girder/girder/web",
-    "jquery": "^3.7.1"
-  },
   "devDependencies": {
     "vite": "^4.3.9"
   }

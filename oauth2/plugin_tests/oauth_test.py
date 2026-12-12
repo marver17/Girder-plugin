@@ -1,4 +1,9 @@
 import datetime
+
+import pytest
+
+pytestmark = pytest.mark.plugin("oauth")  # entry point in setup.py
+
 import json
 import re
 import urllib.parse

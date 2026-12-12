@@ -12,6 +12,8 @@ Esecuzione:
 import json
 
 import pytest
+
+pytestmark = pytest.mark.plugin("diadema_pipeline")
 from girder.models.folder import Folder
 from girder.models.item import Item
 
@@ -101,7 +103,7 @@ def test_batch_targets_lists_sessions(server, fsAssetstore, admin_user):
     root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"),
                          sessions=("ses-01", "ses-02"))
     resp = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets",
+        path="/diadema_pipeline/batch/targets",
         method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
@@ -122,7 +124,7 @@ def test_batch_targets_skips_empty_sessions(server, fsAssetstore, admin_user):
     """Una ses-XX senza item NIfTI non è un target valido."""
     root = _make_dataset(admin_user, subjects=("sub-001",), with_nifti=False)
     resp = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets",
+        path="/diadema_pipeline/batch/targets",
         method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
@@ -135,7 +137,7 @@ def test_batch_targets_hides_other_users_data(server, fsAssetstore, admin_user, 
     """Un utente senza permessi di scrittura non vede i target altrui."""
     root = _make_dataset(admin_user, subjects=("sub-001",))
     resp = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets",
+        path="/diadema_pipeline/batch/targets",
         method="GET",
         user=user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
@@ -150,7 +152,7 @@ def test_batch_targets_hides_other_users_data(server, fsAssetstore, admin_user, 
 def test_batch_targets_unknown_tool(server, fsAssetstore, admin_user):
     root = _make_dataset(admin_user, subjects=("sub-001",))
     resp = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets",
+        path="/diadema_pipeline/batch/targets",
         method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "nope"},
@@ -165,7 +167,7 @@ def _run_batch(server, user, tool, root, targets, **extra):
     body = {"rootFolderId": str(root["_id"]), "targets": targets, "params": {}}
     body.update(extra)
     return server.request(
-        path=f"/api/v1/diadema_pipeline/batch/run/{tool}",
+        path=f"/diadema_pipeline/batch/run/{tool}",
         method="POST",
         user=user,
         type="application/json",
@@ -175,7 +177,7 @@ def _run_batch(server, user, tool, root, targets, **extra):
 
 def test_batch_run_requires_auth(server, fsAssetstore):
     resp = server.request(
-        path="/api/v1/diadema_pipeline/batch/run/mriqc",
+        path="/diadema_pipeline/batch/run/mriqc",
         method="POST",
         type="application/json",
         body=json.dumps({"rootFolderId": "x", "targets": [{"folderId": "y"}]}),
@@ -209,7 +211,7 @@ def test_batch_run_fans_out(server, fsAssetstore, admin_user, no_dispatch):
     """Una richiesta → N task sulla coda del tool, N folder in 'queued'."""
     root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
@@ -236,7 +238,7 @@ def test_batch_run_routes_freesurfer_to_its_queue(
 ):
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "freesurfer"},
     ).json["targets"]
@@ -255,7 +257,7 @@ def test_batch_run_skips_active_and_continues(
     """Un target già in corso viene saltato senza abortire gli altri."""
     root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
@@ -283,7 +285,7 @@ def test_batch_run_skip_completed(server, fsAssetstore, admin_user, no_dispatch)
     """skipCompleted salta i completati; force li rilancia comunque."""
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
@@ -307,14 +309,14 @@ def test_batch_run_skips_unauthorized_target(
     """Un folderId fuori dal proprio perimetro viene saltato, non fa 403."""
     admin_root = _make_dataset(admin_user, subjects=("sub-001",))
     admin_targets = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(admin_root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
 
     user_root = _make_dataset(user, subjects=("sub-009",))
     user_targets = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=user,
         params={"folderId": str(user_root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
@@ -336,7 +338,7 @@ def test_batch_run_validates_params_before_queueing(
     """Un parametro non valido rifiuta tutto: nessun batch parzialmente lanciato."""
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "freesurfer"},
     ).json["targets"]
@@ -360,7 +362,7 @@ def test_batch_run_coerces_string_params(
     """
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "lstai"},
     ).json["targets"]
@@ -382,7 +384,7 @@ def test_batch_run_rejects_non_numeric_param(
 ):
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
@@ -403,7 +405,7 @@ def test_batch_status_aggregates(server, fsAssetstore, admin_user, no_dispatch):
     """Il summary rispecchia gli stati correnti delle folder; done solo a fine corsa."""
     root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
@@ -416,7 +418,7 @@ def test_batch_status_aggregates(server, fsAssetstore, admin_user, no_dispatch):
 
     def _status():
         resp = server.request(
-            path=f"/api/v1/diadema_pipeline/batch/{batch_id}/status",
+            path=f"/diadema_pipeline/batch/{batch_id}/status",
             method="GET", user=admin_user,
         )
         assert resp.status == "200 OK"
@@ -443,7 +445,7 @@ def test_batch_status_denied_to_other_user(
 ):
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
@@ -453,7 +455,7 @@ def test_batch_status_denied_to_other_user(
     ).json["batch_id"]
 
     resp = server.request(
-        path=f"/api/v1/diadema_pipeline/batch/{batch_id}/status",
+        path=f"/diadema_pipeline/batch/{batch_id}/status",
         method="GET", user=user,
     )
     assert resp.status.startswith("403")
@@ -468,7 +470,7 @@ def test_session_run_still_returns_409_on_active_job(
     """Il refactor degli helper non deve aver cambiato il claim della run singola."""
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
-        path="/api/v1/diadema_pipeline/batch/targets", method="GET",
+        path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
@@ -476,7 +478,7 @@ def test_session_run_still_returns_409_on_active_job(
     _set_status(Folder().load(folder_id, force=True)["_id"], "mriqc", "running")
 
     resp = server.request(
-        path=f"/api/v1/diadema_pipeline/session/{folder_id}/run/mriqc",
+        path=f"/diadema_pipeline/session/{folder_id}/run/mriqc",
         method="POST", user=admin_user,
     )
     assert resp.status.startswith("409")

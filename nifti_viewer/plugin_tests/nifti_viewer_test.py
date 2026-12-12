@@ -1,6 +1,9 @@
+import gzip
 import io
 import json
 import pytest
+
+pytestmark = pytest.mark.plugin("nifti_viewer")
 import numpy as np
 import nibabel as nib
 
@@ -21,9 +24,8 @@ def sample_nifti_file():
     img = nib.Nifti1Image(data, affine)
     
     # Save to BytesIO
-    bio = io.BytesIO()
-    nib.save(img, bio)
-    bio.seek(0)
+    # nib.save non accetta BytesIO: serializza e comprimi (i test usano .nii.gz)
+    bio = io.BytesIO(gzip.compress(img.to_bytes()))
     
     return bio
 
@@ -57,7 +59,7 @@ def test_nifti_item_field_exposed(server, user):
     from girder.constants import AccessType
     
     # Check that 'nifti' is in exposed fields
-    exposed_fields = Item().exposeFields(level=AccessType.READ, fields=set())
+    exposed_fields = Item()._filterKeys[AccessType.READ]
     assert 'nifti' in exposed_fields
 
 

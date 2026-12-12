@@ -10,6 +10,8 @@ Esecuzione:
 
 import pytest
 
+pytestmark = pytest.mark.plugin("diadema_pipeline")
+
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 
@@ -30,7 +32,7 @@ def user(user):
 
 def test_plugin_loads(server):
     """Verifica che il plugin diadema_pipeline si carichi e risponda sulla route corretta."""
-    resp = server.request(path="/api/v1/diadema_pipeline/settings", method="GET")
+    resp = server.request(path="/diadema_pipeline/settings", method="GET")
     # 401 = autenticazione richiesta → plugin caricato (non 404)
     assert resp.status != "404 Not Found", "Il plugin diadema_pipeline non è caricato"
 
@@ -41,7 +43,7 @@ def test_plugin_loads(server):
 def test_run_requires_auth(server, fsAssetstore):
     """POST /run senza autenticazione deve restituire 401."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/507f1f77bcf86cd799439011/run/mriqc",
+        path="/diadema_pipeline/507f1f77bcf86cd799439011/run/mriqc",
         method="POST",
     )
     assert resp.status == "401 Unauthorized"
@@ -50,7 +52,7 @@ def test_run_requires_auth(server, fsAssetstore):
 def test_run_item_not_found(server, fsAssetstore, admin_user):
     """POST /run con un item ID inesistente deve restituire 400 o 404."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/507f1f77bcf86cd799439011/run/mriqc",
+        path="/diadema_pipeline/507f1f77bcf86cd799439011/run/mriqc",
         method="POST",
         user=admin_user,
     )
@@ -60,7 +62,7 @@ def test_run_item_not_found(server, fsAssetstore, admin_user):
 def test_run_unsupported_tool(server, fsAssetstore, admin_user):
     """POST /run con toolId non valido deve restituire 400."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/507f1f77bcf86cd799439011/run/invalid_tool",
+        path="/diadema_pipeline/507f1f77bcf86cd799439011/run/invalid_tool",
         method="POST",
         user=admin_user,
     )
@@ -73,7 +75,7 @@ def test_run_unsupported_tool(server, fsAssetstore, admin_user):
 def test_get_results_item_not_found(server, fsAssetstore, user):
     """GET /results con item ID inesistente deve restituire 400 o 404."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/507f1f77bcf86cd799439011/results",
+        path="/diadema_pipeline/507f1f77bcf86cd799439011/results",
         method="GET",
         user=user,
     )
@@ -86,7 +88,7 @@ def test_get_results_item_not_found(server, fsAssetstore, user):
 def test_settings_requires_admin(server, fsAssetstore, user):
     """GET /settings non-admin deve restituire 403."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/settings",
+        path="/diadema_pipeline/settings",
         method="GET",
         user=user,
     )
@@ -96,7 +98,7 @@ def test_settings_requires_admin(server, fsAssetstore, user):
 def test_settings_get_defaults(server, fsAssetstore, admin_user):
     """GET /settings admin restituisce i default corretti."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/settings",
+        path="/diadema_pipeline/settings",
         method="GET",
         user=admin_user,
     )
@@ -112,7 +114,7 @@ def test_settings_get_defaults(server, fsAssetstore, admin_user):
 def test_settings_update_and_read(server, fsAssetstore, admin_user):
     """PUT /settings aggiorna un valore, GET lo ritorna aggiornato."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/settings",
+        path="/diadema_pipeline/settings",
         method="PUT",
         user=admin_user,
         type="application/json",
@@ -122,7 +124,7 @@ def test_settings_update_and_read(server, fsAssetstore, admin_user):
     assert resp.json["updated"]["diadema.output_storage"] == "derivatives"
 
     resp2 = server.request(
-        path="/api/v1/diadema_pipeline/settings",
+        path="/diadema_pipeline/settings",
         method="GET",
         user=admin_user,
     )
@@ -132,7 +134,7 @@ def test_settings_update_and_read(server, fsAssetstore, admin_user):
 def test_settings_invalid_output_storage(server, fsAssetstore, admin_user):
     """PUT /settings con output_storage non valido deve restituire 400."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/settings",
+        path="/diadema_pipeline/settings",
         method="PUT",
         user=admin_user,
         type="application/json",
@@ -144,7 +146,7 @@ def test_settings_invalid_output_storage(server, fsAssetstore, admin_user):
 def test_settings_unknown_key(server, fsAssetstore, admin_user):
     """PUT /settings con chiave non riconosciuta deve restituire 400."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/settings",
+        path="/diadema_pipeline/settings",
         method="PUT",
         user=admin_user,
         type="application/json",
@@ -159,7 +161,7 @@ def test_settings_unknown_key(server, fsAssetstore, admin_user):
 def test_cleanup_requires_admin(server, fsAssetstore, user):
     """POST /cleanup_stuck_jobs non-admin deve restituire 403."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/cleanup_stuck_jobs",
+        path="/diadema_pipeline/cleanup_stuck_jobs",
         method="POST",
         user=user,
     )
@@ -169,7 +171,7 @@ def test_cleanup_requires_admin(server, fsAssetstore, user):
 def test_cleanup_dry_run(server, fsAssetstore, admin_user):
     """POST /cleanup_stuck_jobs?dryRun=true deve restituire la lista senza modificare."""
     resp = server.request(
-        path="/api/v1/diadema_pipeline/cleanup_stuck_jobs",
+        path="/diadema_pipeline/cleanup_stuck_jobs",
         method="POST",
         user=admin_user,
         params={"dryRun": True},
@@ -210,7 +212,7 @@ def test_task_mriqc_skips_if_job_terminal(monkeypatch):
     # va quindi patchato l'attributo sul modulo girder_client.
     monkeypatch.setattr("girder_client.GirderClient", _FakeGC)
 
-    result = run_mriqc_task.run(
+    result = run_mriqc_task.run.__func__(
         _FakeTask(),
         item_id="fake_item",
         file_id="fake_file",
@@ -244,7 +246,7 @@ def test_task_freesurfer_skips_if_job_terminal(monkeypatch):
 
     monkeypatch.setattr("girder_client.GirderClient", _FakeGC)
 
-    result = run_freesurfer_task.run(
+    result = run_freesurfer_task.run.__func__(
         _FakeTask(),
         item_id="fake_item",
         file_id="fake_file",
@@ -279,7 +281,7 @@ def test_task_lstai_skips_if_job_terminal(monkeypatch):
 
     monkeypatch.setattr("girder_client.GirderClient", _FakeGC)
 
-    result = run_lstai_task.run(
+    result = run_lstai_task.run.__func__(
         _FakeTask(),
         item_id="fake_item",
         file_id="fake_file",
@@ -413,7 +415,7 @@ def test_run_conflict_when_active(server, fsAssetstore, admin_user):
         multi=False,
     )
     resp = server.request(
-        path=f"/api/v1/diadema_pipeline/{item['_id']}/run/mriqc",
+        path=f"/diadema_pipeline/{item['_id']}/run/mriqc",
         method="POST",
         user=admin_user,
     )
@@ -427,7 +429,7 @@ def test_run_validation_bad_participant_label(server, fsAssetstore, admin_user):
     """participantLabel non alfanumerico → 400 (prima del dispatch)."""
     item = _make_item(admin_user)
     resp = server.request(
-        path=f"/api/v1/diadema_pipeline/{item['_id']}/run/mriqc",
+        path=f"/diadema_pipeline/{item['_id']}/run/mriqc",
         method="POST",
         user=admin_user,
         params={"participantLabel": "bad!!"},
@@ -439,7 +441,7 @@ def test_run_validation_bad_directive(server, fsAssetstore, admin_user):
     """directive FreeSurfer fuori whitelist → 400."""
     item = _make_item(admin_user)
     resp = server.request(
-        path=f"/api/v1/diadema_pipeline/{item['_id']}/run/freesurfer",
+        path=f"/diadema_pipeline/{item['_id']}/run/freesurfer",
         method="POST",
         user=admin_user,
         params={"directive": "-evil"},
@@ -451,7 +453,7 @@ def test_extra_flags_requires_admin(server, fsAssetstore, user):
     """extraFlags da utente non-admin → 403."""
     item = _make_item(user)
     resp = server.request(
-        path=f"/api/v1/diadema_pipeline/{item['_id']}/run/freesurfer",
+        path=f"/diadema_pipeline/{item['_id']}/run/freesurfer",
         method="POST",
         user=user,
         params={"extraFlags": "-foo"},
@@ -470,7 +472,7 @@ def test_force_cancelled_requires_ownership(server, fsAssetstore, admin_user, us
         title="owned-by-admin", type="diadema_mriqc", user=admin_user, public=False
     )
     resp = server.request(
-        path=f"/api/v1/diadema_pipeline/job/{job['_id']}/force_cancelled",
+        path=f"/diadema_pipeline/job/{job['_id']}/force_cancelled",
         method="POST",
         user=user,
     )

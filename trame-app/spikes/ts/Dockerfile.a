@@ -1,0 +1,3 @@
+FROM mcr.microsoft.com/playwright/python:v1.49.1-noble
+RUN pip install --no-cache-dir --break-system-packages "trame<4" trame-vuetify trame-gwc psutil girder-client nibabel numpy requests "playwright==1.49.1"
+WORKDIR /spike

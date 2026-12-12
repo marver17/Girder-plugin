@@ -1,0 +1,14 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+out/
+# Dati e file di terze parti: mai nel repo (dati clinici, licenza FreeSurfer).
+*.nii
+*.nii.gz
+*.mgz
+FreeSurferColorLUT*.txt
+# Credenziali e stato generati dagli spike.
+users.env
+ids.json
+cors_old.json

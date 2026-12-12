@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diadema-trame"
+version = "0.0.1"
+description = "Viewer trame-slicer per i derivati di neuroimaging DIADEMA (spike T0)"
+requires-python = ">=3.10"
+dependencies = [
+    "trame-slicer[standalone]==2.1.1",
+]
+
+[project.optional-dependencies]
+# nibabel serve solo agli script di verifica/dati sintetici, non all'app
+dev = ["nibabel", "numpy", "pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

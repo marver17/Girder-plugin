@@ -1,6 +1,6 @@
 """
 REST API per DIADEMA Pipeline: lancio, cancellazione, reset e risultati dei tool
-(MRIQC, FreeSurfer, LST-AI) a livello di item, di sessione BIDS e di batch.
+(MRIQC, FreeSurfer, LST-AI) a livello di sessione BIDS e di batch.
 """
 
 import logging
@@ -11,7 +11,7 @@ import shlex
 from bson import ObjectId
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
-from girder.api.rest import Resource, filtermodel, getApiUrl, getCurrentToken
+from girder.api.rest import Resource, getApiUrl, getCurrentToken
 from girder.constants import AccessType, TokenScope
 from girder.exceptions import AccessException, RestException, ValidationException
 from girder.models.file import File
@@ -71,7 +71,6 @@ _ALLOWED_DIRECTIVES = (
 )
 _ALLOWED_HEMI = ("both", "lh", "rh")
 _ALLOWED_MODALITIES = ("T1w", "T2w", "bold", "dwi")
-_ALLOWED_INPUT_TYPES = ("T1+FLAIR", "T1 only")
 _ALLOWED_DIR_ROOT = os.environ.get("DIADEMA_DATA_ROOT", "/data/diadema")
 
 
@@ -424,6 +423,45 @@ def _validate_run_params(user, p):
     _validate_threshold(p.get("threshold"))
 
 
+def _override_file_ids(p):
+    """Id file di override presenti in `p` (CSV per selectedFileIds)."""
+    ids = [p.get("t1wFileId"), p.get("t2wFileId"), p.get("flairFileId")]
+    ids += (p.get("selectedFileIds") or "").split(",")
+    return [i.strip() for i in ids if i and i.strip()]
+
+
+def _validate_override_file_format(p):
+    """400 se un id di override non è un ObjectId (indipendente dalla sessione)."""
+    for fid in _override_file_ids(p):
+        if not ObjectId.is_valid(fid):
+            raise RestException(f"ID file non valido: {fid!r}", 400)
+
+
+def _validate_override_files(user, folder, p, max_levels=16):
+    """Verifica che i file di override siano leggibili e dentro la sessione.
+
+    Risale file -> item -> cartelle fino a `folder` (profondità limitata). Va
+    chiamata prima di claim e dispatch, per ogni sessione target.
+    """
+    _validate_override_file_format(p)
+    for fid in _override_file_ids(p):
+        try:
+            f = File().load(fid, user=user, level=AccessType.READ, exc=False)
+        except AccessException:
+            f = None
+        item = Item().load(f["itemId"], force=True) if f and f.get("itemId") else None  # file già verificato con READ
+        cur = item["folderId"] if item else None
+        for _ in range(max_levels):
+            if not cur or cur == folder["_id"]:
+                break
+            parent = Folder().load(cur, force=True)  # solo risalita dell'albero
+            cur = parent["parentId"] if parent and parent.get("parentCollection") == "folder" else None
+        if cur != folder["_id"]:
+            raise RestException(
+                f"Il file {fid} non appartiene alla sessione {folder['name']!r}", 400
+            )
+
+
 def _build_session_task_kwargs(folder_id, tool_id, p):
     """Costruisce (celery_task, task_kwargs) per una run di sessione.
 
@@ -587,17 +625,13 @@ class DiademaResource(Resource):
         super().__init__()
         self.resourceName = "diadema_pipeline"
 
-        self.route("POST", (":id", "run", ":toolId"), self.runTool)
-        self.route("POST", (":id", "cancel", ":toolId"), self.cancelJob)
-        self.route("POST", (":id", "reset", ":toolId"), self.resetJob)
         self.route("POST", ("job", ":jobId", "force_cancelled"), self.forceJobCancelled)
         self.route("PUT", (":id", "processing", ":toolId"), self.updateProcessing)
-        self.route("GET", (":id", "results"), self.getResults)
         self.route("GET", (":id", "derivatives_root"), self.resolveDerivativesRoot)
         self.route("GET", (":id", "participant_label"), self.resolveParticipantLabel)
-        self.route("DELETE", (":id", "results", ":toolId"), self.deleteResults)
         self.route("POST", ("cleanup_stuck_jobs",), self.cleanupStuckJobs)
         self.route("GET", ("settings",), self.getSettings)
+        self.route("GET", ("widget_settings",), self.getWidgetSettings)
         self.route("PUT", ("settings",), self.updateSettings)
         # Session-level endpoints (BIDS ses-XX / sub-XX folder)
         self.route("POST", ("session", ":folderId", "run", ":toolId"), self.runSessionTool)
@@ -613,411 +647,6 @@ class DiademaResource(Resource):
         self.route("GET", ("batch", ":batchId", "status"), self.getBatchStatus)
         self.route("POST", ("batch", ":batchId", "cancel"), self.cancelBatch)
         self.route("GET", ("batch",), self.listBatches)
-
-    @access.user(scope=TokenScope.DATA_WRITE)
-    @autoDescribeRoute(
-        Description("Avvia un tool DIADEMA su un item NIfTI")
-        .modelParam(
-            "id",
-            model=Item,
-            level=AccessType.WRITE,
-            destName="item",
-            description="ID dell'item Girder",
-        )
-        .param(
-            "toolId", "Tool da eseguire: mriqc | freesurfer | lstai", paramType="path"
-        )
-        .param("fileId", "ID file specifico (opzionale)", required=False)
-        # Parametri comuni
-        .param(
-            "participantLabel",
-            "BIDS participant label (es. 003). Vuoto = rilevazione automatica da nome file/cartella",
-            required=False,
-            default="",
-        )
-        # Parametri MRIQC
-        .param(
-            "modality",
-            "Modalità MRI (T1w, T2w, bold, dwi)",
-            required=False,
-            default="T1w",
-        )
-        .param(
-            "timeout",
-            "Timeout in secondi",
-            required=False,
-            dataType="integer",
-            default=1800,
-        )
-        .param(
-            "outputBaseDir",
-            "Directory output persistente per MRIQC "
-            "(default: $DIADEMA_MRIQC_OUTPUT_DIR o /data/diadema/mriqc)",
-            required=False,
-            default="",
-        )
-        .param(
-            "keepWorkDir",
-            "Conserva la work dir MRIQC dopo l'esecuzione",
-            required=False,
-            dataType="boolean",
-            default=False,
-        )
-        # Parametri FreeSurfer
-        .param(
-            "directive",
-            "Direttiva recon-all: -all | -autorecon1 | -autorecon2 | "
-            "-autorecon3 | -autorecon2-cp | -autorecon2-wm",
-            required=False,
-            default="-all",
-        )
-        .param("hemi", "Emisfero: both | lh | rh", required=False, default="both")
-        .param(
-            "openmpThreads",
-            "Thread OpenMP per recon-all (1-16)",
-            required=False,
-            dataType="integer",
-            default=4,
-        )
-        .param(
-            "mprage",
-            "Usa protocollo MGH MP-RAGE (-mprage)",
-            required=False,
-            dataType="boolean",
-            default=False,
-        )
-        .param(
-            "wsatlas",
-            "Skull stripping con atlas (-wsatlas)",
-            required=False,
-            dataType="boolean",
-            default=False,
-        )
-        .param(
-            "deface",
-            "Defacing del volume (-deface)",
-            required=False,
-            dataType="boolean",
-            default=False,
-        )
-        .param(
-            "noIsrunning",
-            "Salta check 'already running' (raccomandato in container)",
-            required=False,
-            dataType="boolean",
-            default=True,
-        )
-        .param(
-            "extraFlags",
-            "Flag extra verbatim per recon-all",
-            required=False,
-            default="",
-        )
-        .param(
-            "subjectsDir",
-            "Directory SUBJECTS_DIR FreeSurfer "
-            "(default: $DIADEMA_SUBJECTS_DIR o /data/diadema/subjects)",
-            required=False,
-            default="",
-        )
-        .param(
-            "keepSubjectsDir",
-            "Conserva la cartella soggetto dopo l'esecuzione",
-            required=False,
-            dataType="boolean",
-            default=True,
-        )
-        .param(
-            "fsTimeout",
-            "Timeout FreeSurfer in secondi (default 14400 = 4h)",
-            required=False,
-            dataType="integer",
-            default=14400,
-        )
-        # Parametri LST-AI
-        .param(
-            "inputType",
-            "Tipo input (T1+FLAIR, T1 only)",
-            required=False,
-            default="T1+FLAIR",
-        )
-        .param(
-            "flairFileId",
-            "ID file FLAIR (necessario se inputType=T1+FLAIR)",
-            required=False,
-        )
-        .param(
-            "threshold",
-            "Soglia lesioni (0.0-1.0)",
-            required=False,
-            dataType="float",
-            default=0.5,
-        )
-        .param("useGpu", "Usa GPU", required=False, dataType="boolean", default=True)
-        .param(
-            "derivativesRootId",
-            "ID folder Girder da usare come radice del dataset BIDS per i derivatives "
-            "(lascia vuoto per stima automatica: risale la gerarchia cercando dataset_description.json)",
-            required=False,
-            default="",
-        )
-        .param(
-            "force",
-            "Forza riesecuzione anche se il tool è già in corso o completato",
-            required=False,
-            dataType="boolean",
-            default=False,
-        )
-        .errorResponse("Tool non supportato", 400)
-        .errorResponse("Job già in corso per questo item/tool", 409)
-        .errorResponse("Item non trovato", 404)
-    )
-    def runTool(
-        self,
-        item,
-        toolId,
-        fileId,
-        participantLabel,
-        modality,
-        timeout,
-        outputBaseDir,
-        keepWorkDir,
-        directive,
-        hemi,
-        openmpThreads,
-        mprage,
-        wsatlas,
-        deface,
-        noIsrunning,
-        extraFlags,
-        subjectsDir,
-        keepSubjectsDir,
-        fsTimeout,
-        inputType,
-        flairFileId,
-        threshold,
-        useGpu,
-        derivativesRootId,
-        force,
-        params,
-    ):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(
-                f"Tool non supportato: '{toolId}'. Valori ammessi: {list(_TOOL_CONFIG)}",
-                400,
-            )
-
-        # ── Validazione input utente ──────────────────────────────────────────
-        _validate_participant_label(participantLabel)
-        _validate_choice(modality, _ALLOWED_MODALITIES, "modality")
-        _validate_choice(directive, _ALLOWED_DIRECTIVES, "directive")
-        _validate_choice(hemi, _ALLOWED_HEMI, "hemi")
-        _validate_choice(inputType, _ALLOWED_INPUT_TYPES, "inputType")
-        _validate_output_dir(outputBaseDir, "outputBaseDir")
-        _validate_output_dir(subjectsDir, "subjectsDir")
-        _validate_extra_flags(extraFlags, self.getCurrentUser())
-        _validate_threshold(threshold)
-        # ─────────────────────────────────────────────────────────────────────
-
-        # ── Controllo double-run: claim atomico dello stato 'queued' ──────────
-        # Un update condizionale evita la race check-then-set fra richieste
-        # concorrenti: solo una transizione a 'queued' può riuscire.
-        if force:
-            Item().update(
-                {"_id": item["_id"]},
-                {"$set": {f"diadema.{toolId}.status": "queued"}},
-                multi=False,
-            )
-        else:
-            res = Item().update(
-                {
-                    "_id": item["_id"],
-                    f"diadema.{toolId}.status": {"$nin": list(_ACTIVE_STATUSES)},
-                },
-                {"$set": {f"diadema.{toolId}.status": "queued"}},
-                multi=False,
-            )
-            if res.matched_count == 0:
-                current_status = (
-                    (Item().load(item["_id"], force=True).get("diadema") or {})
-                    .get(toolId, {})
-                    .get("status")
-                )
-                raise RestException(
-                    f"Un job '{toolId}' è già in corso su questo item "
-                    f"(stato: {current_status}). Usa force=true per forzare.",
-                    409,
-                )
-        # ─────────────────────────────────────────────────────────────────────
-
-        # ── Lettura configurazione dal DB (Settings admin) ────────────────────
-        from .settings import PluginSettings
-
-        _settings_mriqc_dir = Setting().get(PluginSettings.MRIQC_OUTPUT_DIR) or None
-        _settings_subjects_dir = Setting().get(PluginSettings.SUBJECTS_DIR) or None
-        _settings_lstai_dir = Setting().get(PluginSettings.LSTAI_OUTPUT_DIR) or None
-        # ─────────────────────────────────────────────────────────────────────
-
-        cfg = _TOOL_CONFIG[toolId]
-
-        # Importa il task corretto in modo lazy
-        if toolId == "mriqc":
-            from .tasks import run_mriqc_task as celery_task
-
-            task_kwargs = dict(
-                participant_label=participantLabel,
-                modality=modality,
-                timeout=timeout,
-                # Priorità: kwarg esplicito → settings admin → env var → default
-                output_base_dir=outputBaseDir or _settings_mriqc_dir or None,
-                keep_work_dir=keepWorkDir,
-                derivatives_root_id=derivativesRootId or None,
-            )
-        elif toolId == "freesurfer":
-            from .tasks import run_freesurfer_task as celery_task
-
-            task_kwargs = dict(
-                participant_label=participantLabel,
-                directive=directive,
-                hemi=hemi,
-                openmp_threads=openmpThreads,
-                mprage=mprage,
-                wsatlas=wsatlas,
-                deface=deface,
-                no_isrunning=noIsrunning,
-                extra_flags=extraFlags,
-                # Priorità: kwarg esplicito → settings admin → env var → default
-                subjects_dir=subjectsDir or _settings_subjects_dir or None,
-                keep_subjects_dir=keepSubjectsDir,
-                timeout=fsTimeout,
-                derivatives_root_id=derivativesRootId or None,
-            )
-        else:  # lstai
-            from .tasks import run_lstai_task as celery_task
-
-            task_kwargs = dict(
-                participant_label=participantLabel,
-                input_type=inputType,
-                flair_file_id=flairFileId,
-                threshold=threshold,
-                use_gpu=useGpu,
-                output_base_dir=_settings_lstai_dir or None,
-            )
-
-        # Da qui in poi lo stato 'queued' è già stato rivendicato: in caso di
-        # errore prima del dispatch va rilasciato, altrimenti l'item resta
-        # bloccato e i run successivi ricevono 409.
-        # Timeout applicativo del tool → backstop Celery (soft/hard time limit).
-        soft_limit = _tool_soft_time_limit(toolId, task_kwargs)
-
-        try:
-            file_doc, celery_job, job_id = self._dispatchTool(
-                item, toolId, cfg, fileId, celery_task, task_kwargs,
-                soft_time_limit=soft_limit,
-            )
-        except Exception:
-            Item().update(
-                {"_id": item["_id"]},
-                {"$set": {f"diadema.{toolId}.status": "error"}},
-                multi=False,
-            )
-            raise
-
-        return {
-            "job_id": job_id,
-            "celery_task_id": celery_job.id,
-            "item_id": str(item["_id"]),
-            "tool": toolId,
-            "status": "queued",
-        }
-
-    def _dispatchTool(self, item, toolId, cfg, fileId, celery_task, task_kwargs,
-                      soft_time_limit=None):
-        """Risolve il file, crea Job/token e invia il task Celery."""
-        # Trova il file
-        if fileId:
-            file_doc = File().load(
-                fileId, user=self.getCurrentUser(), level=AccessType.READ
-            )
-            if file_doc is None:
-                raise RestException(f"File {fileId} non trovato", 404)
-        else:
-            files = list(Item().childFiles(item, limit=1))
-            if not files:
-                raise RestException("L'item non contiene file", 400)
-            file_doc = files[0]
-
-        current_user = self.getCurrentUser()
-        job = Job().createJob(
-            title=f"{cfg['title_prefix']} – {item['name']}",
-            type=cfg["job_type"],
-            user=current_user,
-            public=False,
-            otherFields={
-                "itemId": str(item["_id"]),
-                "fileId": str(file_doc["_id"]),
-                "tool": toolId,
-            },
-        )
-        job_id = str(job["_id"])
-        job_token = Job().createJobToken(job)
-        job_token_id = str(job_token["_id"])
-
-        job_info_spec = {
-            "method": "PUT",
-            "url": f"{_worker_callback_url()}/job/{job_id}",
-            "reference": job_id,
-            "headers": {"Girder-Token": job_token_id},
-            "logPrint": True,
-        }
-
-        token = Token().createToken(
-            user=current_user,
-            days=1,
-            scope=[TokenScope.DATA_READ, TokenScope.DATA_WRITE, f"jobs.job_{job_id}"],
-        )
-
-        Job().updateJob(job, status=JobStatus.QUEUED)
-
-        # Scrivi subito lo stato 'queued' in item.diadema così:
-        # - il check double-run funziona anche prima che il worker parta
-        # - dopo un refresh la pagina vede lo stato e riprende il polling
-        Item().update(
-            {"_id": item["_id"]},
-            {
-                "$set": {
-                    f"diadema.{toolId}.status": "queued",
-                    f"diadema.{toolId}.job_id": job_id,
-                }
-            },
-            multi=False,
-        )
-
-        apply_kwargs = dict(
-            kwargs=dict(
-                item_id=str(item["_id"]),
-                file_id=str(file_doc["_id"]),
-                file_name=file_doc["name"],
-                job_id=job_id,
-                job_token_id=job_token_id,
-                **task_kwargs,
-            ),
-            headers={
-                "girder_client_token": str(token["_id"]),
-                "girder_api_url": _worker_callback_url(),
-                "jobInfoSpec": job_info_spec,
-            },
-            queue=cfg["queue"],
-        )
-        if soft_time_limit:
-            apply_kwargs["soft_time_limit"] = soft_time_limit
-            apply_kwargs["time_limit"] = soft_time_limit + _CELERY_TIMEOUT_MARGIN_S
-
-        celery_job = celery_task.apply_async(**apply_kwargs)
-
-        Job().updateJob(job, otherFields={"celeryTaskId": celery_job.id})
-
-        return file_doc, celery_job, job_id
 
     @access.user(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(
@@ -1205,32 +834,6 @@ class DiademaResource(Resource):
             "error": "Impossibile determinare la radice del dataset",
         }
 
-    @access.public(scope=TokenScope.DATA_READ)
-    @autoDescribeRoute(
-        Description("Restituisce tutti i risultati DIADEMA per un item").modelParam(
-            "id", model=Item, level=AccessType.READ, destName="item"
-        )
-    )
-    @filtermodel(model=Item)
-    def getResults(self, item, params):
-        return item
-
-    @access.user(scope=TokenScope.DATA_WRITE)
-    @autoDescribeRoute(
-        Description("Cancella i risultati di un tool dall'item")
-        .modelParam("id", model=Item, level=AccessType.WRITE, destName="item")
-        .param("toolId", "Tool: mriqc | freesurfer | lstai", paramType="path")
-    )
-    def deleteResults(self, item, toolId, params):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(f"Tool non supportato: {toolId}", 400)
-        Item().update(
-            {"_id": item["_id"]},
-            {"$unset": {f"diadema.{toolId}": ""}},
-            multi=False,
-        )
-        return {"message": f"Risultati {toolId} cancellati"}
-
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
         Description(
@@ -1275,96 +878,6 @@ class DiademaResource(Resource):
             multi=False,
         )
         return {"forced": True, "job_id": jobId, "status": 5}
-
-    @access.user(scope=TokenScope.DATA_WRITE)
-    @autoDescribeRoute(
-        Description(
-            "Resetta forzatamente un tool DIADEMA bloccato (es. stuck in cancelling). "
-            "Imposta job a CANCELLED (direct MongoDB) e item.diadema a 'cancelled'."
-        )
-        .modelParam("id", model=Item, level=AccessType.WRITE, destName="item")
-        .param("toolId", "Tool: mriqc | freesurfer | lstai", paramType="path")
-    )
-    def resetJob(self, item, toolId, params):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(f"Tool non supportato: {toolId}", 400)
-
-        diadema = item.get("diadema") or {}
-        tool_data = diadema.get(toolId) or {}
-        job_id = tool_data.get("job_id")
-
-        # Forza il job a CANCELLED (5) via update diretto, bypass validazione Girder
-        if job_id:
-            import datetime
-
-            from bson import ObjectId
-
-            try:
-                Job().update(
-                    {"_id": ObjectId(job_id)},
-                    {"$set": {"status": 5, "updated": datetime.datetime.utcnow()}},
-                    multi=False,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "resetJob: force-cancel job %s non-fatal: %s", job_id, exc
-                )
-
-        # Aggiorna item.diadema
-        Item().update(
-            {"_id": item["_id"]},
-            {"$set": {f"diadema.{toolId}.status": "cancelled"}},
-            multi=False,
-        )
-        return {"reset": True, "tool": toolId, "job_id": job_id}
-
-    @access.user(scope=TokenScope.DATA_WRITE)
-    @autoDescribeRoute(
-        Description("Cancella un job DIADEMA in corso")
-        .modelParam("id", model=Item, level=AccessType.WRITE, destName="item")
-        .param("toolId", "Tool: mriqc | freesurfer | lstai", paramType="path")
-        .errorResponse("Tool non supportato", 400)
-        .errorResponse("Nessun job attivo", 400)
-        .errorResponse("Job non trovato", 404)
-    )
-    def cancelJob(self, item, toolId, params):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(f"Tool non supportato: {toolId}", 400)
-
-        diadema = item.get("diadema") or {}
-        tool_data = diadema.get(toolId) or {}
-        status = tool_data.get("status")
-        job_id = tool_data.get("job_id")
-
-        if status not in ("running", "queued", "processing", "uploading"):
-            raise RestException(
-                f"Nessun job attivo per '{toolId}' (stato: {status})", 400
-            )
-        if not job_id:
-            raise RestException(f"job_id non trovato per '{toolId}'", 400)
-
-        from bson import ObjectId
-
-        job = Job().load(ObjectId(job_id), force=True)
-        if not job:
-            raise RestException(f"Job {job_id} non trovato", 404)
-
-        # Forza lo stato CANCELING (824) direttamente su MongoDB,
-        # bypassando la validazione delle transizioni di stato di Girder
-        # (che non ammette tutte le transizioni verso 824 da stati intermedi)
-        Job().update(
-            {"_id": job["_id"]},
-            {"$set": {"status": 824}},
-            multi=False,
-        )
-
-        # Aggiorna subito item.diadema per feedback immediato in UI
-        Item().update(
-            {"_id": item["_id"]},
-            {"$set": {f"diadema.{toolId}.status": "cancelling"}},
-            multi=False,
-        )
-        return {"cancelled": True, "job_id": job_id, "tool": toolId}
 
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
@@ -1582,6 +1095,7 @@ class DiademaResource(Resource):
 
         current_user = self.getCurrentUser()
         _validate_run_params(current_user, run_params)
+        _validate_override_files(current_user, folder, run_params)
 
         # ── Controllo double-run: claim atomico dello stato 'queued' ──────────
         claimed, current_status = _claim_session(folder, toolId, force)
@@ -1943,6 +1457,7 @@ class DiademaResource(Resource):
         # parzialmente lanciato per un valore non valido).
         run_params = _coerce_run_params(run_params)
         _validate_run_params(user, run_params)
+        _validate_override_file_format(run_params)
 
         root_folder = Folder().load(
             body.get("rootFolderId"), user=user, level=AccessType.READ, exc=True
@@ -1981,6 +1496,14 @@ class DiademaResource(Resource):
             current = ((folder.get("diadema") or {}).get(toolId) or {}).get("status")
             if skip_completed and current == "completed" and not force:
                 entry["message"] = "già completata (skipCompleted)"
+                continue
+
+            # Gli override file sono comuni al batch ma validi solo nella
+            # sessione che li contiene: il target che non li rispetta si salta.
+            try:
+                _validate_override_files(user, folder, run_params)
+            except RestException as exc:
+                entry["message"] = exc.message
                 continue
 
             claimed, current_status = _claim_session(folder, toolId, force)
@@ -2178,6 +1701,20 @@ class DiademaResource(Resource):
 
     # ── Settings endpoints ────────────────────────────────────────────────────
 
+    @access.user
+    @autoDescribeRoute(
+        Description("Restituisce le sole impostazioni di visualizzazione del widget risultati")
+    )
+    def getWidgetSettings(self, params):
+        from .settings import PluginSettings
+
+        keys = [
+            PluginSettings.WIDGET_ENABLED,
+            PluginSettings.WIDGET_FIELDS_MRIQC,
+            PluginSettings.WIDGET_FIELDS_FREESURFER,
+        ]
+        return {key: Setting().get(key) for key in keys}
+
     @access.admin
     @autoDescribeRoute(
         Description("Restituisce la configurazione corrente del plugin DIADEMA")
@@ -2186,7 +1723,6 @@ class DiademaResource(Resource):
         from .settings import PluginSettings
 
         keys = [
-            PluginSettings.OUTPUT_STORAGE,
             PluginSettings.MRIQC_OUTPUT_DIR,
             PluginSettings.SUBJECTS_DIR,
             PluginSettings.LSTAI_OUTPUT_DIR,
@@ -2211,7 +1747,6 @@ class DiademaResource(Resource):
         from .settings import PluginSettings
 
         allowed_keys = {
-            PluginSettings.OUTPUT_STORAGE,
             PluginSettings.MRIQC_OUTPUT_DIR,
             PluginSettings.SUBJECTS_DIR,
             PluginSettings.LSTAI_OUTPUT_DIR,

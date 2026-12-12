@@ -63,6 +63,27 @@ def test_nifti_item_field_exposed(server, user):
     assert 'nifti' in exposed_fields
 
 
+def test_nifti_widgets_route_removed(server, admin, folder):
+    """GET /item/:id/nifti_widgets non esiste più (meccanismo widget lato server rimosso)."""
+    item = Item().createItem('x.nii.gz', admin, folder)
+    for user in (admin, None):
+        resp = server.request(path=f'/item/{item["_id"]}/nifti_widgets', method='GET', user=user)
+        assert resp.status == '400 Bad Request'
+        assert 'No matching route' in resp.json['message']
+
+
+def test_widget_registration_event_not_handled(server):
+    """Nessun handler legato a nifti_viewer.register_widgets, e i moduli widget sono spariti."""
+    import importlib
+    from girder import events
+
+    assert 'nifti_viewer.register_widgets' not in events._mapping or \
+        not events._mapping['nifti_viewer.register_widgets']
+    for mod in ('widget_registry', 'widget_rest'):
+        with pytest.raises(ImportError):
+            importlib.import_module(f'girder_nifti_viewer.{mod}')
+
+
 def test_parse_nifti_endpoint(server, user, admin, folder, sample_nifti_file):
     """Test the parseNifti API endpoint."""
     # Create an item

@@ -17,8 +17,6 @@ from girder.models.item import Item
 from girder.plugin import GirderPlugin, registerPluginStaticContent
 from girder.utility import search
 
-from .widget_registry import get_widget_providers, register_widget_provider
-from .widget_rest import WidgetResource
 
 
 class NiftiViewerPlugin(GirderPlugin):
@@ -40,12 +38,6 @@ class NiftiViewerPlugin(GirderPlugin):
             "POST", (":id", "parseNifti"), niftiItem.makeNiftiItem
         )
 
-        # Register widget data REST endpoint
-        widgetResource = WidgetResource()
-        info["apiRoot"].item.route(
-            "GET", (":id", "nifti_widgets"), widgetResource.getWidgetData
-        )
-
         # Register static content (JavaScript and CSS)
         registerPluginStaticContent(
             plugin="nifti_viewer",
@@ -53,20 +45,6 @@ class NiftiViewerPlugin(GirderPlugin):
             js=["/girder-plugin-nifti-viewer.umd.cjs"],
             staticDir=Path(__file__).parent / "web_client" / "dist",
             tree=info["serverRoot"],
-        )
-
-        # Store registry function in info for other plugins to access directly
-        # This allows plugins loading after us to register immediately
-        info['nifti_widget_registry'] = {
-            'register_function': register_widget_provider,
-            'get_providers': get_widget_providers
-        }
-
-        # Trigger event for plugins that already did events.bind()
-        # This handles plugins that loaded before us
-        events.trigger(
-            "nifti_viewer.register_widgets",
-            {"register_function": register_widget_provider},
         )
 
 

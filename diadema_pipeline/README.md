@@ -15,15 +15,11 @@ Ogni tool gira in un container Docker separato come worker Celery. Il pannello U
 ```
 Girder (HTTP API)
   └── DiademaResource  (REST endpoints)
-        ├── POST /:id/run/:toolId             → invia task alla coda Celery
-        ├── POST /:id/cancel/:toolId          → cancella job in corso
-        ├── POST /:id/reset/:toolId           → force-reset job bloccato
+        ├── POST /session/:folderId/run|cancel|reset/:toolId  → lancio, cancel e reset a livello sessione
         ├── POST /job/:jobId/force_cancelled  → forza status=CANCELLED via MongoDB
         ├── PUT  /:id/processing/:toolId      → aggiorna metadati elaborazione
-        ├── GET  /:id/results                 → restituisce risultati salvati
         ├── GET  /:id/derivatives_root        → radice cartella BIDS derivatives
         ├── GET  /:id/participant_label       → rileva automaticamente participant label
-        ├── DELETE /:id/results/:toolId       → elimina risultati
         ├── POST /cleanup_stuck_jobs          → pulisce job bloccati
         ├── GET  /settings                    → legge settings del plugin
         └── PUT  /settings                    → aggiorna settings del plugin
@@ -140,24 +136,12 @@ Valori possibili di `status`: `inactive`, `queued`, `running`, `success`, `error
 
 ## REST API
 
-### `POST /api/v1/diadema_pipeline/:itemId/run/:toolId`
+### `POST /api/v1/diadema_pipeline/session/:folderId/run/:toolId`
 
-Avvia un'elaborazione. Richiede accesso WRITE sull'item.
+Avvia un'elaborazione su una sessione BIDS (accesso WRITE sulla cartella). Cancel e reset: `.../session/:folderId/cancel|reset/:toolId`.
 `toolId` ∈ `{mriqc, freesurfer, lstai}`
 
 **Risposta:** oggetto Job Girder.
-
----
-
-### `POST /api/v1/diadema_pipeline/:itemId/cancel/:toolId`
-
-Cancella il job in corso. Usa aggiornamento diretto MongoDB per evitare problemi di validazione delle transizioni di stato Girder.
-
----
-
-### `POST /api/v1/diadema_pipeline/:itemId/reset/:toolId`
-
-Force-reset di un job bloccato in stato `cancelling (824)`. Imposta il job a `cancelled` e pulisce i metadati dell'item.
 
 ---
 

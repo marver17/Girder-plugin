@@ -37,49 +37,98 @@ def test_plugin_loads(server):
     assert resp.status != "404 Not Found", "Il plugin diadema_pipeline non è caricato"
 
 
-# ── Test REST endpoint /run ───────────────────────────────────────────────────
+# ── Test REST endpoint di lancio (solo livello sessione) ──────────────────────
+
+_MISSING_ID = "507f1f77bcf86cd799439011"
+_TOOLS = ("mriqc", "freesurfer", "lstai")
 
 
-def test_run_requires_auth(server, fsAssetstore):
-    """POST /run senza autenticazione deve restituire 401."""
+def _assert_no_route(resp):
+    """Girder risponde a una route sconosciuta con 400 'No matching route' (non 404)."""
+    assert resp.status == "400 Bad Request"
+    assert "No matching route" in resp.json["message"]
+
+
+def test_session_run_requires_auth(server, fsAssetstore):
+    """POST session/:id/run senza autenticazione deve restituire 401."""
     resp = server.request(
-        path="/diadema_pipeline/507f1f77bcf86cd799439011/run/mriqc",
+        path=f"/diadema_pipeline/session/{_MISSING_ID}/run/mriqc",
         method="POST",
     )
     assert resp.status == "401 Unauthorized"
 
 
-def test_run_item_not_found(server, fsAssetstore, admin_user):
-    """POST /run con un item ID inesistente deve restituire 400 o 404."""
+def test_session_run_folder_not_found(server, fsAssetstore, admin_user):
+    """POST session/:id/run con folder inesistente deve restituire 400 o 404."""
     resp = server.request(
-        path="/diadema_pipeline/507f1f77bcf86cd799439011/run/mriqc",
+        path=f"/diadema_pipeline/session/{_MISSING_ID}/run/mriqc",
         method="POST",
         user=admin_user,
     )
     assert resp.status in ("400 Bad Request", "404 Not Found")
 
 
-def test_run_unsupported_tool(server, fsAssetstore, admin_user):
-    """POST /run con toolId non valido deve restituire 400."""
+def test_session_run_unsupported_tool(server, fsAssetstore, admin_user):
+    """toolId non valido su una sessione reale → 400 col messaggio del controllo toolId."""
+    ses = _make_session(admin_user, "sub-001")[0]
     resp = server.request(
-        path="/diadema_pipeline/507f1f77bcf86cd799439011/run/invalid_tool",
+        path=f"/diadema_pipeline/session/{ses['_id']}/run/invalid_tool",
         method="POST",
         user=admin_user,
     )
-    assert resp.status in ("400 Bad Request", "404 Not Found")
+    assert resp.status == "400 Bad Request"
+    assert "Tool non supportato" in resp.json["message"]
+
+
+# ── Superficie di lancio a livello item rimossa ───────────────────────────────
+
+
+@pytest.mark.parametrize("tool", _TOOLS)
+def test_item_level_run_route_removed(server, fsAssetstore, admin_user, tool):
+    """POST /:itemId/run/:toolId non esiste più (anche per un item reale e admin)."""
+    item = _make_item(admin_user)
+    resp = server.request(
+        path=f"/diadema_pipeline/{item['_id']}/run/{tool}",
+        method="POST",
+        user=admin_user,
+    )
+    _assert_no_route(resp)
+    # nessun effetto collaterale: nessuno stato scritto sull'item
+    from girder.models.item import Item
+
+    assert not (Item().load(item["_id"], force=True).get("diadema") or {}).get(tool)
+
+
+@pytest.mark.parametrize("tool", _TOOLS)
+def test_item_level_run_route_removed_for_anonymous(server, fsAssetstore, tool):
+    """Anche da anonimo la route non deve esistere (no route, non 401 di una route viva)."""
+    resp = server.request(
+        path=f"/diadema_pipeline/{_MISSING_ID}/run/{tool}", method="POST"
+    )
+    _assert_no_route(resp)
+
+
+@pytest.mark.parametrize("action", ["cancel", "reset"])
+def test_item_level_cancel_reset_routes_removed(server, fsAssetstore, admin_user, action):
+    """POST /:itemId/cancel|reset/:toolId esistevano solo per il run item-level."""
+    item = _make_item(admin_user)
+    resp = server.request(
+        path=f"/diadema_pipeline/{item['_id']}/{action}/mriqc",
+        method="POST",
+        user=admin_user,
+    )
+    _assert_no_route(resp)
 
 
 # ── Test REST endpoint /results ───────────────────────────────────────────────
 
 
-def test_get_results_item_not_found(server, fsAssetstore, user):
-    """GET /results con item ID inesistente deve restituire 400 o 404."""
+def test_get_results_route_removed(server, fsAssetstore, user):
+    """GET /:id/results non esiste più: 'No matching route', non un errore di modelParam."""
     resp = server.request(
-        path="/diadema_pipeline/507f1f77bcf86cd799439011/results",
-        method="GET",
-        user=user,
+        path=f"/diadema_pipeline/{_MISSING_ID}/results", method="GET", user=user
     )
-    assert resp.status in ("400 Bad Request", "404 Not Found")
+    _assert_no_route(resp)
 
 
 # ── Test REST settings ────────────────────────────────────────────────────────
@@ -104,8 +153,7 @@ def test_settings_get_defaults(server, fsAssetstore, admin_user):
     )
     assert resp.status == "200 OK"
     body = resp.json
-    assert "diadema.output_storage" in body
-    assert body["diadema.output_storage"] == "item"
+    assert "diadema.output_storage" not in body
     assert "diadema.widget_enabled" in body
     assert body["diadema.widget_enabled"]["mriqc"] is True
     assert body["diadema.widget_enabled"]["lstai"] is True
@@ -118,27 +166,38 @@ def test_settings_update_and_read(server, fsAssetstore, admin_user):
         method="PUT",
         user=admin_user,
         type="application/json",
-        body='{"diadema.output_storage": "derivatives"}',
+        body='{"diadema.mriqc_output_dir": "/tmp/mriqc-out"}',
     )
     assert resp.status == "200 OK"
-    assert resp.json["updated"]["diadema.output_storage"] == "derivatives"
+    assert resp.json["updated"]["diadema.mriqc_output_dir"] == "/tmp/mriqc-out"
 
     resp2 = server.request(
         path="/diadema_pipeline/settings",
         method="GET",
         user=admin_user,
     )
-    assert resp2.json["diadema.output_storage"] == "derivatives"
+    assert resp2.json["diadema.mriqc_output_dir"] == "/tmp/mriqc-out"
 
 
-def test_settings_invalid_output_storage(server, fsAssetstore, admin_user):
-    """PUT /settings con output_storage non valido deve restituire 400."""
+def test_settings_output_storage_rejected(server, fsAssetstore, admin_user):
+    """diadema.output_storage è stata rimossa: la chiave è sconosciuta (400)."""
     resp = server.request(
         path="/diadema_pipeline/settings",
         method="PUT",
         user=admin_user,
         type="application/json",
-        body='{"diadema.output_storage": "invalid_value"}',
+        body='{"diadema.output_storage": "item"}',
+    )
+    assert resp.status == "400 Bad Request"
+
+
+def test_system_setting_output_storage_rejected(server, fsAssetstore, admin_user):
+    """PUT /system/setting con la chiave rimossa: Girder risponde 400 (chiave non registrata)."""
+    resp = server.request(
+        path="/system/setting",
+        method="PUT",
+        user=admin_user,
+        params={"key": "diadema.output_storage", "value": "item"},
     )
     assert resp.status == "400 Bad Request"
 
@@ -401,64 +460,56 @@ def _make_item(owner, name="sub-001_T1w.nii.gz"):
     return Item().createItem(name, owner, folder)
 
 
-# ── Test claim atomico anti-double-run ────────────────────────────────────────
+# ── Test validazione input del run di sessione ──────────────────────────────
+# (il 409 su run attivo di sessione è coperto in test_batch.py)
 
 
-def test_run_conflict_when_active(server, fsAssetstore, admin_user):
-    """Un run senza force su un item con tool già 'running' deve dare 409."""
-    from girder.models.item import Item
+def _session_run(server, user, tool, params):
+    from girder.models.folder import Folder
 
-    item = _make_item(admin_user)
-    Item().update(
-        {"_id": item["_id"]},
-        {"$set": {"diadema.mriqc.status": "running"}},
-        multi=False,
+    folder = Folder().createFolder(
+        user, "ses-01", parentType="user", creator=user, reuseExisting=True
     )
-    resp = server.request(
-        path=f"/diadema_pipeline/{item['_id']}/run/mriqc",
-        method="POST",
-        user=admin_user,
-    )
-    assert resp.status.startswith("409")
-
-
-# ── Test validazione input ────────────────────────────────────────────────────
-
-
-def test_run_validation_bad_participant_label(server, fsAssetstore, admin_user):
-    """participantLabel non alfanumerico → 400 (prima del dispatch)."""
-    item = _make_item(admin_user)
-    resp = server.request(
-        path=f"/diadema_pipeline/{item['_id']}/run/mriqc",
-        method="POST",
-        user=admin_user,
-        params={"participantLabel": "bad!!"},
-    )
-    assert resp.status == "400 Bad Request"
-
-
-def test_run_validation_bad_directive(server, fsAssetstore, admin_user):
-    """directive FreeSurfer fuori whitelist → 400."""
-    item = _make_item(admin_user)
-    resp = server.request(
-        path=f"/diadema_pipeline/{item['_id']}/run/freesurfer",
-        method="POST",
-        user=admin_user,
-        params={"directive": "-evil"},
-    )
-    assert resp.status == "400 Bad Request"
-
-
-def test_extra_flags_requires_admin(server, fsAssetstore, user):
-    """extraFlags da utente non-admin → 403."""
-    item = _make_item(user)
-    resp = server.request(
-        path=f"/diadema_pipeline/{item['_id']}/run/freesurfer",
+    return server.request(
+        path=f"/diadema_pipeline/session/{folder['_id']}/run/{tool}",
         method="POST",
         user=user,
-        params={"extraFlags": "-foo"},
+        params=params,
+    )
+
+
+def test_session_run_validation_bad_participant_label(server, fsAssetstore, admin_user):
+    """participantLabel non alfanumerico → 400 (prima del dispatch)."""
+    resp = _session_run(server, admin_user, "mriqc", {"participantLabel": "bad!!"})
+    assert resp.status == "400 Bad Request"
+
+
+def test_session_run_validation_bad_directive(server, fsAssetstore, admin_user):
+    """directive FreeSurfer fuori whitelist → 400."""
+    resp = _session_run(server, admin_user, "freesurfer", {"directive": "-evil"})
+    assert resp.status == "400 Bad Request"
+
+
+def test_session_extra_flags_requires_admin(server, fsAssetstore, user):
+    """extraFlags da utente non-admin → 403."""
+    resp = _session_run(server, user, "freesurfer", {"extraFlags": "-foo"})
+    assert resp.status == "403 Forbidden"
+
+
+def test_session_run_no_access_is_403(server, fsAssetstore, admin_user, user):
+    """Utente senza accesso (né READ) alla folder di un altro → 403 e nessuno stato scritto."""
+    from girder.models.folder import Folder
+
+    folder = Folder().createFolder(
+        admin_user, "ses-priv", parentType="user", creator=admin_user, public=False
+    )
+    resp = server.request(
+        path=f"/diadema_pipeline/session/{folder['_id']}/run/mriqc",
+        method="POST",
+        user=user,
     )
     assert resp.status == "403 Forbidden"
+    assert not (Folder().load(folder["_id"], force=True).get("diadema") or {}).get("mriqc")
 
 
 # ── Test ownership force_cancelled ────────────────────────────────────────────
@@ -477,3 +528,153 @@ def test_force_cancelled_requires_ownership(server, fsAssetstore, admin_user, us
         user=user,
     )
     assert resp.status == "403 Forbidden"
+
+
+# ── Helper: sessione BIDS sintetica con un file reale ─────────────────────────
+
+
+def _make_session(owner, sub, root_name="BIDSOverride"):
+    """Crea root/sub/ses-01/anat/item/file(link) e ritorna (ses_folder, file)."""
+    from girder.models.file import File
+    from girder.models.folder import Folder
+    from girder.models.item import Item
+
+    root = Folder().createFolder(
+        owner, root_name, parentType="user", creator=owner, reuseExisting=True
+    )
+    sub_f = Folder().createFolder(root, sub, parentType="folder", creator=owner, reuseExisting=True)
+    ses = Folder().createFolder(sub_f, "ses-01", parentType="folder", creator=owner, reuseExisting=True)
+    anat = Folder().createFolder(ses, "anat", parentType="folder", creator=owner, reuseExisting=True)
+    item = Item().createItem(f"{sub}_ses-01_T1w.nii.gz", owner, anat)
+    f = File().createLinkFile(item["name"], item, "item", "http://example.invalid/x", owner)
+    return ses, f
+
+
+# ── widget_settings (lettura per utenti normali) ──────────────────────────────
+
+_WIDGET_KEYS = {
+    "diadema.widget_enabled",
+    "diadema.widget_fields_mriqc",
+    "diadema.widget_fields_freesurfer",
+}
+
+
+def test_widget_settings_requires_login(server, fsAssetstore):
+    resp = server.request(path="/diadema_pipeline/widget_settings", method="GET")
+    assert resp.status == "401 Unauthorized"
+
+
+def test_widget_settings_normal_user_only_widget_keys(server, fsAssetstore, user):
+    resp = server.request(path="/diadema_pipeline/widget_settings", method="GET", user=user)
+    assert resp.status == "200 OK"
+    assert set(resp.json) == _WIDGET_KEYS  # nessuna dir di output
+
+
+def test_full_settings_still_admin_only(server, fsAssetstore, user):
+    resp = server.request(path="/diadema_pipeline/settings", method="GET", user=user)
+    assert resp.status == "403 Forbidden"
+
+
+# ── PUT /:id/processing/:toolId: permessi ─────────────────────────────────────
+
+
+def _put_processing(server, item, user=None):
+    import json
+
+    return server.request(
+        path=f"/diadema_pipeline/{item['_id']}/processing/mriqc",
+        method="PUT",
+        user=user,
+        params={"data": json.dumps({"status": "running"})},
+    )
+
+
+def test_processing_anonymous_401(server, fsAssetstore, admin_user):
+    assert _put_processing(server, _make_item(admin_user)).status == "401 Unauthorized"
+
+
+def test_processing_read_only_403_unchanged(server, fsAssetstore, admin_user, user):
+    from girder.constants import AccessType
+    from girder.models.folder import Folder
+    from girder.models.item import Item
+
+    item = _make_item(admin_user)
+    # gli item ereditano l'ACL dalla folder
+    Folder().setUserAccess(Folder().load(item["folderId"], force=True), user, AccessType.READ, save=True)
+    resp = _put_processing(server, item, user)
+    assert resp.status == "403 Forbidden"
+    assert not Item().load(item["_id"], force=True).get("diadema")
+
+
+def test_processing_owner_write_200(server, fsAssetstore, admin_user):
+    from girder.models.item import Item
+
+    item = _make_item(admin_user)
+    resp = _put_processing(server, item, admin_user)
+    assert resp.status == "200 OK"
+    assert Item().load(item["_id"], force=True)["diadema"]["mriqc"]["status"] == "running"
+
+
+# ── Override file id: devono stare nel sottoalbero della sessione ─────────────
+
+_BAD_ID = "not-an-objectid"
+
+
+@pytest.fixture
+def _no_dispatch(monkeypatch):
+    calls = []
+
+    class _R:
+        id = "fake"
+
+    def _fake(*a, **kw):
+        calls.append(kw)
+        return _R()
+
+    from girder_diadema_pipeline import tasks
+
+    for n in ("run_mriqc_task", "run_freesurfer_task", "run_lstai_task"):
+        monkeypatch.setattr(getattr(tasks, n), "apply_async", _fake)
+    return calls
+
+
+def _override_run(server, user, ses, tool, param, value):
+    return server.request(
+        path=f"/diadema_pipeline/session/{ses['_id']}/run/{tool}",
+        method="POST", user=user, params={param: value},
+    )
+
+
+@pytest.mark.parametrize(
+    "tool,param",
+    [("freesurfer", "t1wFileId"), ("freesurfer", "t2wFileId"),
+     ("lstai", "flairFileId"), ("lstai", "t1wFileId"), ("mriqc", "selectedFileIds")],
+)
+def test_override_file_from_other_session_rejected(
+    server, fsAssetstore, admin_user, _no_dispatch, tool, param
+):
+    ses, _ = _make_session(admin_user, "sub-001")
+    _, other_file = _make_session(admin_user, "sub-002")  # leggibile, ma altro soggetto
+    resp = _override_run(server, admin_user, ses, tool, param, str(other_file["_id"]))
+    assert resp.status == "400 Bad Request"
+    assert _no_dispatch == []
+
+
+@pytest.mark.parametrize("tool,param", [("freesurfer", "t1wFileId"), ("mriqc", "selectedFileIds")])
+def test_override_file_malformed_id_rejected(
+    server, fsAssetstore, admin_user, _no_dispatch, tool, param
+):
+    ses, _ = _make_session(admin_user, "sub-001")
+    resp = _override_run(server, admin_user, ses, tool, param, _BAD_ID)
+    assert resp.status == "400 Bad Request"
+    assert _no_dispatch == []
+
+
+@pytest.mark.parametrize("tool,param", [("freesurfer", "t1wFileId"), ("mriqc", "selectedFileIds")])
+def test_override_file_in_session_accepted(
+    server, fsAssetstore, admin_user, _no_dispatch, tool, param
+):
+    ses, f = _make_session(admin_user, "sub-001")
+    resp = _override_run(server, admin_user, ses, tool, param, str(f["_id"]))
+    assert resp.status == "200 OK", resp.json
+    assert len(_no_dispatch) == 1

@@ -4,9 +4,8 @@
  * Accessibile da: Amministrazione → Plugin → DIADEMA Pipeline → Configure
  *
  * Sezioni:
- *   1. Storage – dove salvare i risultati (item Girder vs derivatives BIDS)
- *   2. Directory – percorsi per ogni worker
- *   3. Widget – visibilità per tool e campi da mostrare
+ *   1. Directory – percorsi per ogni worker
+ *   2. Widget – visibilità per tool e campi da mostrare
  */
 
 import $ from 'jquery';
@@ -75,7 +74,6 @@ function _renderCheckboxList(items, selectedKeys, prefix) {
 }
 
 function buildTemplate(settings) {
-    const storage = settings['diadema.output_storage'] || 'item';
     const mriqcDir = settings['diadema.mriqc_output_dir'] || '';
     const subjectsDir = settings['diadema.subjects_dir'] || '';
     const lstaiDir = settings['diadema.lstai_output_dir'] || '';
@@ -97,34 +95,7 @@ function buildTemplate(settings) {
     Queste impostazioni sono globali per tutti gli utenti dell'istanza.
   </p>
 
-  <!-- ── 1. Storage ──────────────────────────────────────────────────── -->
-  <div class="panel panel-default">
-    <div class="panel-heading"><strong>Storage risultati</strong></div>
-    <div class="panel-body">
-      <p class="text-muted">
-        Scegli dove vengono salvati i risultati di ogni analisi.
-      </p>
-
-      <div class="radio">
-        <label>
-          <input type="radio" name="g-diadema-storage" value="item"
-                 ${storage === 'item' ? 'checked' : ''}>
-          <strong>Item Girder</strong> — metadati e file allegati direttamente all'item
-          <small class="text-muted">(default, compatibile con versioni precedenti)</small>
-        </label>
-      </div>
-      <div class="radio">
-        <label>
-          <input type="radio" name="g-diadema-storage" value="derivatives"
-                 ${storage === 'derivatives' ? 'checked' : ''}>
-          <strong>Derivatives BIDS</strong> — cartella <code>derivatives/</code>
-          sul filesystem del worker
-        </label>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── 2. Directory worker ─────────────────────────────────────────── -->
+  <!-- ── 1. Directory worker ─────────────────────────────────────────── -->
   <div class="panel panel-default">
     <div class="panel-heading"><strong>Directory worker</strong></div>
     <div class="panel-body">
@@ -163,7 +134,7 @@ function buildTemplate(settings) {
     </div>
   </div>
 
-  <!-- ── 3. Widget ───────────────────────────────────────────────────── -->
+  <!-- ── 2. Widget ───────────────────────────────────────────────────── -->
   <div class="panel panel-default">
     <div class="panel-heading"><strong>Widget risultati</strong></div>
     <div class="panel-body">
@@ -307,8 +278,6 @@ var ConfigView = View.extend({
     },
 
     _collectSettings: function () {
-        const storage = this.$('input[name="g-diadema-storage"]:checked').val();
-
         const widgetEnabled = {
             mriqc:      this.$('#g-diadema-mriqc-enabled').is(':checked'),
             freesurfer: this.$('#g-diadema-fs-enabled').is(':checked'),
@@ -326,7 +295,6 @@ var ConfigView = View.extend({
         });
 
         return {
-            'diadema.output_storage':          storage,
             'diadema.mriqc_output_dir':        this.$('#g-diadema-mriqc-dir').val().trim(),
             'diadema.subjects_dir':            this.$('#g-diadema-subjects-dir').val().trim(),
             'diadema.lstai_output_dir':        this.$('#g-diadema-lstai-dir').val().trim(),

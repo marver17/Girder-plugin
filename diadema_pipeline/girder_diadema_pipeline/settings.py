@@ -19,11 +19,6 @@ logger = logging.getLogger(__name__)
 
 
 class PluginSettings:
-    # ── Dove salvare i risultati ─────────────────────────────────────────────
-    # "item"        → metadata + file sull'item Girder (default, retrocompatibile)
-    # "derivatives" → cartella derivatives/ BIDS sul filesystem del worker
-    OUTPUT_STORAGE = "diadema.output_storage"
-
     # ── Directory di output per ogni tool ───────────────────────────────────
     # Se vuoto, viene usata la variabile d'ambiente o il default hardcoded.
     MRIQC_OUTPUT_DIR = "diadema.mriqc_output_dir"
@@ -75,11 +70,6 @@ _DEFAULT_WIDGET_FIELDS_FREESURFER = [
 ]
 
 
-@setting_utilities.default(PluginSettings.OUTPUT_STORAGE)
-def _default_output_storage():
-    return "item"
-
-
 @setting_utilities.default(PluginSettings.MRIQC_OUTPUT_DIR)
 def _default_mriqc_output_dir():
     return ""
@@ -111,15 +101,6 @@ def _default_widget_fields_freesurfer():
 
 
 # ── Validatori ───────────────────────────────────────────────────────────────
-
-
-@setting_utilities.validator(PluginSettings.OUTPUT_STORAGE)
-def _validate_output_storage(doc):
-    valid = {"item", "derivatives"}
-    if doc["value"] not in valid:
-        raise ValidationException(
-            f"output_storage deve essere uno tra: {sorted(valid)}", "value"
-        )
 
 
 @setting_utilities.validator(PluginSettings.MRIQC_OUTPUT_DIR)

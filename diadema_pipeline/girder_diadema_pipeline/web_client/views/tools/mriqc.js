@@ -2,7 +2,7 @@
  * Definizione del tool MRI QC (MRIQC)
  *
  * Ogni tool è un oggetto con:
- *   id          → usato nella route REST: POST /diadema_pipeline/:itemId/run/:id
+ *   id          → usato nella route REST: POST /diadema_pipeline/session/:folderId/run/:id
  *   label       → etichetta visibile nell'UI
  *   icon        → classe icona Girder (font-awesome subset)
  *   description → testo descrittivo nel radio item
@@ -41,9 +41,10 @@ const MriqcTool = {
             name: 'modality',
             label: 'Modalità MRI',
             type: 'select',
-            default: 'T1w',
-            hint: 'Auto-rilevata dal nome file quando possibile.',
+            default: '',
+            hint: 'Filtro sui file della sessione. Vuoto: tutte le modalità, rilevate dal nome file.',
             options: [
+                { value: '',     label: 'Tutte (auto-rilevata)' },
                 { value: 'T1w',  label: 'T1-weighted (T1w)' },
                 { value: 'T2w',  label: 'T2-weighted (T2w)' },
                 { value: 'bold', label: 'BOLD fMRI' },

@@ -68,14 +68,15 @@ generata dallo stack `deploy/full`.
 
 ## 4. Sottomettere un job reale
 
-1. Accedere a Girder (`https://127.0.0.1` o la porta configurata), caricare un
-   NIfTI di test in un item.
-2. Lanciare il job MRIQC su quell'item dall'interfaccia (o via API
-   `POST /diadema_pipeline/mriqc/run` — vedere la route REST del plugin).
+1. Accedere a Girder (`https://127.0.0.1` o la porta configurata) e caricare
+   un NIfTI di test sintetico in una cartella BIDS `sub-XX/ses-XX/anat`.
+2. Lanciare MRIQC sulla sessione dall'interfaccia (pagina della cartella
+   `ses-XX`) o via API `POST /api/v1/diadema_pipeline/session/{folderId}/run/mriqc`.
+   Il lancio da singolo item non esiste più.
 3. Osservare i log di `external-mriqc-worker`: deve scaricare l'input via
    `GET /api/v1/file/{id}/download` su `https://127.0.0.1/...`, eseguire
    MRIQC, e caricare i risultati via REST.
-4. Verificare in Girder che l'item riceva i derivati/il campo di stato
+4. Verificare in Girder che la sessione riceva i derivati/il campo di stato
    aggiornato — è la prova che il canale REST worker→Girder funziona
    identico a quello dei worker locali, senza alcun cambio applicativo.
 

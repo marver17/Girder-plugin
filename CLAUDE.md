@@ -50,8 +50,12 @@ docker compose exec girder pytest /workspace/oauth2/plugin_tests/ -v $M
 Each test module declares `pytestmark = pytest.mark.plugin("<entry point>")` (the oauth2
 entry point is `oauth`), and `server.request(path=...)` paths are relative to `/api/v1`.
 
-Python changes to a plugin require reinstalling it (`pip install /workspace/<plugin>`) or
+Python changes to a plugin require reinstalling it (`pip install --no-deps --force-reinstall /workspace/<plugin>`:
+the install is not editable, so tests otherwise run stale code) or
 restarting the container — the deploy entrypoints reinstall from `/workspace` on boot.
+`web_client/dist/` is not tracked: on a fresh clone run `bash build-frontend.sh` before a manual
+reinstall from `/workspace`, or the plugin installs without its bundle (the deploy entrypoints
+restore the bundles built in the image).
 
 ## Girder plugin conventions (framework-specific, not generic Python)
 
@@ -73,12 +77,9 @@ These are Girder 5 APIs; do not replace them with hand-rolled equivalents.
 - **Settings**: keys are plain strings namespaced by plugin (`"diadema.mriqc_output_dir"`),
   registered with `@setting_utilities.default(KEY)` and `@setting_utilities.validator(KEY)`.
   Validators raise `girder.exceptions.ValidationException`.
-- **Events**: `events.bind(name, handler_name, fn)` / `events.trigger(name, info)`. Used here for
-  cross-plugin wiring: `nifti_viewer` fires `nifti_viewer.register_widgets`, `diadema_pipeline`
-  binds to it and registers a `WidgetProviderBase` subclass (see
-  [widget_registry.py](nifti_viewer/girder_nifti_viewer/widget_registry.py)). The registration is
-  attempted twice — immediately via `info["nifti_widget_registry"]` if that plugin loaded first,
-  and via the event otherwise — because plugin load order is not guaranteed.
+- **Events**: `events.bind(name, handler_name, fn)` / `events.trigger(name, info)`. Handler names
+  must be unique per plugin. The only cross-plugin wiring left is client-side: the diadema web client
+  registers its results panel in nifti_viewer's `NiftiWidgetRegistry` (JS), not through server events.
 - **Exposing model fields**: custom document fields are invisible over REST until declared,
   e.g. `Item().exposeFields(level=AccessType.READ, fields={"diadema"})`.
 - **Web client**: each plugin builds its own bundle (vite → `web_client/dist/`) and registers it
@@ -106,9 +107,10 @@ Sources: [Girder plugin development docs](https://girder.readthedocs.io/en/lates
 
 ## The DIADEMA pipeline: how a job actually flows
 
-`diadema_pipeline` is the only non-trivial plugin. Two parallel REST surfaces exist for every
-tool — **item-level** (`/:id/run/:toolId`) and **session-level** (`/session/:folderId/run/:toolId`,
-which fans out over the NIfTI items of a BIDS session). Status is mirrored between the two by
+`diadema_pipeline` is the only non-trivial plugin. Runs are launched only at
+**session level** (`/session/:folderId/run/:toolId`, which fans out over the NIfTI items of a BIDS
+session); there are no item-level run/cancel/reset routes. Workers still write per-item status via
+`PUT /:id/processing/:toolId`. Status is mirrored between item and session by
 `_propagate_item_status_to_session` / `_propagate_session_status_to_items` in
 [rest.py](diadema_pipeline/girder_diadema_pipeline/rest.py); a change to one path usually needs the
 mirror in the other.
@@ -143,7 +145,7 @@ relying on it blindly; this is a synthesis, not a guarantee every step is comple
 1. **Task module**: add `tasks/<tool>.py` following the shape of the existing modules, using
    `_helpers.py` for BIDS resolution, idempotency checks, progress reporting, and upload — don't
    reimplement these.
-2. **REST routes** in `rest.py`: add both the item-level and session-level route for the tool.
+2. **REST routes** in `rest.py`: add the session-level route for the tool.
    Wire `_propagate_item_status_to_session` and `_propagate_session_status_to_items` in *both*
    directions — this is the step most likely to be forgotten, since each mirror function alone
    looks sufficient. Batch support comes for free if the session route goes through the shared

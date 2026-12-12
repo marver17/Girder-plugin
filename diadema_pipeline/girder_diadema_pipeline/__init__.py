@@ -13,7 +13,6 @@ tramite Celery worker + RabbitMQ.
 import logging
 from pathlib import Path
 
-from girder import events
 from girder.constants import AccessType
 from girder.models.item import Item
 from girder.plugin import GirderPlugin, registerPluginStaticContent
@@ -29,7 +28,6 @@ class DiademaPlugin(GirderPlugin):
         from .settings import (
             PluginSettings,
         )  # registra validatori e default  # noqa: F401
-        from .widget_provider import DiademaWidgetProvider
 
         from .models.batch import DiademaBatch
 
@@ -48,35 +46,6 @@ class DiademaPlugin(GirderPlugin):
             js=["/diadema-pipeline.umd.cjs"],
             staticDir=Path(__file__).parent / "web_client" / "dist",
             tree=info["serverRoot"],
-        )
-
-        # Integrazione widget con nifti_viewer
-        def _register_widget(event):
-            register_func = event.info.get("register_function")
-            if register_func:
-                try:
-                    register_func(DiademaWidgetProvider)
-                    logger.info(
-                        "[diadema_pipeline] Widget provider: registrato via evento"
-                    )
-                except Exception as e:
-                    logger.error("[diadema_pipeline] Widget provider: errore: %s", e)
-
-        if "nifti_widget_registry" in info:
-            try:
-                info["nifti_widget_registry"]["register_function"](
-                    DiademaWidgetProvider
-                )
-                logger.info(
-                    "[diadema_pipeline] Widget provider: registrato (immediato)"
-                )
-            except Exception as e:
-                logger.error(
-                    "[diadema_pipeline] Widget provider: errore immediato: %s", e
-                )
-
-        events.bind(
-            "nifti_viewer.register_widgets", "diadema_pipeline", _register_widget
         )
 
         logger.info("[diadema_pipeline] plugin caricato (REST: /api/v1/diadema_pipeline)")

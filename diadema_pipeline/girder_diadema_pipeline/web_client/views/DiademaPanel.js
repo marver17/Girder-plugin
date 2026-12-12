@@ -1,12 +1,14 @@
 /**
  * DiademaPanel.js – Pannello principale DIADEMA Pipeline
  *
- * Aggiunge nell'item view di Girder:
+ * Sulla pagina di una cartella sessione BIDS (ses-XX):
  *   - Radio list verticale con i 3 tool (MRI QC / FreeSurfer / LST-AI)
- *   - Bottoni condivisi "Run" e "Advanced ⚙"
+ *   - Bottoni condivisi "Run", "Cancel", "Force reset" e "Advanced ⚙"
  *   - Sezione accordion collassabile con il form parametri del tool selezionato
  *   - Badge di stato inline per ogni tool con risultati
  *   - Polling automatico dopo il submit
+ * Sulla pagina di un item NIfTI il pannello è di sola lettura: badge di stato
+ * e polling di item/:id, senza lancio, cancel né reset.
  */
 
 import $ from 'jquery';
@@ -87,6 +89,12 @@ const DiademaPanel = {
         const $panel = DiademaPanel._buildPanel(itemView);
         $panel.data('diadema-mode', 'item');
         $panel.data('diadema-id', itemView.model.id);
+        // Lancio, cancel e reset solo a livello di sessione: l'item mostra solo lo stato.
+        $panel.find('.g-diadema-actions, .g-diadema-advanced-panel').remove();
+        $panel.find('.g-diadema-header small').text('Stato delle elaborazioni su questo item');
+        // Elenco tool non interattivo: restano solo badge di stato e risultati.
+        $panel.find('input[name="diadema-tool"]').remove();
+        $panel.find('.g-diadema-tool-item, .g-diadema-tool-item label').css('cursor', 'default');
 
         const $anchor = itemView.$('.g-item-info');
         if ($anchor.length) {
@@ -95,16 +103,8 @@ const DiademaPanel = {
             itemView.$el.find('.g-item-header, .panel-body').first().append($panel);
         }
 
-        DiademaPanel._bindEvents(itemView, $panel);
         DiademaPanel._refreshBadges(itemView);
         DiademaPanel._resumeActiveJobs(itemView, $panel);
-    },
-
-    // ── Helper: legge stato e risultati di un tool dall'item model ────────────
-
-    _getToolMeta(model, tool) {
-        const mode = '$panel' in this ? 'unknown' : 'item';
-        return DiademaPanel._getToolMetaFromModel(model, tool, mode);
     },
 
     // ── Riprende il polling per i job attivi al (ri)caricamento della pagina ──
@@ -286,12 +286,8 @@ const DiademaPanel = {
 
     _renderParamForm(itemView, $panel, tool) {
         const $form = $panel.find('.g-diadema-params-form');
-        const model = DiademaPanel._getViewModel(itemView);
-        const autoValues = tool.id === 'mriqc'
-            ? DiademaPanel._inferMRIQCParams(model)
-            : {};
 
-        const fields = renderParamForm(tool, { values: autoValues });
+        const fields = renderParamForm(tool);
 
         // Banner preview percorso derivatives (solo MRIQC)
         const derivativesPreview = (tool.id === 'mriqc') ? `
@@ -323,8 +319,8 @@ const DiademaPanel = {
                 </div>
             </div>` : '';
 
-        const mode = $panel.data('diadema-mode') || 'item';
-        const sessionFilesSection = mode === 'session' ? `
+        // Il form Advanced esiste solo nel pannello di sessione.
+        const sessionFilesSection = `
             <div class="g-diadema-session-files" style="
                 margin-top: 12px; padding: 8px 10px; border-radius: 4px;
                 background: #fdf8f0; border: 1px solid #e8d5a0; font-size: 12px;">
@@ -334,7 +330,7 @@ const DiademaPanel = {
                 <div class="g-session-files-content">
                     <i class="icon-spin3 animate-spin"></i> Caricamento file…
                 </div>
-            </div>` : '';
+            </div>`;
 
         $form.html(`
             <div style="padding-bottom: 4px; margin-bottom: 10px; border-bottom: 1px solid #eee;">
@@ -351,18 +347,11 @@ const DiademaPanel = {
             ${participantPreview}
         `);
 
-        if (mode === 'session') {
-            const folderId = $panel.data('diadema-id');
-            DiademaPanel._loadSessionFiles(folderId, tool, $form);
-        }
+        DiademaPanel._loadSessionFiles($panel.data('diadema-id'), tool, $form);
 
         // Preview iniziale e aggiornamento live su modifica del campo
         if (tool.id === 'mriqc') {
-            DiademaPanel._refreshDerivativesPreview(itemView, $form, '');
-
-            $form.on('input change', '[data-param="derivativesRootId"]', function () {
-                DiademaPanel._refreshDerivativesPreview(itemView, $form, $(this).val().trim());
-            });
+            DiademaPanel._refreshDerivativesPreview(itemView, $form);
         }
 
         if (hasParticipantLabel) {
@@ -460,7 +449,6 @@ const DiademaPanel = {
 
     _refreshParticipantLabelPreview(view, $form, hint) {
         const $panel = view.$('.g-diadema-panel');
-        const mode = ($panel.length && $panel.data('diadema-mode')) || 'item';
         const itemId = ($panel.length && $panel.data('diadema-id')) || DiademaPanel._getViewModel(view)?.id;
         const $text = $form.find('.g-participant-label-text');
         if (!$text.length) return;
@@ -470,12 +458,9 @@ const DiademaPanel = {
         const data = {};
         if (hint) data.hint = hint;
 
-        const plUrl = mode === 'session'
-            ? `diadema_pipeline/session/${itemId}/participant_label`
-            : `diadema_pipeline/${itemId}/participant_label`;
         restRequest({
             method: 'GET',
-            url: plUrl,
+            url: `diadema_pipeline/session/${itemId}/participant_label`,
             data,
             error: null,
         }).then((resp) => {
@@ -507,57 +492,10 @@ const DiademaPanel = {
         });
     },
 
-    _refreshDerivativesPreview(view, $form, overrideId) {
-        const $panel = $form.closest('.g-diadema-advanced-panel').closest('.g-diadema-panel');
-        const mode   = ($panel.length && $panel.data('diadema-mode')) || 'item';
-        const itemId = ($panel.length && $panel.data('diadema-id')) || DiademaPanel._getViewModel(view)?.id;
-        if (!itemId) return;
-
-        const $pathText = $form.find('.g-deriv-path-text');
-        const $warning  = $form.find('.g-deriv-warning');
-
-        // In session mode, il derivatives_root si risolve dalla session label — skip
-        if (mode === 'session') {
-            $pathText.html('<span class="text-muted">Auto-rilevato dalla sessione BIDS</span>');
-            return;
-        }
-
-        $pathText.html('<i class="icon-spin3 animate-spin"></i> Calcolo percorso…');
-        $warning.hide();
-
-        const data = {};
-        if (overrideId) data.overrideId = overrideId;
-
-        restRequest({
-            method: 'GET',
-            url: `diadema_pipeline/${itemId}/derivatives_root`,
-            data,
-            error: null,
-        }).then((resp) => {
-            if (!resp.resolved) {
-                $pathText.html(`<span style="color:#c00;"><i class="icon-cancel"></i> ${resp.error || 'Errore'}</span>`);
-                return;
-            }
-            const sourceLabel = resp.source === 'override'
-                ? '<span style="color:#2a7a2a;">[override]</span>'
-                : resp.source === 'fallback_collection'
-                    ? '<span style="color:#a05000;">[fallback collection]</span>'
-                    : '<span style="color:#2a5a99;">[auto]</span>';
-            $pathText.html(`
-                ${sourceLabel}
-                <code style="font-size: 11px; background: none; padding: 0; color: #2a5a99;">
-                    ${resp.derivatives_path}
-                </code>
-            `);
-            if (resp.warning) {
-                $warning.find('span').text(resp.warning);
-                $warning.show();
-            } else {
-                $warning.hide();
-            }
-        }).catch(() => {
-            $pathText.html('<span style="color:#999;">Anteprima non disponibile</span>');
-        });
+    _refreshDerivativesPreview(view, $form) {
+        // In sessione il derivatives_root si risolve lato server dalla session label.
+        $form.find('.g-deriv-path-text')
+            .html('<span class="text-muted">Auto-rilevato dalla sessione BIDS</span>');
     },
 
     // Delega al generatore condiviso (views/paramForm.js), usato anche dalla
@@ -582,70 +520,19 @@ const DiademaPanel = {
                     params[name] = $(this).val();
                 }
             });
-            // Aggiungi override file (solo session mode)
-            if ($panel.data('diadema-mode') === 'session') {
-                Object.assign(params, DiademaPanel._collectSessionFileOverrides($panel));
-            }
+            Object.assign(params, DiademaPanel._collectSessionFileOverrides($panel));
         } else {
-            const autoValues = tool.id === 'mriqc'
-                ? DiademaPanel._inferMRIQCParams(
-                    $panel.closest('.g-item-view, .g-item-info').data('view')?.model
-                    ?? { toJSON: () => ({}) }
-                  )
-                : {};
+            // Default dello schema: participantLabel '' lo risolve il server dalla
+            // gerarchia sub-XX (mai dedurlo lato client).
             tool.params.forEach(p => {
-                params[p.name] = autoValues[p.name] !== undefined ? autoValues[p.name] : p.default;
+                params[p.name] = p.default;
             });
         }
 
         return params;
     },
 
-    // ── Auto-detect parametri MRIQC dal filename / metadata ───────────────────
-
-    _inferMRIQCParams(itemModel) {
-        const item = itemModel && typeof itemModel.toJSON === 'function' ? itemModel.toJSON() : {};
-        const nifti = item.nifti || item.meta?.nifti || {};
-        const niftiMeta = nifti.meta || {};
-        const jsonMeta = niftiMeta.json_metadata || {};
-        const files = nifti.files || [];
-        const fileName = files[0]?.name || item.name || '';
-
-        // Participant label: cerca pattern sub-XXX nel nome file
-        let participantLabel = '001';
-        const subMatch = fileName.match(/sub-([a-zA-Z0-9]+)/i);
-        if (subMatch) participantLabel = subMatch[1];
-        const prevQC = item.diadema?.mriqc?.results;
-        if (prevQC?.participant_label) participantLabel = prevQC.participant_label;
-
-        // Modality: dal nome file (BIDS), poi metadata, poi stima
-        let modality = null;
-
-        const modalityMatch = fileName.match(/[._](T1w|T2w|bold|dwi|FLAIR|T2star)[._]/i);
-        if (modalityMatch) modality = modalityMatch[1];
-
-        if (!modality && prevQC?.modality) modality = prevQC.modality;
-
-        if (!modality) {
-            const desc = (jsonMeta.ProtocolName || jsonMeta.SeriesDescription || '').toLowerCase();
-            if (desc.match(/diff|dwi|dti/)) modality = 'dwi';
-            else if (desc.match(/bold|fmri|func/)) modality = 'bold';
-            else if (desc.match(/\bt2\b/)) modality = 'T2w';
-            else if (desc.match(/\bt1\b/)) modality = 'T1w';
-        }
-
-        if (!modality) {
-            const dims = niftiMeta.dimensions || [];
-            if (dims.length === 4 && dims[3] > 1 && jsonMeta.RepetitionTime) modality = 'bold';
-        }
-
-        if (!modality) modality = 'T1w';
-
-        return { participantLabel, modality };
-    },
-
     _onForceReset(view, $panel) {
-        const mode = $panel.data('diadema-mode') || 'item';
         const id   = $panel.data('diadema-id') || DiademaPanel._getViewModel(view)?.id;
         const tool = DiademaPanel._getSelectedTool($panel);
 
@@ -655,11 +542,7 @@ const DiademaPanel = {
         const $resetBtn = $panel.find('.g-diadema-reset-btn');
         $resetBtn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i>…');
 
-        const resetUrl = mode === 'session'
-            ? `diadema_pipeline/session/${id}/reset/${tool.id}`
-            : `diadema_pipeline/${id}/reset/${tool.id}`;
-
-        restRequest({ method: 'POST', url: resetUrl }).done(() => {
+        restRequest({ method: 'POST', url: `diadema_pipeline/session/${id}/reset/${tool.id}` }).done(() => {
             events.trigger('g:alert', {
                 icon: 'ok',
                 text: `${tool.label}: job resettato.`,
@@ -686,7 +569,6 @@ const DiademaPanel = {
     // ── Handler bottone Cancel ────────────────────────────────────────────────
 
     _onCancel(view, $panel) {
-        const mode = $panel.data('diadema-mode') || 'item';
         const id   = $panel.data('diadema-id') || DiademaPanel._getViewModel(view)?.id;
         const tool = DiademaPanel._getSelectedTool($panel);
         const $cancelBtn = $panel.find('.g-diadema-cancel-btn');
@@ -696,11 +578,7 @@ const DiademaPanel = {
 
         $cancelBtn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> Cancelling…');
 
-        const cancelUrl = mode === 'session'
-            ? `diadema_pipeline/session/${id}/cancel/${tool.id}`
-            : `diadema_pipeline/${id}/cancel/${tool.id}`;
-
-        restRequest({ method: 'POST', url: cancelUrl }).done(() => {
+        restRequest({ method: 'POST', url: `diadema_pipeline/session/${id}/cancel/${tool.id}` }).done(() => {
             events.trigger('g:alert', {
                 icon: 'attention',
                 text: `${tool.label}: richiesta di cancellazione inviata. Il job si fermerà a breve.`,
@@ -839,13 +717,6 @@ const DiademaPanel = {
         return { status: toolData.status || null, results: toolData.results || null };
     },
 
-    /** URL base REST per eseguire il tool sul target corretto. */
-    _runUrl(mode, id, toolId) {
-        return mode === 'session'
-            ? `diadema_pipeline/session/${id}/run/${toolId}`
-            : `diadema_pipeline/${id}/run/${toolId}`;
-    },
-
     /** URL REST per il polling dei risultati. */
     _pollUrl(mode, id) {
         return mode === 'session'
@@ -898,7 +769,7 @@ const DiademaPanel = {
     // ── Handler bottone Run ───────────────────────────────────────────────────
 
     _onRun(view, $panel) {
-        const mode = $panel.data('diadema-mode') || 'item';
+        const mode = $panel.data('diadema-mode');
         const id   = $panel.data('diadema-id') || DiademaPanel._getViewModel(view)?.id;
         const tool = DiademaPanel._getSelectedTool($panel);
         const $runBtn = $panel.find('.g-diadema-run-btn');
@@ -916,11 +787,10 @@ const DiademaPanel = {
             return;
         }
 
-        const targetLabel = mode === 'session' ? 'questa sessione' : 'questo item';
         if (results) {
             // eslint-disable-next-line no-alert
             if (!window.confirm(
-                `${tool.label} è già stato eseguito su ${targetLabel}.\n\nVuoi rieseguirlo sovrascrivendo i risultati esistenti?`
+                `${tool.label} è già stato eseguito su questa sessione.\n\nVuoi rieseguirlo sovrascrivendo i risultati esistenti?`
             )) return;
         }
 
@@ -931,7 +801,7 @@ const DiademaPanel = {
 
         restRequest({
             method: 'POST',
-            url: DiademaPanel._runUrl(mode, id, tool.id),
+            url: `diadema_pipeline/session/${id}/run/${tool.id}`,
             data: params,
         }).done(response => {
             events.trigger('g:alert', {

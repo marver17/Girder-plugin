@@ -66,7 +66,7 @@ const DiademaResultsWidget = View.extend({
     },
 
     fetchData() {
-        // Legge le settings admin per sapere quali campi mostrare,
+        // Legge widget_settings (accessibile a ogni utente) per sapere quali campi mostrare,
         // poi combina con i dati in item.diadema (campo dedicato).
         const diadema = this.item.get('diadema') || {};
         const mriqcData = diadema.mriqc || {};
@@ -75,7 +75,7 @@ const DiademaResultsWidget = View.extend({
 
         return restRequest({
             method: 'GET',
-            url: 'diadema_pipeline/settings',
+            url: 'diadema_pipeline/widget_settings',
             error: null,
         }).then((settings) => {
             const enabled     = settings['diadema.widget_enabled']          || {};
@@ -158,7 +158,7 @@ const DiademaResultsWidget = View.extend({
         const badge = this._statusBadge(status);
         const metrics = results.metrics || {};
 
-        // Le metriche sono già filtrate dal server (widget_provider.py).
+        // Le metriche sono già filtrate lato client con widget_settings (vale per ogni utente).
         // MRIQC_LABELS fornisce etichette leggibili; per chiavi sconosciute
         // si usa la chiave originale come fallback.
         const rows = Object.entries(metrics)
@@ -232,7 +232,7 @@ const DiademaResultsWidget = View.extend({
         const stats = results.stats || {};
         const volumes = { ...(stats.subcortical || {}), ...(stats.global || {}) };
 
-        // I volumi sono già filtrati dal server (widget_provider.py).
+        // I volumi sono già filtrati lato client con widget_settings (vale per ogni utente).
         // FS_LABELS fornisce etichette leggibili; fallback sulla chiave originale.
         const rows = Object.entries(volumes)
             .map(([key, vol]) => {

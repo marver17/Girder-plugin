@@ -50,7 +50,7 @@ class NiftiViewerPlugin(GirderPlugin):
 
 class NiftiItem(Resource):
 
-    @access.user(scope=TokenScope.DATA_READ)
+    @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
         Description(
             "Parse NIfTI files and extract metadata from NIfTI header and optional JSON sidecar"
@@ -112,8 +112,9 @@ class NiftiItem(Resource):
         # Store in the item
         item["nifti"] = {"meta": combinedMeta, "files": files}
 
-        # Save the item
-        return Item().save(item)
+        # Scrive solo `nifti`: save() sovrascriverebbe campi concorrenti (es. `diadema`)
+        Item().update({"_id": item["_id"]}, {"$set": {"nifti": item["nifti"]}})
+        return item
 
 
 def _parseNiftiFile(file):
@@ -306,7 +307,7 @@ def _uploadHandler(event):
         daemon=True,
     )
     thread.start()
-    logger.info("NIfTI parse offloaded to background thread: %s", name)
+    logger.info("NIfTI parse offloaded to background thread: file %s", file_doc.get("_id"))
 
 
 def _parseUploadedNiftiAsync(file):
@@ -318,8 +319,7 @@ def _parseUploadedNiftiAsync(file):
 
     logger = logging.getLogger("girder.plugins.nifti_viewer")
 
-    name = file.get("name", "").lower()
-    logger.info(f"=== NIfTI Upload Handler (async) === {name}")
+    logger.info("NIfTI Upload Handler (async): file %s", file.get("_id"))
 
     try:
         # Parse the NIfTI file
@@ -344,7 +344,6 @@ def _parseUploadedNiftiAsync(file):
         logger.info(f"Found {len(itemFiles)} files in item")
         for itemFile in itemFiles:
             if itemFile["name"].endswith(".json"):
-                logger.info(f'Found JSON sidecar: {itemFile["name"]}')
                 jsonMetadata = _parseJsonFile(itemFile)
                 break
 
@@ -366,8 +365,8 @@ def _parseUploadedNiftiAsync(file):
         fileInfo = _extractFileData(file)
         item["nifti"]["files"].append(fileInfo)
 
-        logger.info("Saving item with nifti metadata")
-        Item().save(item)
+        # Scrive solo `nifti`: save() sovrascriverebbe campi concorrenti (es. `diadema`)
+        Item().update({"_id": item["_id"]}, {"$set": {"nifti": item["nifti"]}})
         logger.info("=== NIfTI Upload Handler Completed Successfully ===")
     except Exception as e:
         logger.error(f"Error auto-parsing NIfTI file: {str(e)}", exc_info=True)
@@ -480,11 +479,6 @@ def niftiSubstringSearchHandler(query, types, user=None, level=None, limit=0, of
 
     logger = logging.getLogger("girder.plugins.nifti_viewer")
 
-    logger.info(f"=== NIfTI Search Handler Called ===")
-    logger.info(f'Query: "{query}"')
-    logger.info(f"Types: {types}")
-    logger.info(f"Types type: {type(types)}")
-
     # Check if searching for items (same as DICOM plugin)
     if types != ["item"]:
         logger.info(f'Skipping: types is {types}, not ["item"]')
@@ -501,8 +495,6 @@ def niftiSubstringSearchHandler(query, types, user=None, level=None, limit=0, of
     # Costruisci query MongoDB
     search_query = {"nifti": {"$exists": True}, "$or": conditions}
 
-    logger.info(f"MongoDB query: {search_query}")
-
     # Esegui ricerca
     items = Item().findWithPermissions(
         search_query, user=user, level=level, limit=limit, offset=offset
@@ -514,16 +506,6 @@ def niftiSubstringSearchHandler(query, types, user=None, level=None, limit=0, of
         # Usa Item().filter() per filtrare i campi in base ai permessi dell'utente
         filtered_item = Item().filter(item, user)
         filtered_items.append(filtered_item)
-
-        # Log per debug
-        if len(filtered_items) <= 3:
-            logger.info(
-                f'Result {len(filtered_items)-1}: {item.get("name", "N/A")} (ID: {item["_id"]})'
-            )
-            if "nifti" in item and "meta" in item["nifti"]:
-                logger.info(
-                    f'  Orientation: {item["nifti"]["meta"].get("orientation", "N/A")}'
-                )
 
     logger.info(f"Found {len(filtered_items)} items")
 

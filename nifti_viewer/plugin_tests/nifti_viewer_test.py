@@ -275,3 +275,168 @@ def test_auto_parse_on_upload(server, admin, folder, sample_nifti_file):
     from girder import events
     handlers = events._mapping.get('data.process', {})
     assert 'nifti_viewer' in handlers
+
+
+# --- F0.c: privacy dei log e scritture non distruttive ---
+
+class _ThreadInline:
+    """Sostituto di threading.Thread: start() esegue il target subito, senza sleep."""
+
+    def __init__(self, target=None, args=(), kwargs=None, **_):
+        self._target, self._args, self._kwargs = target, args, kwargs or {}
+
+    def start(self):
+        self._target(*self._args, **self._kwargs)
+
+
+class _ThreadNoop(_ThreadInline):
+    def start(self):
+        pass
+
+
+def _upload(sample, item, user, name):
+    return Upload().uploadFromFile(
+        sample, size=len(sample.getvalue()), name=name,
+        parentType='item', parent=item, user=user,
+    )
+
+
+@pytest.fixture
+def plugin_log():
+    """Raccoglie i record del logger del plugin (handler diretto: indipendente dalla propagazione)."""
+    import logging
+
+    records = []
+
+    class _H(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    logger = logging.getLogger('girder.plugins.nifti_viewer')
+    handler, old_level = _H(level=logging.DEBUG), logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.DEBUG)
+    yield records
+    logger.removeHandler(handler)
+    logger.setLevel(old_level)
+
+
+def _log_text(records):
+    # Messaggio formattato + traceback: entrambi finiscono nei log reali
+    import logging
+
+    fmt = logging.Formatter()
+    return '\n'.join(fmt.format(r) for r in records)
+
+
+def test_upload_parse_does_not_log_file_name(server, admin, folder, sample_nifti_file,
+                                             plugin_log, monkeypatch):
+    """Il parse in upload non scrive il nome del file nei log; l'ID Girder sì."""
+    import threading
+
+    monkeypatch.setattr(threading, 'Thread', _ThreadInline)
+    item = Item().createItem('item_neutro', admin, folder)
+    _upload(sample_nifti_file, item, admin, 'sub-SYNTHSOGGETTOA_T1w.nii.gz')
+
+    assert 'nifti' in Item().load(item['_id'], force=True)  # il parse è davvero avvenuto
+    text = _log_text(plugin_log)
+    assert 'synthsoggettoa' not in text.lower()
+    assert str(item['_id']) in text
+
+
+def test_search_does_not_log_query(server, admin, folder, sample_nifti_file, plugin_log):
+    """La ricerca non scrive la query dell'utente nei log (né nella query Mongo)."""
+    from girder_nifti_viewer import niftiSubstringSearchHandler
+
+    item = Item().createItem('item_neutro', admin, folder)
+    _upload(sample_nifti_file, item, admin, 'a.nii.gz')
+    server.request(path=f'/item/{item["_id"]}/parseNifti', method='POST', user=admin)
+    plugin_log.clear()
+
+    niftiSubstringSearchHandler(query='SYNTHQUERYB', types=['item'], user=admin, level=None)
+    assert 'synthqueryb' not in _log_text(plugin_log).lower()
+
+
+def test_search_does_not_log_item_names(server, admin, folder, sample_nifti_file, plugin_log):
+    """I risultati di ricerca loggano l'ID dell'item, non il suo nome."""
+    from girder_nifti_viewer import niftiSubstringSearchHandler
+
+    item = Item().createItem('SYNTH_ITEM_C', admin, folder)
+    _upload(sample_nifti_file, item, admin, 'a.nii.gz')
+    server.request(path=f'/item/{item["_id"]}/parseNifti', method='POST', user=admin)
+    plugin_log.clear()
+
+    res = niftiSubstringSearchHandler(query='nii', types=['item'], user=admin, level=None)
+    assert any(i['_id'] == item['_id'] for i in res['item'])
+    assert 'synth_item_c' not in _log_text(plugin_log).lower()
+
+
+def test_async_parse_preserves_concurrent_diadema_field(server, admin, folder,
+                                                        sample_nifti_file, monkeypatch):
+    """Un campo `diadema` scritto dopo il load dell'item sopravvive al salvataggio del parse."""
+    import threading
+    from girder_nifti_viewer import _parseUploadedNiftiAsync
+
+    monkeypatch.setattr(threading, 'Thread', _ThreadNoop)  # niente parse automatico all'upload
+    item = Item().createItem('race', admin, folder)
+    f = _upload(sample_nifti_file, item, admin, 'r.nii.gz')
+
+    real_load = Item.load
+
+    def load_then_concurrent_write(self, id, *a, **kw):
+        doc = real_load(self, id, *a, **kw)
+        # Scrittore concorrente: aggiorna solo `diadema` dopo che il parser ha caricato l'item
+        self.collection.update_one({'_id': doc['_id']}, {'$set': {'diadema': {'mriqc': {'status': 'running'}}}})
+        return doc
+
+    monkeypatch.setattr(Item, 'load', load_then_concurrent_write)
+    _parseUploadedNiftiAsync(dict(f))
+    monkeypatch.undo()
+
+    after = Item().load(item['_id'], force=True)
+    assert 'nifti' in after
+    assert after.get('diadema') == {'mriqc': {'status': 'running'}}
+
+
+def test_parse_item_preserves_concurrent_diadema_field(server, admin, folder,
+                                                       sample_nifti_file, monkeypatch):
+    """Stessa garanzia per il parse sincrono (parseNifti): `diadema` non viene cancellato."""
+    import threading
+
+    monkeypatch.setattr(threading, 'Thread', _ThreadNoop)
+    item = Item().createItem('race2', admin, folder)
+    _upload(sample_nifti_file, item, admin, 'r.nii.gz')
+
+    real_load = Item.load
+
+    def load_then_write_diadema(self, id, *a, **kw):
+        # Scrittore concorrente subito dopo che la route ha caricato l'item: il documento
+        # in mano al parser è ormai stantio.
+        doc = real_load(self, id, *a, **kw)
+        if doc is not None and str(doc['_id']) == str(item['_id']):
+            self.collection.update_one({'_id': doc['_id']}, {'$set': {'diadema': {'mriqc': {'status': 'running'}}}})
+        return doc
+
+    monkeypatch.setattr(Item, 'load', load_then_write_diadema)
+    resp = server.request(path=f'/item/{item["_id"]}/parseNifti', method='POST', user=admin)
+    monkeypatch.undo()
+    assertStatusOk(resp)
+
+    after = Item().load(item['_id'], force=True)
+    assert 'nifti' in after
+    assert after.get('diadema') == {'mriqc': {'status': 'running'}}
+
+
+def test_parse_nifti_requires_data_write_scope(server, admin, folder, sample_nifti_file, monkeypatch):
+    """Un token con solo DATA_READ non può invocare parseNifti (scrive sull'item)."""
+    import threading
+    from girder.constants import TokenScope
+    from girder.models.token import Token
+
+    monkeypatch.setattr(threading, 'Thread', _ThreadNoop)
+    item = Item().createItem('scope', admin, folder)
+    _upload(sample_nifti_file, item, admin, 's.nii.gz')
+
+    token = Token().createToken(admin, scope=[TokenScope.DATA_READ])
+    resp = server.request(path=f'/item/{item["_id"]}/parseNifti', method='POST', token=token)
+    assert resp.status.split()[0] in ("401", "403")

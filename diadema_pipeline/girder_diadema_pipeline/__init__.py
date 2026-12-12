@@ -24,6 +24,12 @@ class DiademaPlugin(GirderPlugin):
     DISPLAY_NAME = "DIADEMA Pipeline"
 
     def load(self, info):
+        from girder.plugin import getPlugin
+
+        # Dipendenze: job (modello Job) e worker (da cui il job pull si distacca)
+        getPlugin("jobs").load(info)
+        getPlugin("worker").load(info)
+
         from .rest import DiademaResource
         from .settings import (
             PluginSettings,
@@ -42,6 +48,10 @@ class DiademaPlugin(GirderPlugin):
         from . import copy_events
 
         copy_events.bind()
+
+        from . import pull_jobs
+
+        pull_jobs.bind(info)
 
         info["apiRoot"].diadema_pipeline = DiademaResource()
 

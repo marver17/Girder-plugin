@@ -22,6 +22,7 @@ from girder.models.token import Token
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
+from .pull_jobs import PullJobs
 from .models.batch import (
     DISPATCH_FAILED,
     DISPATCH_QUEUED,
@@ -674,6 +675,10 @@ class DiademaResource(Resource):
         super().__init__()
         self.resourceName = "diadema_pipeline"
 
+        # Consegna job via HTTPS (opzione B), vedi pull_jobs.py
+        pull = PullJobs()
+        self.route("POST", ("job", "claim"), pull.claim)
+        self.route("GET", ("job", "stats"), pull.stats)
         self.route("POST", ("job", ":jobId", "force_cancelled"), self.forceJobCancelled)
         self.route("PUT", (":id", "processing", ":toolId"), self.updateProcessing)
         self.route("GET", (":id", "derivatives_root"), self.resolveDerivativesRoot)

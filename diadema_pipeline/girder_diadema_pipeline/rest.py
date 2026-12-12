@@ -1,7 +1,6 @@
 """
-REST API per DIADEMA Pipeline
-Espone un endpoint generico POST /:id/run/:toolId
-che accetta i parametri del tool e li invia alla coda Celery corretta.
+REST API per DIADEMA Pipeline: lancio, cancellazione, reset e risultati dei tool
+(MRIQC, FreeSurfer, LST-AI) a livello di item, di sessione BIDS e di batch.
 """
 
 import logging
@@ -14,7 +13,7 @@ from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
 from girder.api.rest import Resource, filtermodel, getApiUrl, getCurrentToken
 from girder.constants import AccessType, TokenScope
-from girder.exceptions import RestException
+from girder.exceptions import AccessException, RestException, ValidationException
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
@@ -540,6 +539,14 @@ def _release_session_claim(folder_id, tool_id):
         {"$set": {f"diadema.{tool_id}.status": "error"}},
         multi=False,
     )
+
+
+def _load_writable_folder(folder_id, user):
+    """Carica la cartella con WRITE; None se assente, id malformato o senza permessi (exc=False non copre AccessException)."""
+    try:
+        return Folder().load(folder_id, user=user, level=AccessType.WRITE, exc=False)
+    except (AccessException, ValidationException):
+        return None
 
 
 def _cancel_session_job(folder, tool_id):
@@ -1079,13 +1086,19 @@ class DiademaResource(Resource):
     def resolveDerivativesRoot(self, item, overrideId, params):
         """Restituisce il path breadcrumb della radice BIDS stimata (o dell'override)."""
 
+        user = self.getCurrentUser()
+
         def _folder_path(folder_id):
-            """Costruisce il breadcrumb folder/sottofolder/../nome."""
+            """Costruisce il breadcrumb folder/sottofolder/../nome.
+
+            Si ferma al primo antenato non leggibile dall'utente: né il suo nome
+            né quello di ciò che sta sopra entrano nel breadcrumb.
+            """
             parts = []
             fid = folder_id
             for _ in range(15):
                 try:
-                    f = Folder().load(fid, force=True)
+                    f = Folder().load(fid, user=user, level=AccessType.READ)
                     if not f:
                         break
                     parts.append(f["name"])
@@ -1096,11 +1109,11 @@ class DiademaResource(Resource):
                         from girder.models.collection import Collection
 
                         try:
-                            col = Collection().load(f.get("parentId"), force=True)
+                            col = Collection().load(f.get("parentId"), user=user, level=AccessType.READ)
                             if col:
                                 parts.append(col["name"])
                         except Exception:
-                            pass
+                            pass  # collection non leggibile: nome omesso
                         break
                 except Exception:
                     break
@@ -1109,21 +1122,25 @@ class DiademaResource(Resource):
 
         if overrideId:
             # Verifica che la folder esista e restituisce il suo path
+            # Permessi dell'utente corrente: niente force, per non rivelare nomi
+            # di cartelle non leggibili. Id malformato -> 400, assente -> 404,
+            # esistente ma non leggibile -> 403 (AccessException di Girder).
             try:
-                folder = Folder().load(overrideId, force=True)
-                if not folder:
-                    return {"error": "Folder non trovata", "resolved": False}
-                path = _folder_path(overrideId)
-                return {
-                    "resolved": True,
-                    "root_id": overrideId,
-                    "root_type": "folder",
-                    "breadcrumb": path,
-                    "derivatives_path": f"{path} / derivatives / mriqc / sub-xxx / anat",
-                    "source": "override",
-                }
-            except Exception as exc:
-                return {"error": str(exc), "resolved": False}
+                oid = ObjectId(overrideId)
+            except Exception:
+                raise RestException(f"overrideId non valido: {overrideId}", 400)
+            folder = Folder().load(oid, user=self.getCurrentUser(), level=AccessType.READ, exc=False)
+            if not folder:
+                raise RestException("Folder non trovata", 404)
+            path = _folder_path(overrideId)
+            return {
+                "resolved": True,
+                "root_id": overrideId,
+                "root_type": "folder",
+                "breadcrumb": path,
+                "derivatives_path": f"{path} / derivatives / mriqc / sub-xxx / anat",
+                "source": "override",
+            }
 
         # Stima automatica: risale la gerarchia
         folder_id = str(item.get("folderId", ""))
@@ -1132,13 +1149,17 @@ class DiademaResource(Resource):
 
         current_id = folder_id
         for _ in range(10):
+            # Antenato non leggibile: la ricerca si ferma qui, senza usarlo.
+            try:
+                f = Folder().load(current_id, user=user, level=AccessType.READ)
+            except AccessException:
+                break
+            if not f:
+                break
             # Cerca dataset_description.json nella folder corrente
             desc = list(
                 Item().find(
-                    {
-                        "folderId": Folder().load(current_id, force=True)["_id"],
-                        "name": "dataset_description.json",
-                    },
+                    {"folderId": f["_id"], "name": "dataset_description.json"},
                     limit=1,
                 )
             )
@@ -1152,9 +1173,6 @@ class DiademaResource(Resource):
                     "derivatives_path": f"{path} / derivatives / mriqc / sub-xxx / anat",
                     "source": "auto",
                 }
-            f = Folder().load(current_id, force=True)
-            if not f:
-                break
             parent_type = f.get("parentCollection", "folder")
             parent_id = str(f.get("parentId", ""))
             if not parent_id or parent_type == "collection":
@@ -1162,7 +1180,7 @@ class DiademaResource(Resource):
                 from girder.models.collection import Collection
 
                 try:
-                    col = Collection().load(f.get("parentId"), force=True)
+                    col = Collection().load(f.get("parentId"), user=user, level=AccessType.READ)
                     col_name = col["name"] if col else "collection"
                     folder_path = _folder_path(folder_id)
                     return {
@@ -1667,19 +1685,14 @@ class DiademaResource(Resource):
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
         Description("Aggiorna i dati di elaborazione DIADEMA per un tool a livello sessione (usato dai worker)")
-        .param("folderId", "ID cartella sessione", paramType="path")
+        .modelParam("folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path")
         .param("toolId", "Tool: mriqc | freesurfer | lstai", paramType="path")
         .jsonParam("data", "Campi da aggiornare", requireObject=True, paramType="body")
     )
-    def updateSessionProcessing(self, folderId, toolId, data, params):
+    def updateSessionProcessing(self, folder, toolId, data, params):
         if toolId not in _TOOL_CONFIG:
             raise RestException(f"Tool non supportato: {toolId}", 400)
-        from bson import ObjectId
-
-        try:
-            oid = ObjectId(folderId)
-        except Exception:
-            raise RestException(f"folderId non valido: {folderId}", 400)
+        oid = folder["_id"]
         Folder().update(
             {"_id": oid},
             {"$set": {f"diadema.{toolId}.{k}": v for k, v in data.items()}},
@@ -1956,9 +1969,7 @@ class DiademaResource(Resource):
 
             # Permessi verificati per singolo target: un id fuori dal proprio
             # perimetro non deve far fallire l'intero batch, va solo saltato.
-            folder = Folder().load(
-                folder_id, user=user, level=AccessType.WRITE, exc=False
-            )
+            folder = _load_writable_folder(folder_id, user)
             if not folder:
                 entry["message"] = "cartella non trovata o permessi insufficienti"
                 continue
@@ -2118,9 +2129,7 @@ class DiademaResource(Resource):
         cancelled, skipped = [], []
 
         for target in batch.get("targets") or []:
-            folder = Folder().load(
-                target["folderId"], user=user, level=AccessType.WRITE, exc=False
-            )
+            folder = _load_writable_folder(target["folderId"], user)
             if not folder:
                 skipped.append({"folderId": target["folderId"], "reason": "permessi insufficienti"})
                 continue

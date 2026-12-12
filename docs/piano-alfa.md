@@ -1,0 +1,450 @@
+# DIADEMA α: piano di lavoro e verifiche (aggiornato al 2026-12-12)
+
+Questo documento riassume il piano operativo per arrivare alla prima alfa e dice, fase per fase,
+cosa va verificato dal lato server (test automatici) e dal lato front end (interfaccia).
+La versione di lavoro del piano, con tutti i riferimenti al codice, è un file locale non versionato.
+Il quadro architetturale resta in `ARCHITECTURE.md`; le regole di sviluppo in `CLAUDE.md`.
+
+---
+
+## 1. Obiettivo dell'alfa
+
+Un repository di dati medici basato su Girder 5 che:
+
+- raccoglie dataset BIDS su storage S3 (MinIO per i test);
+- permette di selezionare coorti interrogando i metadati;
+- lancia MRIQC, FreeSurfer e LST-AI su migliaia di sessioni, con il calcolo configurabile per istituto.
+
+Scelte già prese:
+
+| Tema | Decisione |
+|---|---|
+| Strategia | Incrementale su Girder: Girder resta il control plane (auth, ACL, catalogo, job); storage e calcolo diventano servizi separati |
+| Ingestione | Upload su bucket S3, prima MinIO |
+| Calcolo DIADEMA | **Opzione B** di `distributed-jobs`: i worker tirano i job da Girder via sola HTTPS (claim atomico, lease, heartbeat, token per job). Lo stesso worker gira in compose, su K8s o come agente SLURM |
+| Celery e RabbitMQ | **Restano**, ma solo per le code proprie di Girder 5 (`local`, `celery`) sul nodo Girder: cancellazione e copia di cartelle e import da assetstore girano lì |
+| Output per la ricerca | Selezione coorti ed export; l'import massivo da Python arriva dopo, senza che il design lo precluda |
+
+## 2. Regole di esecuzione
+
+- Ogni pacchetto segue lo stesso ciclo: `girder-test-engineer` scrive test di comportamento che
+  **falliscono**; l'agente costruttore implementa finché passano; `code-reviewer` controlla il diff
+  e i test. Solo dopo si committa, e solo su richiesta.
+- Agenti in parallelo solo su file diversi. Su `rest.py` lavora un agente alla volta.
+- `clinical-data-rules` vale sempre: solo dati sintetici nei test, nessun nome di file o paziente nei log.
+- **Regola dall'audit:** nessuna correzione provvisoria per un difetto che un pacchetto successivo
+  elimina comunque. Il codice che un pacchetto successivo si limita a *spostare* (logica dei task,
+  parser NIfTI) si corregge subito.
+- Test lato server, uno per plugin per invocazione:
+
+  ```bash
+  M="--mongo-uri=mongodb://mongodb:27017"
+  docker compose exec girder pytest /workspace/diadema_pipeline/plugin_tests/ -v $M
+  docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/ -v $M
+  docker compose exec girder pytest /workspace/oauth2/plugin_tests/ -v $M
+  ```
+
+## 3. Stato dei pacchetti
+
+| # | Pacchetto | Stato |
+|---|---|---|
+| F0.0 | Consumer della coda `local` di Girder 5 | Fatto e committato (`510f79e`) |
+| P0 | Pulizia e debito tecnico | Eliminazioni classe A fatte (`069d5db`); restano le route item-level `derivatives_root`/`participant_label` |
+| P0.s | Controlli di accesso su processing, derivatives_root, batch | Fatto (`bf8ca2f`) |
+| F0.a | Propagazione di stato item ↔ sessione senza tag | Fatto (`5d257fe`) |
+| C0 | Commit di `Dockerfile` e dei due `vite.config`, più la build sull'host di `diadema_pipeline` e `oauth2` | Committato (32eef68) |
+| F0.d | Front end Girder: XSS, dicitura LST-AI, conteggio slice | Committato (3a88b0c). Seguito: `BatchLaunchDialog.js:94,376` senza escape, doppione `STATUS_LABELS` in `html.js` |
+| S1 | Sicurezza del login Keycloak e OAuth | Committato (7284ccc). Aperti: bundle di CA in `deploy/full` per Keycloak; verificare che dietro nginx `getApiUrl()` dia https |
+| F0.b | Igiene dei task (errori, upload, `ses-`, `keepSubjectsDir`) | Committato (e394e0a) |
+| F0.c | `nifti_viewer`: log, `$set`, scope di `parseNifti` | Committato (8856363) |
+| F1.a–F1.f | Job via HTTPS (opzione B) | F1.a committato (21a6890); F1.b–F1.f da fare |
+| T0–T5 | App trame: repository di dati medici su Girder (shell + viewer trame-slicer) | T0 GO (trame-slicer); TS fatto: layer dati con `girder_client` + Vuetify. Prossimo: T1 (repository) |
+| F2 | Storage S3 (MinIO) | Da fare |
+| F3.a–F3.d | Catalogo, coorti, batch su larga scala, UI coorte | Da fare |
+| F4 | Provenienza e osservabilità | Da fare |
+| Fine | Documentazione, test di carico, end-to-end | Da fare |
+
+---
+
+## 4. Le fasi in dettaglio
+
+### C0: correzioni non committate
+
+- **Cosa:** il `Dockerfile` crea `/data/assetstore` di proprietà dell'utente `girder` (prima era
+  di root e nessun upload funzionava su un clone pulito). I `vite.config` di `diadema_pipeline` e
+  `nifti_viewer` risolvono `jquery`, `backbone` e `underscore` come `girder.$`, `girder.Backbone`,
+  `girder._`: Girder 5 non li espone come globali, e il pannello DIADEMA andava in errore
+  bloccando il viewer.
+- **Server:** build da zero dell'immagine, suite dei tre plugin verde.
+- **In più, dalla valutazione del front end:** `bash build-frontend.sh` non compila `diadema_pipeline`
+  e `oauth2` sull'host: il loro `package.json` dipende da `file:../../../../girder/girder/web`, che
+  esiste solo nell'immagine, e `npm install --silent` esce con codice 254 senza messaggi. Correzione
+  verificata: togliere il blocco `dependencies` (sono moduli esterni per Vite), rigenerare i lockfile,
+  `npm ci` senza `--silent` nel `Dockerfile`, `oauth2` nell'elenco dello script.
+- **Front end:** vedi §5.1 (smoke di base).
+
+### F0.d: front end Girder, correzioni piccole
+
+- **XSS:** nomi di item e file, nome della radice del dataset e valori `diadema.*` sono inseriti
+  nell'HTML senza escape (`DiademaPanel.js`, `BatchPanel.js`, `ResultsWidget.js`, `BatchMonitor.js`,
+  `NiftiView.js`). Un utente con WRITE può far eseguire script a chi apre la sessione, admin
+  compreso. Correzione: un solo `esc()` condiviso su ogni valore interpolato.
+- **LST-AI:** numero e volume delle lesioni mostrati senza la dicitura "risultati di ricerca, non diagnosi".
+- **Viewer:** il conteggio delle slice usa l'asse del file invece di quello anatomico
+  (`dimsRAS`): sbagliato per volumi acquisiti in sagittale.
+- **Front end:** §5.1 e §5.4.
+
+### S1: Keycloak
+
+- **Problema:** le chiamate a Keycloak hanno `"verify": False`, quindi chi sta in mezzo può
+  fingersi Keycloak e rubare il client secret. In più `email_verified` non è controllato: il login
+  viene collegato all'account Girder con la stessa email, e su un realm con registrazione libera
+  basta registrarsi con l'email di un altro.
+- **Correzione:** togliere `verify: False` (vale la CA di sistema o `REQUESTS_CA_BUNDLE`);
+  rifiutare il login se `email_verified` non è vero.
+- **Dalla valutazione del front end, nello stesso pacchetto:**
+  - *open redirect*: `GET /oauth/provider?redirect=` accetta qualsiasi URL e al callback il server
+    vi rimanda con `?girderToken=`. Un link mandato a chi ha già una sessione Keycloak consegna il
+    suo token, anche da admin, a un sito esterno. Si accettano solo redirect relativi o della
+    stessa origine, ricontrollati nel callback;
+  - il token resta nell'URL e quindi nella cronologia e nei log di nginx: va tolto con
+    `history.replaceState`.
+- **Server:** `userinfo` finto con `email_verified` falso o assente → rifiuto e nessun account
+  collegato; vero → login riuscito; nessuna richiesta con `verify=False`.
+- **Deploy:** in `deploy/full` la CA che firma il certificato di Keycloak deve essere nel bundle
+  del container Girder, altrimenti il login si rompe.
+- **Front end:** §5.2.
+
+### F0.b: igiene dei task DIADEMA
+
+- `bids_upload_derivative` propaga l'errore (prima ritornava `None` e il job chiudeva
+  "completed" senza derivati).
+- Percorso dei derivati `derivatives/<tool>/sub-X/ses-Y/<datatype>/`: due sessioni dello stesso
+  soggetto non si cancellano più a vicenda.
+- In `diadema.<tool>.error` solo tipo d'errore ed exit code; stderr e log di `recon-all` solo
+  nel log del job.
+- `keepSubjectsDir=False` di default (route, dispatch e task).
+- **Rimandati:** cartella temporanea per job → F1.c/F1.d (`ctx.tmpdir`); niente sovrascritture → F4.
+- **Server:** `plugin_tests/test_task_hygiene.py`.
+- **Front end:** §5.3.
+
+### F0.c: `nifti_viewer`
+
+- Nessun nome di item, file o sidecar né query di ricerca nei log; solo ID Girder.
+- Il parse scrive solo il campo `nifti` con `$set`: non cancella più un `diadema.*` scritto in
+  parallelo da un worker.
+- `POST /item/:id/parseNifti` richiede `DATA_WRITE` (prima bastava un token di sola lettura).
+- **Rimandati a F1.e:** parse fuori dal processo Girder, whitelist del sidecar.
+- **Server:** sezione F0.c di `nifti_viewer_test.py`.
+- **Front end:** §5.4.
+
+### F1: job via HTTPS (opzione B), costruita su `girder_jobs`
+
+Principio: cambia solo **consegna e cancellazione**. Stato, progresso, log e fine passano già da
+`PUT /job/:id` con il job token.
+
+| Pacchetto | Contenuto |
+|---|---|
+| F1.a | Handler `diadema_pull`: `scheduleJob` porta a QUEUED; `POST /diadema_pipeline/job/claim` (API key del worker) prende il QUEUED più vecchio compatibile con le capacità del worker; lease rinnovato a ogni `PUT /job/:id`; reaper che rimette in coda (max 3 tentativi) o chiude in ERROR, via `jobs.status.validTransitions`; job token creato al claim e revocato a fine job e al requeue; `GET /diadema_pipeline/job/stats` per KEDA |
+| F1.b | Worker `diadema-worker`: loop claim → esecuzione → `PUT /job/:id`; backoff con jitter; `--max-tasks`/`--max-idle`; si ferma se il job risulta CANCELED o il token è revocato (401) |
+| F1.c | Task spostati nel pacchetto del worker (niente import del server Girder), `run(ctx, params)`; migrazione MRIQC; dispatch su `diadema_pull`; cancel/reset/cleanup con `Job().cancelJob`/`updateJob`, mai update forzati; `forceJobCancelled` solo su job DIADEMA; endpoint risultati che accetta solo il job token del job registrato (chiude i risultati falsi e l'upload tardivo); cartella per job da `ctx.tmpdir`, rimossa anche su errore, e via `output_base_dir` e i volumi di output; ogni eccezione del `run()` (anche etichette BIDS e download, oggi fuori dal `try` dei task) porta lo stato DIADEMA a `error` |
+| F1.d | FreeSurfer (upload assorbito nello stesso `run()`, JSON statistiche con nome fisso), poi LST-AI |
+| F1.e | `nifti_ingest` come task Celery sulla coda `local`; l'handler di upload fa solo `.delay()`; sidecar salvato solo per i campi della whitelist; ricerca senza `Institution*`, `DeviceSerialNumber`, `StationName` |
+| F1.f | Uscita dei tool DIADEMA da Celery: via `worker_entry.py`, le code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS 5671 e l'utente RabbitMQ remoto; KEDA su `metrics-api`. Prima vanno ridichiarati heartbeat, prefetch e `acks_late` per il worker `celery,local` |
+
+**Note dalla revisione pre-commit di F0.b/F0.c (2026-12-12), da chiudere nei pacchetti che toccano quel codice:**
+- **F1.c/F1.d:** i `logger.info` di `bids_upload_derivative` scrivono ancora il nome BIDS del derivato (Sovrascrittura, Nuovo item, Upload completato) → loggare `target_item_id`/`dtype_id`; i progress "Avvio recon-all/LST-AI: {cmd}" (`freesurfer.py:610`, `lstai.py:229`) e il contenuto della cartella di output (`mriqc.py:374`) mandano nei messaggi del job percorsi temporanei ed etichette `sub-`/`ses-` → nel job solo un messaggio generico, il comando nel logger.
+- **F1.c:** `resolveSessionParticipantLabel` e `getSessionFiles` (`rest.py:1314`, `:1373`) chiamano `bids_resolve_session_label`, che ora non inghiotte gli errori: con READ sulla cartella ma non sulla padre (cartella non `ses-*`) rispondono 500 invece di `session_label: null` → try/except che restituisce None in quei due handler.
+- **F1.e:** l'handler async di `nifti_viewer` fa ancora read-modify-write sul campo `nifti`: due upload concorrenti sullo stesso item possono perdere una voce di `files` → aggiornamento atomico (`$push`/`$set` per chiave) nel nuovo `nifti_ingest`; valutare anche `updated` nel `$set` (`__init__.py:116`, `:369`).
+- **F1.b/F1.c (da F1.a):** nel claim la scrittura di `diademaTokens` non è condizionata: un `cancelJob` nei millisecondi tra le due scritture lascia il token dati vivo fino a 24 h (rileggere lo stato dopo e revocare se non RUNNING); un cancel durante il reaper revoca anche il job token (il worker riceve 401 invece di status 5: gestirlo come cancellazione); `cleanupStuckJobs` forza ERROR su Mongo e va sostituito dal reaper prima che i job pull usino gli stessi tipi.
+
+Test lato server di F1: claim concorrente (vince uno solo), lease scaduto che torna in coda,
+tentativi esauriti, token revocato al requeue e a fine job, cancellazione vista dal worker, 403
+senza API key, worker ucciso che non resta "running", risultati rifiutati senza job token.
+
+Front end: §5.5.
+
+### Traccia T: app trame, repository di dati medici su Girder (in parallelo con F1)
+
+Decisione del 2026-12-12, confermata dopo lo spike: l'app trame è **un repository di dati medici,
+partendo dalle immagini, basato su Girder**, e diventa il front end principale. Il viewer è una sua
+funzione, non il prodotto.
+
+- **Girder resta la fonte di verità:** collection, cartelle, item, file, metadati e permessi sono
+  quelli di Girder. L'app non ha un modello di dati suo e non controlla i permessi al posto di
+  Girder: nasconde i comandi non permessi, ma decide sempre il server.
+- **Due componenti**, perché in trame-slicer la scena è una per processo:
+  - *shell* leggera e condivisa (repository, ricerca, account, job), senza Slicer né VTK;
+  - *viewer* trame-slicer, un processo per utente avviato quando si apre un volume e chiuso alla
+    fine o per inattività, circa 0,6–1,1 GB ciascuno.
+- **Dentro l'alfa:** navigazione, ricerca su metadati Girder e campi BIDS (soggetto, sessione,
+  modalità; niente testo libero), metadati, download, upload solo NIfTI, utenti, gruppi e
+  permessi, visualizzazione, lancio e stato dei job. Login e creazione degli utenti restano a
+  Keycloak e al plugin oauth2.
+- **Fuori dall'alfa:** DICOM; amministrazione di assetstore, plugin e impostazioni del server, che
+  restano nel web client Girder classico.
+- **Dove:** cartella `trame-app/`, pacchetto Python separato (`main.py`, `core.py`, `ui/`,
+  `engine/`, `data/`). Parla con Girder solo via HTTPS, con il token dell'utente; mai una API key
+  di servizio. Il codice dello spike è la base del viewer.
+- **Job:** la shell usa le route REST di `diadema_pipeline` che già esistono, senza ripeterne la
+  validazione. Parte dopo F1.c.
+- **Dati clinici:** cache per sessione utente, limitata, cancellata alla chiusura, con file
+  nominati per ID Girder; solo ID nei log; metadati di acquisizione filtrati; metriche e mappe di
+  lesione etichettate "risultati di ricerca, non diagnosi"; upload come nuovi item, mai
+  sovrascrittura.
+- **Geometria:** overlay su griglia diversa mostrato allineato nello spazio fisico con l'avviso
+  "griglia diversa"; rifiutato se le due immagini non si sovrappongono nello spazio.
+
+**Esito dello spike T0 (2026-12-12): GO per trame-slicer 2.1.1.** Su dati sintetici e una sola
+macchina: orientamento corretto (200/200 voxel T1, 300/300 aseg); circa 69 ms dalla rotella al
+frame su CPU e GPU; caricamento T1+aseg+lesioni 8,2 s su CPU e 1,8 s su GPU; 3D 640 ms su CPU e
+55 ms su GPU. Condizioni e lacune trovate dallo spike e dalla revisione:
+- la tabella colori FreeSurfer non è in slicer-core: si monta dall'installazione FreeSurfer del
+  worker (non nel repo, per la licenza);
+- i `.mgz` non si aprono: conversione in NIfTI quando l'app scarica i dati;
+- opacità degli overlay applicata al quadrato (0,4 diventa 0,16);
+- test di orientamento solo sul caso facile (mancano voxel anisotropi, qform/sform, LPS); test
+  esclusi dall'immagine Docker; errore poco chiaro con file mancante;
+- dicitura "non diagnosi" mancante; etichette fuori dalla tabella colori in grigio senza avviso;
+- runtime nvidia di Docker non installato sull'host: per la GPU serve nvidia-container-toolkit.
+
+| Pacchetto | Contenuto |
+|---|---|
+| T0 | Spike trame-slicer. **Fatto, GO** |
+| TS | **Fatto (2026-12-12): scelto `girder_client` + Vuetify.** Spike del layer dati: `trame-gwc` (widget Girder di Kitware, compatibilità con Girder 5 non dichiarata) contro `girder_client` + Vuetify, provati sullo stack dev: login, browser, ricerca, upload |
+| T1 | Repository: login, navigazione con riconoscimento BIDS, ricerca, scheda item con metadati filtrati, download con cache, utenti, gruppi e permessi |
+| T2 | Viewer avviato dalla shell: MPR T1w/FLAIR, `aseg` con colori FreeSurfer e legenda, maschera LST-AI, controllo di griglia, conversione `.mgz`, tabelle MRIQC e FreeSurfer, report MRIQC, carico lesionale; prima le correzioni della revisione |
+| T3 | Upload NIfTI e organizzazione (cartelle, metadati), confronto affiancato di due sessioni, provenienza (F4) se presente |
+| T4 | Job: lancio per sessione e batch, stato, annullamento, reset tramite le route esistenti (dopo F1.c) |
+| T5 | Deploy: shell e launcher dei viewer negli stack, in `deploy/full` dietro nginx con TLS e Keycloak, tetto di viewer per RAM, GPU se presente |
+
+**Esito dello spike TS (2026-12-12): B, `girder_client` lato server + Vuetify 3 nostri.** `trame-gwc` 0.2.1 funziona con Girder 5 ma: richiede `trame<4` (il viewer è su trame 4), CORS da aprire, token nel browser in un cookie non HttpOnly, nessuna cache server, non torna al login con token scaduto, rimette il token nel fragment dopo OAuth (contro S1). Punto critico per la shell condivisa: **lo stato di trame è condiviso tra tutti i client del processo** (fuga provata): dati utente solo in `state.client_only` o come ritorno dei trigger, identità per client con un `sid` casuale per login mappato a un `GirderClient` per sessione lato server (il token non esce dal processo); test di integrazione a due utenti obbligatorio in T1. Girder tratta un token revocato o scaduto come anonimo (200 vuoto, non 401): controllare `me()` prima di elencare. `resource/search` non cerca nei metadati: ricerca BIDS da `DiademaCatalog` (F3) o filtro sui nomi `sub-`/`ses-` per l'alfa. Prototipo in `trame-app/spikes/ts/` (`b/girder_repo.py`: eccezioni, pagine, repo e cache; sessioni per `sid` in `a/app_b.py`); in T1 diventa `data/` con moduli errors, models, repo, sessions, cache e un adattatore verso trame.
+
+Da decidere prima di T2: come la shell apre il viewer (iframe, scheda o pannello) e il tetto di
+viewer contemporanei. Prima di T3: se servono scritture specifiche DIADEMA, per esempio un giudizio
+di QC per derivato, che richiederebbero un endpoint nuovo in `diadema_pipeline`.
+
+Test lato server della traccia: layer dati con un Girder finto (ACL, 401, cache, ricerca, upload
+rifiutati) e motore del viewer con NIfTI sintetici dalla geometria non banale.
+
+### F2: storage S3 (MinIO)
+
+- MinIO negli stack dev e testing; assetstore S3 nativo di Girder creato da
+  `bootstrap_girder.py` se c'è `GIRDER_S3_BUCKET`; credenziali solo da variabili d'ambiente.
+- Upload diretto al bucket con URL prefirmati; i worker scaricano sempre passando dall'API Girder.
+- Import di bucket esistenti come `importDataTask` sulla coda `local`, con hook che accoda
+  `nifti_ingest`; endpoint admin `POST /item/nifti_reindex?folderId=`.
+- Da verificare: `consumer_timeout` di RabbitMQ per import molto grandi.
+- Front end: §5.6.
+
+### F3: catalogo, coorti, batch su larga scala
+
+- **F3.a** `DiademaCatalog`: una riga per immagine con riferimenti, entità BIDS, campi di
+  acquisizione **non identificativi** in whitelist, metriche chiave dei tool e stato per tool.
+- **F3.b** `GET /diadema_pipeline/cohort` (filtri su whitelist, paginazione, ACL efficiente),
+  export CSV/TSV in streaming, coorti salvate con snapshot degli id.
+- **F3.c** Batch su `diadema_batch_target` con `insert_many` di job `diadema_pull`; tetto a migliaia
+  di sessioni; stato batch come aggregazione paginata.
+- **F3.d** UI: pannello coorte (filtri, conteggio, export, lancio batch). Le metriche LST-AI sono
+  etichettate come risultati di ricerca, **non diagnosi**.
+- Front end: §5.7.
+
+### F4: provenienza e osservabilità
+
+- Ogni derivato riporta sorgente con checksum, tool e versione, parametri, `job_id`, data.
+  Nessuna sovrascrittura (chiude `overwrite=True`).
+- Idempotenza per `job_id` nell'endpoint risultati.
+- `GET /diadema_pipeline/stats` per i conteggi.
+- Front end: §5.8.
+
+### Fine
+
+- `ARCHITECTURE.md` e `CLAUDE.md` riscritti per l'opzione B (incluso il chiarimento su quando i
+  test richiedono la reinstallazione del plugin).
+- Carico con dati sintetici (NIfTI 8×8×8, N = 10.000): tempo di ingestione, latenza coorte ed
+  export, batch da 5.000 sessioni con worker finti.
+- End-to-end reale: MRIQC e FreeSurfer su testing con MinIO, poi lo stesso worker come K8s Job
+  remoto che raggiunge solo la 443; un worker ucciso a metà deve far tornare il job in coda.
+
+---
+
+## 5. Test lato front end
+
+Oggi nel repo non ci sono test automatici del front end (nessuna dipendenza Playwright). La
+proposta è:
+
+- **subito:** la checklist manuale qui sotto, da eseguire alla chiusura di ogni pacchetto,
+  con la console del browser aperta (nessun errore JS è il primo criterio);
+- **da F3.d:** uno smoke test Playwright (skill `girder-web-client`) che copra §5.1 e il lancio di
+  una sessione con worker finto, da eseguire in CI contro lo stack dev.
+
+Prerequisiti: stack dev su `:8080`, `bash build-frontend.sh` dopo ogni modifica JS, un utente
+admin e un utente normale, una collection con un dataset BIDS **sintetico**
+(`sub-01/ses-01/anat/sub-01_ses-01_T1w.nii.gz`, `sub-01/ses-02/...`, sidecar JSON).
+
+### 5.1 Smoke di base (ogni pacchetto)
+
+- [ ] La home e il login si caricano senza errori in console.
+- [ ] I bundle dei tre plugin si caricano: nella scheda Network nessun 404 su
+      `static/built/plugins/...`.
+- [ ] Aprendo un item NIfTI compaiono il viewer e il pannello DIADEMA, e nessuno dei due blocca
+      l'altro (regressione del bug `jQuery`/`Backbone` corretto in C0).
+- [ ] Pagine di configurazione: `#plugins/diadema_pipeline/config` e `#plugins/oauth/config` si
+      aprono e salvano.
+- [ ] Upload di un file nuovo: va a buon fine (regressione dell'assetstore di root, C0).
+- [ ] `bash build-frontend.sh` su un clone pulito, **sull'host**, compila tutti e tre i plugin,
+      `oauth2` compreso; se fallisce, l'errore viene stampato.
+- [ ] XSS (F0.d): creare un item chiamato `<img src=x onerror=alert(1)>.nii.gz` e una radice di
+      dataset con lo stesso nome; aprire Advanced, il pannello batch e il widget risultati.
+      Non deve comparire nessun alert.
+
+### 5.2 Login (S1)
+
+- [ ] La pagina di login mostra il pulsante del provider Keycloak configurato.
+- [ ] Login con un utente Keycloak con email verificata: entra e viene creato o collegato l'account.
+- [ ] Login con un utente con email **non** verificata: compare un errore comprensibile, non una
+      pagina bianca né un traceback, e non si entra.
+- [ ] In `deploy/full`: il login funziona con il certificato reale (nessun errore TLS nel log di Girder).
+- [ ] La registrazione da `RegisterView` mostra ancora i pulsanti OAuth.
+- [ ] Aprire `/api/v1/oauth/provider?redirect=https://example.org/&list=true` e completare il
+      login: il redirect esterno deve essere rifiutato.
+- [ ] Dopo un login riuscito, `girderToken` non resta nella barra degli indirizzi né nella cronologia.
+
+### 5.3 Pannello DIADEMA e task (F0.b)
+
+- [ ] Pannello di sessione: per ogni tool il badge rispecchia `folder.diadema.<tool>.status`
+      (simboli di `status.js`: ⏳ in coda, ↑ upload, ✓ completata, ✗ errore, ⏹ annullata).
+      Oggi nessuno scrive lo stato "in corso": durante l'esecuzione il badge resta su ⏳.
+      La verifica di "… in corso" è in §5.5.
+- [ ] Un run che fallisce mostra ✗ e un messaggio d'errore **senza** percorsi, nomi di file o
+      righe di stderr (solo tipo d'errore ed exit code).
+- [ ] "Conserva cartella soggetto" oggi non compare nel modulo di FreeSurfer (`tools/freesurfer.js`):
+      il default False va verificato via API (`/describe`, già coperto da test).
+- [ ] Con lo stato `error`, il messaggio resta visibile anche dopo un reload, non solo nell'alert.
+- [ ] Clic rapido su ses-01 e poi su ses-02: il pannello indica ses-02 e Run lancia su ses-02.
+- [ ] Due sessioni dello stesso soggetto lanciate una dopo l'altra: i risultati di entrambe
+      restano visibili nel widget risultati e nella cartella `derivatives/<tool>/sub-X/ses-Y/`.
+- [ ] Un upload dei derivati fallito porta la sessione in errore, non a "completata" senza file.
+
+### 5.4 Viewer NIfTI (F0.c)
+
+- [ ] L'upload di un NIfTI popola i metadati (pannello slice, header) senza ricaricare la pagina
+      a mano oltre al primo refresh.
+- [ ] Il pulsante "Parse" (`.g-nifti-parse-item`) funziona con un utente con WRITE sull'item.
+- [ ] Con un utente con sola lettura il pulsante non è utilizzabile o dà un errore chiaro (403).
+- [ ] Viewer: primo/precedente/play/pausa/successivo/ultimo, zoom in/out/reset, auto-livelli,
+      window/level, cambio orientamento funzionano su un volume sintetico.
+- [ ] Il sidecar JSON viene letto e mostrato.
+- [ ] Durante un run DIADEMA in corso, un nuovo parse dell'item **non** fa sparire il badge di
+      stato (la scrittura `$set` non cancella più `diadema`).
+- [ ] La ricerca globale per un testo NIfTI restituisce gli item attesi.
+- [ ] Su un volume sintetico acquisito in sagittale (asse 3 = L-R), il conteggio delle slice
+      assiali e lo slider corrispondono all'asse S-I (F0.d).
+
+### 5.5 Job via HTTPS (F1)
+
+Stesse verifiche di §5.3 per ogni tool migrato, più:
+
+- [ ] Run di una sessione: il badge passa ⏳ → … → ✓ e la barra di progresso del **pannello di
+      sessione** (nuova in F1) avanza; il progresso arriva da `PUT /job/:id`.
+- [ ] Entrare e uscire 5 volte da una sessione con un job attivo: nella scheda Network c'è un solo
+      poller per tool e nessuna richiesta dopo il passaggio a un'altra pagina. Lo stesso per il
+      monitor batch e per il pulsante "Aggiorna".
+- [ ] `#plugins/diadema_pipeline/config` salva anche dopo la rimozione delle impostazioni delle
+      cartelle dei worker.
+- [ ] Cancel su un job **in coda**: il badge passa a ⏹ annullata entro pochi secondi, senza
+      fermarsi su "Annullamento".
+- [ ] Cancel su un job **in corso**: "Annullamento" e poi ⏹ quando il worker si ferma; nessun
+      risultato caricato dopo il cancel.
+- [ ] Il pulsante di reset forzato per job bloccati in "cancelling" non serve più (o non compare);
+      se resta, agisce solo su job DIADEMA.
+- [ ] Worker fermato a metà job: dopo la scadenza del lease la sessione torna "in coda" e poi
+      completa con un altro worker; la UI non resta su "in corso" per sempre.
+- [ ] Batch (`BatchLaunchDialog` → `BatchMonitor`): lancio, avanzamento, "Annulla tutto" e
+      "Aggiorna" funzionano; non compaiono più riferimenti a `celeryTaskId`.
+- [ ] Monitor dei job di Girder (`#jobs`): i job DIADEMA hanno stato e log coerenti col pannello.
+- [ ] Ingestione (F1.e): caricando 20 NIfTI insieme l'interfaccia resta reattiva e tutti ricevono
+      i metadati; nella ricerca non si trovano più item cercando nome dell'istituto o numero di serie.
+- [ ] Il pannello metadati del viewer non mostra `InstitutionName`, `InstitutionAddress`,
+      `DeviceSerialNumber`, `StationName` né date di acquisizione, dopo l'upload e dopo "Parse".
+
+### 5.6 Storage S3 (F2)
+
+- [ ] Upload da browser di un NIfTI grande: va diretto a MinIO (nella scheda Network la PUT va
+      all'URL prefirmato) e l'item compare con i metadati.
+- [ ] Download e visualizzazione dal viewer di un file su S3.
+- [ ] Import di un bucket esistente dalla pagina assetstore dell'admin: le cartelle compaiono,
+      e dopo l'ingest gli item hanno i metadati NIfTI.
+- [ ] Cancellazione di una cartella su S3: la cartella sparisce (coda `local` attiva).
+
+### 5.6b App trame (T0–T5)
+
+Prerequisiti: app avviata contro lo stack dev, un dataset BIDS sintetico con almeno un soggetto
+con due sessioni, derivati MRIQC, FreeSurfer e LST-AI sintetici (anche vecchi, senza `ses-`), due
+utenti con permessi diversi. Accanto alla checklist servono test automatici del layer dati e del
+motore del viewer.
+
+**T1, repository**
+- [ ] Login con un utente Girder; con credenziali sbagliate compare un errore chiaro.
+- [ ] Ogni utente vede solo collection, cartelle e item a cui ha accesso in Girder (provare con due utenti).
+- [ ] Token scaduto o revocato: l'app torna al login senza traceback a schermo.
+- [ ] Navigazione collection → soggetto → sessione → item; i tool DIADEMA mostrano lo stesso stato del web client.
+- [ ] Ricerca per soggetto, sessione e modalità; i risultati rispettano i permessi.
+- [ ] La scheda item non mostra metadati di acquisizione fuori dall'elenco consentito.
+- [ ] Utenti, gruppi e permessi: un utente non admin non vede i comandi che non può usare, e se li forza Girder risponde 403.
+- [ ] Chiudendo la sessione la cache sul server viene cancellata.
+
+**T2, viewer**
+- [ ] Il viewer si apre dalla shell in un processo suo; due utenti hanno viewer separati (lo scorrimento dell'uno non muove l'altro).
+- [ ] Avvio senza GPU (OSMesa) e, se disponibile, con GPU (EGL).
+- [ ] T1w e FLAIR nei tre piani con orientamento corretto (lettere R/L, A/P, S/I coerenti con un volume sintetico asimmetrico).
+- [ ] Window/level, zoom, scorrimento e cursore sincronizzato; coordinate uguali a quelle di un altro viewer sullo stesso file.
+- [ ] `aseg` (anche da `.mgz`) con nomi e colori FreeSurfer e legenda; etichette fuori tabella segnalate.
+- [ ] Opacità a 0,5 visivamente a metà (non al quadrato).
+- [ ] Maschera su griglia diversa: allineata con l'avviso "griglia diversa"; maschera in un altro spazio (bbox disgiunti): rifiutata.
+- [ ] Tabelle IQM MRIQC e statistiche FreeSurfer coerenti con i JSON; report HTML MRIQC senza script esterni.
+- [ ] Dicitura "risultati di ricerca, non diagnosi" su metriche e lesioni; tool in errore o non eseguito: messaggio chiaro.
+
+**T3, upload e organizzazione**
+- [ ] Upload di un NIfTI valido: nuovo item, l'originale non viene toccato.
+- [ ] Upload di un file non NIfTI (o NIfTI corrotto): rifiutato con messaggio chiaro.
+- [ ] Utente senza WRITE sulla cartella: il 403 di Girder è mostrato, nessun file scritto.
+- [ ] Creazione e spostamento di cartelle, modifica metadati; confronto affiancato di due sessioni con slice sincronizzate.
+
+**T4, job**
+- [ ] Lancio di un tool su una sessione e in batch; errori di validazione del server mostrati così come sono.
+- [ ] Barra di avanzamento e stato coerenti con il web client; un solo polling attivo.
+- [ ] Annullamento e reset mostrano lo stato reale restituito dal server.
+
+**T5, deploy**
+- [ ] In `deploy/full` l'app è raggiungibile solo via HTTPS dietro nginx e il login passa da Keycloak.
+- [ ] Oltre il tetto di viewer contemporanei compare un messaggio, non un errore.
+- [ ] Due utenti non vedono la cache né lo stato l'uno dell'altro.
+
+### 5.7 Coorti e batch su larga scala (F3)
+
+- [ ] Pannello coorte: i filtri accettano solo i campi previsti; il conteggio si aggiorna.
+- [ ] Un utente vede nel conteggio e nell'export solo le immagini delle cartelle a cui ha accesso
+      (provare con due utenti e due collection).
+- [ ] Export CSV e TSV: il file si scarica, ha le colonne attese e **nessun** campo identificativo.
+- [ ] Coorte salvata: riaprendola ricarica gli stessi id anche se nel frattempo arrivano nuovi dati.
+- [ ] Lancio batch da coorte su qualche centinaio di sessioni: il dialogo resta reattivo, il
+      monitor pagina gli stati.
+- [ ] Le metriche LST-AI sono etichettate come risultati di ricerca, non come diagnosi.
+
+### 5.8 Provenienza (F4)
+
+- [ ] Nei metadati di un derivato compaiono tool, versione, parametri, `job_id`, sorgente e data.
+- [ ] Rilanciando la stessa sessione il derivato precedente resta disponibile (nuova versione o
+      nuovo item), non viene sovrascritto.
+
+---
+
+## 6. Rischi aperti
+
+- Fino a F1.c i worker con volumi persistenti tengono su disco dati derivati dei pazienti.
+- Fino a F1.c chi ha WRITE su una cartella può scrivere risultati DIADEMA arbitrari.
+- Fino a F1.c ogni job riceve un token utente di 24 ore con accesso a tutti i dati dell'utente.
+- S1 richiede che la CA di Keycloak sia nel bundle del container in `deploy/full`.
+- Fuori dall'alfa: submitter SLURM, scope token per sessione, libreria di import massivo,
+  anonimizzazione e defacing in ingresso, accordi GDPR con gli enti esterni.

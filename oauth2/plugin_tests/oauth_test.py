@@ -1561,3 +1561,172 @@ class OauthTest(base.TestCase):
             self.mockOtherRequest
         ):
             self._testOauth(providerInfo)
+
+    # --- Keycloak: email_verified e verifica TLS (client mockato, nessuna rete) ---
+
+    def _keycloakGetUser(self, userinfo):
+        """
+        Esegue Keycloak.getUser con un KeycloakOpenID finto; restituisce (utente, kwargs
+        con cui il client e' stato costruito).
+        """
+        from unittest import mock
+
+        from girder_oauth.providers import keycloak as kc
+
+        built = {}
+
+        class FakeKeycloakOpenID:
+            def __init__(self, **kwargs):
+                built.update(kwargs)
+                self.connection = mock.Mock(headers={})
+
+            def userinfo(self, accessToken):
+                return userinfo
+
+        Setting().set(PluginSettings.KEYCLOAK_SERVER_URL, 'https://kc.example.test')
+        Setting().set(PluginSettings.KEYCLOAK_REALM, 'realm')
+        Setting().set(PluginSettings.KEYCLOAK_CLIENT_ID, 'cid')
+        Setting().set(PluginSettings.KEYCLOAK_CLIENT_SECRET, 'secret')
+        with mock.patch.object(kc, 'KeycloakOpenID', FakeKeycloakOpenID):
+            provider = kc.Keycloak('https://girder.test/callback')
+            return provider.getUser({'access_token': 'tok'}), built
+
+    def _keycloakInfo(self, **extra):
+        info = {'sub': 'kc-sub-1', 'email': 'nuovo@example.test',
+                'given_name': 'Nuovo', 'family_name': 'Utente'}
+        info.update(extra)
+        return info
+
+    def testKeycloakUnverifiedEmailRejected(self):
+        """
+        Con email_verified false o assente il login va rifiutato e non deve nascere
+        alcun utente.
+        """
+        from girder.exceptions import RestException
+
+        for extra in ({'email_verified': False}, {}):
+            before = User().find().count()
+            with self.assertRaises(RestException):
+                self._keycloakGetUser(self._keycloakInfo(**extra))
+            self.assertEqual(User().find().count(), before)
+            self.assertIsNone(User().findOne({'email': 'nuovo@example.test'}))
+
+    def testKeycloakUnverifiedEmailDoesNotLinkExistingAccount(self):
+        """
+        Una email non verificata uguale a quella di un account esistente non deve
+        collegare l'identita' Keycloak a quell'account (account takeover).
+        """
+        from girder.exceptions import RestException
+
+        info = self._keycloakInfo(email='rocky@phila.pa.us', sub='attacker-sub',
+                                  email_verified=False)
+        try:
+            self._keycloakGetUser(info)
+        except RestException:
+            pass
+        admin = User().load(self.adminUser['_id'], force=True)
+        self.assertFalse(admin.get('oauth'))
+
+    def testKeycloakVerifiedEmailLogin(self):
+        """Regressione: con email_verified true il login riesce e crea l'utente."""
+        user, _ = self._keycloakGetUser(self._keycloakInfo(email_verified=True))
+        self.assertEqual(user['email'], 'nuovo@example.test')
+        self.assertEqual(user['oauth'][0]['provider'], 'keycloak')
+        self.assertEqual(user['oauth'][0]['id'], 'kc-sub-1')
+
+    def testKeycloakDoesNotDisableTlsVerification(self):
+        """Il client Keycloak non deve essere costruito con verify=False."""
+        _, built = self._keycloakGetUser(self._keycloakInfo(email_verified=True))
+        self.assertIsNot(built.get('verify', True), False)
+        self.assertTrue(built.get('verify', True))
+
+    def testKeycloakGetTokenDoesNotDisableTlsVerification(self):
+        """Idem per getToken (scambio del code)."""
+        from unittest import mock
+
+        from girder_oauth.providers import keycloak as kc
+
+        built = {}
+
+        class FakeKeycloakOpenID:
+            def __init__(self, **kwargs):
+                built.update(kwargs)
+                self.connection = mock.Mock(headers={})
+
+            def token(self, **kwargs):
+                return {'access_token': 'tok'}
+
+        Setting().set(PluginSettings.KEYCLOAK_SERVER_URL, 'https://kc.example.test')
+        with mock.patch.object(kc, 'KeycloakOpenID', FakeKeycloakOpenID), \
+                mock.patch.object(kc, 'getApiUrl', return_value='https://girder.test/api/v1'):
+            kc.Keycloak('https://girder.test/callback').getToken('code')
+        self.assertTrue(built.get('verify', True))
+
+    # --- Open redirect: il redirect fornito dal client va validato ---
+    # Scelta: i redirect non validi vengono RIFIUTATI con 400 (non sostituiti con la root),
+    # sia alla richiesta della lista provider sia nel callback (lo state puo' essere forgiato).
+
+    BAD_REDIRECTS = [
+        'https://evil.example/',
+        '//evil.example/',
+        '/\\evil.example',
+        'javascript:alert(1)',
+        'ftp://localhost/',
+        # Bypass trovati in revisione: tab/a capo tolti da urlparse, backslash prima di '@'
+        # (il browser lo legge come '/'), userinfo.
+        '/\t/evil.example',
+        '/\n/evil.example',
+        'http://evil.example\\@127.0.0.1/',
+        'http://evil.example\\@localhost/',
+        'http://localhost@evil.example/',
+    ]
+
+    def _enableGoogle(self):
+        Setting().set(PluginSettings.PROVIDERS_ENABLED, ['google'])
+        Setting().set(PluginSettings.GOOGLE_CLIENT_ID, 'cid')
+        Setting().set(PluginSettings.GOOGLE_CLIENT_SECRET, 'secret')
+
+    def testProviderListRejectsExternalRedirect(self):
+        """La lista provider rifiuta redirect esterni o con schema non http(s) e non emette state."""
+        self._enableGoogle()
+        for redirect in self.BAD_REDIRECTS:
+            resp = self.request('/oauth/provider', params={'redirect': redirect, 'list': True})
+            self.assertStatus(resp, 400)
+
+    def testProviderListAcceptsRelativeRedirect(self):
+        """Regressione: un redirect relativo (un solo '/') resta accettato."""
+        self._enableGoogle()
+        resp = self.request('/oauth/provider', params={'redirect': '/#foo/bar', 'list': True})
+        self.assertStatusOk(resp)
+        self.assertTrue(resp.json)
+
+    def testCallbackRejectsForgedStateRedirect(self):
+        """
+        Il callback rivalida il redirect: uno state con token CSRF valido ma redirect esterno
+        non deve portare al redirect (e quindi alla consegna di girderToken).
+        """
+        self._enableGoogle()
+        for redirect in self.BAD_REDIRECTS:
+            csrf = Token().createToken(days=0.25)
+            resp = self.request('/oauth/google/callback', isJson=False, params={
+                'state': '%s.%s' % (csrf['_id'], redirect), 'code': 'x'})
+            self.assertStatus(resp, 400)
+            self.assertNotIn('Location', resp.headers)
+
+    def testValidateRedirectDependsOnServerOrigin(self):
+        """
+        Con Girder servito su un host pubblico in https: localhost e http sono rifiutati,
+        lo stesso host in https è accettato, un netloc non valido dà 400 e non 500.
+        """
+        from unittest import mock
+        from girder.exceptions import RestException
+        from girder_oauth import rest as oauthRest
+
+        with mock.patch.object(oauthRest, 'getApiUrl',
+                               return_value='https://girder.example/api/v1'):
+            self.assertEqual(oauthRest._validateRedirect('https://girder.example/#foo?a=1'),
+                             'https://girder.example/#foo?a=1')
+            for redirect in ('http://localhost/', 'http://girder.example/#foo',
+                             'http://[girder.example]/'):
+                with self.assertRaises(RestException):
+                    oauthRest._validateRedirect(redirect)

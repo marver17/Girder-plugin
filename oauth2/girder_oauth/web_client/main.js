@@ -15,5 +15,10 @@ if (girderToken) {
 
     const queryParams = new URLSearchParams(window.location.search);
     queryParams.delete('girderToken');
-    window.location.search = queryParams.toString();
+    const search = queryParams.toString();
+    // Senza ricaricare la pagina e sostituendo la voce di cronologia che contiene il token
+    window.history.replaceState(
+        null, '',
+        window.location.pathname + (search ? '?' + search : '') + window.location.hash
+    );
 }

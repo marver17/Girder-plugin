@@ -6,7 +6,7 @@ from girder import events
 from girder.constants import AccessType
 from girder.exceptions import RestException
 from girder.api.describe import Description, autoDescribeRoute
-from girder.api.rest import Resource
+from girder.api.rest import Resource, getApiUrl
 from girder.api import access
 from girder.models.setting import Setting
 from girder.models.user import User
@@ -14,6 +14,36 @@ from girder.models.token import Token
 
 from . import providers
 from .settings import PluginSettings
+
+
+def _validateRedirect(redirect):
+    """
+    Accetta solo path relativi con un solo '/' o URL http(s) con la stessa origine
+    di Girder (ricavata da getApiUrl); altrimenti RestException 400 (open redirect).
+    """
+    # Backslash e caratteri di controllo/spazio: urlparse li tratta diversamente dal browser
+    # (tab e a capo vengono tolti, '\' diventa '/'), aprendo bypass verso altri host.
+    if any(c == '\\' or ord(c) <= 0x20 or ord(c) == 0x7f for c in redirect):
+        raise RestException('Invalid redirect location.')
+    if redirect.startswith('/') and not redirect.startswith('//'):
+        return redirect
+    own = urlparse(getApiUrl())
+    try:
+        parsed = urlparse(redirect)
+        hostname = parsed.hostname
+    except ValueError:  # netloc non valido (es. caratteri che NFKC trasforma in '/' o '@')
+        raise RestException('Invalid redirect location.')
+    # 'localhost' ammesso solo se Girder stesso gira in locale (sviluppo/test).
+    allowed = {own.hostname}
+    if own.hostname in ('localhost', '127.0.0.1', '::1'):
+        allowed.add('localhost')
+    # Se Girder è servito in https non si scende a http: il token viaggerebbe in chiaro.
+    schemes = ('https',) if own.scheme == 'https' else ('http', 'https')
+    # shortcut: si confronta solo l'host (porta ignorata, nginx passa Host senza porta);
+    # passare al netloc completo se servono porte diverse sullo stesso host da escludere
+    if parsed.scheme in schemes and '@' not in parsed.netloc and hostname in allowed:
+        return redirect
+    raise RestException('Invalid redirect location.')
 
 
 class OAuth(Resource):
@@ -52,7 +82,8 @@ class OAuth(Resource):
         if not redirect:
             raise RestException('No redirect location (state="%s").' % state)
 
-        return redirect
+        # Lo state puo' essere forgiato: si rivalida il redirect anche qui
+        return _validateRedirect(redirect)
 
     @access.public
     @autoDescribeRoute(
@@ -73,6 +104,7 @@ class OAuth(Resource):
             if providerName in enabledNames
         ]
         if enabledProviders:
+            _validateRedirect(redirect)
             state = self._createStateToken(redirect)
         else:
             state = None

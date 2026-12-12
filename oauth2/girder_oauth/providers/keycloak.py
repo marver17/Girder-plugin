@@ -93,7 +93,6 @@ class Keycloak(ProviderBase):
             'server_url': serverUrl,
             'client_id': self.getClientIdSetting(),
             'realm_name': self.getRealm(),
-            "verify" : False
         }
         if client_secret:
             keycloak_openid_args['client_secret_key'] = client_secret
@@ -124,8 +123,6 @@ class Keycloak(ProviderBase):
             'server_url': serverUrl,
             'client_id': self.getClientIdSetting(),
             'realm_name': self.getRealm(),
-            "verify" : False
-
         }
         if client_secret:
             keycloak_openid_args['client_secret_key'] = client_secret
@@ -140,6 +137,10 @@ class Keycloak(ProviderBase):
         oauthId = user_data.get('sub')
         if not oauthId:
             raise RestException('Keycloak did not return user ID.', code=502)
+
+        # Solo email verificate: altrimenti si potrebbe collegare un account esistente
+        if user_data.get('email_verified') is not True:
+            raise RestException('Keycloak email address is not verified.', code=403)
 
         email = user_data.get('email')
         if not email:

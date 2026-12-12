@@ -5,7 +5,7 @@
 #
 # Uso:
 #   entrypoint-girder.sh serve   → uvicorn girder.asgi:app
-#   entrypoint-girder.sh worker  → celery worker (coda 'celery')
+#   entrypoint-girder.sh worker  → celery worker (code 'celery' e 'local')
 
 set -e
 
@@ -41,8 +41,11 @@ install_plugins() {
 # copiandolo su site-packages — scrivibile nel container senza problemi di permessi.
 restore_built_frontends() {
     echo "──── Ripristino frontend pre-compilati ──────────────────────────"
-    for plugin_name in nifti_viewer diadema_pipeline; do
-        local pkg_mod="girder_${plugin_name}"
+    # cartella plugin:modulo Python (oauth2 → girder_oauth)
+    for entry in oauth2:girder_oauth nifti_viewer:girder_nifti_viewer \
+                 diadema_pipeline:girder_diadema_pipeline; do
+        local plugin_name="${entry%%:*}"
+        local pkg_mod="${entry##*:}"
         local site_dir
         site_dir=$(python3 -c "import ${pkg_mod}; import os; print(os.path.dirname(${pkg_mod}.__file__))" 2>/dev/null)
         if [ -z "$site_dir" ]; then
@@ -87,11 +90,14 @@ case "${1:-serve}" in
         exec uvicorn girder.asgi:app --host 0.0.0.0 --port "${GIRDER_PORT:-8080}"
         ;;
     worker)
-        echo "=== Avvio Celery worker (coda: celery) ==="
+        echo "=== Avvio Celery worker (code: celery, local) ==="
+        # 'local': coda in cui Girder 5 accoda le proprie operazioni su DB/assetstore
+        # (cancellazione/copia cartelle, import da assetstore). Richiede accesso al DB
+        # e all'assetstore: va servita solo dal nodo Girder, mai da worker remoti.
         exec celery -A girder_worker.app worker \
             --loglevel=info \
             --pool=solo \
-            --queues=celery \
+            --queues=celery,local \
             --concurrency=1 \
             --heartbeat-interval=0
         ;;

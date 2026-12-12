@@ -4,12 +4,13 @@
 
 set -e
 
-# Variabili d'ambiente per i servizi Docker
-export GIRDER_MONGO_URI=mongodb://mongodb:27017/girder
-export GIRDER_REDIS_URL=redis://redis:6379
-export GIRDER_NOTIFICATION_REDIS_URL=redis://redis:6379
-export CELERY_BROKER_URL=amqp://girder:girder@rabbitmq:5672//
-export CELERY_RESULT_BACKEND=mongodb://mongodb:27017/girder
+# Variabili d'ambiente per i servizi Docker (i valori già impostati dal compose,
+# es. credenziali RabbitMQ da .env, hanno la precedenza sui default).
+export GIRDER_MONGO_URI="${GIRDER_MONGO_URI:-mongodb://mongodb:27017/girder}"
+export GIRDER_REDIS_URL="${GIRDER_REDIS_URL:-redis://redis:6379}"
+export GIRDER_NOTIFICATION_REDIS_URL="${GIRDER_NOTIFICATION_REDIS_URL:-redis://redis:6379}"
+export CELERY_BROKER_URL="${CELERY_BROKER_URL:-amqp://girder:girder@rabbitmq:5672//}"
+export CELERY_RESULT_BACKEND="${CELERY_RESULT_BACKEND:-mongodb://mongodb:27017/girder}"
 export PYTHONUNBUFFERED=1
 # URL del server Girder raggiungibile dai container worker (usato da _patch_gw_task_prerun)
 export GIRDER_API_URL="${GIRDER_API_URL:-http://girder:8080/api/v1}"
@@ -27,12 +28,15 @@ case "${1:-all}" in
     ;;
   worker)
     echo "=== Avvio Celery worker ==="
-    # Ascolta solo la coda 'celery' (default). Le code dei tool DIADEMA
-    # (diadema_mriqc, freesurfer, lstai) sono servite dai container worker dedicati.
+    # Code 'celery' (job generici) e 'local': Girder 5 vi accoda le proprie operazioni
+    # su DB/assetstore (cancellazione/copia cartelle, import da assetstore, girder/tasks.py).
+    # Senza consumer su 'local' quelle operazioni restano in coda per sempre.
+    # 'local' va servita solo qui, sul nodo Girder, mai da worker remoti.
+    # Le code dei tool DIADEMA (diadema_mriqc, freesurfer, lstai) sono dei worker dedicati.
     # --heartbeat-interval=0: con --pool=solo il thread principale è bloccato durante
     # l'esecuzione dei task → nessun heartbeat AMQP → RabbitMQ chiude la connessione
     # dopo 60 s → ack fallisce → re-delivery. 0 disabilita l'heartbeat lato client.
-    exec celery -A girder_worker.app worker -l info --pool=solo --queues=celery --heartbeat-interval=0
+    exec celery -A girder_worker.app worker -l info --pool=solo --queues=celery,local --heartbeat-interval=0
     ;;
   all)
     echo "=== Avvio Girder server in background ==="
@@ -40,8 +44,8 @@ case "${1:-all}" in
     GIRDER_PID=$!
 
     echo "=== Avvio Celery worker in background ==="
-    # Ascolta solo la coda 'celery'. Le code dei tool DIADEMA sono dei worker dedicati.
-    celery -A girder_worker.app worker -l info --pool=solo --queues=celery --heartbeat-interval=0 &
+    # Code 'celery' e 'local' (vedi caso 'worker'). Le code dei tool DIADEMA sono dei worker dedicati.
+    celery -A girder_worker.app worker -l info --pool=solo --queues=celery,local --heartbeat-interval=0 &
     WORKER_PID=$!
 
     echo ""

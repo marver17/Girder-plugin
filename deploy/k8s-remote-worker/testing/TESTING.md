@@ -88,7 +88,7 @@ generata dallo stack `deploy/full`.
     getent hosts mongodb   # atteso: nessun output / errore di risoluzione
   ```
 - Nessuna variabile d'ambiente del container deve puntare a MongoDB
-  (`CELERY_RESULT_BACKEND=rpc://` nel compose, non `mongodb://...`).
+  (`CELERY_RESULT_BACKEND=cache+memory://` nel compose, non `mongodb://...` né `rpc://`).
 
 ## 6. Pulizia
 

@@ -1,0 +1,13 @@
+# Il contesto di build è la root del repo: le immagini devono partire da sorgenti
+# puliti (dipendenze npm e bundle vite vengono rigenerati nel Dockerfile).
+.git
+**/node_modules
+**/web_client/dist
+**/__pycache__
+**/*.egg-info
+**/build
+# Segreti per ambiente: mai nell'immagine.
+.env
+**/.env
+freesurfer_license.txt
+**/freesurfer_license.txt

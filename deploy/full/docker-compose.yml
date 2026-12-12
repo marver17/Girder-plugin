@@ -347,7 +347,8 @@ services:
       - certs:/etc/nginx/certs:ro
     restart: unless-stopped
 
-  # ── Celery worker ───────────────────────────────────────────────────────────
+  # ── Celery worker – code 'celery' e 'local' (operazioni interne di Girder 5 ─
+  #    su DB/assetstore: per questo monta l'assetstore) ─────────────────────────
 
   celery-worker:
     image: diadema-girder:latest
@@ -359,6 +360,7 @@ services:
     volumes:
       - ../../:/workspace
       - girder_data:/home/girder/.local
+      - girder_assetstore:${GIRDER_ASSETSTORE_PATH:-/data/assetstore}
       - certs:/etc/nginx/certs:ro
     entrypoint: ["/sbin/tini", "--"]
     command: ["bash", "/workspace/deploy/testing/entrypoint-girder.sh", "worker"]

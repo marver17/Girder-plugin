@@ -9,6 +9,12 @@ services:
       - mongodb_data:/data/db
     environment:
       - MONGO_INITDB_DATABASE=girder
+    # Con il default di 1024 file aperti mongod va in WT_PANIC ("Too many open
+    # files") sotto il carico dei plugin_tests, che creano e cancellano molti DB.
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
     restart: unless-stopped
     ports:
       - "127.0.0.1:27017:27017" # solo localhost in produzione
@@ -61,6 +67,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INSTALL_TEST_DEPS: "true"   # pytest-girder per i plugin_tests (solo dev)
+    image: girder-dev:latest
     container_name: girder-dev
     networks:
       - girder-dev-net
@@ -86,6 +95,8 @@ services:
       - .:/workspace
       - ./oauth2:/girder/oauth2
       - girder_data:/home/girder/.local
+      # assetstore condiviso: deleteFolderTask (coda local) gira nel worker
+      - girder_assetstore:/data/assetstore
       - girder_node_modules:/girder/girder/web/node_modules
     ports:
       - "8080:8080"
@@ -99,6 +110,35 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+
+  # Worker Celery di Girder – code 'celery' (job generici) e 'local' (operazioni
+  # interne di Girder 5 su DB/assetstore: cancellazione/copia cartelle, import).
+  # Stessa immagine e stessi volumi di 'girder': i task 'local' hanno bisogno del
+  # DB e dell'assetstore. Non va mai spostato su un nodo remoto.
+  girder-worker:
+    image: girder-dev:latest
+    container_name: girder-dev-worker
+    networks:
+      - girder-dev-net
+    depends_on:
+      girder:
+        condition: service_started
+    environment:
+      - GIRDER_MONGO_URI=mongodb://mongodb:27017/girder
+      - GIRDER_REDIS_URL=redis://redis:6379
+      - GIRDER_NOTIFICATION_REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=amqp://${RABBITMQ_USER:-girder}:${RABBITMQ_PASS:-girder}@rabbitmq:5672//
+      - CELERY_RESULT_BACKEND=mongodb://mongodb:27017/girder
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - .:/workspace
+      - girder_data:/home/girder/.local
+      # assetstore condiviso: deleteFolderTask (coda local) gira nel worker
+      - girder_assetstore:/data/assetstore
+    entrypoint: ["/sbin/tini", "--"]
+    command: ["bash", "/workspace/start-dev.sh", "worker"]
+    user: girder
+    restart: unless-stopped
 
   # DIADEMA – MRI QC worker (nipreps/mriqc, coda diadema_mriqc)
   diadema-mriqc-worker:
@@ -221,6 +261,8 @@ volumes:
     name: girder-dev-rabbitmq
   girder_data:
     name: girder-dev-data
+  girder_assetstore:
+    name: girder-dev-assetstore
   girder_node_modules:
     name: girder-dev-node-modules
   diadema_mriqc_data:

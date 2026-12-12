@@ -28,6 +28,9 @@ RUN apt-get update && apt-get install -qy \
     curl \
     locales \
     ca-certificates \
+    # tzdata: kombu/celery fanno ZoneInfo("UTC") all'import; senza, il worker
+    # Celery di Girder (code celery/local) va in crash-loop all'avvio.
+    tzdata \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Non-root user
@@ -61,6 +64,8 @@ RUN pip install --no-cache-dir /girder
 
 # ── Plugin: oauth2 ───────────────────────────────────────────────────────────
 COPY ./oauth2 /plugins/oauth2
+RUN cd /plugins/oauth2/girder_oauth/web_client && \
+    npm install && npm run build
 RUN pip install --no-cache-dir /plugins/oauth2
 
 # ── Plugin: nifti_viewer (with frontend build) ───────────────────────────────
@@ -77,6 +82,13 @@ RUN pip install --no-cache-dir /plugins/diadema_pipeline
 
 # Trim npm cache to reduce image size
 RUN npm cache clean --force
+
+# Dipendenze di test (pytest-girder & co.): solo nell'immagine di sviluppo,
+# attivate dal docker-compose.yml di root con INSTALL_TEST_DEPS=true.
+ARG INSTALL_TEST_DEPS=false
+RUN if [ "$INSTALL_TEST_DEPS" = "true" ]; then \
+        pip install --no-cache-dir pytest "pytest-girder==5.0.27" httmock; \
+    fi
 
 # I plugin sopra sono installati come root: le rispettive dist-info nel venv
 # risultano root-owned. A runtime l'entrypoint reinstalla i plugin da /workspace

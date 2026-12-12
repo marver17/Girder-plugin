@@ -33,13 +33,22 @@ cd deploy/full    && docker compose up -d --build   # + nginx TLS, WireGuard gat
 ```
 
 Tests use `pytest-girder`, which spins up an in-process Girder server. Run them
-inside the girder container (the plugins and Girder itself must be importable):
+inside the girder container (the dev image installs the test deps via the
+`INSTALL_TEST_DEPS` build arg). `--mongo-uri` is required: pytest-girder defaults to
+`localhost:27017`, which does not exist inside the container. Run **one plugin per
+invocation** — the three `plugin_tests/` packages and their `conftest.py` collide if
+collected together.
 
 ```bash
-docker compose exec girder pytest /workspace/diadema_pipeline/plugin_tests/ -v
-docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/ -v
-docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/nifti_viewer_test.py::test_name -v
+M="--mongo-uri=mongodb://mongodb:27017"
+docker compose exec girder pytest /workspace/diadema_pipeline/plugin_tests/ -v $M
+docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/ -v $M
+docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/nifti_viewer_test.py::test_name -v $M
+docker compose exec girder pytest /workspace/oauth2/plugin_tests/ -v $M
 ```
+
+Each test module declares `pytestmark = pytest.mark.plugin("<entry point>")` (the oauth2
+entry point is `oauth`), and `server.request(path=...)` paths are relative to `/api/v1`.
 
 Python changes to a plugin require reinstalling it (`pip install /workspace/<plugin>`) or
 restarting the container — the deploy entrypoints reinstall from `/workspace` on boot.
@@ -78,6 +87,23 @@ These are Girder 5 APIs; do not replace them with hand-rolled equivalents.
 
 Sources: [Girder plugin development docs](https://girder.readthedocs.io/en/latest/plugin-development.html).
 
+## Job model: two kinds of queue (decision, Dec 2026)
+
+- **Girder's own queues (`local`, `celery`) — Celery + RabbitMQ, on the Girder node only.**
+  Girder 5 core requires this: folder/collection delete and copy and assetstore import run as
+  `@app.task(queue='local')` (`girder/tasks.py`), so a worker consuming `local` must exist next to
+  Girder (DB + assetstore access). Never serve `local` from a remote node, and never put heavy
+  compute on it. The generic worker (`girder-worker` in dev, `celery-worker` in
+  testing/full) consumes `celery,local` and mounts the assetstore.
+- **DIADEMA compute pipelines — target is "option B" of `.claude/skills/distributed-jobs`
+  (pull over HTTPS).** Jobs are ordinary `girder_jobs` documents with
+  `handler="diadema_pull"`; workers claim them via a REST endpoint and report progress and state
+  with `PUT /job/:id` using the job token. Only delivery and cancellation change compared with
+  Celery. No parallel queue model, no forced Mongo status writes: transitions go through
+  `Job().updateJob`/`cancelJob` and `jobs.status.validTransitions`.
+  **Migration in progress:** until a tool is migrated, it still runs on its Celery queue
+  (`diadema_mriqc`, `freesurfer`, `lstai`) and everything below about `worker_entry.py` applies.
+
 ## The DIADEMA pipeline: how a job actually flows
 
 `diadema_pipeline` is the only non-trivial plugin. Two parallel REST surfaces exist for every
@@ -86,6 +112,16 @@ which fans out over the NIfTI items of a BIDS session). Status is mirrored betwe
 `_propagate_item_status_to_session` / `_propagate_session_status_to_items` in
 [rest.py](diadema_pipeline/girder_diadema_pipeline/rest.py); a change to one path usually needs the
 mirror in the other.
+
+A third surface, **batch** (`/batch/run/:toolId`, `/batch/:batchId/status|cancel`), is a pure
+fan-out over session runs: one request dispatches N independent session runs (N Girder Jobs,
+N Celery tasks). There is no batch task on the worker side. The `DiademaBatch` document
+([models/batch.py](diadema_pipeline/girder_diadema_pipeline/models/batch.py)) only records what was
+launched; progress is always read from `folder.diadema.<tool>.status`. Batch and single-session
+runs share `_validate_run_params`, `_build_session_task_kwargs`, `_claim_session` and
+`_cancel_session_job`, so that defaults and validation are applied in one place. Don't fork that
+logic into a batch-specific copy. Batches are capped at `_MAX_BATCH_TARGETS` per request because
+KEDA creates one pod per queued message.
 
 State lives on the Girder document under the `diadema` field (per-tool sub-documents), written by
 `update_diadema_tool` / `update_diadema_tool_on_folder`.
@@ -110,7 +146,8 @@ relying on it blindly; this is a synthesis, not a guarantee every step is comple
 2. **REST routes** in `rest.py`: add both the item-level and session-level route for the tool.
    Wire `_propagate_item_status_to_session` and `_propagate_session_status_to_items` in *both*
    directions — this is the step most likely to be forgotten, since each mirror function alone
-   looks sufficient.
+   looks sufficient. Batch support comes for free if the session route goes through the shared
+   session helpers (see above).
 3. **State field**: use `update_diadema_tool` / `update_diadema_tool_on_folder` to write the
    tool's sub-document under `diadema`; don't invent a parallel field.
 4. **Settings** (if the tool needs configurable paths/options): register via
@@ -144,6 +181,10 @@ comment; read them before touching anything there. The invariants that repeatedl
   from reaching `SUCCESS`.
 - The `girder_api_url` embedded in a task by the producer is rewritten unconditionally to this
   worker's own `GIRDER_API_URL` — the producer's hostname is meaningless to a remote worker.
+- Every worker command (compose stacks and the K8s `ScaledJob`s) runs with `--pool=solo
+  --heartbeat-interval=0`. With the solo pool, the main thread is blocked while a task runs, so it
+  sends no AMQP heartbeats. RabbitMQ then drops the connection after 60 s, the ack fails, and the
+  message is redelivered in an endless loop. Keep both flags on any new worker.
 - `DIADEMA_WORKER_MAX_TASKS` makes a worker self-terminate after N tasks. Set it only for
   Kubernetes `Job`-based workers (KEDA `ScaledJob`); never for the long-running compose workers.
 
@@ -157,7 +198,9 @@ comment; read them before touching anything there. The invariants that repeatedl
   avoid a hairpin through nginx.
 - **`deploy/k8s-remote-worker/`** offloads compute to an external cluster over WireGuard; its
   `README.md` and `CONNECTING-GIRDER-TO-CLUSTER.md` are the operational reference. Remote workers
-  use `CELERY_RESULT_BACKEND=rpc://` since MongoDB is unreachable from there.
+  use `CELERY_RESULT_BACKEND=cache+memory://` since MongoDB is unreachable from there (not
+  `rpc://`: it needs write rights on `amq.default`, which the restricted RabbitMQ user lacks — see
+  `secret.example.yaml`).
 - `.env` files, `freesurfer_license.txt` and the internal CA are git-ignored and per-environment.
   Cluster IPs and hostnames are redacted from commits.
 

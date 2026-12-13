@@ -13,7 +13,16 @@ dependencies = [
 
 [project.optional-dependencies]
 # nibabel serve solo agli script di verifica/dati sintetici, non all'app
-dev = ["nibabel", "numpy", "pytest"]
+dev = ["nibabel", "numpy", "pytest", "responses"]
+# shell = dipendenze aggiuntive della shell dati (T1). Attenzione: trame-slicer sta nelle dipendenze base,
+# quindi e' installato comunque; l'isolamento dal viewer vale solo a livello di import (testato), non di installazione.
+shell = ["trame>=3", "trame-vuetify", "girder-client"]
+
+[project.scripts]
+diadema-shell = "diadema_trame.shell.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]  # i test girano anche senza installare il pacchetto (non tira dentro trame-slicer)

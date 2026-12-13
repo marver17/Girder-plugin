@@ -58,7 +58,7 @@ Scelte già prese:
 | F0.b | Igiene dei task (errori, upload, `ses-`, `keepSubjectsDir`) | Committato (e394e0a) |
 | F0.c | `nifti_viewer`: log, `$set`, scope di `parseNifti` | Committato (8856363) |
 | F1.a–F1.f | Job via HTTPS (opzione B) | F1.a committato (21a6890); F1.b fatto (worker `diadema-worker/`, 24 test, E2E sullo stack dev: successo, annullamento, errore); F1.c–F1.f da fare |
-| T0–T5 | App trame: repository di dati medici su Girder (shell + viewer trame-slicer) | T0 GO (trame-slicer); TS fatto: layer dati con `girder_client` + Vuetify. Prossimo: T1 (repository) |
+| T0–T5 | App trame: repository di dati medici su Girder (shell + viewer trame-slicer) | T0 GO (trame-slicer); TS fatto: layer dati con `girder_client` + Vuetify. T1 fatto (shell `diadema-shell`, 94 test). Prossimo: T2 (viewer) |
 | F2 | Storage S3 (MinIO) | Da fare |
 | F3.a–F3.d | Catalogo, coorti, batch su larga scala, UI coorte | Da fare |
 | F4 | Provenienza e osservabilità | Da fare |
@@ -220,6 +220,8 @@ frame su CPU e GPU; caricamento T1+aseg+lesioni 8,2 s su CPU e 1,8 s su GPU; 3D 
 | T5 | Deploy: shell e launcher dei viewer negli stack, in `deploy/full` dietro nginx con TLS e Keycloak, tetto di viewer per RAM, GPU se presente |
 
 **Esito dello spike TS (2026-12-12): B, `girder_client` lato server + Vuetify 3 nostri.** `trame-gwc` 0.2.1 funziona con Girder 5 ma: richiede `trame<4` (il viewer è su trame 4), CORS da aprire, token nel browser in un cookie non HttpOnly, nessuna cache server, non torna al login con token scaduto, rimette il token nel fragment dopo OAuth (contro S1). Punto critico per la shell condivisa: **lo stato di trame è condiviso tra tutti i client del processo** (fuga provata): dati utente solo in `state.client_only` o come ritorno dei trigger, identità per client con un `sid` casuale per login mappato a un `GirderClient` per sessione lato server (il token non esce dal processo); test di integrazione a due utenti obbligatorio in T1. Girder tratta un token revocato o scaduto come anonimo (200 vuoto, non 401): controllare `me()` prima di elencare. `resource/search` non cerca nei metadati: ricerca BIDS da `DiademaCatalog` (F3) o filtro sui nomi `sub-`/`ses-` per l'alfa. Prototipo in `trame-app/spikes/ts/` (`b/girder_repo.py`: eccezioni, pagine, repo e cache; sessioni per `sid` in `a/app_b.py`); in T1 diventa `data/` con moduli errors, models, repo, sessions, cache e un adattatore verso trame.
+
+**Limiti noti di T1 (2026-12-13):** le chiamate `girder_client` non hanno timeout (Girder fermo blocca la richiesta); il download passa tutto in memoria sul server; la scheda Account cambia solo il livello di voci ACL già presenti, senza aggiungerne o toglierne, e mostra al massimo 50 gruppi senza paginazione; un solo processo della shell per `cache_root`; la scheda Account non è stata provata nel browser; il test dello stato condiviso legge attributi privati di trame (`conftest.snapshot_stato`).
 
 Da decidere prima di T2: come la shell apre il viewer (iframe, scheda o pannello) e il tetto di
 viewer contemporanei. Prima di T3: se servono scritture specifiche DIADEMA, per esempio un giudizio

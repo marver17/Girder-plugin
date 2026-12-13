@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diadema-worker"
+version = "0.1.0"
+description = "Worker pull DIADEMA: prende i job da Girder via HTTPS (opzione B)"
+requires-python = ">=3.9"
+dependencies = ["girder-client"]
+
+[project.optional-dependencies]
+dev = ["pytest", "responses"]
+
+[project.scripts]
+diadema-worker = "diadema_worker.__main__:main"
+
+[tool.setuptools]
+packages = ["diadema_worker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

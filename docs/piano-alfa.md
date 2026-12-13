@@ -57,7 +57,7 @@ Scelte già prese:
 | S1 | Sicurezza del login Keycloak e OAuth | Committato (7284ccc). Aperti: bundle di CA in `deploy/full` per Keycloak; verificare che dietro nginx `getApiUrl()` dia https |
 | F0.b | Igiene dei task (errori, upload, `ses-`, `keepSubjectsDir`) | Committato (e394e0a) |
 | F0.c | `nifti_viewer`: log, `$set`, scope di `parseNifti` | Committato (8856363) |
-| F1.a–F1.f | Job via HTTPS (opzione B) | F1.a committato (21a6890); F1.b–F1.f da fare |
+| F1.a–F1.f | Job via HTTPS (opzione B) | F1.a committato (21a6890); F1.b fatto (worker `diadema-worker/`, 24 test, E2E sullo stack dev: successo, annullamento, errore); F1.c–F1.f da fare |
 | T0–T5 | App trame: repository di dati medici su Girder (shell + viewer trame-slicer) | T0 GO (trame-slicer); TS fatto: layer dati con `girder_client` + Vuetify. Prossimo: T1 (repository) |
 | F2 | Storage S3 (MinIO) | Da fare |
 | F3.a–F3.d | Catalogo, coorti, batch su larga scala, UI coorte | Da fare |
@@ -157,6 +157,7 @@ Principio: cambia solo **consegna e cancellazione**. Stato, progresso, log e fin
 - **F1.c:** `resolveSessionParticipantLabel` e `getSessionFiles` (`rest.py:1314`, `:1373`) chiamano `bids_resolve_session_label`, che ora non inghiotte gli errori: con READ sulla cartella ma non sulla padre (cartella non `ses-*`) rispondono 500 invece di `session_label: null` → try/except che restituisce None in quei due handler.
 - **F1.e:** l'handler async di `nifti_viewer` fa ancora read-modify-write sul campo `nifti`: due upload concorrenti sullo stesso item possono perdere una voce di `files` → aggiornamento atomico (`$push`/`$set` per chiave) nel nuovo `nifti_ingest`; valutare anche `updated` nel `$set` (`__init__.py:116`, `:369`).
 - **F1.b/F1.c (da F1.a):** nel claim la scrittura di `diademaTokens` non è condizionata: un `cancelJob` nei millisecondi tra le due scritture lascia il token dati vivo fino a 24 h (rileggere lo stato dopo e revocare se non RUNNING); un cancel durante il reaper revoca anche il job token (il worker riceve 401 invece di status 5: gestirlo come cancellazione); `cleanupStuckJobs` forza ERROR su Mongo e va sostituito dal reaper prima che i job pull usino gli stessi tipi.
+- **F1.c (da F1.b):** il worker sceglie il task da `kwargs["tool_id"]`: il server deve metterlo nei kwargs dei job `diadema_pull`. Job token di 24 h (`TOKEN_DAYS=1`): un job più lungo perde il token a metà. Il heartbeat rimanda gli ultimi `progress*` con `notify=false` (un PUT vuoto non rinnova il lease); un valore di progresso vecchio può essere rimandato per un istante e un PUT bloccato può arrivare dopo la fine (riceve 401, innocuo). Il 401 viene gestito come annullamento.
 
 Test lato server di F1: claim concorrente (vince uno solo), lease scaduto che torna in coda,
 tentativi esauriti, token revocato al requeue e a fine job, cancellazione vista dal worker, 403

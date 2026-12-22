@@ -53,6 +53,13 @@ class DiademaPlugin(GirderPlugin):
 
         pull_jobs.bind(info)
 
+        # Stato DIADEMA della sessione scritto dal server dagli eventi del job pull
+        from girder import events
+
+        from .rest import sync_diadema_from_job
+
+        events.bind("jobs.job.update.after", "diadema_status", sync_diadema_from_job)
+
         info["apiRoot"].diadema_pipeline = DiademaResource()
 
         registerPluginStaticContent(
@@ -63,4 +70,4 @@ class DiademaPlugin(GirderPlugin):
             tree=info["serverRoot"],
         )
 
-        logger.info("[diadema_pipeline] plugin caricato (REST: /api/v1/diadema_pipeline)")
+        logger.info("[diadema_pipeline] plugin loaded (REST: /api/v1/diadema_pipeline)")

@@ -14,7 +14,13 @@ from girder.models.item import Item
 from girder.models.user import User
 from girder_jobs.models.job import Job
 
-from .test_batch import _make_dataset, _run_batch, _set_status, no_dispatch  # noqa: F401
+from .test_batch import (  # noqa: F401
+    _make_dataset,
+    _pull_jobs,
+    _run_batch,
+    _set_status,
+    no_dispatch,
+)
 
 
 @pytest.fixture
@@ -32,7 +38,8 @@ def other(db):
     return User().createUser("other", "password", "Other", "User", "other@example.com")
 
 
-def _put_processing(server, user, folder_id, tool="mriqc", data=None):
+# freesurfer: lo stato MRIQC lo scrive solo il server (PUT processing -> 403, test_pull_switch)
+def _put_processing(server, user, folder_id, tool="freesurfer", data=None):
     return server.request(
         path=f"/diadema_pipeline/session/{folder_id}/processing/{tool}",
         method="PUT",
@@ -72,7 +79,7 @@ def test_session_processing_read_only_is_403_and_unchanged(server, folder_of_own
 def test_session_processing_owner_ok(server, folder_of_owner, user):
     resp = _put_processing(server, user, folder_of_owner["_id"])
     assert resp.status == "200 OK"
-    assert _diadema(folder_of_owner)["mriqc"]["status"] == "running"
+    assert _diadema(folder_of_owner)["freesurfer"]["status"] == "running"
 
 
 def test_session_processing_invalid_id_is_400(server, user):
@@ -180,7 +187,7 @@ def test_batch_run_malformed_folder_id_is_skipped_not_400(
     server, fsAssetstore, user, no_dispatch
 ):
     """Un folderId malformato a metà lista viene saltato; gli altri partono e il batch esiste."""
-    root = _make_dataset(user, subjects=("sub-001", "sub-002"))
+    root = _make_dataset(user, subjects=("sub-001", "sub-002"), with_files=True)
     targets = server.request(
         path="/diadema_pipeline/batch/targets", method="GET", user=user,
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
@@ -195,7 +202,8 @@ def test_batch_run_malformed_folder_id_is_skipped_not_400(
     assert resp.status == "200 OK"
     assert resp.json["queued"] == 2
     assert resp.json["skipped"] == 1
-    assert len(no_dispatch) == 2
+    assert len(_pull_jobs()) == 2  # MRIQC: due job pull, nessun task Celery
+    assert len(no_dispatch) == 0
     from girder_diadema_pipeline.models.batch import DiademaBatch
     assert DiademaBatch().load(resp.json["batch_id"], force=True) is not None
 

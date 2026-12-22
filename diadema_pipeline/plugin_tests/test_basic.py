@@ -77,7 +77,7 @@ def test_session_run_unsupported_tool(server, fsAssetstore, admin_user):
         user=admin_user,
     )
     assert resp.status == "400 Bad Request"
-    assert "Tool non supportato" in resp.json["message"]
+    assert "Unsupported tool" in resp.json["message"]
 
 
 # ── Superficie di lancio a livello item rimossa ───────────────────────────────
@@ -542,6 +542,8 @@ def _make_session(owner, sub, root_name="BIDSOverride"):
     root = Folder().createFolder(
         owner, root_name, parentType="user", creator=owner, reuseExisting=True
     )
+    # radice BIDS vera: senza, i tool pull non hanno dove scrivere i derivati (400 al lancio)
+    Item().createItem("dataset_description.json", owner, root, reuseExisting=True)
     sub_f = Folder().createFolder(root, sub, parentType="folder", creator=owner, reuseExisting=True)
     ses = Folder().createFolder(sub_f, "ses-01", parentType="folder", creator=owner, reuseExisting=True)
     anat = Folder().createFolder(ses, "anat", parentType="folder", creator=owner, reuseExisting=True)
@@ -556,6 +558,8 @@ _WIDGET_KEYS = {
     "diadema.widget_enabled",
     "diadema.widget_fields_mriqc",
     "diadema.widget_fields_freesurfer",
+    "diadema.panel_modes",
+    "can_launch",  # esito per l'utente corrente, mai la lista degli abilitati
 }
 
 
@@ -576,13 +580,14 @@ def test_full_settings_still_admin_only(server, fsAssetstore, user):
 
 
 # ── PUT /:id/processing/:toolId: permessi ─────────────────────────────────────
+# Tool freesurfer: per MRIQC la rotta risponde sempre 403 (stato scritto dal server, test_pull_switch).
 
 
 def _put_processing(server, item, user=None):
     import json
 
     return server.request(
-        path=f"/diadema_pipeline/{item['_id']}/processing/mriqc",
+        path=f"/diadema_pipeline/{item['_id']}/processing/freesurfer",
         method="PUT",
         user=user,
         params={"data": json.dumps({"status": "running"})},
@@ -612,7 +617,7 @@ def test_processing_owner_write_200(server, fsAssetstore, admin_user):
     item = _make_item(admin_user)
     resp = _put_processing(server, item, admin_user)
     assert resp.status == "200 OK"
-    assert Item().load(item["_id"], force=True)["diadema"]["mriqc"]["status"] == "running"
+    assert Item().load(item["_id"], force=True)["diadema"]["freesurfer"]["status"] == "running"
 
 
 # ── Override file id: devono stare nel sottoalbero della sessione ─────────────
@@ -674,7 +679,16 @@ def test_override_file_malformed_id_rejected(
 def test_override_file_in_session_accepted(
     server, fsAssetstore, admin_user, _no_dispatch, tool, param
 ):
+    from girder_jobs.models.job import Job
+
     ses, f = _make_session(admin_user, "sub-001")
     resp = _override_run(server, admin_user, ses, tool, param, str(f["_id"]))
     assert resp.status == "200 OK", resp.json
-    assert len(_no_dispatch) == 1
+    if tool == "mriqc":
+        # MRIQC e' un job pull: niente Celery, il file selezionato diventa l'input
+        assert _no_dispatch == []
+        job = Job().load(resp.json["job_id"], force=True)
+        assert job["handler"] == "diadema_pull"
+        assert [i["file_id"] for i in job["kwargs"]["inputs"]] == [str(f["_id"])]
+    else:
+        assert len(_no_dispatch) == 1

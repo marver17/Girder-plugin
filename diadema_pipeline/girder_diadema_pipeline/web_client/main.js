@@ -11,18 +11,23 @@ import events from '@girder/core/events';
 import { restRequest } from '@girder/core/rest';
 import { wrap } from '@girder/core/utilities/PluginUtils';
 import ItemView from '@girder/core/views/body/ItemView';
+import HierarchyWidget from '@girder/core/views/widgets/HierarchyWidget';
 
 import './routes';
 
 import DiademaPanel      from './views/DiademaPanel';
 import DiademaResultsWidget from './views/ResultsWidget';
 import BatchPanel        from './views/BatchPanel';
+import { uiConfig, modeFor, makeCollapsible } from './views/panelMode';
 
 // ── 1a. Inietta il pannello nella Item View (item singolo) ─────────────────────
 wrap(ItemView, 'render', function (render) {
     this.once('g:rendered', () => {
         if (this.model && this.model.get('_modelType') === 'item') {
-            DiademaPanel.addPanel(this);
+            uiConfig().then((cfg) => {
+                const mode = modeFor(cfg, 'item');
+                if (mode !== 'hidden') DiademaPanel.addPanel(this, mode);
+            });
         }
     });
     return render.call(this);
@@ -39,14 +44,12 @@ wrap(ItemView, 'render', function (render) {
 //    g:navigateTo NON viene emesso. L'unico evento è g:hierarchy.route con
 //    il route string (es. "collection/ID/folder/ID2").
 //
-// Gestiamo entrambi i casi.
-
-// Gestione navigazione folder: unico listener su g:hierarchy.route.
-// g:navigateTo non viene usato per le folder perché causa duplicati in
-// race condition con g:hierarchy.route (entrambi scattano per URL diretta).
+// Gestiamo entrambi i casi con _onFolderRoute: B da g:hierarchy.route, A dal
+// wrap di HierarchyWidget.initialize più sotto (in A g:hierarchy.route non scatta).
 //
 // Route format: "collection/{id}/folder/{folderId}" o "folder/{id}/folder/{folderId}"
 let _mountInFlight = false;
+let _pendingFolderId = null;  // ultima cartella chiesta durante un montaggio in corso
 
 // Riferimento al pannello batch attualmente montato (serve a smontarlo
 // correttamente: è una View Backbone, non solo del DOM da rimuovere).
@@ -64,49 +67,86 @@ function _removeBatchPanel() {
     $('.g-diadema-panel[data-diadema-mode="batch"]').remove();
 }
 
-events.on('g:hierarchy.route', function ({ route }) {
+function _onFolderRoute({ route }) {
     const match = (route || '').match(/folder\/([a-f0-9]{24})$/);
     if (!match) {
-        _mountInFlight = false;
+        // fuori da una cartella: se un montaggio è in volo, lo si annulla a fine catena
+        if (_mountInFlight) _pendingFolderId = 'none';
         _removeSessionPanel();
         _removeBatchPanel();
         return;
     }
     const folderId = match[1];
 
-    // Evita chiamate REST parallele (l'evento scatta a volte due volte di fila)
-    if (_mountInFlight) return;
+    // Una catena alla volta (l'evento scatta a volte due volte di fila); una navigazione arrivata
+    // nel frattempo non si perde: si rifà il montaggio per l'ultima cartella a fine catena.
+    if (_mountInFlight) {
+        _pendingFolderId = folderId;
+        return;
+    }
     _mountInFlight = true;
+    _pendingFolderId = null;
 
     // Risale la gerarchia (max 2 livelli) finché non trova ses-XX / sub-XX,
     // poi verifica che la sessione contenga davvero almeno un item NIfTI
     // (il nome cartella da solo non basta: una ses-XX vuota o senza dati
     // BIDS non deve mostrare il pannello, altrimenti "Run" appare senza
     // nulla su cui girare).
-    _findSessionAncestor(folderId)
+    let cfg;
+    uiConfig()
+        .then((c) => { cfg = c; return _findSessionAncestor(folderId); })
         .then(({ sessionId, sessionName }) => {
             if (!sessionId) {
                 // Non siamo in una sessione: può essere una radice batch
                 // (dataset root o sub-XX). I due pannelli sono mutuamente
                 // esclusivi.
                 _removeSessionPanel();
-                return _tryMountBatchPanel(folderId);
+                return _tryMountBatchPanel(folderId, cfg);
             }
             _removeBatchPanel();
             return DiademaPanel._folderHasNiftiItems(sessionId)
                 .then(hasNifti => {
                     const existing = $('.g-diadema-panel[data-diadema-mode="session"]');
-                    if (hasNifti) {
+                    const mode = modeFor(cfg, 'session');
+                    if (hasNifti && mode !== 'hidden') {
                         if (existing.data('diadema-id') === sessionId) return;
                         existing.remove();
-                        DiademaPanel.mountPanelByIdAndName(sessionId, sessionName);
+                        const $panel = DiademaPanel.mountPanelByIdAndName(sessionId, sessionName);
+                        if (!cfg.canLaunch) {
+                            $panel.find('.g-diadema-actions, .g-diadema-advanced-panel').remove();
+                            $panel.find('.g-diadema-header small')
+                                .text('Running tools is restricted to users enabled by the administrator');
+                        }
+                        if (mode === 'collapsed') makeCollapsible($panel);
                     } else {
                         existing.remove();
                     }
                 });
         })
-        .then(() => { _mountInFlight = false; })
-        .catch(() => { _mountInFlight = false; });
+        .catch(() => {})
+        .then(() => {
+            _mountInFlight = false;
+            const next = _pendingFolderId;
+            _pendingFolderId = null;
+            if (next === 'none') {
+                _removeSessionPanel();
+                _removeBatchPanel();
+            } else if (next && next !== folderId) {
+                _onFolderRoute({ route: `folder/${next}` });
+            }
+        });
+}
+
+events.on('g:hierarchy.route', _onFolderRoute);
+
+// Caso A (URL diretta, reload, link condiviso): al primo caricamento HierarchyWidget
+// usa setCurrentModel(..., {setRoute: false}) e g:hierarchy.route non scatta.
+// _routing è false nei widget dei dialog (scelta cartella): lì niente pannello.
+wrap(HierarchyWidget, 'initialize', function (initialize, settings) {
+    initialize.call(this, settings);
+    if (this._routing && this.parentModel && this.parentModel.resourceName === 'folder') {
+        _onFolderRoute({ route: `folder/${this.parentModel.id}` });
+    }
 });
 
 /**
@@ -115,12 +155,16 @@ events.on('g:hierarchy.route', function ({ route }) {
  *   - la radice di un dataset BIDS (contiene dataset_description.json).
  * In caso contrario rimuove un eventuale pannello batch precedente.
  */
-function _tryMountBatchPanel(folderId) {
+function _tryMountBatchPanel(folderId, cfg) {
+    let level = 'dataset';
     return restRequest({ method: 'GET', url: `folder/${folderId}` })
         .then(folder => {
             const name = folder.name || '';
             const isSubject = /^sub[-_][a-zA-Z0-9]+$/i.test(name);
-            if (isSubject) return { folder, mount: true };
+            if (isSubject) {
+                level = 'subject';
+                return { folder, mount: modeFor(cfg, level) !== 'hidden' };
+            }
 
             // Radice dataset: la si riconosce da dataset_description.json.
             return restRequest({
@@ -128,7 +172,9 @@ function _tryMountBatchPanel(folderId) {
                 url: 'item',
                 data: { folderId, name: 'dataset_description.json', limit: 1 },
                 error: null,
-            }).then(items => ({ folder, mount: (items || []).length > 0 }))
+            }).then(items => ({
+                folder, mount: (items || []).length > 0 && modeFor(cfg, level) !== 'hidden',
+            }))
               .catch(() => ({ folder, mount: false }));
         })
         .then(({ folder, mount }) => {
@@ -140,12 +186,12 @@ function _tryMountBatchPanel(folderId) {
             // Già montato sulla stessa cartella: non rifare la scansione.
             if (_batchPanel && existing.data('diadema-id') === folder._id) return;
             _removeBatchPanel();
-            _mountBatchPanel(folder);
+            _mountBatchPanel(folder, cfg, modeFor(cfg, level));
         })
         .catch(() => { _removeBatchPanel(); });
 }
 
-function _mountBatchPanel(folder) {
+function _mountBatchPanel(folder, cfg, mode) {
     const $anchor = $('.g-hierarchy-widget').first();
     if (!$anchor.length) return;
 
@@ -153,9 +199,11 @@ function _mountBatchPanel(folder) {
         parentView: null,
         rootFolderId: folder._id,
         rootFolderName: folder.name || '',
+        canLaunch: cfg.canLaunch,
     });
     $anchor.before(_batchPanel.$el);
     _batchPanel.render();
+    if (mode === 'collapsed') makeCollapsible(_batchPanel.$el);
 }
 
 /**
@@ -202,7 +250,7 @@ function _registerWidget(registry) {
             );
         },
     });
-    console.log('[diadema_pipeline] Widget registrato con nifti_viewer');
+    console.log('[diadema_pipeline] Widget registered with nifti_viewer');
 }
 
 // Caso A: nifti_viewer già caricato
@@ -216,4 +264,4 @@ if (window.GirderPlugins?._niftiWidgetRegistryReady && _existingRegistry) {
     });
 }
 
-console.log('[diadema_pipeline] Web client caricato');
+console.log('[diadema_pipeline] Web client loaded');

@@ -174,6 +174,31 @@ services:
              --include=girder_diadema_pipeline.tasks"
     restart: unless-stopped
 
+  # DIADEMA – worker pull (opzione B, F1.c): MRIQC preso via HTTPS con POST /diadema_pipeline/job/claim.
+  # Stessa immagine MRIQC; serve l'API key di un utente del gruppo remote-workers in DIADEMA_WORKER_API_KEY.
+  diadema-pull-worker:
+    build:
+      context: .
+      dockerfile: diadema-mriqc-worker/Dockerfile
+    container_name: girder-diadema-pull-worker
+    networks:
+      - girder-dev-net
+    depends_on:
+      - girder
+    environment:
+      - PYTHONUNBUFFERED=1
+      - GIRDER_API_URL=http://girder:8080/api/v1
+      - GIRDER_API_KEY=${DIADEMA_WORKER_API_KEY:-}
+      - WORKER_CAPS=mriqc
+    volumes:
+      - ./diadema-worker:/opt/diadema-worker
+    # Dev: installa il worker dal sorgente montato (live-edit); niente Celery, niente RabbitMQ.
+    command: >
+      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/diadema-worker &&
+             python -m diadema_worker"
+    # on-failure limitato: senza DIADEMA_WORKER_API_KEY il worker esce con 2, niente riavvii infiniti
+    restart: on-failure:5
+
   # DIADEMA – FreeSurfer worker (freesurfer/freesurfer:8.1.0, coda freesurfer)
   diadema-freesurfer-worker:
     build:

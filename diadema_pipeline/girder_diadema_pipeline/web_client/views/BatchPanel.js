@@ -40,6 +40,7 @@ const BatchPanel = View.extend({
     initialize(settings = {}) {
         this.rootFolderId = settings.rootFolderId;
         this.rootFolderName = settings.rootFolderName || '';
+        this.canLaunch = settings.canLaunch !== false;  // il server lo verifica comunque
         this.targetsByTool = {};   // toolId → array target (cache per la modale)
         this.monitor = null;
         this.$el.attr('data-diadema-mode', 'batch');
@@ -50,7 +51,7 @@ const BatchPanel = View.extend({
         this.$el.html(`
             ${batchPanelHeadingHtml(this.rootFolderName)}
             <div class="panel-body">
-              <div class="g-batch-summary text-muted">Ricerca sessioni BIDS…</div>
+              <div class="g-batch-summary text-muted">Looking for BIDS sessions…</div>
               <div class="g-batch-monitor-slot" style="margin-top:12px;"></div>
             </div>`);
         this._loadSummary();
@@ -92,7 +93,7 @@ const BatchPanel = View.extend({
         const anyTargets = TOOLS.some(t => (this.targetsByTool[t.id] || []).length);
         if (!anyTargets) {
             this.$('.g-batch-summary').html(
-                '<span class="text-muted">Nessuna sessione BIDS con file NIfTI sotto questa cartella.</span>'
+                '<span class="text-muted">No BIDS session with NIfTI files under this folder.</span>'
             );
             return;
         }
@@ -107,15 +108,15 @@ const BatchPanel = View.extend({
                 <tr>
                   <td style="font-weight:600;">${tool.label}</td>
                   <td class="text-muted">
-                    ${done} completate · ${active} in corso · ${todo} da fare
-                    <span class="text-muted">(su ${targets.length})</span>
+                    ${done} completed · ${active} running · ${todo} to do
+                    <span class="text-muted">(of ${targets.length})</span>
                   </td>
                   <td style="text-align:right;">
-                    <button class="btn btn-sm btn-primary g-batch-launch-tool"
+                    ${this.canLaunch ? `<button class="btn btn-sm btn-primary g-batch-launch-tool"
                             data-tool-id="${tool.id}"
                             ${targets.length ? '' : 'disabled'}>
-                      Lancia in batch…
-                    </button>
+                      Run in batch…
+                    </button>` : ''}
                   </td>
                 </tr>`;
         }).join('');

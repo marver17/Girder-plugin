@@ -6,9 +6,9 @@ const FreesurferTool = {
     id: 'freesurfer',
     label: 'FreeSurfer',
     icon: 'icon-cog',
-    description: 'recon-all – Segmentazione corticale e sottocorticale',
+    description: 'recon-all – Cortical and subcortical segmentation',
     resultField: 'diadema_freesurfer',
-    workerNote: 'Richiede il container freesurfer-worker (freesurfer/freesurfer)',
+    workerNote: 'Requires the freesurfer-worker container (freesurfer/freesurfer)',
 
     params: [
         {
@@ -16,17 +16,17 @@ const FreesurferTool = {
             label: 'Participant Label',
             type: 'text',
             default: '',
-            hint: 'Etichetta BIDS senza prefisso sub- (es. 003). '
-                + 'Lasciare vuoto: rilevata automaticamente da nome file → cartella padre → gerarchia.',
+            hint: 'BIDS label without the sub- prefix (e.g. 003). '
+                + 'Leave empty to detect it automatically: file name → parent folder → hierarchy.',
         },
         {
             name: 'directive',
-            label: 'Direttiva recon-all',
+            label: 'recon-all directive',
             type: 'select',
             default: '-all',
-            hint: '-all esegue la pipeline completa (~6-10 ore).',
+            hint: '-all runs the full pipeline (~6-10 hours).',
             options: [
-                { value: '-all',       label: '-all (pipeline completa)' },
+                { value: '-all',       label: '-all (full pipeline)' },
                 { value: '-autorecon1', label: '-autorecon1 (motion correction + skull strip)' },
                 { value: '-autorecon2', label: '-autorecon2 (surface tessellation)' },
                 { value: '-autorecon3', label: '-autorecon3 (cortical parcellation)' },
@@ -34,27 +34,27 @@ const FreesurferTool = {
         },
         {
             name: 'openmpThreads',
-            label: 'Thread OpenMP',
+            label: 'OpenMP threads',
             type: 'number',
             default: 4,
             min: 1,
             max: 32,
-            hint: 'Aumentare per accelerare su macchine multi-core.',
+            hint: 'Increase to speed up on multi-core machines.',
         },
         {
             name: 'extraFlags',
-            label: 'Flag aggiuntivi',
+            label: 'Extra flags',
             type: 'text',
             default: '',
-            hint: 'Es: -no-isrunning -cw256. Lasciare vuoto per il default.',
+            hint: 'E.g. -no-isrunning -cw256. Leave empty for the default.',
         },
         {
             name: 'derivativesRootId',
-            label: 'Dataset root (ID folder)',
+            label: 'Dataset root (folder ID)',
             type: 'text',
             default: '',
-            hint: 'ID Girder della folder radice del dataset BIDS. '
-                + 'Lascia vuoto per stima automatica.',
+            hint: 'Girder ID of the BIDS dataset root folder. '
+                + 'Leave empty to estimate it automatically.',
         },
     ],
 };

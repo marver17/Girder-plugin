@@ -69,7 +69,7 @@ test('messaggio vuoto: escapato', () => {
 
 test('LST-AI mostra la dicitura di ricerca, non diagnosi', () => {
     const html = h.lstaiSectionHtml({ lesion_count: 3, total_volume_ml: 1.5 }, 'completed');
-    assert.match(html, /risultati di ricerca, non diagnosi/i);
+    assert.match(html, /research results, not a diagnosis/i);
     // anche senza risultati utili la dicitura non deve sparire
-    assert.match(h.lstaiSectionHtml({}, 'completed'), /risultati di ricerca, non diagnosi/i);
+    assert.match(h.lstaiSectionHtml({}, 'completed'), /research results, not a diagnosis/i);
 });

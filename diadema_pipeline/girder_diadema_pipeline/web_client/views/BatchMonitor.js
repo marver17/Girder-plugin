@@ -51,7 +51,7 @@ const BatchMonitor = View.extend({
     render() {
         this.$el.html(this.data
             ? this._template()
-            : '<p class="text-muted">Caricamento stato batch…</p>');
+            : '<p class="text-muted">Loading batch status…</p>');
         return this;
     },
 
@@ -116,7 +116,7 @@ const BatchMonitor = View.extend({
             this.$('.g-batch-poll-warning').remove();
             this.$el.prepend(
                 '<div class="g-batch-poll-warning text-muted" style="font-size:11px;">'
-                + 'Stato non raggiungibile, nuovo tentativo…</div>'
+                + 'Status unreachable, retrying…</div>'
             );
             this._schedule();
         });
@@ -137,14 +137,14 @@ const BatchMonitor = View.extend({
             <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
               <b style="font-size:13px;">Batch ${d.tool}</b>
               <span class="text-muted" style="font-size:12px;">
-                ${finished}/${total} completati
+                ${finished}/${total} completed
               </span>
               <span style="margin-left:auto;">
-                <button class="btn btn-xs btn-default g-batch-refresh" title="Aggiorna">
+                <button class="btn btn-xs btn-default g-batch-refresh" title="Refresh">
                   <i class="icon-arrows-cw"></i>
                 </button>
                 ${hasActive ? `<button class="btn btn-xs btn-danger g-batch-cancel-all">
-                  Annulla batch</button>` : ''}
+                  Cancel batch</button>` : ''}
               </span>
             </div>
 
@@ -159,7 +159,7 @@ const BatchMonitor = View.extend({
 
             <table class="table table-condensed" style="font-size:12px;margin-bottom:0;">
               <thead><tr>
-                <th>Soggetto</th><th>Sessione</th><th>Stato</th><th>Avanzamento</th>
+                <th>Subject</th><th>Session</th><th>Status</th><th>Progress</th>
               </tr></thead>
               <tbody>${(d.targets || []).map(t => this._rowTemplate(t)).join('')}</tbody>
             </table>`;
@@ -180,7 +180,7 @@ const BatchMonitor = View.extend({
 
     _onCancelAll() {
         if (!window.confirm(
-            'Annullare tutti i job ancora attivi di questo batch?'
+            'Cancel all the still active jobs of this batch?'
         )) return;
 
         restRequest({
@@ -190,13 +190,13 @@ const BatchMonitor = View.extend({
         }).done((resp) => {
             events.trigger('g:alert', {
                 icon: 'ok', type: 'info', timeout: 4000,
-                text: `${resp.cancelled} job annullati (${resp.skipped} non attivi)`,
+                text: `${resp.cancelled} jobs cancelled (${resp.skipped} not active)`,
             });
             this._poll();
         }).fail((err) => {
             events.trigger('g:alert', {
                 icon: 'cancel', type: 'danger', timeout: 5000,
-                text: err?.responseJSON?.message || 'Errore nell\'annullamento',
+                text: err?.responseJSON?.message || 'Cancellation failed',
             });
         });
     },

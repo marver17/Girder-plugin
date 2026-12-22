@@ -6,9 +6,9 @@ const LstaiTool = {
     id: 'lstai',
     label: 'LST-AI',
     icon: 'icon-search',
-    description: 'LST-AI – Segmentazione automatica lesioni WM con deep learning',
+    description: 'LST-AI – Automatic WM lesion segmentation with deep learning',
     resultField: 'diadema_lstai',
-    workerNote: 'Richiede il container lstai-worker con LST-AI installato',
+    workerNote: 'Requires the lstai-worker container with LST-AI installed',
 
     params: [
         {
@@ -16,36 +16,36 @@ const LstaiTool = {
             label: 'Participant Label',
             type: 'text',
             default: '',
-            hint: 'Etichetta BIDS senza prefisso sub- (es. 003). '
-                + 'Lasciare vuoto: rilevata automaticamente da nome file → cartella padre → gerarchia.',
+            hint: 'BIDS label without the sub- prefix (e.g. 003). '
+                + 'Leave empty to detect it automatically: file name → parent folder → hierarchy.',
         },
         {
             name: 'inputType',
-            label: 'Tipo input',
+            label: 'Input type',
             type: 'select',
             default: 'T1+FLAIR',
-            hint: 'T1+FLAIR garantisce maggiore accuratezza della segmentazione.',
+            hint: 'T1+FLAIR gives a more accurate segmentation.',
             options: [
-                { value: 'T1+FLAIR', label: 'T1 + FLAIR (raccomandato)' },
-                { value: 'T1 only',  label: 'Solo T1' },
+                { value: 'T1+FLAIR', label: 'T1 + FLAIR (recommended)' },
+                { value: 'T1 only',  label: 'T1 only' },
             ],
         },
         {
             name: 'threshold',
-            label: 'Soglia lesioni',
+            label: 'Lesion threshold',
             type: 'number',
             default: 0.5,
             min: 0.1,
             max: 0.9,
             step: 0.05,
-            hint: 'Valori bassi = più sensibile, valori alti = più specifico.',
+            hint: 'Lower values = more sensitive, higher values = more specific.',
         },
         {
             name: 'useGpu',
-            label: 'Usa GPU (se disponibile)',
+            label: 'Use GPU (if available)',
             type: 'checkbox',
             default: true,
-            hint: "Accelera il processing. Disabilita se la GPU non è disponibile.",
+            hint: "Speeds up processing. Disable it if no GPU is available.",
         },
     ],
 };

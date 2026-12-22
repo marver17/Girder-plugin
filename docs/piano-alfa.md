@@ -57,7 +57,7 @@ Scelte già prese:
 | S1 | Sicurezza del login Keycloak e OAuth | Committato (7284ccc). Aperti: bundle di CA in `deploy/full` per Keycloak; verificare che dietro nginx `getApiUrl()` dia https |
 | F0.b | Igiene dei task (errori, upload, `ses-`, `keepSubjectsDir`) | Committato (e394e0a) |
 | F0.c | `nifti_viewer`: log, `$set`, scope di `parseNifti` | Committato (8856363) |
-| F1.a–F1.f | Job via HTTPS (opzione B) | F1.a committato (21a6890); F1.b fatto (worker `diadema-worker/`, 24 test, E2E sullo stack dev: successo, annullamento, errore); F1.c–F1.f da fare |
+| F1.a–F1.f | Job via HTTPS (opzione B) | F1.a committato (21a6890); F1.b fatto (worker `diadema-worker/`, 24 test, E2E sullo stack dev: successo, annullamento, errore); F1.c fatto (dispatch `diadema_pull` lato server, task MRIQC nel worker; test unitari, E2E sullo stack dev ancora da fare); F1.d–F1.f da fare |
 | T0–T5 | App trame: repository di dati medici su Girder (shell + viewer trame-slicer) | T0 GO (trame-slicer); TS fatto: layer dati con `girder_client` + Vuetify. T1 fatto (shell `diadema-shell`, 94 test). Prossimo: T2 (viewer) |
 | F2 | Storage S3 (MinIO) | Da fare |
 | F3.a–F3.d | Catalogo, coorti, batch su larga scala, UI coorte | Da fare |
@@ -223,8 +223,19 @@ frame su CPU e GPU; caricamento T1+aseg+lesioni 8,2 s su CPU e 1,8 s su GPU; 3D 
 
 **Limiti noti di T1 (2026-12-13):** le chiamate `girder_client` non hanno timeout (Girder fermo blocca la richiesta); il download passa tutto in memoria sul server; la scheda Account cambia solo il livello di voci ACL già presenti, senza aggiungerne o toglierne, e mostra al massimo 50 gruppi senza paginazione; un solo processo della shell per `cache_root`; la scheda Account non è stata provata nel browser; il test dello stato condiviso legge attributi privati di trame (`conftest.snapshot_stato`).
 
-Da decidere prima di T2: come la shell apre il viewer (iframe, scheda o pannello) e il tetto di
-viewer contemporanei. Prima di T3: se servono scritture specifiche DIADEMA, per esempio un giudizio
+Decisioni per T2 (2026-12-13): dopo lo spike T2-0 (`trame-app/spikes/t2/`, NiiVue contro VolView)
+il viewer è **VolView 4.6 nel browser**, in un iframe della shell: nessun processo né memoria per
+utente sul server. I file arrivano da **URL monouso** serviti dalla shell (segreto casuale, scadenza
+breve, una sola lettura); il token Girder non arriva mai al browser. `aseg` va convertita sul server
+in `.seg.nrrd` con nomi e colori FreeSurfer; avvisi (etichette fuori tabella, "griglia diversa",
+"risultati di ricerca, non diagnosi") nella shell sopra l'iframe. qform≠sform: VolView/ITK può
+scegliere la qform (20 mm di scarto nello spike), quindi il server controlla l'intestazione con
+nibabel prima dell'invio. La decisione precedente (processo trame-slicer per utente in nuova
+scheda, tetto `--max-viewers`) è superata. T2 diviso in T2a (VolView servito dalla shell,
+URL monouso, scelta dei file della sessione, conversione `aseg` → `.seg.nrrd`, controllo di griglia e
+di qform/sform, avvisi) e T2b (tabelle MRIQC e
+FreeSurfer, report MRIQC, carico lesionale). F1.c diviso in F1.c1 (lato server) e F1.c2 (task MRIQC
+nel worker). Prima di T3: se servono scritture specifiche DIADEMA, per esempio un giudizio
 di QC per derivato, che richiederebbero un endpoint nuovo in `diadema_pipeline`.
 
 Test lato server della traccia: layer dati con un Girder finto (ACL, 401, cache, ricerca, upload

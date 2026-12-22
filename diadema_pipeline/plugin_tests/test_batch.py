@@ -14,8 +14,10 @@ import json
 import pytest
 
 pytestmark = pytest.mark.plugin("diadema_pipeline")
+from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
+from girder_jobs.models.job import Job
 
 
 @pytest.fixture
@@ -32,11 +34,13 @@ def user(user):
 
 
 def _make_dataset(owner, subjects=("sub-001", "sub-002"), sessions=("ses-01",),
-                  with_nifti=True):
+                  with_nifti=True, with_files=False):
     """Crea dataset_root/sub-XXX/ses-YY/<file>.nii.gz e ritorna la radice.
 
     `with_nifti=False` produce sessioni vuote, che non devono comparire fra i
     target: una ses-XX senza dati non ha nulla su cui far girare una pipeline.
+    `with_files=True` aggancia a ogni item un file NIfTI (link, nessun byte): MRIQC (consegna
+    pull) costruisce gli input dai file, quindi un item senza file non e' un input valido.
     """
     root = Folder().createFolder(
         owner, "BIDSDataset", parentType="user", creator=owner, reuseExisting=True
@@ -56,7 +60,11 @@ def _make_dataset(owner, subjects=("sub-001", "sub-002"), sessions=("ses-01",),
                     ses_folder, "anat", parentType="folder",
                     creator=owner, reuseExisting=True,
                 )
-                Item().createItem(f"{sub}_{ses}_T1w.nii.gz", owner, anat)
+                item = Item().createItem(f"{sub}_{ses}_T1w.nii.gz", owner, anat)
+                if with_files:
+                    File().createLinkFile(
+                        item["name"], item, "item", "http://example.invalid/x", owner
+                    )
     return root
 
 
@@ -66,6 +74,11 @@ def _set_status(folder_id, tool_id, status):
         {"$set": {f"diadema.{tool_id}.status": status}},
         multi=False,
     )
+
+
+def _pull_jobs():
+    """Job MRIQC consegnati col protocollo pull (non passano da Celery)."""
+    return list(Job().find({"handler": "diadema_pull"}))
 
 
 @pytest.fixture
@@ -208,8 +221,8 @@ def test_batch_run_too_many_targets(server, fsAssetstore, admin_user):
 
 
 def test_batch_run_fans_out(server, fsAssetstore, admin_user, no_dispatch):
-    """Una richiesta → N task sulla coda del tool, N folder in 'queued'."""
-    root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"))
+    """Una richiesta → N job pull (MRIQC non passa piu' da Celery), N folder in 'queued'."""
+    root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"), with_files=True)
     listing = server.request(
         path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
@@ -223,14 +236,15 @@ def test_batch_run_fans_out(server, fsAssetstore, admin_user, no_dispatch):
     assert resp.json["skipped"] == 0
     assert resp.json["failed"] == 0
 
-    # Un task Celery per target, tutti sulla coda del tool
-    assert len(no_dispatch) == 2
-    assert {c["queue"] for c in no_dispatch} == {"diadema_mriqc"}
+    # Un job pull per target, nessun task Celery
+    assert len(no_dispatch) == 0
+    job_ids = {str(j["_id"]) for j in _pull_jobs()}
+    assert len(job_ids) == 2
 
     for t in listing:
         folder = Folder().load(t["folder_id"], force=True)
         assert folder["diadema"]["mriqc"]["status"] == "queued"
-        assert folder["diadema"]["mriqc"]["job_id"]
+        assert folder["diadema"]["mriqc"]["job_id"] in job_ids
 
 
 def test_batch_run_routes_freesurfer_to_its_queue(
@@ -255,7 +269,7 @@ def test_batch_run_skips_active_and_continues(
     server, fsAssetstore, admin_user, no_dispatch
 ):
     """Un target già in corso viene saltato senza abortire gli altri."""
-    root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"))
+    root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"), with_files=True)
     listing = server.request(
         path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
@@ -272,18 +286,19 @@ def test_batch_run_skips_active_and_continues(
     assert resp.status == "200 OK"
     assert resp.json["queued"] == 1
     assert resp.json["skipped"] == 1
-    assert len(no_dispatch) == 1
+    assert len(_pull_jobs()) == 1  # MRIQC: un job pull, non un task Celery
+    assert len(no_dispatch) == 0
 
     skipped = [t for t in resp.json["targets"] if t["dispatch"] == "skipped"][0]
     assert skipped["folderId"] == busy["folder_id"]
-    assert "già in corso" in skipped["message"]
+    assert "already running" in skipped["message"]
     # Lo stato del target attivo non è stato toccato
     assert Folder().load(busy["folder_id"], force=True)["diadema"]["mriqc"]["status"] == "running"
 
 
 def test_batch_run_skip_completed(server, fsAssetstore, admin_user, no_dispatch):
     """skipCompleted salta i completati; force li rilancia comunque."""
-    root = _make_dataset(admin_user, subjects=("sub-001",))
+    root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
     listing = server.request(
         path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
@@ -295,26 +310,27 @@ def test_batch_run_skip_completed(server, fsAssetstore, admin_user, no_dispatch)
     resp = _run_batch(server, admin_user, "mriqc", root, targets, skipCompleted=True)
     assert resp.json["skipped"] == 1
     assert resp.json["queued"] == 0
-    assert len(no_dispatch) == 0
+    assert len(_pull_jobs()) == 0
 
     resp = _run_batch(server, admin_user, "mriqc", root, targets,
                       skipCompleted=True, force=True)
     assert resp.json["queued"] == 1
-    assert len(no_dispatch) == 1
+    assert len(_pull_jobs()) == 1
+    assert len(no_dispatch) == 0  # MRIQC non usa piu' Celery
 
 
 def test_batch_run_skips_unauthorized_target(
     server, fsAssetstore, admin_user, user, no_dispatch
 ):
     """Un folderId fuori dal proprio perimetro viene saltato, non fa 403."""
-    admin_root = _make_dataset(admin_user, subjects=("sub-001",))
+    admin_root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
     admin_targets = server.request(
         path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
         params={"folderId": str(admin_root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
 
-    user_root = _make_dataset(user, subjects=("sub-009",))
+    user_root = _make_dataset(user, subjects=("sub-009",), with_files=True)
     user_targets = server.request(
         path="/diadema_pipeline/batch/targets", method="GET",
         user=user,
@@ -329,7 +345,8 @@ def test_batch_run_skips_unauthorized_target(
     assert resp.status == "200 OK"
     assert resp.json["queued"] == 1
     assert resp.json["skipped"] == 1
-    assert len(no_dispatch) == 1
+    assert len(_pull_jobs()) == 1  # MRIQC: job pull, non task Celery
+    assert len(no_dispatch) == 0
 
 
 def test_batch_run_validates_params_before_queueing(
@@ -403,7 +420,7 @@ def test_batch_run_rejects_non_numeric_param(
 
 def test_batch_status_aggregates(server, fsAssetstore, admin_user, no_dispatch):
     """Il summary rispecchia gli stati correnti delle folder; done solo a fine corsa."""
-    root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"))
+    root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"), with_files=True)
     listing = server.request(
         path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
@@ -443,7 +460,7 @@ def test_batch_status_aggregates(server, fsAssetstore, admin_user, no_dispatch):
 def test_batch_status_denied_to_other_user(
     server, fsAssetstore, admin_user, user, no_dispatch
 ):
-    root = _make_dataset(admin_user, subjects=("sub-001",))
+    root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
     listing = server.request(
         path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,
@@ -467,8 +484,12 @@ def test_batch_status_denied_to_other_user(
 def test_session_run_still_returns_409_on_active_job(
     server, fsAssetstore, admin_user, no_dispatch
 ):
-    """Il refactor degli helper non deve aver cambiato il claim della run singola."""
-    root = _make_dataset(admin_user, subjects=("sub-001",))
+    """Il refactor degli helper non deve aver cambiato il claim della run singola.
+
+    Con input veri: i kwargs si costruiscono PRIMA del claim, quindi una sessione senza input
+    darebbe 400 e non arriverebbe mai al controllo del 409.
+    """
+    root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
     listing = server.request(
         path="/diadema_pipeline/batch/targets", method="GET",
         user=admin_user,

@@ -37,7 +37,9 @@ def _now():
 
 def _revoke_tokens(job, data_only=False):
     """Revoca job token e token dati del job (fencing); `data_only`: solo il token dati."""
-    ids = job.get("diademaTokens")
+    # id riletti dal DB: il dict di un evento/cancel concorrente puo' precedere la scrittura dei token
+    current = Job().load(job["_id"], force=True, fields=["diademaTokens"])
+    ids = (current or {}).get("diademaTokens")
     if ids and data_only:
         ids = ids[1:]
     if ids:
@@ -128,7 +130,7 @@ def reap_expired():
             Job().updateJob(
                 job,
                 status=JobStatus.QUEUED if retry else JobStatus.ERROR,
-                log="Lease scaduta: worker non raggiungibile."
+                log="Lease expired: worker unreachable."
                 + ("" if retry else " Tentativi esauriti."),
                 otherFields={"diademaTokens": []},
             )
@@ -141,21 +143,21 @@ class PullJobs(Resource):
 
     @access.user
     @autoDescribeRoute(
-        Description("Un worker remoto prende il job in coda piu' vecchio compatibile.")
-        .param("caps", "Lista JSON delle capacita' del worker.", required=True)
-        .errorResponse("Capacita' non valide.", 400)
-        .errorResponse("Non nel gruppo remote-workers.", 403)
+        Description("A remote worker claims the oldest compatible queued job.")
+        .param("caps", "JSON list of the worker capabilities.", required=True)
+        .errorResponse("Invalid capabilities.", 400)
+        .errorResponse("Not in the remote-workers group.", 403)
     )
     def claim(self, caps):
         user = self.getCurrentUser()
         if not _is_worker(user):
-            raise AccessException("Servono i permessi del gruppo remote-workers.")
+            raise AccessException("Requires the permissions of the remote-workers group.")
         try:
             caps = json.loads(caps)
         except ValueError:
             caps = None
         if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
-            raise RestException("Il parametro caps deve essere una lista JSON di stringhe.")
+            raise RestException("The caps parameter must be a JSON list of strings.")
 
         reap_expired()
         candidates = Job().find(
@@ -191,6 +193,12 @@ class PullJobs(Resource):
             Job().updateJob(
                 job, otherFields={"diademaTokens": [job_token["_id"], data_token["_id"]]}
             )
+            # Race: un cancel durante l'update a RUNNING ha girato prima che i token fossero
+            # registrati (non li ha revocati): se il job non e' piu' RUNNING li revoca il claim.
+            current = Job().load(job["_id"], force=True)
+            if current["status"] != JobStatus.RUNNING:
+                _revoke_tokens(current)
+                continue
             return {
                 "job": {
                     **{k: job.get(k) for k in ("_id", "status", "type", "diademaCaps", "diademaAttempts")},
@@ -207,13 +215,13 @@ class PullJobs(Resource):
 
     @access.user
     @autoDescribeRoute(
-        Description("Job diadema_pull in coda e in esecuzione per capacita' (KEDA).")
-        .errorResponse("Non nel gruppo remote-workers.", 403)
+        Description("Queued and running diadema_pull jobs per capability (KEDA).")
+        .errorResponse("Not in the remote-workers group.", 403)
     )
     def stats(self):
         user = self.getCurrentUser()
         if not (user["admin"] or _is_worker(user)):
-            raise AccessException("Servono i permessi del gruppo remote-workers.")
+            raise AccessException("Requires the permissions of the remote-workers group.")
         rows = Job().collection.aggregate(
             [
                 {

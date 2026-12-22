@@ -17,21 +17,21 @@ export function esc(value) {
 
 // Etichette del widget risultati (nifti_viewer)
 const FS_LABELS = {
-    'Left-Hippocampus':                'Ippocampo (sx)',
-    'Right-Hippocampus':               'Ippocampo (dx)',
-    'Left-Amygdala':                   'Amigdala (sx)',
-    'Right-Amygdala':                  'Amigdala (dx)',
-    'Left-Thalamus-Proper':            'Talamo (sx)',
-    'Right-Thalamus-Proper':           'Talamo (dx)',
-    'Left-Caudate':                    'Caudato (sx)',
-    'Right-Caudate':                   'Caudato (dx)',
-    'Left-Putamen':                    'Putamen (sx)',
-    'Right-Putamen':                   'Putamen (dx)',
-    'Left-Pallidum':                   'Pallidum (sx)',
-    'Right-Pallidum':                  'Pallidum (dx)',
-    'Left-Lateral-Ventricle':          'Ventricolo lat. (sx)',
-    'Right-Lateral-Ventricle':         'Ventricolo lat. (dx)',
-    'BrainSegVol':                     'Vol. segm. cerebrale',
+    'Left-Hippocampus':                'Hippocampus (L)',
+    'Right-Hippocampus':               'Hippocampus (R)',
+    'Left-Amygdala':                   'Amygdala (L)',
+    'Right-Amygdala':                  'Amygdala (R)',
+    'Left-Thalamus-Proper':            'Thalamus (L)',
+    'Right-Thalamus-Proper':           'Thalamus (R)',
+    'Left-Caudate':                    'Caudate (L)',
+    'Right-Caudate':                   'Caudate (R)',
+    'Left-Putamen':                    'Putamen (L)',
+    'Right-Putamen':                   'Putamen (R)',
+    'Left-Pallidum':                   'Pallidum (L)',
+    'Right-Pallidum':                  'Pallidum (R)',
+    'Left-Lateral-Ventricle':          'Lateral ventricle (L)',
+    'Right-Lateral-Ventricle':         'Lateral ventricle (R)',
+    'BrainSegVol':                     'Brain segmentation vol.',
     'EstimatedTotalIntraCranialVol':   'eTIV',
 };
 
@@ -82,7 +82,7 @@ export function statusFallbackBadgeHtml(status) {
 export function batchPanelHeadingHtml(name) {
     return `
             <div class="panel-heading" style="font-weight:600;">
-              DIADEMA – analisi batch
+              DIADEMA – batch analysis
               <small class="text-muted" style="font-weight:normal;">
                 ${esc(name)}
               </small>
@@ -130,13 +130,13 @@ export function freesurferSectionHtml(results, status) {
                     <strong><i class="icon-cog"></i> FreeSurfer</strong>
                     ${badge}
                 </div>
-                ${results.directive ? `<p style="margin: 0 0 6px; font-size: 12px; color: #666;">Direttiva: <strong>${esc(results.directive)}</strong></p>` : ''}
+                ${results.directive ? `<p style="margin: 0 0 6px; font-size: 12px; color: #666;">Directive: <strong>${esc(results.directive)}</strong></p>` : ''}
 
                 ${rows ? `
                     <table class="table table-condensed table-striped" style="font-size: 12px;">
-                        <thead><tr><th>Struttura</th><th>Volume</th></tr></thead>
+                        <thead><tr><th>Structure</th><th>Volume</th></tr></thead>
                         <tbody>${rows}</tbody>
-                    </table>` : '<p class="text-muted" style="font-size:12px;">Volumi non disponibili.</p>'}
+                    </table>` : '<p class="text-muted" style="font-size:12px;">Volumes not available.</p>'}
 
                 ${results.freesurfer_version
                     ? `<small class="text-muted" style="font-size:11px;">FreeSurfer ${esc(results.freesurfer_version)}</small>`
@@ -148,10 +148,10 @@ export function lstaiSectionHtml(results, status) {
     const badge = statusBadgeHtml(status);
 
     const rows = [
-        results.lesion_count    !== undefined ? `<tr><td>Numero lesioni</td><td>${esc(results.lesion_count)}</td></tr>` : '',
-        results.total_volume_ml !== undefined ? `<tr><td>Volume totale</td><td>${esc(Number(results.total_volume_ml).toFixed(2))} mL</td></tr>` : '',
+        results.lesion_count    !== undefined ? `<tr><td>Lesion count</td><td>${esc(results.lesion_count)}</td></tr>` : '',
+        results.total_volume_ml !== undefined ? `<tr><td>Total volume</td><td>${esc(Number(results.total_volume_ml).toFixed(2))} mL</td></tr>` : '',
         results.input_type      !== undefined ? `<tr><td>Input type</td><td>${esc(results.input_type)}</td></tr>` : '',
-        results.threshold       !== undefined ? `<tr><td>Soglia</td><td>${esc(results.threshold)}</td></tr>` : '',
+        results.threshold       !== undefined ? `<tr><td>Threshold</td><td>${esc(results.threshold)}</td></tr>` : '',
     ].filter(Boolean).join('');
 
     return `
@@ -160,12 +160,12 @@ export function lstaiSectionHtml(results, status) {
                     <strong><i class="icon-search"></i> LST-AI</strong>
                     ${badge}
                 </div>
-                <p class="text-muted" style="margin: 0 0 6px; font-size: 11px;"><em>Risultati di ricerca, non diagnosi.</em></p>
+                <p class="text-muted" style="margin: 0 0 6px; font-size: 11px;"><em>Research results, not a diagnosis.</em></p>
 
                 ${rows ? `
                     <table class="table table-condensed table-striped" style="font-size: 12px;">
                         <tbody>${rows}</tbody>
-                    </table>` : '<p class="text-muted" style="font-size:12px;">Risultati non disponibili.</p>'}
+                    </table>` : '<p class="text-muted" style="font-size:12px;">Results not available.</p>'}
 
                 ${results.lst_version
                     ? `<small class="text-muted" style="font-size:11px;">LST-AI ${esc(results.lst_version)}</small>`

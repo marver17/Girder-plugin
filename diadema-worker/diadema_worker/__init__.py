@@ -38,6 +38,9 @@ def register(tool_id):
 class Context:
     """Passato a `run`: client dati, progresso/heartbeat, cancellazione, cartella temporanea."""
 
+    class Cancelled(Exception):
+        """Il server ha rifiutato (401/409) un upload o i risultati: job cancellato, non e' un errore."""
+
     def __init__(self, api_url, job, job_token, data_token, tmpdir):
         self._id = job["_id"]
         self._jobgc = girder_client.GirderClient(apiUrl=api_url)
@@ -66,14 +69,14 @@ class Context:
                     last = dict(self._last)
                 self._call("put", notify="false", **last)
             except Exception as e:
-                log.warning("job %s: heartbeat fallito: %s", self._id, type(e).__name__)
+                log.warning("job %s: heartbeat failed: %s", self._id, type(e).__name__)
 
     def stop_heartbeat(self):
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=5)
             if self._thread.is_alive():
-                log.warning("job %s: thread heartbeat ancora attivo", self._id)
+                log.warning("job %s: heartbeat thread still alive", self._id)
 
     def _call(self, method, **params):
         """PUT/GET sul job col job token; 401 o status CANCELED => cancellato, mai eccezione."""
@@ -89,7 +92,7 @@ class Context:
                 return
             # un heartbeat perso non fa fallire il job (la lease scade solo se i PUT mancano a lungo)
             if "status" not in params and (status is None or status >= 500):
-                log.warning("job %s: PUT non riuscito: %s", self._id, type(e).__name__)
+                log.warning("job %s: PUT failed: %s", self._id, type(e).__name__)
                 return
             raise
         if res.get("status") == CANCELED:
@@ -104,6 +107,31 @@ class Context:
         if not self._cancelled:
             self._call("get")
         return self._cancelled
+
+    def _post(self, path, **kw):
+        """POST col job token; 401 (token revocato) o 409 con job CANCELED => Cancelled."""
+        try:
+            return self._jobgc.sendRestRequest("post", f"diadema_pipeline/job/{self._id}/{path}", **kw)
+        except girder_client.HttpError as e:
+            if e.status == 409:  # anche una sessione rilanciata da' 409 col job ancora RUNNING: e' un errore
+                self._call("get")
+                if self._cancelled:
+                    raise self.Cancelled() from None
+            elif e.status == 401:
+                self._cancelled = True
+                raise self.Cancelled() from None
+            raise
+
+    def upload_derivative(self, path, datatype):
+        """Carica un file come derivato (corpo grezzo, job token); ritorna l'item_id creato."""
+        with open(path, "rb") as f:
+            res = self._post("derivative", parameters={"name": os.path.basename(path), "datatype": datatype},
+                             data=f, headers={"Content-Type": "application/octet-stream",
+                                              "Content-Length": str(os.path.getsize(path))})
+        return res["item_id"]
+
+    def post_results(self, payload):
+        self._post("results", json=payload)
 
     def finish(self, status, log_text=None):
         if self._cancelled:
@@ -128,19 +156,23 @@ def _handle(api_url, claim):
     try:
         ctx.tmpdir = tempfile.mkdtemp(prefix="diadema-")
         if tool not in TASKS:
-            raise LookupError("tool sconosciuto")
+            raise LookupError("unknown tool")
         ctx.start_heartbeat(claim.get("leaseSeconds", 300) / 3)
         try:
-            TASKS[tool](ctx, job["kwargs"])
+            out = TASKS[tool](ctx, job["kwargs"])
+            if out is not None and not ctx.cancelled():
+                ctx.post_results(out)  # dentro la finestra heartbeat: la lease resta viva
         finally:
             ctx.stop_heartbeat()
         ctx.finish(SUCCESS)
+    except Context.Cancelled:
+        log.info("job %s tool %s cancelled", job["_id"], tool)
     except Exception as e:
-        log.error("job %s tool %s fallito: %s", job["_id"], tool, type(e).__name__)
+        log.error("job %s tool %s failed: %s", job["_id"], tool, type(e).__name__)
         try:
-            ctx.finish(ERROR, "Errore durante l'esecuzione del job.")
+            ctx.finish(ERROR, "Error while running the job.")
         except Exception as e2:
-            log.error("job %s: stato finale non inviato: %s", job["_id"], type(e2).__name__)
+            log.error("job %s: final status not sent: %s", job["_id"], type(e2).__name__)
     finally:
         if ctx.tmpdir:
             shutil.rmtree(ctx.tmpdir, ignore_errors=True)
@@ -154,7 +186,7 @@ def main(argv=None, *, sleep=time.sleep, clock=time.monotonic):
 
     api_url, key = os.environ.get("GIRDER_API_URL"), os.environ.get("GIRDER_API_KEY")
     if not api_url or not key:
-        log.error("configurazione mancante: GIRDER_API_URL e GIRDER_API_KEY")
+        log.error("missing configuration: GIRDER_API_URL and GIRDER_API_KEY")
         return 2
     caps = [c.strip() for c in os.environ.get("WORKER_CAPS", "").split(",") if c.strip()]
 
@@ -168,7 +200,7 @@ def main(argv=None, *, sleep=time.sleep, clock=time.monotonic):
         try:
             claim = gc.post("diadema_pipeline/job/claim", parameters={"caps": json.dumps(caps)})
         except (OSError, girder_client.HttpError) as e:
-            log.warning("claim fallito: %s", type(e).__name__)
+            log.warning("claim failed: %s", type(e).__name__)
             claim = None
             status = getattr(e, "status", None)
             if status == 403:  # non nel gruppo remote-workers: inutile riprovare
@@ -177,7 +209,7 @@ def main(argv=None, *, sleep=time.sleep, clock=time.monotonic):
                 try:
                     gc.authenticate(apiKey=key)
                 except (OSError, girder_client.HttpError) as e2:
-                    log.warning("login fallito: %s", type(e2).__name__)
+                    log.warning("login failed: %s", type(e2).__name__)
         if claim and claim.get("job"):
             _handle(api_url, claim)
             done, n, last_work = done + 1, 0, clock()

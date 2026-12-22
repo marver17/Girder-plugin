@@ -37,6 +37,14 @@ class PluginSettings:
     # Lista di chiavi presenti in stats.subcortical o stats.global
     WIDGET_FIELDS_FREESURFER = "diadema.widget_fields_freesurfer"
 
+    # ── Comparsa del pannello DIADEMA per livello BIDS ────────────────────────
+    # Dict {"dataset"|"subject"|"session"|"item": "open"|"collapsed"|"hidden"}
+    PANEL_MODES = "diadema.panel_modes"
+
+    # ── Utenti abilitati a lanciare, annullare e resettare i tool ─────────────
+    # Lista di id utente; vuota = chiunque abbia WRITE sulla sessione. Gli admin sempre.
+    LAUNCH_USERS = "diadema.launch_users"
+
 
 # ── Default ──────────────────────────────────────────────────────────────────
 
@@ -69,6 +77,15 @@ _DEFAULT_WIDGET_FIELDS_FREESURFER = [
     "EstimatedTotalIntraCranialVol",
 ]
 
+_PANEL_LEVELS = ("dataset", "subject", "session", "item")
+_PANEL_MODE_VALUES = ("open", "collapsed", "hidden")
+_DEFAULT_PANEL_MODES = {
+    "dataset": "open",
+    "subject": "collapsed",
+    "session": "collapsed",
+    "item": "hidden",  # dall'item non si lancia: i risultati sono nel widget del viewer NIfTI
+}
+
 
 @setting_utilities.default(PluginSettings.MRIQC_OUTPUT_DIR)
 def _default_mriqc_output_dir():
@@ -100,32 +117,42 @@ def _default_widget_fields_freesurfer():
     return list(_DEFAULT_WIDGET_FIELDS_FREESURFER)
 
 
+@setting_utilities.default(PluginSettings.PANEL_MODES)
+def _default_panel_modes():
+    return dict(_DEFAULT_PANEL_MODES)
+
+
+@setting_utilities.default(PluginSettings.LAUNCH_USERS)
+def _default_launch_users():
+    return []
+
+
 # ── Validatori ───────────────────────────────────────────────────────────────
 
 
 @setting_utilities.validator(PluginSettings.MRIQC_OUTPUT_DIR)
 def _validate_mriqc_output_dir(doc):
     if not isinstance(doc["value"], str):
-        raise ValidationException("mriqc_output_dir deve essere una stringa", "value")
+        raise ValidationException("mriqc_output_dir must be a string", "value")
 
 
 @setting_utilities.validator(PluginSettings.SUBJECTS_DIR)
 def _validate_subjects_dir(doc):
     if not isinstance(doc["value"], str):
-        raise ValidationException("subjects_dir deve essere una stringa", "value")
+        raise ValidationException("subjects_dir must be a string", "value")
 
 
 @setting_utilities.validator(PluginSettings.LSTAI_OUTPUT_DIR)
 def _validate_lstai_output_dir(doc):
     if not isinstance(doc["value"], str):
-        raise ValidationException("lstai_output_dir deve essere una stringa", "value")
+        raise ValidationException("lstai_output_dir must be a string", "value")
 
 
 @setting_utilities.validator(PluginSettings.WIDGET_ENABLED)
 def _validate_widget_enabled(doc):
     if not isinstance(doc["value"], dict):
         raise ValidationException(
-            "widget_enabled deve essere un oggetto JSON "
+            "widget_enabled must be a JSON object "
             '{"mriqc": bool, "freesurfer": bool, "lstai": bool}',
             "value",
         )
@@ -133,13 +160,13 @@ def _validate_widget_enabled(doc):
     for k, v in doc["value"].items():
         if k not in known_tools:
             raise ValidationException(
-                f"Tool non riconosciuto in widget_enabled: '{k}'. "
-                f"Valori ammessi: {sorted(known_tools)}",
+                f"Unknown tool in widget_enabled: '{k}'. "
+                f"Allowed values: {sorted(known_tools)}",
                 "value",
             )
         if not isinstance(v, bool):
             raise ValidationException(
-                f"Il valore per '{k}' in widget_enabled deve essere true o false",
+                f"The value for '{k}' in widget_enabled must be true or false",
                 "value",
             )
 
@@ -148,7 +175,7 @@ def _validate_widget_enabled(doc):
 def _validate_widget_fields_mriqc(doc):
     if not isinstance(doc["value"], list):
         raise ValidationException(
-            "widget_fields_mriqc deve essere una lista JSON di stringhe", "value"
+            "widget_fields_mriqc must be a JSON list of strings", "value"
         )
 
 
@@ -156,5 +183,43 @@ def _validate_widget_fields_mriqc(doc):
 def _validate_widget_fields_freesurfer(doc):
     if not isinstance(doc["value"], list):
         raise ValidationException(
-            "widget_fields_freesurfer deve essere una lista JSON di stringhe", "value"
+            "widget_fields_freesurfer must be a JSON list of strings", "value"
         )
+
+
+@setting_utilities.validator(PluginSettings.PANEL_MODES)
+def _validate_panel_modes(doc):
+    value = doc["value"]
+    if not isinstance(value, dict) or set(value) != set(_PANEL_LEVELS):
+        raise ValidationException(
+            f"panel_modes must have exactly the keys {list(_PANEL_LEVELS)}", "value"
+        )
+    for level, mode in value.items():
+        if mode not in _PANEL_MODE_VALUES:
+            raise ValidationException(
+                f"Invalid mode for '{level}': {mode!r}. Allowed values: {list(_PANEL_MODE_VALUES)}",
+                "value",
+            )
+
+
+@setting_utilities.validator(PluginSettings.LAUNCH_USERS)
+def _validate_launch_users(doc):
+    from bson import ObjectId
+    from girder.models.user import User
+
+    value = doc["value"]
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ValidationException("launch_users must be a list of user ids", "value")
+    bad = [v for v in value if not ObjectId.is_valid(v)]
+    if bad:
+        raise ValidationException(f"Invalid user id: {bad[0]}", "value")
+    # Utenti cancellati dopo l'inserimento: si scartano, altrimenti ogni salvataggio darebbe 400
+    kept = [uid for uid in dict.fromkeys(value) if User().load(uid, force=True, fields=["_id"])]
+    # lista non vuota che diventa vuota: toglierebbe la restrizione senza che l'admin lo chieda
+    if value and not kept:
+        raise ValidationException(
+            "All users in launch_users no longer exist: remove the restriction explicitly "
+            "(empty list) or add an existing user",
+            "value",
+        )
+    doc["value"] = kept

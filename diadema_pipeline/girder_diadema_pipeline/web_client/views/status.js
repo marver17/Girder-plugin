@@ -29,18 +29,18 @@ export const STATUS_CLASSES = {
 
 // Badge esteso (widget risultati, monitor batch): stato per esteso.
 export const STATUS_LABELS = {
-    completed:  { cls: 'success', text: 'Completata' },
+    completed:  { cls: 'success', text: 'Completed' },
     uploading:  { cls: 'info',    text: 'Upload' },
-    processing: { cls: 'warning', text: 'Elaborazione' },
-    running:    { cls: 'warning', text: 'In corso' },
-    queued:     { cls: 'info',    text: 'In coda' },
-    cancelling: { cls: 'default', text: 'Annullamento' },
-    cancelled:  { cls: 'default', text: 'Annullata' },
-    error:      { cls: 'danger',  text: 'Errore' },
+    processing: { cls: 'warning', text: 'Processing' },
+    running:    { cls: 'warning', text: 'Running' },
+    queued:     { cls: 'info',    text: 'Queued' },
+    cancelling: { cls: 'default', text: 'Cancelling' },
+    cancelled:  { cls: 'default', text: 'Cancelled' },
+    error:      { cls: 'danger',  text: 'Error' },
     // Esiti di dispatch batch, non stati di esecuzione
-    skipped:    { cls: 'default', text: 'Saltata' },
-    failed:     { cls: 'danger',  text: 'Dispatch fallito' },
-    not_implemented: { cls: 'muted', text: 'Non disponibile' },
+    skipped:    { cls: 'default', text: 'Skipped' },
+    failed:     { cls: 'danger',  text: 'Dispatch failed' },
+    not_implemented: { cls: 'muted', text: 'Not available' },
 };
 
 export function isActive(status) {

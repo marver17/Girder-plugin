@@ -98,7 +98,7 @@ const DiademaResultsWidget = View.extend({
     },
 
     render() {
-        this.$el.html('<div class="g-widget-loading"><i class="icon-spin4 animate-spin"></i> Caricamento…</div>');
+        this.$el.html('<div class="g-widget-loading"><i class="icon-spin4 animate-spin"></i> Loading…</div>');
         this.fetchData()
             .then(data => this._renderContent(data))
             .catch(err => this._renderEmpty(err));
@@ -148,21 +148,21 @@ const DiademaResultsWidget = View.extend({
                     <strong><i class="icon-chart-bar"></i> MRI QC</strong>
                     ${badge}
                 </div>
-                ${results.modality ? `<p style="margin: 0 0 6px; font-size: 12px; color: #666;">Modalità: <strong>${esc(results.modality)}</strong></p>` : ''}
+                ${results.modality ? `<p style="margin: 0 0 6px; font-size: 12px; color: #666;">Modality: <strong>${esc(results.modality)}</strong></p>` : ''}
 
                 ${qcRows ? `
                     <table class="table table-condensed table-striped" style="font-size: 12px; margin-bottom: 6px;">
-                        <thead><tr><th>Check</th><th>Valore</th></tr></thead>
+                        <thead><tr><th>Check</th><th>Value</th></tr></thead>
                         <tbody>${qcRows}</tbody>
                     </table>` : ''}
 
                 ${rows ? `
                     <details style="margin-top: 4px;">
                         <summary style="cursor: pointer; font-size: 12px; color: #555;">
-                            Metriche MRIQC (${Object.keys(metrics).length})
+                            MRIQC metrics (${Object.keys(metrics).length})
                         </summary>
                         <table class="table table-condensed table-striped" style="font-size: 12px; margin-top: 6px;">
-                            <thead><tr><th>Metrica</th><th>Valore</th></tr></thead>
+                            <thead><tr><th>Metric</th><th>Value</th></tr></thead>
                             <tbody>${rows}</tbody>
                         </table>
                     </details>` : ''}
@@ -184,12 +184,12 @@ const DiademaResultsWidget = View.extend({
         }
         if (qc.orientation) {
             const o = Array.isArray(qc.orientation) ? qc.orientation.join('') : qc.orientation;
-            rows += `<tr><td>Orientamento</td><td>${esc(o)}</td></tr>`;
+            rows += `<tr><td>Orientation</td><td>${esc(o)}</td></tr>`;
         }
         if (qc.data_range) {
             const dr = qc.data_range;
             rows += `<tr><td>Min / Max</td><td>${esc(dr.min.toFixed(2))} / ${esc(dr.max.toFixed(2))}</td></tr>`;
-            rows += `<tr><td>Media ± Std</td><td>${esc(dr.mean.toFixed(2))} ± ${esc(dr.std.toFixed(2))}</td></tr>`;
+            rows += `<tr><td>Mean ± Std</td><td>${esc(dr.mean.toFixed(2))} ± ${esc(dr.std.toFixed(2))}</td></tr>`;
         }
         return rows;
     },

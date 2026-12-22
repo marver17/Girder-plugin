@@ -22,6 +22,7 @@ import LstaiTool     from './tools/lstai';
 import { sessionFileRowHtml, fileOptionHtml, statusFallbackBadgeHtml } from './html';
 import { renderParamForm, buildParamFieldHTML } from './paramForm';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
+import { makeCollapsible, refreshSummary } from './panelMode';
 
 const TOOLS = [MriqcTool, FreesurferTool, LstaiTool];
 
@@ -60,7 +61,7 @@ const DiademaPanel = {
      * Entry point: chiamato da main.js dopo il render della ItemView.
      * @param {ItemView} itemView - Istanza della Girder ItemView
      */
-    addPanel(itemView) {
+    addPanel(itemView, mode = 'open') {
         const item = itemView.model;
         if (!item) return;
 
@@ -74,14 +75,14 @@ const DiademaPanel = {
         if (result && typeof result === 'object' && typeof result.then === 'function') {
             // Risposta asincrona (controllo files)
             result.then(isNifti => {
-                if (isNifti) DiademaPanel._mountPanel(itemView);
+                if (isNifti) DiademaPanel._mountPanel(itemView, mode);
             });
         } else if (result) {
-            DiademaPanel._mountPanel(itemView);
+            DiademaPanel._mountPanel(itemView, mode);
         }
     },
 
-    _mountPanel(itemView) {
+    _mountPanel(itemView, mode = 'open') {
         if (itemView.$('.g-diadema-panel').length) {
             DiademaPanel._refreshBadges(itemView);
             return;
@@ -92,7 +93,7 @@ const DiademaPanel = {
         $panel.data('diadema-id', itemView.model.id);
         // Lancio, cancel e reset solo a livello di sessione: l'item mostra solo lo stato.
         $panel.find('.g-diadema-actions, .g-diadema-advanced-panel').remove();
-        $panel.find('.g-diadema-header small').text('Stato delle elaborazioni su questo item');
+        $panel.find('.g-diadema-header small').text('Processing status for this item');
         // Elenco tool non interattivo: restano solo badge di stato e risultati.
         $panel.find('input[name="diadema-tool"]').remove();
         $panel.find('.g-diadema-tool-item, .g-diadema-tool-item label').css('cursor', 'default');
@@ -105,6 +106,7 @@ const DiademaPanel = {
         }
 
         DiademaPanel._refreshBadges(itemView);
+        if (mode === 'collapsed') makeCollapsible($panel);
         DiademaPanel._resumeActiveJobs(itemView, $panel);
     },
 
@@ -136,7 +138,7 @@ const DiademaPanel = {
         const $cancelBtn = $panel.find('.g-diadema-cancel-btn');
         const $resetBtn = $panel.find('.g-diadema-reset-btn');
         if (ACTIVE.includes(status)) {
-            $btn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> In corso…');
+            $btn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> Running…');
             if (status === 'cancelling') {
                 $cancelBtn.hide();
                 $resetBtn.show().prop('disabled', false);
@@ -162,7 +164,7 @@ const DiademaPanel = {
                         <i class="icon-sitemap" style="margin-right: 6px; color: #5b9bd5;"></i>
                         DIADEMA Pipeline
                     </h4>
-                    <small class="text-muted">Seleziona un tool e premi Run</small>
+                    <small class="text-muted">Select a tool and press Run</small>
                 </div>
 
                 <div class="g-diadema-tool-list" style="margin-bottom: 12px;">
@@ -176,10 +178,10 @@ const DiademaPanel = {
                     <button class="btn btn-sm btn-danger g-diadema-cancel-btn" style="min-width: 80px; display: none;">
                         <i class="icon-cancel"></i> Cancel
                     </button>
-                    <button class="btn btn-sm btn-warning g-diadema-reset-btn" style="min-width: 80px; display: none;" title="Forza reset (sblocca job cancelling stuck)">
+                    <button class="btn btn-sm btn-warning g-diadema-reset-btn" style="min-width: 80px; display: none;" title="Force reset (unblocks a job stuck in cancelling)">
                         <i class="icon-cw"></i> Force reset
                     </button>
-                    <button class="btn btn-sm btn-default g-diadema-advanced-btn" title="Mostra/nascondi parametri avanzati">
+                    <button class="btn btn-sm btn-default g-diadema-advanced-btn" title="Show/hide advanced parameters">
                         <i class="icon-cog"></i> Advanced <span class="g-diadema-chevron">▾</span>
                     </button>
                 </div>
@@ -205,7 +207,7 @@ const DiademaPanel = {
                         <i class="${tool.icon}"></i>
                     </span>
                     <span style="flex: 1; min-width: 0;">
-                        <span style="font-weight: 600; display: block; color: #333;">${tool.label}</span>
+                        <span class="g-diadema-tool-label" style="font-weight: 600; display: block; color: #333;">${tool.label}</span>
                         <small class="text-muted">${tool.description}</small>
                     </span>
                     <span class="g-diadema-tool-badge" data-tool="${tool.id}"
@@ -298,7 +300,7 @@ const DiademaPanel = {
                     <i class="icon-folder"></i> Output derivatives BIDS
                 </div>
                 <div class="g-deriv-path-text" style="color: #555; word-break: break-all;">
-                    <i class="icon-spin3 animate-spin"></i> Calcolo percorso…
+                    <i class="icon-spin3 animate-spin"></i> Computing path…
                 </div>
                 <div class="g-deriv-warning" style="color: #a05000; margin-top: 4px; display: none;">
                     <i class="icon-warning"></i> <span></span>
@@ -312,10 +314,10 @@ const DiademaPanel = {
                 margin-top: 8px; padding: 8px 10px; border-radius: 4px;
                 background: #f4faf0; border: 1px solid #b8dea8; font-size: 11px;">
                 <div style="font-weight: 600; color: #3a7a2a; margin-bottom: 4px;">
-                    <i class="icon-user"></i> Participant Label rilevato
+                    <i class="icon-user"></i> Detected participant label
                 </div>
                 <div class="g-participant-label-text" style="color: #555;">
-                    <i class="icon-spin3 animate-spin"></i> Calcolo…
+                    <i class="icon-spin3 animate-spin"></i> Computing…
                 </div>
             </div>` : '';
 
@@ -325,17 +327,17 @@ const DiademaPanel = {
                 margin-top: 12px; padding: 8px 10px; border-radius: 4px;
                 background: #fdf8f0; border: 1px solid #e8d5a0; font-size: 12px;">
                 <div style="font-weight: 600; color: #7a5a00; margin-bottom: 6px;">
-                    <i class="icon-docs"></i> File nella sessione
+                    <i class="icon-docs"></i> Files in the session
                 </div>
                 <div class="g-session-files-content">
-                    <i class="icon-spin3 animate-spin"></i> Caricamento file…
+                    <i class="icon-spin3 animate-spin"></i> Loading files…
                 </div>
             </div>`;
 
         $form.html(`
             <div style="padding-bottom: 4px; margin-bottom: 10px; border-bottom: 1px solid #eee;">
                 <strong style="font-size: 13px; color: #555;">
-                    <i class="${tool.icon}"></i> ${tool.label} – Parametri
+                    <i class="${tool.icon}"></i> ${tool.label} – Parameters
                 </strong>
                 ${tool.workerNote ? `<br><small class="text-muted" style="font-size: 11px;">🐳 ${tool.workerNote}</small>` : ''}
             </div>
@@ -370,13 +372,13 @@ const DiademaPanel = {
             .then(data => {
                 const files = data.files || [];
                 if (!files.length) {
-                    $content.html('<span class="text-muted">Nessun file NIfTI trovato nella sessione.</span>');
+                    $content.html('<span class="text-muted">No NIfTI file found in the session.</span>');
                     return;
                 }
                 $content.html(DiademaPanel._buildSessionFilesHTML(tool.id, files));
             })
             .catch(() => {
-                $content.html('<span class="text-danger">Errore nel caricamento dei file.</span>');
+                $content.html('<span class="text-danger">Failed to load the files.</span>');
             });
     },
 
@@ -385,7 +387,7 @@ const DiademaPanel = {
             // Checkbox per ogni file NIfTI
             const rows = files.map(sessionFileRowHtml).join('');
             return `<div style="max-height:140px;overflow-y:auto;">${rows}</div>
-                    <small class="text-muted">Deseleziona i file che non vuoi processare.</small>`;
+                    <small class="text-muted">Uncheck the files you do not want to process.</small>`;
         }
 
         // FreeSurfer / LST-AI: select per ogni modalità richiesta/opzionale
@@ -396,7 +398,7 @@ const DiademaPanel = {
         return modalities.map(({ key, label, required }) => {
             const matching = files.filter(f => f.modality && f.modality.toLowerCase() === label.toLowerCase());
             const options = [
-                required ? '' : '<option value="">— nessuno —</option>',
+                required ? '' : '<option value="">— none —</option>',
                 ...files.map(f => {
                     const sel = matching.length > 0 && f.file_id === matching[0].file_id ? 'selected' : '';
                     return fileOptionHtml(f, sel);
@@ -442,7 +444,7 @@ const DiademaPanel = {
         const $text = $form.find('.g-participant-label-text');
         if (!$text.length) return;
 
-        $text.html('<i class="icon-spin3 animate-spin"></i> Calcolo…');
+        $text.html('<i class="icon-spin3 animate-spin"></i> Computing…');
 
         const data = {};
         if (hint) data.hint = hint;
@@ -454,9 +456,9 @@ const DiademaPanel = {
             error: null,
         }).then((resp) => {
             const sourceMap = {
-                manual:   { color: '#2a5a99', icon: 'icon-pencil',    label: 'manuale' },
-                filename: { color: '#2a7a2a', icon: 'icon-doc-text',  label: 'da filename' },
-                folder:   { color: '#7a5a00', icon: 'icon-folder',    label: 'da cartella' },
+                manual:   { color: '#2a5a99', icon: 'icon-pencil',    label: 'manual' },
+                filename: { color: '#2a7a2a', icon: 'icon-doc-text',  label: 'from file name' },
+                folder:   { color: '#7a5a00', icon: 'icon-folder',    label: 'from folder' },
                 fallback: { color: '#999',    icon: 'icon-attention', label: 'fallback' },
             };
 
@@ -477,14 +479,14 @@ const DiademaPanel = {
                 <span style="color:#999; margin-left:6px;">(${s.label})</span>
             `);
         }).catch(() => {
-            $text.html('<span style="color:#999;">Anteprima non disponibile</span>');
+            $text.html('<span style="color:#999;">Preview not available</span>');
         });
     },
 
     _refreshDerivativesPreview(view, $form) {
         // In sessione il derivatives_root si risolve lato server dalla session label.
         $form.find('.g-deriv-path-text')
-            .html('<span class="text-muted">Auto-rilevato dalla sessione BIDS</span>');
+            .html('<span class="text-muted">Auto-detected from the BIDS session</span>');
     },
 
     // Delega al generatore condiviso (views/paramForm.js), usato anche dalla
@@ -526,7 +528,7 @@ const DiademaPanel = {
         const tool = DiademaPanel._getSelectedTool($panel);
 
         // eslint-disable-next-line no-alert
-        if (!window.confirm(`Forza il reset di ${tool.label}? Il job verrà marcato come cancellato.`)) return;
+        if (!window.confirm(`Force a reset of ${tool.label}? The job will be marked as cancelled.`)) return;
 
         const $resetBtn = $panel.find('.g-diadema-reset-btn');
         $resetBtn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i>…');
@@ -534,7 +536,7 @@ const DiademaPanel = {
         restRequest({ method: 'POST', url: `diadema_pipeline/session/${id}/reset/${tool.id}` }).done(() => {
             events.trigger('g:alert', {
                 icon: 'ok',
-                text: `${tool.label}: job resettato.`,
+                text: `${tool.label}: job reset.`,
                 type: 'success',
                 timeout: 4000,
             });
@@ -544,10 +546,10 @@ const DiademaPanel = {
             DiademaPanel._setBadge($panel, tool.id, 'cancelled');
             DiademaPanel._updateRunButtonState(view, $panel);
         }).fail(err => {
-            const msg = err.responseJSON?.message || 'Errore sconosciuto';
+            const msg = err.responseJSON?.message || 'Unknown error';
             events.trigger('g:alert', {
                 icon: 'cancel',
-                text: `Errore reset ${tool.label}: ${msg}`,
+                text: `${tool.label} reset failed: ${msg}`,
                 type: 'danger',
                 timeout: 5000,
             });
@@ -563,14 +565,14 @@ const DiademaPanel = {
         const $cancelBtn = $panel.find('.g-diadema-cancel-btn');
 
         // eslint-disable-next-line no-alert
-        if (!window.confirm(`Vuoi annullare il job ${tool.label} in corso?`)) return;
+        if (!window.confirm(`Cancel the running ${tool.label} job?`)) return;
 
         $cancelBtn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> Cancelling…');
 
         restRequest({ method: 'POST', url: `diadema_pipeline/session/${id}/cancel/${tool.id}` }).done(() => {
             events.trigger('g:alert', {
                 icon: 'attention',
-                text: `${tool.label}: richiesta di cancellazione inviata. Il job si fermerà a breve.`,
+                text: `${tool.label}: cancellation requested. The job will stop shortly.`,
                 type: 'warning',
                 timeout: 5000,
             });
@@ -580,10 +582,10 @@ const DiademaPanel = {
             DiademaPanel._setBadge($panel, tool.id, 'cancelling');
             DiademaPanel._updateRunButtonState(view, $panel);
         }).fail(err => {
-            const msg = err.responseJSON?.message || 'Errore sconosciuto';
+            const msg = err.responseJSON?.message || 'Unknown error';
             events.trigger('g:alert', {
                 icon: 'cancel',
-                text: `Errore cancellazione ${tool.label}: ${msg}`,
+                text: `${tool.label} cancellation failed: ${msg}`,
                 type: 'danger',
                 timeout: 5000,
             });
@@ -659,7 +661,7 @@ const DiademaPanel = {
         $panel.data('diadema-mode', 'session');
         $panel.data('diadema-id', folderId);
         $panel.find('small.text-muted').first()
-            .text(`Sessione BIDS (${folderName}) — seleziona un tool e premi Run`);
+            .text(`BIDS session (${folderName}) — select a tool and press Run`);
 
         const $anchor = $('.g-hierarchy-breadcrumb-bar').first();
         if ($anchor.length) {
@@ -690,6 +692,7 @@ const DiademaPanel = {
                 }
             })
             .catch(() => {});
+        return $panel;
     },
 
     /** Legge diadema.{toolId} dal modello (item o folder in base al data-diadema-mode). */
@@ -768,7 +771,7 @@ const DiademaPanel = {
         if (isPending(status)) {
             events.trigger('g:alert', {
                 icon: 'info-circled',
-                text: `${tool.label} è già in corso (stato: ${status}). Attendi il completamento.`,
+                text: `${tool.label} is already running (status: ${status}). Wait for it to finish.`,
                 type: 'info',
                 timeout: 5000,
             });
@@ -778,14 +781,14 @@ const DiademaPanel = {
         if (results) {
             // eslint-disable-next-line no-alert
             if (!window.confirm(
-                `${tool.label} è già stato eseguito su questa sessione.\n\nVuoi rieseguirlo sovrascrivendo i risultati esistenti?`
+                `${tool.label} has already run on this session.\n\nRun it again and overwrite the existing results?`
             )) return;
         }
 
         const params = DiademaPanel._collectParams(tool, $panel);
         if (results) params.force = true;
 
-        $runBtn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> In coda…');
+        $runBtn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> Queued…');
 
         restRequest({
             method: 'POST',
@@ -794,7 +797,7 @@ const DiademaPanel = {
         }).done(response => {
             events.trigger('g:alert', {
                 icon: 'ok',
-                text: `${tool.label} avviato (Job ID: ${response.job_id})`,
+                text: `${tool.label} started (Job ID: ${response.job_id})`,
                 type: 'success',
                 timeout: 5000,
             });
@@ -804,13 +807,14 @@ const DiademaPanel = {
             DiademaPanel._getViewModel(view).set('diadema', curDiadema);
 
             DiademaPanel._setBadge($panel, tool.id, 'queued');
+            DiademaPanel._updateRunButtonState(view, $panel);  // mostra Cancel subito, non al prossimo reload
             DiademaPanel._pollForResults(view, $panel, id, tool.id, 15000, mode);
 
         }).fail(err => {
-            const msg = err.responseJSON?.message || 'Errore sconosciuto';
+            const msg = err.responseJSON?.message || 'Unknown error';
             events.trigger('g:alert', {
                 icon: 'cancel',
-                text: `Errore avvio ${tool.label}: ${msg}`,
+                text: `${tool.label} failed to start: ${msg}`,
                 type: 'danger',
                 timeout: 6000,
             });
@@ -844,7 +848,7 @@ const DiademaPanel = {
                     DiademaPanel._getViewModel(view).set('diadema', curDia);
                     events.trigger('g:alert', {
                         icon: 'ok',
-                        text: `${tool.label} completato!`,
+                        text: `${tool.label} completed!`,
                         type: 'success',
                         timeout: 4000,
                     });
@@ -853,7 +857,7 @@ const DiademaPanel = {
                 } else if (status === 'cancelled') {
                     events.trigger('g:alert', {
                         icon: 'attention',
-                        text: `${tool.label} annullato.`,
+                        text: `${tool.label} cancelled.`,
                         type: 'warning',
                         timeout: 4000,
                     });
@@ -866,7 +870,7 @@ const DiademaPanel = {
                     const errMsg = toolData.error?.message || '';
                     events.trigger('g:alert', {
                         icon: 'cancel',
-                        text: `${tool.label} fallito${errMsg ? ': ' + errMsg : ''}`,
+                        text: `${tool.label} failed${errMsg ? ': ' + errMsg : ''}`,
                         type: 'danger',
                         timeout: 6000,
                     });
@@ -881,7 +885,7 @@ const DiademaPanel = {
                 } else {
                     events.trigger('g:alert', {
                         icon: 'attention',
-                        text: `${tool.label}: timeout polling. Controlla il pannello Jobs.`,
+                        text: `${tool.label}: polling timed out. Check the Jobs panel.`,
                         type: 'warning',
                         timeout: 8000,
                     });
@@ -910,6 +914,7 @@ const DiademaPanel = {
         const $badge = $panel.find(`.g-diadema-tool-badge[data-tool="${toolId}"]`);
         if (!status) {
             $badge.html('');
+            refreshSummary($panel);
             return;
         }
         const info = STATUS_CLASSES[status];
@@ -918,6 +923,7 @@ const DiademaPanel = {
         } else {
             $badge.html(statusFallbackBadgeHtml(status));
         }
+        refreshSummary($panel);
     },
 };
 

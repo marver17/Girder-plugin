@@ -122,7 +122,7 @@ def run_lstai_task(task, **kwargs):
 
     label_str = f"sub-{participant_label}" + (f"_ses-{session_label}" if session_label else "")
     progress(
-        f"LST-AI: {label_str} ({'sessione' if is_session else 'item'})",
+        f"LST-AI: {label_str} ({'session' if is_session else 'item'})",
         total=100,
         current=5,
     )
@@ -166,19 +166,19 @@ def run_lstai_task(task, **kwargs):
                 progress("T1w (override)...", current=8)
                 _download_and_compress(override_t1w_file_id, t1w_path)
             else:
-                progress("Ricerca T1w nella sessione...", current=8)
+                progress("Looking for T1w in the session...", current=8)
                 t1w_item = bids_find_modality_file(gc, session_folder_id, "T1w")
                 if not t1w_item:
-                    msg = f"Nessun file T1w trovato nella sessione {session_folder_id}"
+                    msg = f"No T1w file found in session {session_folder_id}"
                     _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
                     raise Exception(msg)
                 t1w_nifti = get_nifti_file_from_item(gc, str(t1w_item["_id"]))
                 if not t1w_nifti:
-                    msg = "Item T1w trovato ma senza file NIfTI allegato"
+                    msg = "T1w item found but it has no NIfTI file attached"
                     _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
                     raise Exception(msg)
                 t1w_dl_id = str(t1w_nifti["_id"])
-                progress(f"Scaricamento T1w: item {t1w_item.get('_id')}", current=10)
+                progress(f"Downloading T1w: item {t1w_item.get('_id')}", current=10)
                 _download_and_compress(t1w_dl_id, t1w_path)
 
             # FLAIR: override esplicito o auto-detect
@@ -194,21 +194,21 @@ def run_lstai_task(task, **kwargs):
                     if flair_nifti:
                         actual_flair_file_id = str(flair_nifti["_id"])
                         flair_path = Path(tmpdir) / "flair.nii.gz"
-                        progress(f"Scaricamento FLAIR: item {flair_item.get('_id')}", current=13)
+                        progress(f"Downloading FLAIR: item {flair_item.get('_id')}", current=13)
                         _download_and_compress(actual_flair_file_id, flair_path)
         else:
             # ── Modalità item singolo ─────────────────────────────────────
             if not file_id:
-                msg = "file_id mancante (modalità item richiede file_id)"
+                msg = "file_id is missing (item mode requires file_id)"
                 _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
                 raise Exception(msg)
-            progress("Scaricamento T1w...", current=10)
+            progress("Downloading T1w...", current=10)
             _download_and_compress(file_id, t1w_path)
 
             if flair_file_id:
                 actual_flair_file_id = flair_file_id
                 flair_path = Path(tmpdir) / "flair.nii.gz"
-                progress("Scaricamento FLAIR...", current=13)
+                progress("Downloading FLAIR...", current=13)
                 _download_and_compress(flair_file_id, flair_path)
 
         # ── Costruzione comando lst_ai ────────────────────────────────────
@@ -226,7 +226,8 @@ def run_lstai_task(task, **kwargs):
         if not use_gpu:
             cmd.append("--no-gpu")
 
-        progress(f"Avvio LST-AI: {' '.join(cmd)}", current=15)
+        logger.debug("[%s] LST-AI: %s", TASK_NAME, " ".join(cmd))  # comando (con path) solo nel log
+        progress("Starting LST-AI", current=15)
 
         try:
             env = os.environ.copy()
@@ -263,19 +264,19 @@ def run_lstai_task(task, **kwargs):
                         logger.warning("[%s] poll status non-fatal: %s", TASK_NAME, _poll_e)
 
                 if _cancel_requested:
-                    progress(f"Cancellazione richiesta (status={_cancel_status}), termino LST-AI...", current=pct)
+                    progress(f"Cancellation requested (status={_cancel_status}), stopping LST-AI...", current=pct)
                     kill_proc(proc, TASK_NAME)
                     _update_status(
                         status="cancelled",
-                        error={"message": "Job cancellato dall'utente", "timestamp": now_iso()},
+                        error={"message": "Job cancelled by the user", "timestamp": now_iso()},
                     )
                     set_job_cancelled(gc, job_id, TASK_NAME)
                     raise Ignore()
 
             if proc.returncode != 0:
-                raise SafeTaskError(f"LST-AI fallito (exit {proc.returncode})")
+                raise SafeTaskError(f"LST-AI failed (exit {proc.returncode})")
 
-            progress("LST-AI completato, raccolta risultati...", current=75)
+            progress("LST-AI completed, collecting results...", current=75)
 
             # ── Parse risultati ────────────────────────────────────────────
             lesion_count = None
@@ -297,7 +298,7 @@ def run_lstai_task(task, **kwargs):
                         pass
 
             # ── Upload derivatives ─────────────────────────────────────────
-            progress("Upload risultati su Girder (BIDS derivatives)...", current=85)
+            progress("Uploading results to Girder (BIDS derivatives)...", current=85)
             uploaded = []
             derivative_item_ids = []
             bids_anchor = None if is_session else item_id
@@ -337,7 +338,7 @@ def run_lstai_task(task, **kwargs):
                 results["session_folder_id"] = session_folder_id
 
             _update_status(results=results, status="completed")
-            progress("LST-AI completato!", current=100)
+            progress("LST-AI completed!", current=100)
             return {
                 "status": "success",
                 "lesion_count": lesion_count,
@@ -348,12 +349,12 @@ def run_lstai_task(task, **kwargs):
             raise
 
         except subprocess.TimeoutExpired:
-            msg = f"LST-AI timeout dopo {timeout}s"
+            msg = f"LST-AI timed out after {timeout}s"
             logger.error("[%s] %s", TASK_NAME, msg)
             _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
             raise Exception(msg)
 
         except Exception as exc:
-            logger.exception("[%s] Errore non gestito: %s", TASK_NAME, exc)
+            logger.exception("[%s] Unhandled error: %s", TASK_NAME, exc)
             _update_status(status="error", error={"message": safe_error_message(exc), "timestamp": now_iso()})
             raise

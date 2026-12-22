@@ -24,9 +24,9 @@ const MriqcTool = {
     id: 'mriqc',
     label: 'MRI QC',
     icon: 'icon-chart-bar',
-    description: 'MRIQC – Image Quality Metrics per RM strutturale e funzionale',
+    description: 'MRIQC – Image Quality Metrics for structural and functional MRI',
     resultField: 'diadema_mriqc',
-    workerNote: 'Richiede il container diadema-mriqc-worker (nipreps/mriqc)',
+    workerNote: 'Requires the diadema-mriqc-worker container (nipreps/mriqc)',
 
     params: [
         {
@@ -34,17 +34,17 @@ const MriqcTool = {
             label: 'Participant Label',
             type: 'text',
             default: '',
-            hint: 'Etichetta BIDS senza prefisso sub- (es. 003). '
-                + 'Lasciare vuoto: rilevata automaticamente da nome file → cartella padre → gerarchia.',
+            hint: 'BIDS label without the sub- prefix (e.g. 003). '
+                + 'Leave empty to detect it automatically: file name → parent folder → hierarchy.',
         },
         {
             name: 'modality',
-            label: 'Modalità MRI',
+            label: 'MRI modality',
             type: 'select',
             default: '',
-            hint: 'Filtro sui file della sessione. Vuoto: tutte le modalità, rilevate dal nome file.',
+            hint: 'Filter on the session files. Empty: all modalities, detected from the file name.',
             options: [
-                { value: '',     label: 'Tutte (auto-rilevata)' },
+                { value: '',     label: 'All (auto-detected)' },
                 { value: 'T1w',  label: 'T1-weighted (T1w)' },
                 { value: 'T2w',  label: 'T2-weighted (T2w)' },
                 { value: 'bold', label: 'BOLD fMRI' },
@@ -53,20 +53,20 @@ const MriqcTool = {
         },
         {
             name: 'timeout',
-            label: 'Timeout (secondi)',
+            label: 'Timeout (seconds)',
             type: 'number',
             default: 1800,
             min: 300,
             max: 7200,
-            hint: 'MRIQC impiega tipicamente 5-30 min. Default: 30 min.',
+            hint: 'MRIQC typically takes 5-30 min. Default: 30 min.',
         },
         {
             name: 'derivativesRootId',
-            label: 'Dataset root (ID folder)',
+            label: 'Dataset root (folder ID)',
             type: 'text',
             default: '',
-            hint: 'ID Girder della folder radice del dataset BIDS (es. 64a1b2c3...). '
-                + 'Lascia vuoto per stima automatica: risale la gerarchia cercando '
+            hint: 'Girder ID of the BIDS dataset root folder (e.g. 64a1b2c3...). '
+                + 'Leave empty to estimate it automatically: walks up the hierarchy looking for '
                 + 'dataset_description.json.',
         },
     ],

@@ -27,11 +27,27 @@ class FakeGirder:
         self.put_400 = set()  # job id per cui il PUT di stato risponde 400
         self.put_401 = set()  # job id per cui il job token e' stato revocato
         self.api_key_posts = []
+        self.rsps = rsps
+        self.files = {}  # file id -> contenuto (bytes) servito da GET /file/:id/download
+        self.download_status = {}  # file id -> codice HTTP di errore al download
+        self.downloads = []  # {"id", "token"} per ogni download
+        self.derivatives = []  # POST .../derivative: {"job", "token", "name", "datatype", "body", ...}
+        self.derivative_status = {}  # job id -> codice HTTP di errore (es. 401/409)
+        self.results_posts = []  # POST .../results: {"job", "token", "text", "payload"}
+        self.results_status = {}  # job id -> codice HTTP di errore
+        self.cancel_on_409 = set()  # job id: un 409 su derivative/results lo porta a CANCELED
+        self.events = []  # sequenza ordinata: ("derivative", job), ("results", job), ("status", job, n)
         rsps.add_callback(responses.POST, API + "/api_key/token", self._token)
         rsps.add_callback(responses.POST, API + "/diadema_pipeline/job/claim", self._claim)
         rsps.add_callback(responses.PUT, re.compile(API + r"/job/[^/?]+"), self._put)
         rsps.add_callback(responses.GET, re.compile(API + r"/job/[^/?]+"), self._get)
         rsps.add_callback(responses.GET, re.compile(API + r"/item/[^/?]+"), self._item)
+        rsps.add_callback(responses.GET, re.compile(API + r"/file/[^/?]+(\?.*)?$"), self._file_meta)
+        rsps.add_callback(responses.GET, re.compile(API + r"/file/[^/?]+/download"), self._download)
+        rsps.add_callback(responses.POST, re.compile(API + r"/diadema_pipeline/job/[^/?]+/derivative"),
+                          self._derivative)
+        rsps.add_callback(responses.POST, re.compile(API + r"/diadema_pipeline/job/[^/?]+/results"),
+                          self._results)
 
     @staticmethod
     def _params(request):
@@ -75,9 +91,11 @@ class FakeGirder:
         jid, params = self._job_id(request), self._params(request)
         self.puts.append({"id": jid, "token": request.headers.get("Girder-Token"), "params": params})
         if jid in self.put_401:
-            return 401, {}, json.dumps({"message": "Token non valido"})
+            return 401, {}, json.dumps({"message": "Invalid token"})
         if jid in self.put_400 and "status" in params:
-            return 400, {}, json.dumps({"message": "Transizione non valida"})
+            return 400, {}, json.dumps({"message": "Invalid transition"})
+        if "status" in params:
+            self.events.append(("status", jid, int(params["status"])))
         if any(k in ("status", "log") or k.startswith("progress") for k in params):
             self.lease_renewals.append(jid)
         if "status" in params and self.status.get(jid) != CANCELED:
@@ -88,12 +106,71 @@ class FakeGirder:
         jid = self._job_id(request)
         self.gets.append({"id": jid, "token": request.headers.get("Girder-Token")})
         if jid in self.put_401:
-            return 401, {}, json.dumps({"message": "Token non valido"})
+            return 401, {}, json.dumps({"message": "Invalid token"})
         return 200, {}, json.dumps({"_id": jid, "status": self.status[jid]})
 
     def _item(self, request):
         self.data_calls.append(request.headers.get("Girder-Token"))
         return 200, {}, json.dumps({"_id": "i"})
+
+    @staticmethod
+    def _raw_body(request):
+        body = request.body
+        if body is None:
+            return b""
+        if hasattr(body, "read"):
+            body = body.read()
+        elif not isinstance(body, (bytes, str)):
+            body = b"".join(body)
+        return body.encode() if isinstance(body, str) else body
+
+    def _file_meta(self, request):
+        """GirderClient.downloadFile legge prima i metadati del file."""
+        fid = urlparse(request.url).path.rsplit("/", 1)[1]
+        return 200, {}, json.dumps({"_id": fid, "name": "sintetico.nii.gz", "created": "2026-01-01T00:00:00",
+                                    "size": len(self.files.get(fid, b""))})
+
+    def _download(self, request):
+        fid = urlparse(request.url).path.rsplit("/", 2)[1]
+        self.downloads.append({"id": fid, "token": request.headers.get("Girder-Token")})
+        if fid in self.download_status:
+            return self.download_status[fid], {}, json.dumps({"message": "errore"})
+        return 200, {"Content-Type": "application/octet-stream"}, self.files[fid]
+
+    @staticmethod
+    def _post_job_id(request):
+        return urlparse(request.url).path.split("/")[-2]
+
+    def _derivative(self, request):
+        jid, q = self._post_job_id(request), self._params(request)
+        body = self._raw_body(request)
+        self.events.append(("derivative", jid))
+        self.derivatives.append({
+            "job": jid, "token": request.headers.get("Girder-Token"), "name": q.get("name"),
+            "datatype": q.get("datatype"), "body": body,
+            "content_length": request.headers.get("Content-Length"),
+            "content_type": request.headers.get("Content-Type")})
+        if jid in self.derivative_status:
+            if self.derivative_status[jid] == 409 and jid in self.cancel_on_409:
+                self.status[jid] = CANCELED
+            return self.derivative_status[jid], {}, json.dumps({"message": "errore"})
+        return 200, {}, json.dumps({"item_id": f"{len(self.derivatives):024x}"})
+
+    def _results(self, request):
+        jid = self._post_job_id(request)
+        text = self._raw_body(request).decode()
+        self.events.append(("results", jid))
+        self.results_posts.append({"job": jid, "token": request.headers.get("Girder-Token"),
+                                   "text": text, "payload": json.loads(text)})
+        if jid in self.results_status:
+            if self.results_status[jid] == 409 and jid in self.cancel_on_409:
+                self.status[jid] = CANCELED
+            return self.results_status[jid], {}, json.dumps({"message": "errore"})
+        return 200, {}, json.dumps({"ok": True})
+
+    def urls(self):
+        """URL di tutte le richieste ricevute, in ordine."""
+        return [c.request.url for c in self.rsps.calls]
 
     # helper per i test
     def cancel(self, jid, revoke_job_token=False):

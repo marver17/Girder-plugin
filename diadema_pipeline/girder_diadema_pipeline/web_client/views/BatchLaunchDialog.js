@@ -73,7 +73,7 @@ const BatchLaunchDialog = View.extend({
 
     _loadTargets() {
         this.$('.g-batch-body').html(
-            '<p class="text-muted" style="padding:20px;">Ricerca sessioni BIDS…</p>'
+            '<p class="text-muted" style="padding:20px;">Looking for BIDS sessions…</p>'
         );
         restRequest({
             method: 'GET',
@@ -89,7 +89,7 @@ const BatchLaunchDialog = View.extend({
             });
             this._renderStep();
         }).fail((err) => {
-            const msg = err?.responseJSON?.message || 'Errore nel caricamento delle sessioni';
+            const msg = err?.responseJSON?.message || 'Failed to load the sessions';
             this.$('.g-batch-body').html(
                 `<div class="alert alert-danger" style="margin:15px;">${msg}</div>`
             );
@@ -100,8 +100,8 @@ const BatchLaunchDialog = View.extend({
 
     _templateShell() {
         const title = this.singleTarget
-            ? `Lancia ${this.tool.label}`
-            : `Lancia ${this.tool.label} in batch`;
+            ? `Run ${this.tool.label}`
+            : `Run ${this.tool.label} in batch`;
         return `
             <div class="modal-dialog modal-lg">
               <div class="modal-content">
@@ -120,23 +120,23 @@ const BatchLaunchDialog = View.extend({
         this.$('.g-batch-steps').html(
             this.singleTarget
                 ? ''
-                : `<b${this.step === 1 ? '' : ' class="text-muted"'}>1. Sessioni</b> ›
-                   <b${this.step === 2 ? '' : ' class="text-muted"'}>2. Parametri</b>`
+                : `<b${this.step === 1 ? '' : ' class="text-muted"'}>1. Sessions</b> ›
+                   <b${this.step === 2 ? '' : ' class="text-muted"'}>2. Parameters</b>`
         );
         if (this.step === 1) {
             this.$('.g-batch-body').html(this._templateTargets());
             this.$('.g-batch-footer').html(`
                 <span class="g-batch-count text-muted pull-left" style="line-height:32px;"></span>
-                <button class="btn btn-default" data-dismiss="modal">Annulla</button>
-                <button class="btn btn-primary g-batch-next">Avanti ›</button>`);
+                <button class="btn btn-default" data-dismiss="modal">Cancel</button>
+                <button class="btn btn-primary g-batch-next">Next ›</button>`);
             this._syncSelectionUI();
         } else {
             this.$('.g-batch-body').html(this._templateParams());
             this.$('.g-batch-footer').html(`
-                ${this.singleTarget ? '' : '<button class="btn btn-default g-batch-back pull-left">‹ Indietro</button>'}
-                <button class="btn btn-default" data-dismiss="modal">Annulla</button>
+                ${this.singleTarget ? '' : '<button class="btn btn-default g-batch-back pull-left">‹ Back</button>'}
+                <button class="btn btn-default" data-dismiss="modal">Cancel</button>
                 <button class="btn btn-success g-batch-launch">
-                    <i class="icon-play"></i> Lancia${this.singleTarget ? '' : ` (${this.selected.size})`}
+                    <i class="icon-play"></i> Run${this.singleTarget ? '' : ` (${this.selected.size})`}
                 </button>`);
         }
     },
@@ -144,7 +144,7 @@ const BatchLaunchDialog = View.extend({
     _templateTargets() {
         if (!this.targets.length) {
             return `<div class="alert alert-warning" style="margin:15px;">
-                Nessuna sessione BIDS con file NIfTI trovata sotto questa cartella.
+                No BIDS session with NIfTI files found under this folder.
             </div>`;
         }
         const rows = this.targets.map((t, i) => {
@@ -161,7 +161,7 @@ const BatchLaunchDialog = View.extend({
                   </td>
                   <td>${t.subject_label || '<span class="text-muted">—</span>'}</td>
                   <td>${t.session_label || ''}</td>
-                  <td class="text-muted">${t.nifti_count} file</td>
+                  <td class="text-muted">${t.nifti_count} files</td>
                   <td>${badgeHtml(t.status) || '<span class="text-muted">—</span>'}</td>
                 </tr>`;
         }).join('');
@@ -169,20 +169,20 @@ const BatchLaunchDialog = View.extend({
         return `
             <div style="margin-bottom:10px;display:flex;gap:10px;align-items:center;">
               <input type="text" class="form-control input-sm g-batch-filter"
-                     placeholder="Filtra per soggetto o sessione…" style="max-width:280px;">
+                     placeholder="Filter by subject or session…" style="max-width:280px;">
               <label class="text-muted" style="font-weight:normal;margin:0;font-size:12px;">
-                <input type="checkbox" class="g-batch-hide-done"> nascondi già completate
+                <input type="checkbox" class="g-batch-hide-done"> hide completed
               </label>
             </div>
             <p class="text-muted" style="font-size:11px;">
-              Suggerimento: tieni premuto <kbd>Shift</kbd> mentre selezioni per
-              agire su un intervallo di righe.
+              Tip: hold <kbd>Shift</kbd> while selecting to
+              act on a range of rows.
             </p>
             <table class="table table-condensed table-hover" style="margin-bottom:0;">
               <thead>
                 <tr>
                   <th style="width:32px;"><input type="checkbox" class="g-batch-check-all"></th>
-                  <th>Soggetto</th><th>Sessione</th><th>Dati</th><th>Stato</th>
+                  <th>Subject</th><th>Session</th><th>Data</th><th>Status</th>
                 </tr>
               </thead>
               <tbody>${rows}</tbody>
@@ -213,17 +213,17 @@ const BatchLaunchDialog = View.extend({
                 <div class="col-sm-8">
                   <div class="checkbox" style="margin:0;">
                     <label><input type="checkbox" class="g-batch-skip-completed" checked>
-                      Salta le sessioni già completate</label>
+                      Skip sessions already completed</label>
                   </div>
                   <div class="checkbox" style="margin:0;">
                     <label><input type="checkbox" class="g-batch-force">
-                      Forza la riesecuzione (ignora i job già presenti)</label>
+                      Force a re-run (ignore existing jobs)</label>
                   </div>
                 </div>
               </div>`}
             </form>
             <div class="well well-sm" style="margin-top:12px;font-size:12px;">
-              <b>Riepilogo:</b> ${this.selected.size} session${this.selected.size === 1 ? 'e' : 'i'}
+              <b>Summary:</b> ${this.selected.size} session${this.selected.size === 1 ? '' : 's'}
               · tool <b>${this.tool.label}</b>
               <ul style="max-height:110px;overflow-y:auto;margin:6px 0 0;padding-left:18px;">
                 ${selectedList}
@@ -291,7 +291,7 @@ const BatchLaunchDialog = View.extend({
     _syncSelectionUI() {
         const n = this.selected.size;
         this.$('.g-batch-count').text(
-            n ? `${n} session${n === 1 ? 'e selezionata' : 'i selezionate'}` : 'Nessuna sessione selezionata'
+            n ? `${n} session${n === 1 ? '' : 's'} selected` : 'No session selected'
         );
         this.$('.g-batch-next').prop('disabled', n === 0);
 
@@ -336,7 +336,7 @@ const BatchLaunchDialog = View.extend({
                 : this.$('.g-batch-skip-completed').is(':checked'),
         };
 
-        const $btn = this.$('.g-batch-launch').prop('disabled', true).text('Invio in corso…');
+        const $btn = this.$('.g-batch-launch').prop('disabled', true).text('Sending…');
 
         restRequest({
             method: 'POST',
@@ -354,14 +354,14 @@ const BatchLaunchDialog = View.extend({
                 this.$el.modal('hide');
                 events.trigger('g:alert', {
                     icon: 'ok', type: 'success', timeout: 4000,
-                    text: `${resp.queued} job accodati per ${this.tool.label}`,
+                    text: `${resp.queued} jobs queued for ${this.tool.label}`,
                 });
             }
         }).fail((err) => {
-            $btn.prop('disabled', false).html('<i class="icon-play"></i> Lancia');
+            $btn.prop('disabled', false).html('<i class="icon-play"></i> Run');
             events.trigger('g:alert', {
                 icon: 'cancel', type: 'danger', timeout: 6000,
-                text: err?.responseJSON?.message || 'Errore nel lancio del batch',
+                text: err?.responseJSON?.message || 'Failed to run the batch',
             });
         });
     },
@@ -378,16 +378,16 @@ const BatchLaunchDialog = View.extend({
 
         this.$('.g-batch-body').html(`
             <div class="alert alert-info">
-              <b>${resp.queued}</b> job accodati.
-              ${resp.skipped ? `<b>${resp.skipped}</b> saltati. ` : ''}
-              ${resp.failed ? `<b>${resp.failed}</b> falliti.` : ''}
+              <b>${resp.queued}</b> jobs queued.
+              ${resp.skipped ? `<b>${resp.skipped}</b> skipped. ` : ''}
+              ${resp.failed ? `<b>${resp.failed}</b> failed.` : ''}
             </div>
             <table class="table table-condensed">
-              <thead><tr><th>Sessione</th><th>Esito</th><th>Motivo</th></tr></thead>
+              <thead><tr><th>Session</th><th>Outcome</th><th>Reason</th></tr></thead>
               <tbody>${rows}</tbody>
             </table>`);
         this.$('.g-batch-footer').html(
-            '<button class="btn btn-primary" data-dismiss="modal">Chiudi</button>'
+            '<button class="btn btn-primary" data-dismiss="modal">Close</button>'
         );
     },
 });

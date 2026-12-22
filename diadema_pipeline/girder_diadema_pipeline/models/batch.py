@@ -51,13 +51,13 @@ class DiademaBatch(AccessControlledModel):
 
     def validate(self, doc):
         if not doc.get("toolId"):
-            raise ValidationException("toolId mancante", "toolId")
+            raise ValidationException("toolId is missing", "toolId")
         if not isinstance(doc.get("targets"), list) or not doc["targets"]:
-            raise ValidationException("targets deve essere una lista non vuota", "targets")
+            raise ValidationException("targets must be a non-empty list", "targets")
         for target in doc["targets"]:
             if target.get("dispatch") not in _VALID_DISPATCH:
                 raise ValidationException(
-                    f"dispatch non valido: {target.get('dispatch')!r}", "targets"
+                    f"invalid dispatch: {target.get('dispatch')!r}", "targets"
                 )
         return doc
 

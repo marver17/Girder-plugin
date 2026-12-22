@@ -96,7 +96,7 @@ class NiftiItem(Resource):
                 # Il sidecar JSON è opzionale: si prosegue. Solo il tipo d'errore,
                 # il messaggio può contenere il nome del file (dati clinici).
                 logging.getLogger("girder.plugins.nifti_viewer").warning(
-                    "Sidecar JSON non leggibile (file %s): %s", jsonFile.get("_id"), type(e).__name__
+                    "Unreadable JSON sidecar (file %s): %s", jsonFile.get("_id"), type(e).__name__
                 )
 
         # Combine metadata

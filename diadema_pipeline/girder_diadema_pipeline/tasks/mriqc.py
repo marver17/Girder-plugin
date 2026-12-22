@@ -149,7 +149,7 @@ def run_mriqc_task(task, **kwargs):
 
     label_str = f"sub-{participant_label}" + (f"_ses-{session_label}" if session_label else "")
     progress(
-        f"MRIQC: {label_str} ({'sessione' if is_session else 'item ' + str(item_id)})",
+        f"MRIQC: {label_str} ({'session' if is_session else 'item ' + str(item_id)})",
         total=100,
         current=5,
     )
@@ -189,10 +189,10 @@ def run_mriqc_task(task, **kwargs):
         # ── Costruzione struttura BIDS input ──────────────────────────────────
         if is_session:
             # Recupera tutti i NIfTI dalla cartella sessione
-            progress("Elenco file NIfTI nella sessione...", current=8)
+            progress("Listing the NIfTI files in the session...", current=8)
             session_files = bids_list_session_files(gc, session_folder_id)
             if not session_files:
-                msg = f"Nessun file NIfTI trovato nella sessione {session_folder_id}"
+                msg = f"No NIfTI file found in session {session_folder_id}"
                 _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
                 raise Exception(msg)
 
@@ -202,7 +202,7 @@ def run_mriqc_task(task, **kwargs):
                 fname = file_item.get("name", "")
                 detected_mod, detected_dtype = bids_detect_modality(fname)
                 if not detected_mod:
-                    logger.warning("[%s] Modalità non rilevata per %s, skip", TASK_NAME, file_item.get("_id"))
+                    logger.warning("[%s] Modality not detected for %s, skipping", TASK_NAME, file_item.get("_id"))
                     continue
                 if modality_filter and detected_mod.lower() != modality_filter.lower():
                     continue
@@ -245,16 +245,16 @@ def run_mriqc_task(task, **kwargs):
                     del raw
 
                 downloaded_files.append((file_item, nifti_path, detected_mod, detected_dtype))
-                progress(f"Scaricato item {file_item.get('_id')} ({detected_mod})", current=10 + len(downloaded_files) * 3)
+                progress(f"Downloaded item {file_item.get('_id')} ({detected_mod})", current=10 + len(downloaded_files) * 3)
 
             if not downloaded_files:
-                msg = "Nessun file NIfTI con modalità riconosciuta trovato nella sessione"
+                msg = "No NIfTI file with a recognised modality found in the session"
                 _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
                 raise Exception(msg)
 
         else:
             # Modalità item singolo (comportamento originale)
-            progress("Scaricamento file NIfTI...", current=10)
+            progress("Downloading the NIfTI file...", current=10)
             file_info = gc.get(f"file/{file_id}")
             filename = file_info["name"]
 
@@ -276,7 +276,7 @@ def run_mriqc_task(task, **kwargs):
             with open(nifti_path, "rb") as f:
                 magic = f.read(2)
             if magic != b"\x1f\x8b":
-                progress(f"File non compresso ({magic!r}), comprimo in-place...", current=15)
+                progress(f"File not compressed ({magic!r}), compressing in place...", current=15)
                 raw = nifti_path.read_bytes()
                 with _gzip.open(nifti_path, "wb") as gz:
                     gz.write(raw)
@@ -285,8 +285,8 @@ def run_mriqc_task(task, **kwargs):
             img = nib.load(str(nifti_path))
             if img.shape[2] < 10:
                 msg = (
-                    f"Acquisizione 2D non supportata da MRIQC: shape={img.shape[:3]}, "
-                    f"solo {img.shape[2]} slice (minimo 10)."
+                    f"2D acquisition not supported by MRIQC: shape={img.shape[:3]}, "
+                    f"only {img.shape[2]} slices (minimum 10)."
                 )
                 _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
                 raise Exception(msg)
@@ -338,13 +338,13 @@ def run_mriqc_task(task, **kwargs):
 
                 if _cancel_requested:
                     progress(
-                        f"Cancellazione richiesta (status={_cancel_status}), termino MRIQC...",
+                        f"Cancellation requested (status={_cancel_status}), stopping MRIQC...",
                         current=50,
                     )
                     kill_proc(proc, TASK_NAME)
                     _update_status(
                         status="cancelled",
-                        error={"message": "Job cancellato dall'utente", "timestamp": now_iso()},
+                        error={"message": "Job cancelled by the user", "timestamp": now_iso()},
                     )
                     set_job_cancelled(gc, job_id, TASK_NAME)
                     raise Ignore()
@@ -352,12 +352,12 @@ def run_mriqc_task(task, **kwargs):
             stdout, stderr = proc.communicate()
             if proc.returncode != 0:
                 logger.error("[%s] stderr MRIQC: %s", TASK_NAME, stderr[-2000:])  # solo nel log
-                raise SafeTaskError(f"MRIQC fallito (exit {proc.returncode})")
+                raise SafeTaskError(f"MRIQC failed (exit {proc.returncode})")
 
-            progress("MRIQC completato, raccolta risultati...", current=80)
+            progress("MRIQC completed, collecting results...", current=80)
 
             # ── Parse risultati e upload derivatives ──────────────────────────
-            progress("Upload risultati su Girder (BIDS derivatives)...", current=90)
+            progress("Uploading results to Girder (BIDS derivatives)...", current=90)
             uploaded = []
             derivative_item_ids = []
 
@@ -368,7 +368,7 @@ def run_mriqc_task(task, **kwargs):
                 # Log output directory per debug
                 all_output = list(output_dir.glob("**/*"))
                 progress(
-                    f"Output MRIQC: {len(all_output)} file/dir in {output_dir}",
+                    f"MRIQC output: {len(all_output)} files/dirs in {output_dir}",
                     current=82,
                 )
                 logger.info("[%s] Output dir contents: %s", TASK_NAME,
@@ -434,7 +434,7 @@ def run_mriqc_task(task, **kwargs):
                         },
                     )
 
-                progress(f"Uploaded: {len(uploaded)} file, derivati: {len(derivative_item_ids)}", current=95)
+                progress(f"Uploaded: {len(uploaded)} files, derivatives: {len(derivative_item_ids)}", current=95)
 
                 _update_status(
                     results={
@@ -450,7 +450,7 @@ def run_mriqc_task(task, **kwargs):
                     },
                     status="completed",
                 )
-                progress("Quality control sessione completato!", current=100)
+                progress("Session quality control completed!", current=100)
                 return {"status": "success", "session_folder_id": session_folder_id, "modalities": list(per_modality_metrics.keys())}
 
             else:
@@ -506,20 +506,20 @@ def run_mriqc_task(task, **kwargs):
                     },
                     status="completed",
                 )
-                progress("Quality control completato!", current=100)
+                progress("Quality control completed!", current=100)
                 return {"status": "success", "item_id": item_id, "metrics": metrics}
 
         except Ignore:
             raise
 
         except subprocess.TimeoutExpired:
-            msg = f"MRIQC timeout dopo {timeout}s"
+            msg = f"MRIQC timed out after {timeout}s"
             logger.error("[%s] %s", TASK_NAME, msg)
             _update_status(status="error", error={"message": msg, "timestamp": now_iso()})
             raise Exception(msg)
 
         except Exception as exc:
-            logger.exception("[%s] Errore non gestito: %s", TASK_NAME, exc)
+            logger.exception("[%s] Unhandled error: %s", TASK_NAME, exc)
             _update_status(status="error", error={"message": safe_error_message(exc), "timestamp": now_iso()})
             raise
 
@@ -530,4 +530,4 @@ def run_mriqc_task(task, **kwargs):
                     shutil.rmtree(work_dir, ignore_errors=True)
                     work_dir.mkdir(exist_ok=True)
                 except Exception as _rm_e:
-                    logger.warning("[%s] pulizia work dir non-fatal: %s", TASK_NAME, _rm_e)
+                    logger.warning("[%s] work dir cleanup non-fatal: %s", TASK_NAME, _rm_e)

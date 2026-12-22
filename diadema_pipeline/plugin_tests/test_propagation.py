@@ -348,18 +348,18 @@ def test_forced_run_requeues_completed_items_and_item_completed_keeps_session_op
         server, fsAssetstore, admin_user, no_dispatch):
     ses, items = _make_session(admin_user)
     for i in items:
-        _set_item(i, "completed", "mriqc", results={"old": 1})
-    _set_session(ses, "completed", "mriqc")
+        _set_item(i, "completed", results={"old": 1})
+    _set_session(ses, "completed")
 
-    resp = _post(server, admin_user, ses, "run", tool="mriqc", params={"force": "true"})
+    resp = _post(server, admin_user, ses, "run", params={"force": "true"})
     assert resp.status == "200 OK", resp.json
-    assert [_item(i, "mriqc")["status"] for i in items] == ["queued"] * 3
+    assert [_item(i)["status"] for i in items] == ["queued"] * 3
 
-    # mriqc.py scrive 'completed' per modalita': la sessione non e' ancora finita
-    assert _put_item(server, admin_user, items[0], {"status": "completed"},
-                     tool="mriqc").status == "200 OK"
-    assert _session(ses, "mriqc")["status"] == "queued"
-    assert _item(items[1], "mriqc")["status"] == "queued"
+    # un item che torna 'completed' non chiude la sessione (era mriqc: ora MRIQC e' pull e
+    # PUT processing e' 403; la propagazione item->sessione resta in vigore per freesurfer/lstai)
+    assert _put_item(server, admin_user, items[0], {"status": "completed"}).status == "200 OK"
+    assert _session(ses)["status"] == "queued"
+    assert _item(items[1])["status"] == "queued"
 
 
 # ── Cancel su sessione gia' in 'cancelling' ──────────────────────────────────

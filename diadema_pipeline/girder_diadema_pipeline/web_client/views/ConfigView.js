@@ -6,6 +6,7 @@
  * Sezioni:
  *   1. Directory – percorsi per ogni worker
  *   2. Widget – visibilità per tool e campi da mostrare
+ *   3. Pannelli e lancio – comparsa per livello BIDS, utenti abilitati al lancio
  */
 
 import $ from 'jquery';
@@ -13,6 +14,8 @@ import { restRequest } from '@girder/core/rest';
 import events from '@girder/core/events';
 import View from '@girder/core/views/View';
 import PluginConfigBreadcrumbWidget from '@girder/core/views/widgets/PluginConfigBreadcrumbWidget';
+
+import { resetUiConfig } from './panelMode';
 
 // ── Catalogo completo dei campi disponibili ────────────────────────────────────
 
@@ -57,6 +60,18 @@ const FS_FIELDS_ALL = [
     { key: 'EstimatedTotalIntraCranialVol',    label: 'eTIV' },
 ];
 
+const PANEL_LEVELS = [
+    { key: 'dataset', label: 'Dataset (root with dataset_description.json)' },
+    { key: 'subject', label: 'Subject (sub-XX)' },
+    { key: 'session', label: 'Session (ses-XX)' },
+    { key: 'item',    label: 'Item NIfTI' },
+];
+const PANEL_MODES = [
+    { key: 'open',      label: 'Open' },
+    { key: 'collapsed', label: 'Collapsed (opens on click)' },
+    { key: 'hidden',    label: 'Hidden' },
+];
+
 // ── Template HTML ──────────────────────────────────────────────────────────────
 
 function _renderCheckboxList(items, selectedKeys, prefix) {
@@ -80,6 +95,7 @@ function buildTemplate(settings) {
     const widgetEnabled = settings['diadema.widget_enabled'] || {};
     const fieldsMriqc = settings['diadema.widget_fields_mriqc'] || [];
     const fieldsFs = settings['diadema.widget_fields_freesurfer'] || [];
+    const panelModes = settings['diadema.panel_modes'] || {};
 
     const mriqcChecked = widgetEnabled.mriqc !== false ? 'checked' : '';
     const fsChecked = widgetEnabled.freesurfer !== false ? 'checked' : '';
@@ -90,19 +106,19 @@ function buildTemplate(settings) {
 
 <div class="g-diadema-config-body">
 
-  <h4>DIADEMA Pipeline — Configurazione</h4>
+  <h4>DIADEMA Pipeline — Configuration</h4>
   <p class="text-muted">
-    Queste impostazioni sono globali per tutti gli utenti dell'istanza.
+    These settings are global for all users of the instance.
   </p>
 
   <!-- ── 1. Directory worker ─────────────────────────────────────────── -->
   <div class="panel panel-default">
-    <div class="panel-heading"><strong>Directory worker</strong></div>
+    <div class="panel-heading"><strong>Worker directories</strong></div>
     <div class="panel-body">
       <p class="text-muted">
-        Lascia vuoto per usare la variabile d'ambiente del container
-        (<code>DIADEMA_MRIQC_OUTPUT_DIR</code>, <code>DIADEMA_SUBJECTS_DIR</code>, ecc.)
-        o il percorso di default.
+        Leave empty to use the container environment variable
+        (<code>DIADEMA_MRIQC_OUTPUT_DIR</code>, <code>DIADEMA_SUBJECTS_DIR</code>, etc.)
+        or the default path.
       </p>
 
       <div class="form-group">
@@ -111,7 +127,7 @@ function buildTemplate(settings) {
                class="form-control input-sm" placeholder="/data/diadema/mriqc"
                value="${_escAttr(mriqcDir)}">
         <small class="text-muted">
-          Corrisponde all'env var <code>DIADEMA_MRIQC_OUTPUT_DIR</code> nel container worker.
+          Matches the <code>DIADEMA_MRIQC_OUTPUT_DIR</code> env var in the worker container.
         </small>
       </div>
 
@@ -121,7 +137,7 @@ function buildTemplate(settings) {
                class="form-control input-sm" placeholder="/data/diadema/subjects"
                value="${_escAttr(subjectsDir)}">
         <small class="text-muted">
-          Corrisponde all'env var <code>DIADEMA_SUBJECTS_DIR</code> nel container worker.
+          Matches the <code>DIADEMA_SUBJECTS_DIR</code> env var in the worker container.
         </small>
       </div>
 
@@ -136,12 +152,12 @@ function buildTemplate(settings) {
 
   <!-- ── 2. Widget ───────────────────────────────────────────────────── -->
   <div class="panel panel-default">
-    <div class="panel-heading"><strong>Widget risultati</strong></div>
+    <div class="panel-heading"><strong>Results widget</strong></div>
     <div class="panel-body">
 
       <p class="text-muted">
-        Controlla quali tool vengono mostrati nel widget del viewer NIfTI
-        e quali parametri vengono visualizzati.
+        Choose which tools the NIfTI viewer widget shows
+        and which parameters it displays.
       </p>
 
       <!-- MRI QC -->
@@ -153,11 +169,11 @@ function buildTemplate(settings) {
                    id="g-diadema-mriqc-enabled" data-tool="mriqc" ${mriqcChecked}>
             &nbsp;MRI QC (MRIQC)
           </strong>
-          <small class="text-muted pull-right">▾ campi</small>
+          <small class="text-muted pull-right">▾ fields</small>
         </div>
         <div id="g-diadema-mriqc-section" class="collapse in panel-body">
           <p class="text-muted small">
-            Seleziona i parametri IQM da mostrare nel widget.
+            Select the IQM parameters to show in the widget.
           </p>
           <div class="row">
             <div class="col-sm-6">
@@ -179,11 +195,11 @@ function buildTemplate(settings) {
                    id="g-diadema-fs-enabled" data-tool="freesurfer" ${fsChecked}>
             &nbsp;FreeSurfer (recon-all)
           </strong>
-          <small class="text-muted pull-right">▾ strutture</small>
+          <small class="text-muted pull-right">▾ structures</small>
         </div>
         <div id="g-diadema-fs-section" class="collapse in panel-body">
           <p class="text-muted small">
-            Seleziona le strutture anatomiche da mostrare nel widget.
+            Select the anatomical structures to show in the widget.
           </p>
           <div class="row">
             <div class="col-sm-6">
@@ -204,17 +220,45 @@ function buildTemplate(settings) {
                    id="g-diadema-lstai-enabled" data-tool="lstai" ${lstaiChecked}>
             &nbsp;LST-AI
           </strong>
-          <span class="label label-warning" style="margin-left:8px">Non disponibile</span>
+          <span class="label label-warning" style="margin-left:8px">Not available</span>
         </div>
       </div>
 
     </div>
   </div>
 
+  <!-- ── 3. Pannelli e lancio ───────────────────────────────────────── -->
+  <div class="panel panel-default">
+    <div class="panel-heading"><strong>Panels and launch</strong></div>
+    <div class="panel-body">
+      <p class="text-muted">How the DIADEMA panel appears at each level of the BIDS dataset.</p>
+      ${PANEL_LEVELS.map(({ key, label }) => `
+      <div class="form-group">
+        <label>${label}</label>
+        <select class="form-control input-sm g-diadema-panel-mode" data-level="${key}">
+          ${PANEL_MODES.map((m) => `<option value="${m.key}" ${(panelModes[key] === m.key) ? 'selected' : ''}>${m.label}</option>`).join('')}
+        </select>
+      </div>`).join('')}
+
+      <label>Users allowed to run, cancel and reset the tools</label>
+      <p class="text-muted small">
+        Empty list: anyone with write access to the session. Administrators are always allowed.
+      </p>
+      <ul id="g-diadema-launch-list" class="list-unstyled"></ul>
+      <div class="input-group input-group-sm" style="max-width:360px">
+        <input id="g-diadema-launch-login" type="text" class="form-control" placeholder="user login">
+        <span class="input-group-btn">
+          <button class="btn btn-default" id="g-diadema-launch-add"><i class="icon-plus"></i> Add</button>
+        </span>
+      </div>
+      <small id="g-diadema-launch-msg" class="text-danger"></small>
+    </div>
+  </div>
+
   <!-- ── Azioni ───────────────────────────────────────────────────────── -->
   <div class="g-diadema-config-actions">
     <button class="btn btn-primary" id="g-diadema-save">
-      <i class="icon-ok"></i> Salva configurazione
+      <i class="icon-ok"></i> Save configuration
     </button>
     <span id="g-diadema-save-msg" style="margin-left:12px"></span>
   </div>
@@ -240,10 +284,17 @@ var ConfigView = View.extend({
         // Impedisce che il click sulla checkbox propaghi alla heading Bootstrap
         // (che ha data-toggle="collapse" e collasserebbe il panel)
         'click .g-diadema-tool-check': function (e) { e.stopPropagation(); },
+        'click #g-diadema-launch-add': '_onAddLaunchUser',
+        'click .g-diadema-launch-remove': function (e) {
+            const id = $(e.currentTarget).data('id');
+            this._launchUsers = this._launchUsers.filter((u) => u.id !== id);
+            this._renderLaunchUsers();
+        },
     },
 
     initialize: function (settings) {
         this._settings = {};
+        this._launchUsers = [];  // [{id, login}]: si salvano solo gli id
         this._loadSettings();
     },
 
@@ -253,11 +304,24 @@ var ConfigView = View.extend({
             url: 'diadema_pipeline/settings',
         }).done((resp) => {
             this._settings = resp;
+            // lista subito completa (login = id finché non arriva il nome): un Salva anticipato
+            // non deve mai mandare una lista vuota e togliere la restrizione
+            this._launchUsers = (resp['diadema.launch_users'] || []).map((id) => ({ id, login: id }));
             this.render();
+            this._renderLaunchUsers();
+            this._launchUsers.forEach((entry) => {
+                restRequest({ url: `user/${entry.id}`, error: null }).done((u) => {
+                    entry.login = u.login;
+                    this._renderLaunchUsers();
+                }).fail(() => {
+                    entry.login = `${entry.id} (deleted user)`;
+                    this._renderLaunchUsers();
+                });
+            });
         }).fail((err) => {
             events.trigger('g:alert', {
                 icon: 'cancel',
-                text: 'Impossibile caricare le impostazioni DIADEMA: ' +
+                text: 'Could not load the DIADEMA settings: ' +
                       (err.responseJSON?.message || err.statusText),
                 type: 'danger',
                 timeout: 6000,
@@ -277,12 +341,41 @@ var ConfigView = View.extend({
         return this;
     },
 
+    _renderLaunchUsers: function () {
+        this.$('#g-diadema-launch-list').html(this._launchUsers.length
+            ? this._launchUsers.map((u) => `
+                <li><i class="icon-user"></i> ${_escAttr(u.login)}
+                  <a class="g-diadema-launch-remove" data-id="${_escAttr(u.id)}" style="cursor:pointer">
+                    <i class="icon-cancel"></i></a></li>`).join('')
+            : '<li class="text-muted">No restriction</li>');
+    },
+
+    _onAddLaunchUser: function () {
+        const login = this.$('#g-diadema-launch-login').val().trim();
+        const $msg = this.$('#g-diadema-launch-msg').text('');
+        if (!login) return;
+        restRequest({ url: 'user', data: { text: login, limit: 50 }, error: null }).done((users) => {
+            const u = (users || []).find((x) => x.login === login);
+            if (!u) { $msg.text(`User "${login}" not found`); return; }
+            if (!this._launchUsers.some((x) => x.id === u._id)) {
+                this._launchUsers.push({ id: u._id, login: u.login });
+            }
+            this.$('#g-diadema-launch-login').val('');
+            this._renderLaunchUsers();
+        }).fail(() => $msg.text('User search failed'));
+    },
+
     _collectSettings: function () {
         const widgetEnabled = {
             mriqc:      this.$('#g-diadema-mriqc-enabled').is(':checked'),
             freesurfer: this.$('#g-diadema-fs-enabled').is(':checked'),
             lstai:      this.$('#g-diadema-lstai-enabled').is(':checked'),
         };
+
+        const panelModes = {};
+        this.$('.g-diadema-panel-mode').each(function () {
+            panelModes[$(this).data('level')] = $(this).val();
+        });
 
         const fieldsMriqc = [];
         const fieldsFs = [];
@@ -301,6 +394,8 @@ var ConfigView = View.extend({
             'diadema.widget_enabled':          widgetEnabled,
             'diadema.widget_fields_mriqc':     fieldsMriqc,
             'diadema.widget_fields_freesurfer': fieldsFs,
+            'diadema.panel_modes':             panelModes,
+            'diadema.launch_users':            this._launchUsers.map((u) => u.id),
         };
     },
 
@@ -308,7 +403,7 @@ var ConfigView = View.extend({
         const $btn = this.$('#g-diadema-save');
         const $msg = this.$('#g-diadema-save-msg');
         $btn.prop('disabled', true);
-        $msg.html('<span class="text-muted">Salvataggio...</span>');
+        $msg.html('<span class="text-muted">Saving...</span>');
 
         const payload = this._collectSettings();
 
@@ -320,19 +415,20 @@ var ConfigView = View.extend({
         }).done(() => {
             $btn.prop('disabled', false);
             $msg.html(
-                '<span class="text-success"><i class="icon-ok"></i> Salvato con successo</span>'
+                '<span class="text-success"><i class="icon-ok"></i> Saved successfully</span>'
             );
             events.trigger('g:alert', {
                 icon: 'ok',
-                text: 'Configurazione DIADEMA salvata.',
+                text: 'DIADEMA configuration saved.',
                 type: 'success',
                 timeout: 3000,
             });
             this._settings = payload;
+            resetUiConfig();
             setTimeout(() => $msg.html(''), 4000);
         }).fail((err) => {
             $btn.prop('disabled', false);
-            const msg = err.responseJSON?.message || err.statusText || 'Errore sconosciuto';
+            const msg = err.responseJSON?.message || err.statusText || 'Unknown error';
             $msg.html(`<span class="text-danger"><i class="icon-cancel"></i> ${_escAttr(msg)}</span>`);
         });
     },

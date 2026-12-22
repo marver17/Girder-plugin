@@ -42,7 +42,7 @@ def idempotency_guard(girder_api_url, job_id, job_token_id, task_name):
         status = gc.get(f"job/{job_id}").get("status", 0)
         if status in (3, 4, 5):
             print(
-                f"[{task_name}] Job {job_id} già terminale ({status}), skip re-delivery"
+                f"[{task_name}] Job {job_id} already terminal ({status}), skipping re-delivery"
             )
             return True
     except Exception as exc:
@@ -66,7 +66,7 @@ def set_running(girder_api_url, job_id, job_token_id, task_name):
         gc.put(f"job/{job_id}", parameters={"status": 2})
         logger.info("[%s] Job %s → RUNNING", task_name, job_id)
     except Exception as exc:
-        logger.warning("[%s] set RUNNING fallito: %s", task_name, exc)
+        logger.warning("[%s] set RUNNING failed: %s", task_name, exc)
 
 
 def make_safe_progress(task, task_name):
@@ -126,7 +126,7 @@ def set_job_cancelled(gc, job_id, task_name):
         # La transizione CANCELING(824) → CANCELLED(5) non è accettata dalla normale API Girder.
         # Usiamo il nostro endpoint che bypassa la validazione via aggiornamento diretto MongoDB.
         logger.warning(
-            "[%s] set CANCELLED normale fallito (%s), provo force_cancelled...",
+            "[%s] plain set CANCELLED failed (%s), trying force_cancelled...",
             task_name,
             exc,
         )
@@ -134,7 +134,7 @@ def set_job_cancelled(gc, job_id, task_name):
             gc.post(f"diadema_pipeline/job/{job_id}/force_cancelled")
             logger.info("[%s] Job %s → CANCELLED (force)", task_name, job_id)
         except Exception as exc2:
-            logger.warning("[%s] force_cancelled fallito: %s", task_name, exc2)
+            logger.warning("[%s] force_cancelled failed: %s", task_name, exc2)
 
 
 def kill_proc(proc, task_name):
@@ -193,7 +193,7 @@ def resolve_dir(explicit_path, env_var, default, label, task_name):
     if explicit_path:
         if path != allowed_root and allowed_root not in path.parents:
             raise ValueError(
-                f"{label}: path '{path}' fuori dalla radice consentita "
+                f"{label}: path '{path}' outside the allowed root "
                 f"{allowed_root}"
             )
     path.mkdir(parents=True, exist_ok=True)
@@ -236,7 +236,7 @@ def bids_get_or_create_folder(gc, parent_id, parent_type, name):
             return str(new_folder["_id"])
         except Exception as exc:
             last_exc = exc
-            logger.debug("[bids] bids_get_or_create_folder parentType=%s fallito: %s", ptype, exc)
+            logger.debug("[bids] bids_get_or_create_folder parentType=%s failed: %s", ptype, exc)
             continue
 
     raise last_exc
@@ -275,7 +275,7 @@ def bids_find_dataset_root(gc, item_id):
                 },
             )
             if desc_items:
-                logger.info("[bids] Dataset root trovato: folder %s", current_id)
+                logger.info("[bids] Dataset root found: folder %s", current_id)
                 return (current_id, "folder")
 
             # Risali al parent
@@ -294,11 +294,11 @@ def bids_find_dataset_root(gc, item_id):
             current_type = "folder"
 
         # Fallback: usa la folder padre diretta dell'item
-        logger.warning("[bids] Dataset root non trovato, uso folder padre dell'item")
+        logger.warning("[bids] Dataset root not found, using the item parent folder")
         return (str(folder_id), "folder")
 
     except Exception as exc:
-        logger.warning("[bids] bids_find_dataset_root fallito: %s", exc)
+        logger.warning("[bids] bids_find_dataset_root failed: %s", exc)
         return (None, None)
 
 
@@ -330,7 +330,7 @@ def bids_resolve_participant_label(gc, item_id, hint=None):
         # 1. Cerca sub-XXX nel nome file (es. sub-003_T1w.nii.gz)
         m = re.search(r"(?:^|[_\-.])sub[-_]([a-zA-Z0-9]+)", item_name, re.IGNORECASE)
         if m:
-            logger.debug("[bids] participant_label da filename: %s", m.group(1))
+            logger.debug("[bids] participant_label from filename: %s", m.group(1))
             return m.group(1)
 
         # 2. Risali la gerarchia folder cercando sub-XXX
@@ -343,7 +343,7 @@ def bids_resolve_participant_label(gc, item_id, hint=None):
             m = re.match(r"^sub[-_]([a-zA-Z0-9]+)$", folder_name, re.IGNORECASE)
             if m:
                 logger.debug(
-                    "[bids] participant_label da folder '%s': %s",
+                    "[bids] participant_label from folder '%s': %s",
                     folder_name,
                     m.group(1),
                 )
@@ -361,11 +361,11 @@ def bids_resolve_participant_label(gc, item_id, hint=None):
                 break
         safe = re.sub(r"[^a-zA-Z0-9]", "", stem)
         if safe:
-            logger.debug("[bids] participant_label da stem filename: %s", safe[:32])
+            logger.debug("[bids] participant_label from filename stem: %s", safe[:32])
             return safe[:32]
 
     except Exception as exc:
-        logger.warning("[bids] bids_resolve_participant_label fallito: %s", exc)
+        logger.warning("[bids] bids_resolve_participant_label failed: %s", exc)
 
     return "001"
 
@@ -398,7 +398,7 @@ def get_nifti_file_from_item(gc, item_id):
             if fname.endswith(".nii.gz") or fname.endswith(".nii"):
                 return f
     except Exception as exc:
-        logger.warning("[bids] get_nifti_file_from_item item=%s fallito: %s", item_id, exc)
+        logger.warning("[bids] get_nifti_file_from_item item=%s failed: %s", item_id, exc)
     return None
 
 
@@ -437,7 +437,7 @@ def bids_list_session_files(gc, folder_id):
     try:
         _collect(folder_id)
     except Exception as exc:
-        logger.warning("[bids] bids_list_session_files fallito: %s", exc)
+        logger.warning("[bids] bids_list_session_files failed: %s", exc)
     return nifti_items
 
 
@@ -523,7 +523,7 @@ def bids_resolve_participant_label_from_folder(gc, folder_id, hint=None):
                 break
             fid = str(doc.get("parentId", ""))
     except Exception as exc:
-        logger.warning("[bids] bids_resolve_participant_label_from_folder fallito: %s", exc)
+        logger.warning("[bids] bids_resolve_participant_label_from_folder failed: %s", exc)
     return "001"
 
 
@@ -544,7 +544,7 @@ def bids_find_dataset_root_from_folder(gc, folder_id):
                 },
             )
             if desc_items:
-                logger.info("[bids] Dataset root trovato: folder %s", current_id)
+                logger.info("[bids] Dataset root found: folder %s", current_id)
                 return (current_id, "folder")
             doc = gc.get(f"folder/{current_id}")
             parent_type = doc.get("parentCollection", "folder")
@@ -556,7 +556,7 @@ def bids_find_dataset_root_from_folder(gc, folder_id):
                 return (parent_id, "collection")
             current_id = parent_id
     except Exception as exc:
-        logger.warning("[bids] bids_find_dataset_root_from_folder fallito: %s", exc)
+        logger.warning("[bids] bids_find_dataset_root_from_folder failed: %s", exc)
     return (None, None)
 
 
@@ -586,7 +586,7 @@ def safe_error_message(exc):
     if isinstance(exc, SafeTaskError):
         return str(exc)
     status = getattr(exc, "status", None)  # HttpError di girder_client
-    return f"Errore {type(exc).__name__}" + (f" {status}" if status else "")
+    return f"Error {type(exc).__name__}" + (f" {status}" if status else "")
 
 
 def bids_upload_derivative(
@@ -626,7 +626,7 @@ def bids_upload_derivative(
         )
 
     if not derivatives_root_id:
-        raise SafeTaskError("dataset root non determinabile per l'upload derivato")
+        raise SafeTaskError("cannot determine the dataset root for the derivative upload")
 
     root_type = derivatives_root_type or "folder"
 
@@ -660,10 +660,10 @@ def bids_upload_derivative(
                 gc.delete(f"file/{of['_id']}")
             except Exception:
                 pass
-        logger.info("[bids] Sovrascrittura %s (item %s)", fname, target_item_id)
+        logger.info("[bids] Overwriting %s (item %s)", fname, target_item_id)
     elif existing_items:
         target_item_id = str(existing_items[0]["_id"])
-        logger.info("[bids] Item esistente, skip (overwrite=False): %s", fname)
+        logger.info("[bids] Existing item, skipping (overwrite=False): %s", fname)
         return target_item_id
     else:
         # Crea nuovo item nella folder
@@ -672,8 +672,8 @@ def bids_upload_derivative(
             parameters={"folderId": dtype_id, "name": fname},
         )
         target_item_id = str(new_item["_id"])
-        logger.info("[bids] Nuovo item derivato %s", fname)
+        logger.info("[bids] New derivative item %s", fname)
 
     gc.uploadFileToItem(target_item_id, str(fpath))
-    logger.info("[bids] Upload completato: %s → item %s", fname, target_item_id)
+    logger.info("[bids] Upload completed: %s → item %s", fname, target_item_id)
     return target_item_id

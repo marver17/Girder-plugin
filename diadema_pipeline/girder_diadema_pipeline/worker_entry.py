@@ -60,8 +60,8 @@ def _patch_gw_signals():
                 return original_is_revoked(task)
             except Exception as e:
                 logger.warning(
-                    "[diadema_pipeline] is_revoked fallito (pidbox non "
-                    "accessibile), assumo non revocato: %s", e,
+                    "[diadema_pipeline] is_revoked failed (pidbox not "
+                    "reachable), assuming not revoked: %s", e,
                 )
                 return False
 
@@ -189,7 +189,7 @@ def _setup_single_shot_shutdown():
     try:
         max_tasks = int(raw)
     except ValueError:
-        logger.warning("[diadema_pipeline] DIADEMA_WORKER_MAX_TASKS non valido: %s", raw)
+        logger.warning("[diadema_pipeline] invalid DIADEMA_WORKER_MAX_TASKS: %s", raw)
         return
     if max_tasks <= 0:
         return
@@ -203,7 +203,7 @@ def _setup_single_shot_shutdown():
         state["count"] += 1
         if state["count"] >= max_tasks:
             logger.info(
-                "[diadema_pipeline] %d/%d task processati, arresto il worker (SIGTERM graceful).",
+                "[diadema_pipeline] %d/%d tasks processed, stopping the worker (graceful SIGTERM).",
                 state["count"], max_tasks,
             )
             os.kill(os.getpid(), signal.SIGTERM)
@@ -240,7 +240,7 @@ class DiademaWorkerPlugin:
 
             _bind_copy_events()
         except Exception:
-            logger.warning("[diadema_pipeline] binding copy_events non registrato", exc_info=True)
+            logger.warning("[diadema_pipeline] copy_events binding not registered", exc_info=True)
 
     def task_imports(self):
         return ["girder_diadema_pipeline.tasks"]

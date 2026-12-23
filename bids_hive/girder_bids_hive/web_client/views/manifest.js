@@ -15,9 +15,12 @@ function _param(name, spec, baseParam) {
         const options = spec.values.map(v => ({ value: v, label: known[v] || v }));
         return {
             name, label: spec.label, type: 'select', hint: spec.hint || '',
-            default: spec.optional ? '' : spec.values[0],
+            default: spec.optional ? '' : (spec.default ?? spec.values[0]),
             options: spec.optional ? [{ value: '', label: known[''] || 'All' }, ...options] : options,
         };
+    }
+    if (spec.type === 'boolean') {
+        return { name, label: spec.label || name, type: 'checkbox', hint: spec.hint || '', default: !!spec.default };
     }
     return {
         name, label: spec.label, type: 'number', hint: spec.hint || '',
@@ -34,10 +37,11 @@ export function toolFromManifest(m, base = {}) {
     const added = Object.keys(specs)
         .filter(n => !baseParams.some(p => p.name === n))
         .map(n => _param(n, specs[n]));
+    // testo grezzo: lo escapano i template HTML (alert e confirm lo mostrano cosi' com'e')
     return {
         ...base,
         id: m.tool,
-        label: base.label || m.name,
+        label: base.label || m.name || m.tool,
         description: m.description || base.description || '',
         params: [...baseParams, ...added],
         manifest: m,

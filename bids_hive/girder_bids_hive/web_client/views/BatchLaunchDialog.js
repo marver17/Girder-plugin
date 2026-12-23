@@ -108,7 +108,7 @@ const BatchLaunchDialog = View.extend({
               <div class="modal-content">
                 <div class="modal-header">
                   <button class="close" data-dismiss="modal" type="button">&times;</button>
-                  <h4 class="modal-title">${title}</h4>
+                  <h4 class="modal-title">${esc(title)}</h4>
                   <div class="g-batch-steps text-muted" style="font-size:12px;margin-top:4px;"></div>
                 </div>
                 <div class="modal-body g-batch-body" style="max-height:60vh;overflow-y:auto;"></div>
@@ -225,7 +225,7 @@ const BatchLaunchDialog = View.extend({
             </form>
             <div class="well well-sm" style="margin-top:12px;font-size:12px;">
               <b>Summary:</b> ${this.selected.size} session${this.selected.size === 1 ? '' : 's'}
-              · tool <b>${this.tool.label}</b>
+              · tool <b>${esc(this.tool.label)}</b>
               <ul style="max-height:110px;overflow-y:auto;margin:6px 0 0;padding-left:18px;">
                 ${selectedList}
               </ul>

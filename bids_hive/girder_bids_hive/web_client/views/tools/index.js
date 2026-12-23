@@ -25,6 +25,10 @@ export function loadToolManifests() {
                     const m = (manifests || {})[tool.id];
                     TOOLS[i] = m ? toolFromManifest(m, tool) : tool;
                 });
+                // tool di sessione descritti solo dal manifest: in coda a quelli storici
+                Object.values(manifests || {})
+                    .filter((m) => m.level === 'session' && !STATIC.some((t) => t.id === m.tool))
+                    .forEach((m) => TOOLS.push(toolFromManifest(m, { icon: 'icon-cog' })));
                 return manifests || {};
             }, () => {
                 _loading = null;  // si riprova al prossimo montaggio

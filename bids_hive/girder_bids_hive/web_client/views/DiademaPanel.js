@@ -17,7 +17,7 @@ import events from '@girder/core/events';
 
 import { TOOLS } from './tools/index';
 
-import { sessionFileRowHtml, fileOptionHtml, statusFallbackBadgeHtml } from './html';
+import { esc, sessionFileRowHtml, fileOptionHtml, statusFallbackBadgeHtml } from './html';
 import { renderParamForm, buildParamFieldHTML } from './paramForm';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
 import { makeCollapsible, refreshSummary } from './panelMode';
@@ -204,8 +204,8 @@ const DiademaPanel = {
                         <i class="${tool.icon}"></i>
                     </span>
                     <span style="flex: 1; min-width: 0;">
-                        <span class="g-diadema-tool-label" style="font-weight: 600; display: block; color: #333;">${tool.label}</span>
-                        <small class="text-muted">${tool.description}</small>
+                        <span class="g-diadema-tool-label" style="font-weight: 600; display: block; color: #333;">${esc(tool.label)}</span>
+                        <small class="text-muted">${esc(tool.description)}</small>
                     </span>
                     <span class="g-diadema-tool-badge" data-tool="${tool.id}"
                           style="flex-shrink: 0; align-self: center;"></span>
@@ -334,7 +334,7 @@ const DiademaPanel = {
         $form.html(`
             <div style="padding-bottom: 4px; margin-bottom: 10px; border-bottom: 1px solid #eee;">
                 <strong style="font-size: 13px; color: #555;">
-                    <i class="${tool.icon}"></i> ${tool.label} – Parameters
+                    <i class="${tool.icon}"></i> ${esc(tool.label)} – Parameters
                 </strong>
                 ${tool.workerNote ? `<br><small class="text-muted" style="font-size: 11px;">🐳 ${tool.workerNote}</small>` : ''}
             </div>

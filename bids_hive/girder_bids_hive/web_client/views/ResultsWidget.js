@@ -105,7 +105,7 @@ const DiademaResultsWidget = View.extend({
     render() {
         this.$el.html('<div class="g-widget-loading"><i class="icon-spin4 animate-spin"></i> Loading…</div>');
         $.when(this.fetchData(), loadToolManifests())
-            .then((data, manifests) => this._renderContent({ ...data, manifests }))
+            .then((data, manifests) => this._renderContent({ ...data, manifests, diadema: this.item.get('diadema') || {} }))
             .catch(err => this._renderEmpty(err));
         return this;
     },
@@ -115,13 +115,15 @@ const DiademaResultsWidget = View.extend({
 
         // manifest approvato con widget (F1.h): la vista nasce dal manifest e i campi li sceglie il
         // manifest (risultati non filtrati da widget_fields_mriqc); senza, la vista scritta a mano
-        const mriqcDisplay = ((data.manifests || {}).mriqc || {}).display || [];
+        const manifests = data.manifests || {};
+        const mriqcDisplay = (manifests.mriqc || {}).display || [];
+        const widgets = (tool, display, results, status) => display.map((w, i) => (w.widget === 'metrics'
+            ? metricsWidgetHtml(w, results, status)
+            : `<div class="g-diadema-files" data-tool="${esc(tool)}" data-widget="${i}"></div>`)).join('');
+        const filled = [];
         if (data.mriqcRaw && mriqcDisplay.length) {
-            mriqcDisplay.forEach((w, i) => {
-                html += w.widget === 'metrics'
-                    ? metricsWidgetHtml(w, data.mriqcRaw, data.mriqcStatus)
-                    : `<div class="g-diadema-files" data-widget="${i}"></div>`;
-            });
+            html += widgets('mriqc', mriqcDisplay, data.mriqcRaw, data.mriqcStatus);
+            filled.push(['mriqc', mriqcDisplay, data.mriqcRaw]);
         } else if (data.mriqcResults) {
             html += this._renderMriqcSection(data.mriqcResults, data.mriqcStatus);
         }
@@ -131,20 +133,31 @@ const DiademaResultsWidget = View.extend({
         if (data.lstaiResults) {
             html += lstaiSectionHtml(data.lstaiResults, data.lstaiStatus);
         }
+        // tool descritti solo dal manifest: i widget del loro manifest, se l'item ha risultati
+        Object.values(manifests)
+            .filter((m) => !['mriqc', 'freesurfer', 'lstai'].includes(m.tool) && (m.display || []).length
+                && (data.enabled || {})[m.tool] !== false)
+            .forEach((m) => {
+                const own = (data.diadema || {})[m.tool] || {};
+                if (!own.results) return;
+                html += widgets(m.tool, m.display, own.results, own.status);
+                filled.push([m.tool, m.display, own.results]);
+            });
 
         html += '</div>';
+        if (html === '<div class="g-diadema-results"></div>') return this._renderEmpty({ message: 'No results to show.' });  // niente da mostrare
         this.$el.html(html);
-        if (data.mriqcRaw && mriqcDisplay.length) this._fillFiles(mriqcDisplay, data.mriqcRaw);
+        filled.forEach(([tool, display, results]) => this._fillFiles(tool, display, results));
     },
 
     // Widget `files`: nomi dei derivati letti con i permessi dell'utente (quelli senza READ spariscono)
-    _fillFiles(display, results) {
+    _fillFiles(tool, display, results) {
         const ids = (results.derivative_item_ids || []).slice(0, 50);
         if (!ids.length) return;
         $.when(...ids.map(id => restRequest({ url: `item/${id}`, error: null }).then(it => it, () => $.Deferred().resolve(null))))
             .then((...items) => {
                 const found = items.map(it => (Array.isArray(it) ? it[0] : it)).filter(Boolean);
-                this.$('.g-diadema-files').each((_, el) => {
+                this.$(`.g-diadema-files[data-tool="${tool}"]`).each((_, el) => {
                     const w = display[Number(el.getAttribute('data-widget'))];
                     if (w && w.widget === 'files') el.innerHTML = filesWidgetHtml(w, found);
                 });

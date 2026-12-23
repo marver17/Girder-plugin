@@ -19,7 +19,7 @@ import { TOOLS } from './tools/index';
 import BatchLaunchDialog from './BatchLaunchDialog';
 import BatchMonitor from './BatchMonitor';
 import { isPending } from './status';
-import { batchPanelHeadingHtml } from './html';
+import { batchPanelHeadingHtml, esc } from './html';
 
 
 // Chiave localStorage con cui riagganciare il monitor dopo un reload: è
@@ -103,7 +103,7 @@ const BatchPanel = View.extend({
 
             return `
                 <tr>
-                  <td style="font-weight:600;">${tool.label}</td>
+                  <td style="font-weight:600;">${esc(tool.label)}</td>
                   <td class="text-muted">
                     ${done} completed · ${active} running · ${todo} to do
                     <span class="text-muted">(of ${targets.length})</span>

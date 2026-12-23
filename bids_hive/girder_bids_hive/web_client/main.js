@@ -246,12 +246,8 @@ function _registerWidget(registry) {
         component: DiademaResultsWidget,
         priority: 15,
         shouldRender: (item) => {
-            const diadema = item.get('diadema') || {};
-            return (
-                diadema.mriqc?.results      !== undefined ||
-                diadema.freesurfer?.results !== undefined ||
-                diadema.lstai?.results      !== undefined
-            );
+            // qualunque tool con risultati sull'item, anche quelli descritti solo dal manifest
+            return Object.values(item.get('diadema') || {}).some((t) => t && t.results !== undefined);
         },
     });
     console.log('[bids_hive] Widget registered with nifti_viewer');

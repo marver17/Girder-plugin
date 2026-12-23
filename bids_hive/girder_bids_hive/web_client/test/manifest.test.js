@@ -69,3 +69,19 @@ test('files: solo il suffisso, link alla pagina Girder in una nuova scheda', () 
     assert.ok(!html.includes('a2') && !html.includes('<img'));
     assert.equal(filesWidgetHtml({ label: 'x', suffix: '.html' }, []), '');
 });
+
+test('tool solo da manifest: boolean come checkbox, default dell\'enum, testi grezzi', () => {
+    const t = toolFromManifest({
+        tool: 'toy-tool', name: '<b>Toy</b>', description: 'a & b',
+        params: {
+            mode: { type: 'enum', values: ['fast', 'slow'], default: 'slow', label: 'Mode' },
+            deep: { type: 'boolean', default: true, label: 'Deep' },
+        },
+    }, { icon: 'icon-cog' });
+    assert.equal(t.id, 'toy-tool');
+    // testo grezzo: lo escapano i template HTML, alert e confirm lo mostrano cosi' com'e'
+    assert.equal(t.label, '<b>Toy</b>');
+    assert.equal(t.description, 'a & b');
+    assert.equal(t.params.find((p) => p.name === 'mode').default, 'slow');
+    assert.deepEqual(t.params.find((p) => p.name === 'deep'), { name: 'deep', label: 'Deep', type: 'checkbox', hint: '', default: true });
+});

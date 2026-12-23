@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectEntries, datasetName, formatSize, preview, previewHtml, uploadAllowed, warningsHtml, DATASET_NAME } from '../views/upload.js';
+import { alreadyThere, collectEntries, datasetName, findResumable, formatSize, preview, previewHtml, resumeHtml, uploadAllowed, warningsHtml, DATASET_NAME } from '../views/upload.js';
 
 const f = (p, size = 10) => ({ webkitRelativePath: p, size });
 const FILES = [
@@ -62,4 +62,31 @@ test('upload consentito fuori dai dataset e in derivatives/', () => {
     assert.equal(uploadAllowed(c(['study'], ['ds', {}], ['sub-01'], ['anat'])), false);  // dentro
     assert.equal(uploadAllowed(c(['ds', {}], ['derivatives'])), true);
     assert.equal(uploadAllowed(c(['ds', {}], ['derivatives'], ['mriqc', {}], ['sub-01'])), false);
+});
+
+test('ripresa: staging non pubblicato dello stesso dataset e destinazione, il piu\' recente', () => {
+    const st = (id, name, dest, created, promoted) => ({ _id: id, size: 2048,
+        bidsImport: { name, destinationId: dest, created, ...(promoted ? { promoted: created } : {}) } });
+    const folders = [
+        st('a', 'ds', 'D1', '2026-12-20T10:00:00Z'), st('b', 'ds', 'D1', '2026-12-22T10:00:00Z'),
+        st('c', 'ds', 'D1', '2026-12-23T10:00:00Z', true), st('d', 'ds', 'D2', '2026-12-23T11:00:00Z'),
+        st('e', 'other', 'D1', '2026-12-23T12:00:00Z'), { _id: 'f', name: 'not a staging' },
+    ];
+    assert.equal(findResumable(folders, 'ds', 'D1')._id, 'b');
+    assert.equal(findResumable(folders, 'ds', 'D3'), null);
+    assert.equal(findResumable(null, 'ds', 'D1'), null);
+    const html = resumeHtml(st('x', '<img src=x>', 'D1', '2026-12-22T10:00:00Z'));
+    assert.match(html, /Continue the unpublished upload of this dataset started on/);
+    assert.match(html, /g-bids-up-resume-check" checked/);
+    assert.equal(resumeHtml(null), '');
+});
+
+test('file gia\' nello staging: stessa dimensione e non modificato dopo l\'upload', () => {
+    const item = { size: 10, created: '2026-12-22T10:00:00.000000+00:00' };
+    const at = Date.parse('2026-12-22T10:00:00Z');
+    assert.equal(alreadyThere(item, { size: 10, lastModified: at - 1000 }), true);
+    assert.equal(alreadyThere(item, { size: 11, lastModified: at - 1000 }), false);
+    assert.equal(alreadyThere(item, { size: 10, lastModified: at + 1000 }), false);  // corretto dopo
+    assert.equal(alreadyThere(undefined, { size: 10, lastModified: 0 }), false);
+    assert.equal(alreadyThere({ size: 10, created: 'n/a' }, { size: 10, lastModified: 0 }), false);
 });

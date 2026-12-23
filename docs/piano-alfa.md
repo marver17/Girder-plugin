@@ -382,10 +382,24 @@ validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
   chiaro (non bloccano), "Publish dataset" = promozione e apertura del dataset. Provato end-to-end sul dev
   (sidecar raggruppato, ingest con il solo `EchoTime`). Dopo la revisione: chiudere la finestra ferma
   l'upload; Stop sblocca anche un upload appeso (FileModel non emette errori su risposte non JSON, es. 502);
-  pulsante nascosto in tutto un dataset indicizzato (antenati dal breadcrumb). Limiti: niente drag and drop
-  di cartelle, niente ripresa di uno staging dopo la chiusura della finestra (resta in "BIDS staging"),
-  upload un file alla volta, Retry riparte dall'inizio del file (no `resumeUpload`), un 401 a metà upload
-  apre il login di Girder al posto della finestra.
+  pulsante nascosto in tutto un dataset indicizzato (antenati dal breadcrumb).
+- **Ripresa dell'upload (I2, 2026-12-23):** Retry riprende il file interrotto dal byte già ricevuto
+  (`resumeUpload` di Girder; l'id dell'upload si registra intercettando `FileModel._uploadChunk`, perché con
+  un 502 Girder non salva `resumeInfo`); i file già nello staging con stesso nome e dimensione si saltano
+  (niente doppioni se si perde solo la risposta dell'ultimo chunk); riscegliendo la stessa cartella la
+  finestra propone di continuare lo staging non pubblicato dello stesso dataset e destinazione (finestra
+  chiusa, login dopo un 401, altro computer). Provato sul dev: Retry da 20 MB su 60, 53 file su 151 saltati
+  alla ripresa, nessun doppione. Limiti: niente drag and drop di cartelle, upload un file alla volta; un 401
+  a metà upload apre il login di Girder al posto della finestra (si riapre e si riprende); un file interrotto
+  chiudendo la finestra lascia un upload parziale che solo un admin elimina (`system/uploads`) e alla
+  ripresa riparte da capo; il server vuole chunk di almeno 5 MB (`core.upload_minimum_chunk_size`).
+  Dopo la revisione: niente ripresa mentre il chunk fermato è ancora in volo (il server sta scrivendo e
+  l'offset cadrebbe a metà: file corrotto) ma upload nuovo del file, con il rischio di un item "nome (1)"
+  se la richiesta vecchia poi si chiude; un file si salta solo se l'item è più recente della modifica
+  locale (sidecar corretto a pari lunghezza); Upload attende la ricerca dello staging da riprendere.
+  Altri limiti: due finestre sullo stesso staging caricano doppioni; riprendendo uno staging, nome e
+  permessi alla destinazione si ricontrollano solo alla pubblicazione; con l'orologio del server indietro
+  rispetto al client un file appena salvato non si salta e resta un doppione "nome (1)".
 - Limiti: `.bidsignore` non applicato; controllo sincrono sull'intero albero (da spostare se i dataset
   diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella).
 

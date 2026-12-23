@@ -48,6 +48,42 @@ export function uploadAllowed(chain) {
     return true;
 }
 
+export const STAGING_ROOT = 'BIDS staging';
+
+/**
+ * Staging non pubblicato dello stesso dataset (nome e destinazione), il piu' recente: l'upload riprende da li'
+ * dopo una finestra chiusa, un login o un altro computer.
+ * @param {Array} folders cartelle figlie di "BIDS staging" (GET folder, con `bidsImport` esposto)
+ */
+export function findResumable(folders, name, destinationId) {
+    const created = (f) => String((f.bidsImport.created && (f.bidsImport.created.$date || f.bidsImport.created)) || '');
+    return (folders || [])
+        .filter((f) => f.bidsImport && !f.bidsImport.promoted && f.bidsImport.name === name
+            && String(f.bidsImport.destinationId) === String(destinationId))
+        .sort((a, b) => (created(a) < created(b) ? 1 : -1))[0] || null;
+}
+
+/**
+ * Il file e' gia' nello staging: stessa dimensione e item creato dopo l'ultima modifica del file locale
+ * (riprendendo uno staging vecchio, un sidecar corretto a pari lunghezza va ricaricato).
+ * @param {object|undefined} item item dello staging con lo stesso nome (GET item)
+ * @param {File} file
+ */
+export function alreadyThere(item, file) {
+    const created = item && Date.parse(item.created);
+    return !!item && item.size === file.size && !Number.isNaN(created) && file.lastModified <= created;
+}
+
+export function resumeHtml(staging) {
+    if (!staging) return '';
+    const when = new Date(staging.bidsImport.created && (staging.bidsImport.created.$date || staging.bidsImport.created));
+    const date = Number.isNaN(when.getTime()) ? '' : ` started on ${esc(when.toLocaleString())}`;
+    return `<div class="alert alert-info g-bids-up-resume"><label><input type="checkbox" class="g-bids-up-resume-check" checked>`
+        // niente dimensione: in Girder quella di una cartella conta solo i suoi item diretti, non le sottocartelle
+        + ` Continue the unpublished upload of this dataset${date}.`
+        + '</label><div class="g-bids-muted">Files already uploaded are skipped. Untick to start a new upload.</div></div>';
+}
+
 /** Nome di cartella valido per il server a partire da quello della cartella scelta. */
 export function datasetName(top) {
     const name = String(top || '').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[^A-Za-z0-9]+/, '')

@@ -364,6 +364,12 @@ validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
   del dataset sopra la cartella radice indicizzata (tipo, versione BIDS, metadati, link solo http(s)/DOI,
   pipeline, partecipanti come barre e mediana/IQR, "Re-read files" con WRITE); `bids_import` in Dockerfile,
   `build-frontend.sh` ed entrypoint di testing/full.
+- **D3 fatto (2026-12-23):** nella scheda del dataset raw l'elenco dei derivati indicizzati in `derivatives/`
+  (nome, pipeline e versione, link alla cartella); nella scheda di un derivato in `<raw>/derivatives/<x>` il
+  link "Derived from" al dataset di origine. Solo client, con `GET folder` (filtrato per permessi, espone
+  `bids`); limiti: solo le prime 100 cartelle di `derivatives/` (segnalato nella scheda), nessun uso di
+  `SourceDatasets`, nessun link per derivati annidati (`derivatives/<x>/sourcedata/...`) né elenco dei
+  `derivatives/` dentro un derivato.
 - Limiti: `.bidsignore` non applicato; controllo sincrono sull'intero albero (da spostare se i dataset
   diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella);
   non installato negli stack di deploy (Dockerfile ed entrypoint elencano tre plugin).

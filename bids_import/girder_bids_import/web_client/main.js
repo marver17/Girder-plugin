@@ -11,6 +11,31 @@ import HierarchyWidget from '@girder/core/views/widgets/HierarchyWidget';
 import './card.css';
 import { cardHtml } from './views/card.js';
 
+const quiet = (opts) => restRequest({ ...opts, error: null }).catch(() => null);
+const MAX_DERIVATIVES = 100;
+const childFolders = (parentId, extra = {}) => quiet({
+    url: 'folder', data: { parentType: 'folder', parentId, limit: MAX_DERIVATIVES, sort: 'name', ...extra },
+});
+
+/** Raw: cartelle di <dataset>/derivatives. Derivato in <raw>/derivatives/<x>: il dataset di origine. */
+function _related(folderId, data, folder) {
+    const desc = data && data.present ? (data.description || {}) : null;
+    if (!desc) return Promise.resolve({});
+    if (desc.DatasetType !== 'derivative') {
+        return childFolders(folderId, { name: 'derivatives' })
+            .then((d) => (d && d.length ? childFolders(d[0]._id) : []))
+            .then((derivatives) => ({
+                derivatives: derivatives || [],
+                derivativesTruncated: (derivatives || []).length >= MAX_DERIVATIVES,
+            }));
+    }
+    if (folder.parentCollection !== 'folder') return Promise.resolve({});
+    return quiet({ url: `folder/${folder.parentId}` })
+        .then((parent) => (parent && parent.name === 'derivatives' && parent.parentCollection === 'folder'
+            ? quiet({ url: `folder/${parent.parentId}` }) : null))
+        .then((source) => ({ source: source && source.bids ? source : null }));
+}
+
 const WRITE = 1;  // AccessType.WRITE
 let _current = null;  // cartella dell'ultima richiesta: una risposta arrivata tardi non monta una scheda vecchia
 
@@ -18,16 +43,20 @@ function _remove() {
     $('.g-bids-card').remove();
 }
 
-function _mount(folderId, data, folder) {
+function _mount(folderId, data, folder, related = {}) {
     if (_current !== folderId) return;
     _remove();
     const $anchor = $('.g-hierarchy-widget').first();
     if (!$anchor.length || !data || !data.present) return;
-    const $card = $(cardHtml(data, { canIndex: (folder._accessLevel ?? -1) >= WRITE }));
+    const $card = $(cardHtml(data, { canIndex: (folder._accessLevel ?? -1) >= WRITE, ...related }));
     $card.on('click', '.g-bids-reindex', (e) => {
         e.preventDefault();
+        const $link = $(e.currentTarget);
+        if ($link.hasClass('disabled')) return;  // un secondo clic montarebbe la risposta piu' vecchia
+        $link.addClass('disabled').text('Reading…');
         restRequest({ method: 'POST', url: `bids_import/dataset/${folderId}/index` })
-            .then((fresh) => _mount(folderId, fresh, folder));
+            .then((fresh) => _related(folderId, fresh, folder).then((rel) => _mount(folderId, fresh, folder, rel)))
+            .catch(() => $link.removeClass('disabled').text('Re-read files'));
     });
     // sempre in cima: sopra i pannelli di bids_hive gia' montati (quelli che arrivano dopo vanno sotto)
     const $first = $anchor.prevAll('.g-diadema-panel').last();
@@ -41,7 +70,8 @@ function _show(folderId) {
     Promise.all([
         restRequest({ url: `bids_import/dataset/${folderId}`, error: null }),
         restRequest({ url: `folder/${folderId}`, error: null }),
-    ]).then(([data, folder]) => _mount(folderId, data, folder), () => {
+    ]).then(([data, folder]) => _related(folderId, data, folder)
+        .then((related) => _mount(folderId, data, folder, related)), () => {
         if (_current === folderId) _remove();
     });
 }

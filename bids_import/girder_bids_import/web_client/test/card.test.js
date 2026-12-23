@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardHtml, linkHtml, participantsHtml } from '../views/card.js';
+import { cardHtml, derivativesHtml, derivedFromHtml, linkHtml, participantsHtml } from '../views/card.js';
 
 const XSS = '<img src=x onerror=alert(1)>';
 
@@ -61,4 +61,27 @@ test('valori con nomi del prototipo non prendono etichette ereditate', () => {
 
 test('file illeggibile', () => {
     assert.match(cardHtml({ present: true, readable: false, description: { DatasetType: 'raw' } }), /unreadable/);
+});
+
+test('derivati: solo le cartelle indicizzate, con pipeline e link', () => {
+    const html = derivativesHtml([
+        { _id: 'a1', name: 'mriqc', bids: { description: { Name: 'DIADEMA MRI QC', GeneratedBy: [{ Name: 'MRIQC', Version: '25.1' }] } } },
+        { _id: 'b2', name: 'scratch' },
+        { _id: XSS, name: XSS, bids: { description: { Name: XSS, GeneratedBy: [{ Name: XSS }] } } },
+    ]);
+    assert.match(html, /badge">2/);
+    assert.match(html, /href="#folder\/a1">mriqc<\/a>/);
+    assert.match(html, /MRIQC 25\.1/);
+    assert.ok(!html.includes('scratch') && !html.includes('<img'));
+    assert.equal(derivativesHtml([{ _id: 'x', name: 'tmp' }]), '');
+    assert.match(derivativesHtml([{ _id: 'a', name: 'a', bids: {} }], true), /among the first 100 folders/);
+});
+
+test('derivato: link al dataset di origine', () => {
+    assert.match(derivedFromHtml({ _id: 'r1', name: 'raw', bids: { description: { Name: 'Study' } } }),
+        /Derived from <a href="#folder\/r1">Study<\/a>/);
+    assert.equal(derivedFromHtml(null), '');
+    const html = cardHtml({ present: true, description: { DatasetType: 'derivative' } },
+        { source: { _id: 'r1', name: 'raw', bids: {} } });
+    assert.match(html, /Derived from <a href="#folder\/r1">raw<\/a>/);
 });

@@ -20,5 +20,7 @@
 .g-bids-bar-fill { display: block; height: 100%; background: #337ab7; }
 .g-bids-bar-muted { background: #aaa; }
 .g-bids-bar-n { flex: 0 0 auto; min-width: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.g-bids-derived { margin-bottom: 8px; }
 .g-bids-footer { margin-top: 10px; text-align: right; }
 .g-bids-reindex { cursor: pointer; margin-left: 8px; }
+.g-bids-reindex.disabled { pointer-events: none; color: #999; }

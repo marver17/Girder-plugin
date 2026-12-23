@@ -10,6 +10,8 @@ import HierarchyWidget from '@girder/core/views/widgets/HierarchyWidget';
 
 import './card.css';
 import { cardHtml, MAX_TEXT_BYTES, TEXT_FILE } from './views/card.js';
+import UploadDialog from './views/UploadDialog.js';
+import { uploadAllowed } from './views/upload.js';
 
 const quiet = (opts) => restRequest({ ...opts, error: null }).catch(() => null);
 const MAX_DERIVATIVES = 100;
@@ -105,6 +107,34 @@ function _show(folderId) {
 events.on('g:hierarchy.route', ({ route }) => {
     const m = (route || '').match(/folder\/([a-f0-9]{24})$/);
     _show(m ? m[1] : null);
+});
+
+// Upload di un dataset BIDS (I2): pulsante e voce di menu nelle cartelle e collection con WRITE
+function _openUpload(widget) {
+    const model = widget.parentModel;
+    new UploadDialog({
+        el: $('#g-dialog-container'),
+        parentView: widget,
+        destinationType: model.resourceName,
+        destination: { _id: model.id, name: model.get('name') },
+    }).render();
+}
+
+wrap(HierarchyWidget, 'render', function (render) {
+    render.call(this);
+    const model = this.parentModel;
+    if (this._routing && model && ['folder', 'collection'].includes(model.resourceName)
+        && (model.getAccessLevel() ?? -1) >= WRITE && !this.$('.g-bids-upload-button').length
+        && uploadAllowed((this.breadcrumbs || [model]).map((m) => ({ name: m.get('name'), bids: m.get('bids') })))) {
+        const $button = $('<button class="g-bids-upload-button btn btn-sm btn-success" title="Upload a BIDS dataset here">'
+            + '<i class="icon-upload"></i> BIDS</button>');
+        this.$('.g-folder-header-buttons > .btn-group').first().before($button);
+        const $item = $('<li role="presentation"><a class="g-bids-upload-menu" role="menuitem">'
+            + '<i class="icon-upload"></i> Upload BIDS dataset here</a></li>');
+        this.$('.g-folder-actions-menu .g-create-subfolder').closest('li').after($item);
+        $button.add($item.find('a')).on('click', (e) => { e.preventDefault(); _openUpload(this); });
+    }
+    return this;
 });
 
 // URL diretto o ricarica: la prima cartella arriva senza g:hierarchy.route; _routing e' falso nei dialog

@@ -329,7 +329,7 @@ anteprima sub/ses/datatype; I3 bersaglio generico dei job in `diadema_pipeline` 
 manifest `inputs.mode: dataset`, report di validazione, worker `bids-import`; I5 avvisi e scelta "salta
 validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
 
-**I1 fatto (2026-12-23), non committato:** plugin `bids_import/` (entry point `bids_import`, solo server).
+**I1 fatto (2026-12-23):** plugin `bids_import/` (entry point `bids_import`, solo server).
 - `POST /bids_import/staging` (`name`, `destinationType`, `destinationId`): cartella privata in
   `BIDS staging/` dell'utente, WRITE sulla destinazione e nome libero controllati subito.
 - `GET /bids_import/staging/:id/check` (WRITE sullo staging): controllo dei soli nomi (`check.py`, puro);
@@ -343,16 +343,14 @@ validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
   privato anche se la radice "BIDS staging" è condivisa. Il download di una cartella da Girder mette i file
   di un item con più file sotto il nome dell'item: per un layout BIDS (I4) i percorsi si ricostruiscono dai
   nomi dei file.
-- **D1 fatto (2026-12-23), non committato:** indice dei dataset su Mongo. `dataset_description.json` filtrato
+- **D1 fatto (2026-12-23):** indice dei dataset su Mongo. `dataset_description.json` filtrato
   (`description.py`, campi e tipi chiusi) nel campo `bids` della cartella radice, esposto a READ; aggiornato
   all'upload del file (`data.process`; i derivati scritti da BIDS Hive solo se `bids_import` è installato nella
   stessa istanza Girder), a cancellazione, rinomina e spostamento della descrizione (eventi `model.item.*` e
   `model.file.remove`), alla promozione e con `POST /bids_import/dataset/:id/index`; la ricerca esclude gli
   staging non promossi (`includeStaging`). Una copia di cartella non porta l'indice: si rifà con `/index`. `GET /bids_import/dataset/:id` e `GET /bids_import/datasets`
   (filtri `datasetType`, `name`, `bidsVersion`, `generatedBy`, paginazione, permessi Girder): interrogabile
-  da girder_client. Alla promozione `bidsImport` salva anche soggetti, sessioni e file. Prossimi: D2 scheda
-  nel web client (e `bids_import` nelle immagini), D3 elenco dei derivati, D4 README/CHANGES, D5
-  `participants.tsv` (vedi decisione).
+  da girder_client. Alla promozione `bidsImport` salva anche soggetti, sessioni e file.
 - **D5 fatto (2026-12-23):** `participants.tsv` (+ `participants.json`) in `bids.participants` come soli
   aggregati (`participants.py`, puro): mai righe né ID, testo libero e codici numerici solo contati, mai
   minimo e massimo, quartili arrotondati con >= 10 valori, TSV senza quoting, BOM tolto, limite 1 MB;
@@ -375,9 +373,21 @@ validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
   CHANGES chiuso; sopra 256 KB, o se l'item ha più file, solo il link al download. Solo client (`GET item`,
   `item/:id/files`, `file/:id/download`). Limiti noti: testo decodificato come UTF-8, CHANGES scaricato anche
   se chiuso, README e README.md mostrati entrambi.
+- **I2 fatto (2026-12-23):** upload dal browser. Pulsante "BIDS" (e voce nel menu azioni) nelle cartelle e
+  collection con WRITE, non dentro un dataset già indicizzato (sì in `derivatives/`). Finestra: scelta della
+  cartella (`webkitdirectory`), anteprima pura in `views/upload.js` (soggetti, sessioni, tipi di dato, file,
+  dimensione; file di sistema e cartelle nascoste esclusi, `.bidsignore` tenuto), nome modificabile, upload
+  nello staging (I1) con `FileModel.upload` di Girder (non `uploadToFolder`: riassegna `file.name`, in sola
+  lettura su un `File`), avanzamento, Stop e Retry dal file non riuscito, avvisi del controllo del server in
+  chiaro (non bloccano), "Publish dataset" = promozione e apertura del dataset. Provato end-to-end sul dev
+  (sidecar raggruppato, ingest con il solo `EchoTime`). Dopo la revisione: chiudere la finestra ferma
+  l'upload; Stop sblocca anche un upload appeso (FileModel non emette errori su risposte non JSON, es. 502);
+  pulsante nascosto in tutto un dataset indicizzato (antenati dal breadcrumb). Limiti: niente drag and drop
+  di cartelle, niente ripresa di uno staging dopo la chiusura della finestra (resta in "BIDS staging"),
+  upload un file alla volta, Retry riparte dall'inizio del file (no `resumeUpload`), un 401 a metà upload
+  apre il login di Girder al posto della finestra.
 - Limiti: `.bidsignore` non applicato; controllo sincrono sull'intero albero (da spostare se i dataset
-  diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella);
-  non installato negli stack di deploy (Dockerfile ed entrypoint elencano tre plugin).
+  diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella).
 
 ### Traccia T: app trame, repository di dati medici su Girder (in parallelo con F1)
 

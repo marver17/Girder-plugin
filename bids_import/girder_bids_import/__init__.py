@@ -1,6 +1,8 @@
-"""Plugin bids_import: staging privato e promozione di dataset BIDS già pronti."""
+"""Plugin bids_import: staging privato e promozione di dataset BIDS già pronti, indice dei dataset."""
+from pathlib import Path
+
 from girder.constants import AccessType
-from girder.plugin import GirderPlugin
+from girder.plugin import GirderPlugin, registerPluginStaticContent
 
 
 class BidsImportPlugin(GirderPlugin):
@@ -20,3 +22,10 @@ class BidsImportPlugin(GirderPlugin):
                                 ("bids.participants.columns.name", partial)])
         dataset.bind()
         info["apiRoot"].bids_import = BidsImportResource()
+        registerPluginStaticContent(
+            plugin="bids_import",
+            css=["/style.css"],
+            js=["/bids-import.umd.cjs"],
+            staticDir=Path(__file__).parent / "web_client" / "dist",
+            tree=info["serverRoot"],
+        )

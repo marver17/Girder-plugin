@@ -1,0 +1,24 @@
+.g-bids-card { margin-bottom: 15px; }
+.g-bids-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.g-bids-title { font-size: 16px; font-weight: 600; margin-right: 6px; }
+.g-bids-muted { color: #777; font-size: 12px; }
+.g-bids-meta { margin-bottom: 10px; }
+.g-bids-meta dt { width: 140px; color: #555; font-weight: 600; }
+.g-bids-meta dd { margin-left: 155px; word-break: break-word; }
+.g-bids-section { border-top: 1px solid #eee; padding-top: 8px; margin-top: 8px; }
+.g-bids-card .panel-body > .g-bids-section:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+.g-bids-section h5 { font-weight: 600; margin: 0 0 8px; }
+.g-bids-list { padding-left: 18px; margin: 0; }
+.g-bids-list li { margin-bottom: 4px; }
+.g-bids-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.g-bids-column { border: 1px solid #e5e5e5; border-radius: 4px; padding: 8px 10px; background: #fcfcfc; }
+.g-bids-column-title { font-weight: 600; margin-bottom: 4px; }
+.g-bids-stat { font-size: 15px; margin: 2px 0; }
+.g-bids-bar-row { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 3px 0; }
+.g-bids-bar-label { flex: 0 0 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-bids-bar { flex: 1; height: 10px; background: #eee; border-radius: 5px; overflow: hidden; }
+.g-bids-bar-fill { display: block; height: 100%; background: #337ab7; }
+.g-bids-bar-muted { background: #aaa; }
+.g-bids-bar-n { flex: 0 0 auto; min-width: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.g-bids-footer { margin-top: 10px; text-align: right; }
+.g-bids-reindex { cursor: pointer; margin-left: 8px; }

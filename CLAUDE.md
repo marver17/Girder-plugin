@@ -45,7 +45,7 @@ docker compose exec girder pytest /workspace/bids_hive/plugin_tests/ -v $M
 docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/ -v $M
 docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/nifti_viewer_test.py::test_name -v $M
 docker compose exec girder pytest /workspace/oauth2/plugin_tests/ -v $M
-docker compose exec girder pytest /workspace/bids_import/plugin_tests/ -v $M   # install it first: not in the image
+docker compose exec girder pytest /workspace/bids_import/plugin_tests/ -v $M
 ```
 
 Each test module declares `pytestmark = pytest.mark.plugin("<entry point>")` (the oauth2

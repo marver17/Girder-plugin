@@ -24,7 +24,8 @@ install_plugins() {
     for plugin in \
         "$WORKSPACE/oauth2" \
         "$WORKSPACE/nifti_viewer" \
-        "$WORKSPACE/bids_hive"; do
+        "$WORKSPACE/bids_hive" \
+        "$WORKSPACE/bids_import"; do
         if [ -f "$plugin/pyproject.toml" ] || [ -f "$plugin/setup.py" ]; then
             # Evita conflitti setuptools su riavvii ripetuti (workspace montato).
             # Non fatale: un egg-info root-owned (creato da un worker) non deve
@@ -45,7 +46,7 @@ restore_built_frontends() {
     echo "──── Ripristino frontend pre-compilati ──────────────────────────"
     # cartella plugin:modulo Python (oauth2 → girder_oauth)
     for entry in oauth2:girder_oauth nifti_viewer:girder_nifti_viewer \
-                 bids_hive:girder_bids_hive; do
+                 bids_hive:girder_bids_hive bids_import:girder_bids_import; do
         local plugin_name="${entry%%:*}"
         local pkg_mod="${entry##*:}"
         local site_dir

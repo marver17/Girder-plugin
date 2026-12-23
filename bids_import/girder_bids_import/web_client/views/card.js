@@ -1,0 +1,129 @@
+/**
+ * card.js – markup puro della scheda del dataset BIDS (nessun import di jquery/girder: `node --test`).
+ * Ogni valore viene dall'indice `bids`, cioè da file caricati dagli utenti: passa sempre da esc(), e i link
+ * sono ammessi solo http(s) o DOI.
+ */
+
+export function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+}
+
+/** Link solo per URL http(s) e DOI; tutto il resto resta testo. */
+export function linkHtml(value) {
+    const v = String(value ?? '').trim();
+    const doi = v.match(/^(?:doi:|https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/\S+)$/i);
+    const href = doi ? `https://doi.org/${doi[1]}` : (/^https?:\/\/\S+$/i.test(v) ? v : null);
+    if (!href) return esc(v);
+    return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(doi ? `doi:${doi[1]}` : v)}</a>`;
+}
+
+const list = (v) => (Array.isArray(v) ? v : (v ? [v] : []));
+
+function row(label, html) {
+    return html ? `<dt>${esc(label)}</dt><dd>${html}</dd>` : '';
+}
+
+function pipelineHtml(g) {
+    const name = [esc(g.Name), g.Version ? `<span class="g-bids-muted">${esc(g.Version)}</span>` : '']
+        .filter(Boolean).join(' ');
+    const container = g.Container
+        ? `<div class="g-bids-muted">${esc([g.Container.Type, g.Container.Tag || g.Container.URI].filter(Boolean).join(' · '))}</div>`
+        : '';
+    const code = g.CodeURL ? `<div>${linkHtml(g.CodeURL)}</div>` : '';
+    const desc = g.Description ? `<div>${esc(g.Description)}</div>` : '';
+    return `<li><strong>${name}</strong>${desc}${code}${container}</li>`;
+}
+
+function sourceHtml(s) {
+    const ref = s.DOI || s.URL;
+    return `<li>${ref ? linkHtml(ref) : '—'}${s.Version ? ` <span class="g-bids-muted">${esc(s.Version)}</span>` : ''}</li>`;
+}
+
+/** Barre orizzontali dei conteggi: larghezza in proporzione al totale della colonna. */
+function countsHtml(col) {
+    const entries = Object.entries(col.counts || {});
+    if (col.other) entries.push([null, col.other]);
+    if (col.missing) entries.push([undefined, col.missing]);
+    const total = entries.reduce((s, [, n]) => s + (typeof n === 'number' ? n : 0), 0) || 1;
+    const labels = col.labels || {};
+    return entries.map(([value, n]) => {
+        const label = value === null ? 'other' : value === undefined ? 'n/a' : (Object.hasOwn(labels, value) ? `${labels[value]} (${value})` : value);
+        const cls = value === null || value === undefined ? ' g-bids-bar-muted' : '';
+        const pct = typeof n === 'number' ? Math.max(2, Math.round((100 * n) / total)) : 2;
+        return `<div class="g-bids-bar-row"><span class="g-bids-bar-label" title="${esc(label)}">${esc(label)}</span>`
+            + `<span class="g-bids-bar"><span class="g-bids-bar-fill${cls}" style="width:${pct}%"></span></span>`
+            + `<span class="g-bids-bar-n">${esc(n)}</span></div>`;
+    }).join('');
+}
+
+function columnHtml(col) {
+    const title = esc(col.LongName || col.name);
+    const same = !col.LongName || col.LongName.toLowerCase() === String(col.name).toLowerCase();
+    const sub = same ? '' : ` <code>${esc(col.name)}</code>`;
+    const desc = col.Description ? `<div class="g-bids-muted">${esc(col.Description)}</div>` : '';
+    let body = '';
+    if (col.kind === 'numeric') {
+        const unit = col.Units ? ` ${esc(col.Units)}` : '';
+        body = col.median !== undefined
+            ? `<div class="g-bids-stat"><strong>${esc(col.median)}</strong>${unit} <span class="g-bids-muted">median · IQR ${esc(col.q1)}–${esc(col.q3)}${unit}</span></div>`
+            : '';
+        body += `<div class="g-bids-muted">${esc(col.n)} values</div>`;
+    } else if (col.kind === 'categorical' && col.counts) {
+        body = countsHtml(col);
+    } else if (col.n !== undefined) {
+        body = `<div class="g-bids-muted">${esc(col.n)} values (not shown)</div>`;
+    }
+    return `<div class="g-bids-column"><div class="g-bids-column-title">${title}${sub}</div>${desc}${body}</div>`;
+}
+
+export function participantsHtml(p) {
+    if (!p) return '';
+    const cols = (p.columns || []).filter((c) => c.name !== 'participant_id');
+    return `<div class="g-bids-section"><h5>Participants <span class="badge">${esc(p.count)}</span></h5>`
+        + `<div class="g-bids-columns">${cols.map(columnHtml).join('')}</div></div>`;
+}
+
+/**
+ * @param {object} d risposta di GET bids_import/dataset/:id (present=true)
+ * @param {object} [opts] {canIndex}: mostra il pulsante per rileggere i file
+ */
+export function cardHtml(d, opts = {}) {
+    const desc = d.description || {};
+    const type = desc.DatasetType || 'raw';
+    const badges = [
+        `<span class="label ${type === 'derivative' ? 'label-info' : 'label-primary'}">${esc(type)}</span>`,
+        desc.BIDSVersion ? `<span class="label label-default">BIDS ${esc(desc.BIDSVersion)}</span>` : '',
+        d.readable === false ? '<span class="label label-danger">dataset_description.json unreadable</span>'
+            : (d.valid === false ? '<span class="label label-warning">incomplete description</span>' : ''),
+    ].filter(Boolean).join(' ');
+    const authors = list(desc.Authors);
+    const meta = [
+        row('Authors', authors.map(esc).join(', ')),
+        row('License', esc(desc.License)),
+        row('DOI', desc.DatasetDOI ? linkHtml(desc.DatasetDOI) : ''),
+        row('Funding', list(desc.Funding).map(esc).join('<br>')),
+        row('Ethics approvals', list(desc.EthicsApprovals).map(esc).join('<br>')),
+        row('How to acknowledge', esc(desc.HowToAcknowledge)),
+        row('Acknowledgements', esc(desc.Acknowledgements)),
+        row('References', list(desc.ReferencesAndLinks).map(linkHtml).join('<br>')),
+        row('HED', list(desc.HEDVersion).map(esc).join(', ')),
+    ].join('');
+    const generated = list(desc.GeneratedBy);
+    const sources = list(desc.SourceDatasets);
+    const indexed = d.indexed ? new Date(d.indexed.$date || d.indexed) : null;
+    const when = indexed && !Number.isNaN(indexed.getTime()) ? `indexed ${esc(indexed.toLocaleString())}` : '';
+    return `<div class="g-bids-card panel panel-default">
+  <div class="panel-heading g-bids-heading">
+    <span class="g-bids-title">${esc(desc.Name || 'BIDS dataset')}</span> ${badges}
+  </div>
+  <div class="panel-body">
+    ${meta ? `<dl class="dl-horizontal g-bids-meta">${meta}</dl>` : ''}
+    ${generated.length ? `<div class="g-bids-section"><h5>Generated by</h5><ul class="g-bids-list">${generated.map(pipelineHtml).join('')}</ul></div>` : ''}
+    ${sources.length ? `<div class="g-bids-section"><h5>Source datasets</h5><ul class="g-bids-list">${sources.map(sourceHtml).join('')}</ul></div>` : ''}
+    ${participantsHtml(d.participants)}
+    <div class="g-bids-footer g-bids-muted">${when}${opts.canIndex ? ' <a class="g-bids-reindex" role="button">Re-read files</a>' : ''}</div>
+  </div>
+</div>`;
+}

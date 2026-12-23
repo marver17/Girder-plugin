@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cardHtml, linkHtml, participantsHtml } from '../views/card.js';
+
+const XSS = '<img src=x onerror=alert(1)>';
+
+test('ogni campo del file passa dall\'escape', () => {
+    const html = cardHtml({
+        present: true,
+        description: {
+            Name: XSS, BIDSVersion: XSS, License: XSS, Authors: [XSS], Funding: [XSS], Acknowledgements: XSS,
+            GeneratedBy: [{ Name: XSS, Version: XSS, Description: XSS, CodeURL: XSS, Container: { Type: XSS, Tag: XSS } }],
+            SourceDatasets: [{ URL: XSS, Version: XSS }], ReferencesAndLinks: [XSS],
+        },
+        participants: { count: 3, columns: [{ name: XSS, LongName: XSS, Description: XSS, kind: 'categorical',
+            counts: { [XSS]: 2 }, labels: { [XSS]: XSS }, missing: 1 }] },
+    });
+    assert.ok(!html.includes('<img'), html);
+});
+
+test('link solo http(s) e DOI', () => {
+    assert.match(linkHtml('10.18112/openneuro.ds000001.v1.0.0'), /href="https:\/\/doi\.org\/10\.18112/);
+    assert.match(linkHtml('https://doi.org/10.1000/xyz'), /doi:10\.1000\/xyz/);
+    assert.match(linkHtml('https://github.com/nipreps/mriqc'), /href="https:\/\/github\.com/);
+    assert.ok(!linkHtml('javascript:alert(1)').includes('href'));
+    assert.ok(!linkHtml('"><script>').includes('<script'));
+});
+
+test('derivato: badge, pipeline e senza partecipanti', () => {
+    const html = cardHtml({ present: true, readable: true, valid: true,
+        description: { Name: 'QC', DatasetType: 'derivative', GeneratedBy: [{ Name: 'MRIQC', Version: '25.1' }] } });
+    assert.match(html, /label-info">derivative/);
+    assert.match(html, /<strong>MRIQC <span class="g-bids-muted">25\.1<\/span><\/strong>/);
+    assert.ok(!html.includes('Participants'));
+    assert.ok(!html.includes('g-bids-reindex'));
+    assert.match(cardHtml({ present: true, description: {} }, { canIndex: true }), /g-bids-reindex/);
+});
+
+test('partecipanti: barre, mediana, colonne non mostrate', () => {
+    const html = participantsHtml({ count: 25, columns: [
+        { name: 'participant_id', kind: 'text', n: 25 },
+        { name: 'sex', LongName: 'Sex', kind: 'categorical', counts: { F: 12, M: 12 }, missing: 1, labels: { F: 'female' } },
+        { name: 'age', kind: 'numeric', n: 24, median: 32, q1: 27, q3: 38, Units: 'year' },
+        { name: 'notes', kind: 'text', n: 24 },
+    ] });
+    assert.match(html, /badge">25/);
+    assert.ok(!html.includes('participant_id'));
+    assert.match(html, /female \(F\)/);
+    assert.ok(!html.includes('<code>sex</code>'));  // LongName uguale al nome: niente ripetizione
+    assert.match(html, /width:48%/);  // 12 su 25
+    assert.match(html, />n\/a</);
+    assert.match(html, /<strong>32<\/strong> year/);
+    assert.match(html, /IQR 27–38 year/);
+    assert.match(html, /24 values \(not shown\)/);
+});
+
+test('valori con nomi del prototipo non prendono etichette ereditate', () => {
+    const html = participantsHtml({ count: 6, columns: [{ name: 'g', kind: 'categorical', counts: { constructor: 6 }, labels: {} }] });
+    assert.ok(!html.includes('native code') && html.includes('>constructor<'));
+});
+
+test('file illeggibile', () => {
+    assert.match(cardHtml({ present: true, readable: false, description: { DatasetType: 'raw' } }), /unreadable/);
+});

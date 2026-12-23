@@ -80,6 +80,12 @@ RUN cd /plugins/bids_hive/girder_bids_hive/web_client && \
     npm install && npm run build
 RUN pip install --no-cache-dir /plugins/bids_hive
 
+# ── Plugin: bids_import (staging, indice dei dataset, scheda del dataset) ────
+COPY ./bids_import /plugins/bids_import
+RUN cd /plugins/bids_import/girder_bids_import/web_client && \
+    npm install && npm run build
+RUN pip install --no-cache-dir /plugins/bids_import
+
 # Trim npm cache to reduce image size
 RUN npm cache clean --force
 

@@ -360,6 +360,10 @@ validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
   esatti, decisione dell'utente: chi legge l'indice legge anche il file); il meccanismo (`other`, accorpamento
   con un solo valore nascosto, `missing` solo accanto a conteggi visibili) resta testato con K=5. **Da
   riattivare (K=5) prima di qualsiasi catalogo aperto a chi non ha READ sul dataset.**
+- **D2 fatto (2026-12-23):** web client di `bids_import` (vite, `views/card.js` puro con `node --test`): scheda
+  del dataset sopra la cartella radice indicizzata (tipo, versione BIDS, metadati, link solo http(s)/DOI,
+  pipeline, partecipanti come barre e mediana/IQR, "Re-read files" con WRITE); `bids_import` in Dockerfile,
+  `build-frontend.sh` ed entrypoint di testing/full.
 - Limiti: `.bidsignore` non applicato; controllo sincrono sull'intero albero (da spostare se i dataset
   diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella);
   non installato negli stack di deploy (Dockerfile ed entrypoint elencano tre plugin).

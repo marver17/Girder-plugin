@@ -12,6 +12,7 @@ WORKSPACE="$(cd "$(dirname "$0")" && pwd)"
 PLUGINS=(
     "nifti_viewer"
     "bids_hive"
+    "bids_import"
     "oauth2"
 )
 

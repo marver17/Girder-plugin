@@ -20,5 +20,13 @@ bids_import = "girder_bids_import:BidsImportPlugin"
 packages = ["girder_bids_import"]
 zip-safe = false
 
+[tool.setuptools.package-data]
+girder_bids_import = [
+    "web_client/dist/*.js",
+    "web_client/dist/*.cjs",
+    "web_client/dist/*.css",
+    "web_client/dist/*.map",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["plugin_tests"]

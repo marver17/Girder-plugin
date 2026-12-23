@@ -1,0 +1,19 @@
+{
+  "name": "@girder/bids-import",
+  "version": "0.1.0",
+  "description": "BIDS Import web client – dataset card",
+  "type": "module",
+  "files": ["dist", "package.json"],
+  "main": "./dist/bids-import.umd.cjs",
+  "scripts": {
+    "build": "vite build",
+    "test": "node --test test/*.test.js"
+  },
+  "girderPlugin": {
+    "name": "bids_import",
+    "main": "./main.js"
+  },
+  "devDependencies": {
+    "vite": "^4.3.9"
+  }
+}

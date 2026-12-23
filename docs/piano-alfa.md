@@ -319,7 +319,7 @@ Decisioni dell'utente:
   importarne le parti interne, `diadema_pipeline` deve offrire un'interfaccia pubblica e piccola per i job su
   worker con un bersaglio diverso dalla sessione (es. `register_target(kind, ...)` chiamato nel `load()` del
   plugin `bids_import`).
-- **Aperto:** il validatore scarica il dataset intero (default proposto, più sicuro) o solo JSON/TSV e header.
+- **Validatore (I4, deciso il 2026-12-23):** scarica il dataset intero, escluso `derivatives/` (`exclude` nel manifest).
 - **Prerequisito:** F1.e (`nifti_ingest`): oggi il sidecar JSON è copiato intero nei metadati dell'item e
   campi come `InstitutionName`, `DeviceSerialNumber`, `StationName` finiscono su Mongo e nella ricerca
   (`nifti_viewer/girder_nifti_viewer/__init__.py:340-361`, `:432-442`). Whitelist prima di dati reali.
@@ -328,6 +328,24 @@ Pacchetti: I0 = F1.e; I1 staging e promozione (plugin `bids_import`, solo server
 anteprima sub/ses/datatype; I3 bersaglio generico dei job in `diadema_pipeline` (interfaccia pubblica); I4
 manifest `inputs.mode: dataset`, report di validazione, worker `bids-import`; I5 avvisi e scelta "salta
 validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
+
+**I3a (2026-12-23):** `bids_hive/girder_bids_hive/targets.py`, unica interfaccia che un altro plugin importa:
+`register_target(kind, tools, check, max_bytes, level)` nel proprio `load()`, poi `launch`/`cancel` dalle proprie
+route (bids_hive non ha una route di lancio generica). Il job è un `diadema_pull` senza `sessionFolderId`, con
+`diademaTarget` e nei kwargs solo `{tool_id, timeout, target: {kind, folder_id, size}}` (niente lista di file:
+il worker percorre la cartella con il token dati); lo stato sta in `folder.diadema.<tool>` del bersaglio, lo
+scrive l'handler `bids_hive_target` con la stessa traduzione delle sessioni (`update_folder_from_job`, estratta
+da `sync_diadema_from_job`), nessun item toccato. La dimensione si calcola sul sottoalbero (`folder.size` di
+Girder conta solo gli item diretti). Manifest: `inputs.mode: dataset` (+ `exclude`), segnaposto solo
+`input_dir/output_dir/work_dir`, `results.dataset: {report, summary}`. Decisioni dell'utente: report completo in
+`derivatives/bids-validator/` del dataset, riassunto in `diadema.<tool>.results`; la validazione richiede solo
+WRITE sullo staging (non `diadema.launch_users`). Test: `plugin_tests/test_targets.py`.
+Dopo la revisione: un manifest dataset è rifiutato per i tool di sessione (`_TOOL_CONFIG`) e `register_target`
+non li accetta; stato e job_id scritti insieme dopo il claim; il rilascio su errore tocca solo il proprio claim.
+Limiti: con `force` il job precedente non viene annullato (gira fino alla fine, i suoi update sono ignorati, come
+per le sessioni); la dimensione confrontata con `max_bytes` comprende anche `derivatives/`.
+Da fare: I3c (route `target/file` e `target/results`; `_ensure_derivative_dataset` usa `_TOOL_CONFIG[tool]` e va
+adattato ai tool dataset): fino ad allora un job finito bene chiude in errore ("Job finished without results").
 
 **I1 fatto (2026-12-23):** plugin `bids_import/` (entry point `bids_import`, solo server).
 - `POST /bids_import/staging` (`name`, `destinationType`, `destinationId`): cartella privata in

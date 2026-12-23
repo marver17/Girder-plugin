@@ -269,42 +269,35 @@ def _propagate_item_status_to_session(item, tool_id, data):
     )
 
 
-def sync_diadema_from_job(event):
-    """`jobs.job.update.after`: stato DIADEMA della sessione guidato dal job `diadema_pull`.
+def job_folder_status(status):
+    """Stato DIADEMA della cartella per uno stato del job pull (None: nessun cambiamento)."""
+    return {JobStatus.RUNNING: "running", JobStatus.QUEUED: "queued", JobStatus.CANCELED: "cancelled",
+            JobStatus.ERROR: "error", JobStatus.SUCCESS: "error"}.get(status)
 
-    Update condizionale sul job_id corrente della sessione (un vecchio job non tocca una
-    sessione rilanciata) e sullo stato di partenza; si propaga agli item solo se ha scritto.
+
+def update_folder_from_job(job, folder_id, tool):
+    """Scrive su `folder.diadema.<tool>` lo stato guidato dal job pull (sessione o bersaglio, I3).
+
+    Update condizionale sul job_id corrente della cartella (un vecchio job non tocca una cartella
+    rilanciata) e sullo stato di partenza. Ritorna il risultato dell'update, o None se lo stato del
+    job non cambia quello della cartella.
     """
     import datetime
 
-    job = event.info["job"]
-    folder_id, tool = job.get("sessionFolderId"), job.get("tool")
-    if job.get("handler") != HANDLER or not folder_id or tool not in _TOOL_CONFIG:
-        return
     status, active = job["status"], list(_ACTIVE_STATUSES)
-    fields = {}
-    if status == JobStatus.RUNNING:
-        new, origin = "running", ["queued"]
-    elif status == JobStatus.QUEUED:  # requeue del reaper
-        new, origin = "queued", ["running"]
-    elif status == JobStatus.CANCELED:
-        new, origin = "cancelled", active
-    elif status in (JobStatus.ERROR, JobStatus.SUCCESS):
-        # SUCCESS con sessione ancora attiva: i risultati non sono arrivati
-        new, origin = "error", active
-        msg = (
-            "Error while running the job."
-            if status == JobStatus.ERROR
-            else "Job finished without results."
-        )
+    new = job_folder_status(status)
+    if new is None:
+        return None
+    # requeue del reaper: running -> queued; SUCCESS con cartella ancora attiva: i risultati non sono arrivati
+    origin = {"running": ["queued"], "queued": ["running"]}.get(new, active)
+    fields = {f"diadema.{tool}.status": new}
+    if new == "error":
+        msg = "Error while running the job." if status == JobStatus.ERROR else "Job finished without results."
         fields[f"diadema.{tool}.error"] = {
             "message": msg,
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
-    else:
-        return
-    fields[f"diadema.{tool}.status"] = new
-    res = Folder().update(
+    return Folder().update(
         {
             "_id": ObjectId(folder_id),
             f"diadema.{tool}.job_id": str(job["_id"]),
@@ -313,7 +306,21 @@ def sync_diadema_from_job(event):
         {"$set": fields},
         multi=False,
     )
-    if res.matched_count == 1:
+
+
+def sync_diadema_from_job(event):
+    """`jobs.job.update.after`: stato DIADEMA della sessione guidato dal job `diadema_pull`.
+
+    Update condizionale sul job_id corrente della sessione (un vecchio job non tocca una
+    sessione rilanciata) e sullo stato di partenza; si propaga agli item solo se ha scritto.
+    """
+    job = event.info["job"]
+    folder_id, tool = job.get("sessionFolderId"), job.get("tool")
+    if job.get("handler") != HANDLER or not folder_id or tool not in _TOOL_CONFIG:
+        return
+    res = update_folder_from_job(job, folder_id, tool)
+    if res is not None and res.matched_count == 1:
+        new = job_folder_status(job["status"])
         # Job pull: lo stato va solo agli item in input (gli altri NIfTI non vengono elaborati)
         kwargs = job.get("kwargs") or {}
         if isinstance(kwargs, str):

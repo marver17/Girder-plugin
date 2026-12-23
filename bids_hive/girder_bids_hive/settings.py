@@ -307,3 +307,9 @@ def _validate_tool_manifests(doc):
     if not isinstance(value, dict):
         raise ValidationException("tool_manifests must be an object {tool: manifest}", "value")
     doc["value"] = {tool: validate_manifest(m, tool) for tool, m in value.items()}
+    from .rest import _TOOL_CONFIG
+
+    # i tool di sessione leggono inputs.modalities (lancio, client, worker): un manifest dataset li romperebbe
+    for tool, m in doc["value"].items():
+        if tool in _TOOL_CONFIG and m["inputs"]["mode"] != "all_matching":
+            raise ValidationException(f"Manifest {tool}: a session tool needs inputs.mode all_matching", "value")

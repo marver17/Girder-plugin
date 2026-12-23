@@ -60,6 +60,11 @@ class DiademaPlugin(GirderPlugin):
 
         events.bind("jobs.job.update.after", "diadema_status", sync_diadema_from_job)
 
+        # Bersagli generici (I3): un altro plugin li registra con targets.register_target
+        from . import targets
+
+        targets.bind()
+
         resource = DiademaResource()
         info["apiRoot"].bids_hive = resource
         # vecchio percorso (prima del nome BIDS Hive): lo usano worker e immagini gia' distribuiti.

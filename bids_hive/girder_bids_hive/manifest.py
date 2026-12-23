@@ -3,6 +3,8 @@
 Schema chiuso: chiavi e valori sconosciuti sono rifiutati, niente regex libere, niente HTML. Il comando
 si valida solo per mostrarlo all'admin: Girder non lo esegue e non lo manda mai al worker.
 I parametri ammessi sono quelli che il server sa usare (`modality`, `timeout`).
+Due modi di input: `all_matching` (i NIfTI di una sessione, risultati per input) e `dataset` (I3: l'intera
+cartella bersaglio, per esempio uno staging da validare; un report per il dataset, niente etichette BIDS).
 """
 
 import hashlib
@@ -17,6 +19,7 @@ _KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")  # chiavi di metriche e percorsi
 _MOD_RE = re.compile(r"^[A-Za-z0-9]{1,16}$")
 _GLOB_RE = re.compile(r"^[A-Za-z0-9_.*{}/-]{1,128}$")
 _PLACEHOLDERS = {"input_dir", "output_dir", "work_dir", "participant", "session"}
+_DATASET_PLACEHOLDERS = {"input_dir", "output_dir", "work_dir"}
 _FORMATS = ("0", "0.0", "0.00", "0.000", "0.0000")
 _PUBLIC = ("tool", "version", "name", "title", "description", "inputs", "params", "resources", "display")
 
@@ -56,8 +59,12 @@ def _number(tool, value, field, optional=True, integer=False):
     return value
 
 
-def _params(tool, params):
-    _keys(tool, params, ("modality", "timeout"), "params")
+def _glob(g):
+    return isinstance(g, str) and _GLOB_RE.match(g) and ".." not in g and not g.startswith("/")
+
+
+def _params(tool, params, dataset=False):
+    _keys(tool, params, ("timeout",) if dataset else ("modality", "timeout"), "params")
     out = {}
     if "modality" in params:
         p = params["modality"]
@@ -135,11 +142,21 @@ def validate_manifest(m, tool=None):
         _fail(name, "runner must be generic or python")
 
     inputs = m.get("inputs")
-    _keys(name, inputs, ("mode", "modalities", "layout"), "inputs")
-    mods = inputs.get("modalities")
-    if inputs.get("mode") != "all_matching" or inputs.get("layout") != "bids" or not isinstance(mods, list) \
-            or not mods or not all(isinstance(v, str) and _MOD_RE.match(v) for v in mods):
-        _fail(name, "inputs: mode all_matching, layout bids and a list of modalities")
+    dataset = isinstance(inputs, dict) and inputs.get("mode") == "dataset"
+    if dataset:
+        _keys(name, inputs, ("mode", "layout", "exclude"), "inputs")
+        exclude = inputs.get("exclude", [])
+        if inputs.get("layout") != "bids" or not isinstance(exclude, list) or not all(map(_glob, exclude)):
+            _fail(name, "inputs: mode dataset, layout bids and exclude as a list of relative globs")
+        norm_inputs = {"mode": "dataset", "layout": "bids", "exclude": exclude}
+    else:
+        _keys(name, inputs, ("mode", "modalities", "layout"), "inputs")
+        mods = inputs.get("modalities")
+        if inputs.get("mode") != "all_matching" or inputs.get("layout") != "bids" or not isinstance(mods, list) \
+                or not mods or not all(isinstance(v, str) and _MOD_RE.match(v) for v in mods):
+            _fail(name, "inputs: mode all_matching or dataset, layout bids and a list of modalities")
+        norm_inputs = {"mode": "all_matching", "modalities": mods, "layout": "bids"}
+    allowed = _DATASET_PLACEHOLDERS if dataset else _PLACEHOLDERS
 
     for field in ("command", "version_command"):
         cmd = m.get(field)
@@ -152,8 +169,8 @@ def validate_manifest(m, tool=None):
                 used = {f for _, f, _, _ in string.Formatter().parse(a) if f is not None}
             except ValueError:
                 _fail(name, f"{field}: unbalanced braces in {a!r}")
-            if used - _PLACEHOLDERS:
-                _fail(name, f"{field}: unknown placeholders {sorted(used - _PLACEHOLDERS)}")
+            if used - allowed:
+                _fail(name, f"{field}: unknown placeholders {sorted(used - allowed)}")
 
     resources = m.get("resources") or {}
     _keys(name, resources, ("cpu", "memory_gb", "gpu"), "resources")
@@ -164,13 +181,39 @@ def validate_manifest(m, tool=None):
         _fail(name, "resources.gpu must be true or false")
 
     results = m.get("results")
+    if dataset:
+        # un report per il dataset; `summary` e' il nome di un parser registrato nel worker
+        _keys(name, results, ("dataset",), "results")
+        out_results = results.get("dataset")
+        _keys(name, out_results, ("report", "summary"), "results.dataset")
+        summary = out_results.get("summary")
+        if not _glob(out_results.get("report")) or "{" in out_results["report"] or (
+                summary is not None and not (isinstance(summary, str) and _TOOL_RE.match(summary))):
+            _fail(name, "results.dataset: report must be a relative glob, summary a parser name")
+        out_results = {"dataset": {"report": out_results["report"], "summary": summary}}
+    else:
+        out_results = {"per_input": _per_input(name, results)}
+
+    return {
+        "tool": name, "version": version, "runner": m.get("runner", "generic"),
+        "name": _text(name, m.get("name") or name, "name", 64),
+        "title": _text(name, m.get("title"), "title", 64),
+        "description": _text(name, m.get("description"), "description", 300, True),
+        "inputs": norm_inputs,
+        "params": _params(name, m.get("params") or {}, dataset),
+        "command": m["command"], "version_command": m.get("version_command"),
+        "resources": resources, "results": out_results,
+        "display": _display(name, m.get("display") or []),
+        "digest": m.get("digest"),  # impronta del manifest grezzo approvato (la mette approveManifest)
+    }
+
+
+def _per_input(name, results):
     _keys(name, results, ("per_input",), "results")
     per = results.get("per_input")
     _keys(name, per, ("derivatives", "metrics"), "results.per_input")
     globs = list(per.get("derivatives") or []) + ([per["metrics"]] if per.get("metrics") else [])
-    if not per.get("derivatives") or not all(
-        isinstance(g, str) and _GLOB_RE.match(g) and ".." not in g and not g.startswith("/") for g in globs
-    ):
+    if not per.get("derivatives") or not all(map(_glob, globs)):
         _fail(name, "results.per_input: derivatives and metrics must be relative globs")
     for g in globs:
         try:
@@ -179,19 +222,7 @@ def validate_manifest(m, tool=None):
             _fail(name, f"results: unbalanced braces in {g!r}")
         if used - {"modality", "stem"}:
             _fail(name, f"results: only {{modality}} and {{stem}} are allowed in {g!r}")
-
-    return {
-        "tool": name, "version": version, "runner": m.get("runner", "generic"),
-        "name": _text(name, m.get("name") or name, "name", 64),
-        "title": _text(name, m.get("title"), "title", 64),
-        "description": _text(name, m.get("description"), "description", 300, True),
-        "inputs": {"mode": "all_matching", "modalities": mods, "layout": "bids"},
-        "params": _params(name, m.get("params") or {}),
-        "command": m["command"], "version_command": m.get("version_command"),
-        "resources": resources, "results": {"per_input": per},
-        "display": _display(name, m.get("display") or []),
-        "digest": m.get("digest"),  # impronta del manifest grezzo approvato (la mette approveManifest)
-    }
+    return per
 
 
 def public_view(m):

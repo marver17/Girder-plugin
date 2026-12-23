@@ -1,0 +1,279 @@
+"""
+Test I3a: bersagli generici dei job pull (`girder_bids_hive.targets`) e manifest `inputs.mode: dataset`.
+
+  - manifest dataset: valido; niente etichette BIDS nel comando, niente risultati per input, exclude relativo;
+  - launch: kind e tool registrati, manifest dataset approvato, accesso e `check` del plugin chiamante,
+    limite di dimensione sul sottoalbero, job senza sessione, claim anti doppio lancio, force, timeout;
+  - stato su `folder.diadema.<tool>` guidato dal job (claim, requeue, cancel, errore, SUCCESS senza
+    risultati), un vecchio job non tocca un rilancio, nessun item toccato; cancel.
+Solo dati sintetici.
+"""
+
+import copy
+
+import pytest
+from girder.constants import AccessType
+from girder.exceptions import AccessException, RestException, ValidationException
+from girder.models.folder import Folder
+from girder.models.item import Item
+from girder.models.setting import Setting
+from girder_jobs.constants import JobStatus
+from girder_jobs.models.job import Job
+
+pytestmark = [
+    pytest.mark.plugin("jobs"),
+    pytest.mark.plugin("worker"),
+    pytest.mark.plugin("bids_hive"),
+]
+
+from girder_bids_hive import pull_jobs, targets  # noqa: E402
+from girder_bids_hive.manifest import validate_manifest  # noqa: E402
+from girder_bids_hive.settings import PluginSettings  # noqa: E402
+
+from .test_pull_jobs import outsider, owner  # noqa: E402,F401
+
+TOOL = "bids_validator"
+KIND = "test.dataset"
+MANIFEST = {
+    "tool": TOOL, "version": 1, "title": "BIDS validation",
+    "inputs": {"mode": "dataset", "layout": "bids", "exclude": ["derivatives"]},
+    "params": {"timeout": {"type": "integer", "default": 600, "min": 60, "max": 3600, "label": "Timeout"}},
+    "command": ["bids-validator", "{input_dir}", "--json", "{output_dir}/report.json"],
+    "results": {"dataset": {"report": "report.json", "summary": "bids_validator"}},
+}
+
+
+@pytest.fixture
+def target(server):
+    """Kind di prova: la cartella non deve chiamarsi `bad*`; limite di 1000 byte."""
+    def check(folder, user):
+        if folder["name"].startswith("bad"):
+            raise RestException("Not a valid target.", 400)
+
+    Setting().set(PluginSettings.TOOL_MANIFESTS, {TOOL: copy.deepcopy(MANIFEST)})
+    targets.register_target(KIND, tools=(TOOL,), check=check, max_bytes=1000)
+    yield
+    targets._TARGETS.pop(KIND, None)
+
+
+def _dataset(owner, name="ds", sizes=(100,)):
+    """Cartella nello spazio utente con un item diretto e uno in una sottocartella per dimensione."""
+    folder = Folder().createFolder(owner, name, parentType="user", creator=owner)
+    sub = Folder().createFolder(folder, "sub-01", parentType="folder", creator=owner)
+    for i, size in enumerate(sizes):
+        for parent in (folder, sub):
+            item = Item().createItem(f"f{i}.json", owner, parent)
+            Item().update({"_id": item["_id"]}, {"$set": {"size": size}}, multi=False)
+    return Folder().load(folder["_id"], force=True)
+
+
+def _state(folder):
+    return (Folder().load(folder["_id"], force=True).get("diadema") or {}).get(TOOL) or {}
+
+
+def _job(result):
+    return Job().load(result["job_id"], force=True, includeLog=False)
+
+
+# ── manifest ─────────────────────────────────────────────────────────────────
+
+
+def test_dataset_manifest_is_normalized():
+    m = validate_manifest(copy.deepcopy(MANIFEST), TOOL)
+    assert m["inputs"] == {"mode": "dataset", "layout": "bids", "exclude": ["derivatives"]}
+    assert m["results"] == {"dataset": {"report": "report.json", "summary": "bids_validator"}}
+    assert m["params"]["timeout"]["default"] == 600
+
+
+@pytest.mark.parametrize("change", [
+    lambda m: m["command"].append("{participant}"),  # niente etichette BIDS in un job sul dataset
+    lambda m: m.update(results={"per_input": {"derivatives": ["x"]}}),
+    lambda m: m["inputs"].update(exclude=["../etc"]),
+    lambda m: m["inputs"].update(exclude="derivatives"),
+    lambda m: m["inputs"].update(modalities=["T1w"]),
+    lambda m: m.update(params={"modality": {"type": "enum", "values": ["T1w"], "label": "M"}}),
+    lambda m: m["results"]["dataset"].update(report="/abs/report.json"),
+    lambda m: m["results"]["dataset"].update(report="{stem}.json"),
+    lambda m: m["results"]["dataset"].update(summary="Bad Parser!"),
+])
+def test_dataset_manifest_rejects(change):
+    m = copy.deepcopy(MANIFEST)
+    change(m)
+    with pytest.raises(ValidationException):
+        validate_manifest(m, TOOL)
+
+
+# ── launch ───────────────────────────────────────────────────────────────────
+
+
+def test_launch_creates_target_job(target, owner):
+    folder = _dataset(owner, sizes=(100, 200))
+    out = targets.launch(KIND, folder, TOOL, owner)
+    job = _job(out)
+    assert out["status"] == "queued" and job["status"] == JobStatus.QUEUED
+    assert "sessionFolderId" not in job and job["public"] is False and job["handler"] == pull_jobs.HANDLER
+    assert job["diademaCaps"] == [TOOL]
+    assert job["diademaTarget"] == {"kind": KIND, "folderId": str(folder["_id"])}
+    assert job["diademaDerivativesRootId"] == str(folder["_id"])
+    # dimensione del sottoalbero intero (item diretti e nella sottocartella), timeout di default
+    assert job["kwargs"] == {"tool_id": TOOL, "timeout": 600,
+                             "target": {"kind": KIND, "folder_id": str(folder["_id"]), "size": 600}}
+    assert _state(folder) == {"status": "queued", "job_id": out["job_id"]}
+
+
+@pytest.mark.parametrize("kind,tool,msg", [
+    ("unknown.kind", TOOL, "Unknown target kind"),
+    (KIND, "mriqc", "not allowed"),
+])
+def test_launch_rejects_unregistered(target, owner, kind, tool, msg):
+    folder = _dataset(owner)
+    with pytest.raises(RestException, match=msg):
+        targets.launch(kind, folder, tool, owner)
+    assert _state(folder) == {} and Job().find().count() == 0
+
+
+def test_launch_needs_dataset_manifest(target, owner):
+    folder = _dataset(owner)
+    Setting().set(PluginSettings.TOOL_MANIFESTS, {})
+    with pytest.raises(RestException, match="no approved manifest"):
+        targets.launch(KIND, folder, TOOL, owner)
+    assert _state(folder) == {}
+
+
+def test_launch_needs_write_and_check(target, owner, outsider):
+    folder = _dataset(owner)
+    Folder().setUserAccess(folder, outsider, AccessType.READ, save=True)
+    with pytest.raises(AccessException):
+        targets.launch(KIND, folder, TOOL, outsider)
+    bad = _dataset(owner, name="bad-ds")
+    with pytest.raises(RestException, match="Not a valid target"):
+        targets.launch(KIND, bad, TOOL, owner)
+    assert _state(folder) == {} and _state(bad) == {} and Job().find().count() == 0
+
+
+def test_launch_rejects_too_large(target, owner):
+    folder = _dataset(owner, sizes=(400, 101))  # 1002 byte nel sottoalbero, limite 1000
+    with pytest.raises(RestException) as exc:
+        targets.launch(KIND, folder, TOOL, owner)
+    assert exc.value.code == 413 and _state(folder) == {}
+
+
+@pytest.mark.parametrize("timeout", [59, 3601])
+def test_launch_rejects_timeout_out_of_range(target, owner, timeout):
+    with pytest.raises(RestException, match="timeout"):
+        targets.launch(KIND, _dataset(owner), TOOL, owner, timeout=timeout)
+
+
+def test_second_launch_conflicts_unless_forced(target, owner):
+    folder = _dataset(owner)
+    first = targets.launch(KIND, folder, TOOL, owner)
+    with pytest.raises(RestException) as exc:
+        targets.launch(KIND, Folder().load(folder["_id"], force=True), TOOL, owner)
+    assert exc.value.code == 409 and _state(folder)["job_id"] == first["job_id"]
+    second = targets.launch(KIND, folder, TOOL, owner, force=True, timeout=120)
+    assert _state(folder) == {"status": "queued", "job_id": second["job_id"]}
+    assert _job(second)["kwargs"]["timeout"] == 120
+
+
+# ── stato guidato dal job ────────────────────────────────────────────────────
+
+
+def test_state_follows_job_without_touching_items(target, owner):
+    folder = _dataset(owner)
+    out = targets.launch(KIND, folder, TOOL, owner)
+    payload = pull_jobs.claim_job([TOOL], worker="w1")
+    assert payload["job"]["kwargs"]["target"]["folder_id"] == str(folder["_id"])
+    assert _state(folder)["status"] == "running"
+    Job().updateJob(_job(out), status=JobStatus.QUEUED)  # requeue del reaper
+    assert _state(folder)["status"] == "queued"
+    Job().updateJob(_job(out), status=JobStatus.RUNNING)
+    Job().updateJob(_job(out), status=JobStatus.SUCCESS)
+    state = _state(folder)
+    assert state["status"] == "error" and state["error"]["message"] == "Job finished without results."
+    assert all("diadema" not in i for i in Item().find({}))
+
+
+def test_error_and_old_job_do_not_overwrite_relaunch(target, owner):
+    folder = _dataset(owner)
+    old = targets.launch(KIND, folder, TOOL, owner)
+    new = targets.launch(KIND, folder, TOOL, owner, force=True)
+    pull_jobs.claim_job([TOOL], worker="w1")  # prende il piu' vecchio
+    Job().updateJob(_job(old), status=JobStatus.ERROR)
+    assert _state(folder) == {"status": "queued", "job_id": new["job_id"]}
+    pull_jobs.claim_job([TOOL], worker="w2")
+    Job().updateJob(_job(new), status=JobStatus.ERROR)
+    assert _state(folder)["status"] == "error"
+
+
+def test_cancel(target, owner):
+    folder = _dataset(owner)
+    with pytest.raises(RestException, match="No active"):
+        targets.cancel(KIND, folder, TOOL, owner)
+    out = targets.launch(KIND, folder, TOOL, owner)
+    assert targets.cancel(KIND, Folder().load(folder["_id"], force=True), TOOL, owner) == {"job_id": out["job_id"]}
+    assert _job(out)["status"] == JobStatus.CANCELED and _state(folder)["status"] == "cancelled"
+
+
+def test_cancel_closes_state_of_a_finished_job(target, owner):
+    """Stato rimasto attivo con il job gia' chiuso (o di un'altra cartella): il cancel lo chiude."""
+    folder = _dataset(owner)
+    out = targets.launch(KIND, folder, TOOL, owner)
+    Job().update({"_id": _job(out)["_id"]}, {"$set": {"status": JobStatus.SUCCESS}}, multi=False)
+    targets.cancel(KIND, Folder().load(folder["_id"], force=True), TOOL, owner)
+    assert _state(folder)["status"] == "cancelled"
+
+
+# ── dopo la revisione ────────────────────────────────────────────────────────
+
+
+def test_session_tools_cannot_be_dataset(server):
+    """Un manifest dataset per un tool di sessione romperebbe lanci, client e worker di quel tool."""
+    m = {**copy.deepcopy(MANIFEST), "tool": "mriqc"}
+    with pytest.raises(ValidationException, match="session tool"):
+        Setting().set(PluginSettings.TOOL_MANIFESTS, {"mriqc": m})
+    with pytest.raises(ValueError):
+        targets.register_target("test.bad", tools=("mriqc",))
+
+
+@pytest.mark.parametrize("fail", ["createJob", "scheduleJob"])
+def test_failed_launch_releases_only_its_claim(target, owner, monkeypatch, fail):
+    folder = _dataset(owner)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(Job, fail, boom)
+    with pytest.raises(RuntimeError):
+        targets.launch(KIND, folder, TOOL, owner)
+    assert _state(folder)["status"] == "error"
+
+
+def test_failed_forced_launch_does_not_overwrite_another_launch(target, owner, monkeypatch):
+    """Il rilascio di un lancio fallito non tocca il job_id scritto da un lancio concorrente."""
+    folder = _dataset(owner)
+    other = targets.launch(KIND, folder, TOOL, owner)
+    original = Job.createJob
+
+    def concurrent_then_fail(self, *args, **kwargs):
+        monkeypatch.setattr(Job, "createJob", original)
+        targets.launch(KIND, folder, TOOL, owner, force=True)  # vince la corsa
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(Job, "createJob", concurrent_then_fail)
+    with pytest.raises(RuntimeError):
+        targets.launch(KIND, folder, TOOL, owner, force=True)
+    state = _state(folder)
+    assert state["status"] == "queued" and state["job_id"] != other["job_id"]
+
+
+@pytest.mark.parametrize("job_id", ["not-an-id", "foreign"])
+def test_cancel_with_foreign_or_malformed_job(target, owner, job_id):
+    """Stato copiato da un'altra cartella o job_id sporco: il cancel chiude lo stato, il job altrui resta."""
+    folder, source = _dataset(owner), _dataset(owner, name="src")
+    foreign = targets.launch(KIND, source, TOOL, owner)
+    job_id = foreign["job_id"] if job_id == "foreign" else job_id
+    Folder().update({"_id": folder["_id"]}, {"$set": {f"diadema.{TOOL}": {"status": "running", "job_id": job_id}}},
+                    multi=False)
+    targets.cancel(KIND, Folder().load(folder["_id"], force=True), TOOL, owner)
+    assert _state(folder)["status"] == "cancelled"
+    assert _job(foreign)["status"] == JobStatus.QUEUED

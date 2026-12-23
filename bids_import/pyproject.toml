@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=45", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "girder-bids-import"
+version = "0.1.0"
+description = "Upload BIDS datasets to Girder through a private staging folder, then promote them"
+requires-python = ">=3.10"
+license = {text = "Apache Software License 2.0"}
+dependencies = ["girder>=5.0.0a1"]
+
+[project.optional-dependencies]
+test = ["pytest>=6.0", "pytest-girder>=3.0"]
+
+[project.entry-points."girder.plugin"]
+bids_import = "girder_bids_import:BidsImportPlugin"
+
+[tool.setuptools]
+packages = ["girder_bids_import"]
+zip-safe = false
+
+[tool.pytest.ini_options]
+testpaths = ["plugin_tests"]

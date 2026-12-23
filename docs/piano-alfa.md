@@ -317,6 +317,24 @@ anteprima sub/ses/datatype; I3 bersaglio generico dei job in `diadema_pipeline` 
 manifest `inputs.mode: dataset`, report di validazione, worker `bids-import`; I5 avvisi e scelta "salta
 validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
 
+**I1 fatto (2026-12-23), non committato:** plugin `bids_import/` (entry point `bids_import`, solo server).
+- `POST /bids_import/staging` (`name`, `destinationType`, `destinationId`): cartella privata in
+  `BIDS staging/` dell'utente, WRITE sulla destinazione e nome libero controllati subito.
+- `GET /bids_import/staging/:id/check` (WRITE sullo staging): controllo dei soli nomi (`check.py`, puro);
+  ogni problema è un avviso con codice e percorso.
+- `POST /bids_import/staging/:id/promote` (ADMIN sullo staging): WRITE e nome ricontrollati; ogni `X.json`
+  entra nell'item del suo `X.nii[.gz]`; cartella spostata e rinominata nella destinazione con l'ACL della
+  destinazione su tutto il sottoalbero; `data.process` sui NIfTI raggruppati, così `nifti_ingest` legge il
+  sidecar filtrato. Gli avvisi tornano nella risposta, non bloccano.
+- Dopo la revisione: risposte filtrate (niente ACL), dimensioni corrette dopo il raggruppamento, 403 se il
+  sottoalbero contiene cartelle che chi promuove non amministra, promozione interrotta ripetibile, staging
+  privato anche se la radice "BIDS staging" è condivisa. Il download di una cartella da Girder mette i file
+  di un item con più file sotto il nome dell'item: per un layout BIDS (I4) i percorsi si ricostruiscono dai
+  nomi dei file.
+- Limiti: `.bidsignore` non applicato; controllo sincrono sull'intero albero (da spostare se i dataset
+  diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella);
+  non installato negli stack di deploy (Dockerfile ed entrypoint elencano tre plugin).
+
 ### Traccia T: app trame, repository di dati medici su Girder (in parallelo con F1)
 
 Decisione del 2026-12-12, confermata dopo lo spike: l'app trame è **un repository di dati medici,

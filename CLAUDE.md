@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-Three Girder 5 plugins (`oauth2/`, `nifti_viewer/`, `diadema_pipeline/`) plus the Docker
+Four Girder 5 plugins (`oauth2/`, `nifti_viewer/`, `diadema_pipeline/`, `bids_import/`) plus the Docker
 worker images that execute their neuroimaging pipelines (`diadema-mriqc-worker/`,
 `freesurfer-worker/`, `lst-worker/`), and the deployment stacks under `deploy/`.
 
@@ -45,6 +45,7 @@ docker compose exec girder pytest /workspace/diadema_pipeline/plugin_tests/ -v $
 docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/ -v $M
 docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/nifti_viewer_test.py::test_name -v $M
 docker compose exec girder pytest /workspace/oauth2/plugin_tests/ -v $M
+docker compose exec girder pytest /workspace/bids_import/plugin_tests/ -v $M   # install it first: not in the image
 ```
 
 Each test module declares `pytestmark = pytest.mark.plugin("<entry point>")` (the oauth2

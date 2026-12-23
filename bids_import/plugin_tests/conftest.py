@@ -1,4 +1,9 @@
+import os
+
 import pytest
+
+# BIDS Hive nei test di validazione: nessun dispatcher (nessun worker), come nei test di bids_hive
+os.environ.setdefault("DIADEMA_DISPATCHER", "0")
 
 
 @pytest.fixture

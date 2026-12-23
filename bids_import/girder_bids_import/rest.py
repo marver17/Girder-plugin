@@ -24,6 +24,12 @@ from .dataset import index_dataset, read_description
 logger = logging.getLogger("girder.plugins.bids_import")
 
 STAGING_ROOT = "BIDS staging"
+# Validazione (I4): job bids-validator di BIDS Hive sull'intero dataset (staging o dataset indicizzato)
+VALIDATOR = "bids-validator"
+TARGET_KIND = "bids_import.dataset"
+# shortcut: limite fisso, contato su tutto il sottoalbero compresi i derivati che il worker non scarica (anche il
+# suo controllo del disco); da rendere un'impostazione ed escludere derivatives/ se si arriva a dataset cosi' grandi
+MAX_VALIDATION_BYTES = 200 * 1024**3
 _DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _NIFTI = (".nii.gz", ".nii")
 
@@ -124,6 +130,27 @@ def _group_sidecars(folder):
     return grouped
 
 
+def _validation_target(folder, user):
+    """Bersaglio valido: uno staging (promosso o no) o la radice di un dataset indicizzato."""
+    if not isinstance(folder.get("bidsImport"), dict) and not folder.get("bids"):
+        raise RestException("Not a BIDS dataset: validate a staging folder or an indexed dataset root.")
+
+
+def _targets():
+    """L'interfaccia pubblica di BIDS Hive, con il bersaglio registrato; 501 se BIDS Hive non e' caricato
+    (bids_import funziona lo stesso, senza validazione)."""
+    from girder.plugin import loadedPlugins
+
+    if "bids_hive" not in loadedPlugins():
+        raise RestException("Validation is not available: the BIDS Hive plugin is not installed.", 501)
+    from girder_bids_hive import targets
+
+    # registrazione qui e non in load(): l'ordine di caricamento dei plugin non e' garantito
+    targets.register_target(TARGET_KIND, tools=(VALIDATOR,), check=_validation_target,
+                            max_bytes=MAX_VALIDATION_BYTES)
+    return targets
+
+
 class BidsImportResource(Resource):
     def __init__(self):
         super().__init__()
@@ -134,6 +161,45 @@ class BidsImportResource(Resource):
         self.route("GET", ("dataset", ":id"), self.getDataset)
         self.route("POST", ("dataset", ":id", "index"), self.indexDataset)
         self.route("GET", ("datasets",), self.findDatasets)
+        self.route("POST", ("dataset", ":id", "validate"), self.validateDataset)
+        self.route("POST", ("dataset", ":id", "validate", "cancel"), self.cancelValidation)
+        self.route("GET", ("dataset", ":id", "validation"), self.getValidation)
+
+    @access.user(scope=TokenScope.DATA_WRITE)
+    @autoDescribeRoute(
+        Description("Validates the whole dataset with bids-validator (a BIDS Hive job).")
+        .notes("Errors found by the validator are warnings: they never block the promotion. The report goes "
+               "to derivatives/bids-validator/reports/ of the dataset, a summary to the validation state.")
+        .modelParam("id", "A staging folder or an indexed dataset root.", model=Folder, level=AccessType.WRITE)
+        .param("force", "Relaunch even if a validation is running.", dataType="boolean", default=False,
+               required=False)
+        .errorResponse("Not a BIDS dataset, or the validator is not approved.", 400)
+        .errorResponse("A validation is already running.", 409)
+        .errorResponse("The dataset is too large.", 413)
+        .errorResponse("BIDS Hive is not installed.", 501)
+    )
+    def validateDataset(self, folder, force):
+        out = _targets().launch(TARGET_KIND, folder, VALIDATOR, self.getCurrentUser(), force=force)
+        logger.info("validation of folder %s queued (job %s)", folder["_id"], out["job_id"])
+        return out
+
+    @access.user(scope=TokenScope.DATA_WRITE)
+    @autoDescribeRoute(
+        Description("Cancels the running validation of a dataset.")
+        .modelParam("id", "The dataset folder.", model=Folder, level=AccessType.WRITE)
+        .errorResponse("No validation running.", 400)
+    )
+    def cancelValidation(self, folder):
+        return _targets().cancel(TARGET_KIND, folder, VALIDATOR, self.getCurrentUser())
+
+    @access.public(scope=TokenScope.DATA_READ)
+    @autoDescribeRoute(
+        Description("State and summary of the last validation of a dataset ({} if never validated).")
+        .modelParam("id", "The dataset folder.", model=Folder, level=AccessType.READ)
+    )
+    def getValidation(self, folder):
+        # stato scritto da BIDS Hive in folder.diadema.<tool>: lo legge chi ha READ, come i derivati
+        return ((folder.get("diadema") or {}).get(VALIDATOR)) or {}
 
     @access.user(scope=TokenScope.DATA_WRITE)
     @filtermodel(model=Folder)

@@ -184,3 +184,36 @@ def test_5xx_e_413_su_derivative_e_results_error(girder, run_worker, registry, t
     registry["fake"] = run
     run_worker("--max-tasks", "1")
     assert girder.final_statuses("j1") == [ERROR]
+
+
+def test_job_su_bersaglio_usa_le_rotte_target(girder, tmp_path):
+    """I4: job sul dataset intero -> file in target/file, risultati in target/results, log senza etichette."""
+    import json
+    import re
+
+    import responses
+
+    dw = _dw()
+    girder.status["t1"] = 2
+    calls = []
+
+    def _cb(request):
+        calls.append((request.url.split("/bids_hive/job/t1/")[1], request.headers.get("Girder-Token"), request.body))
+        return 200, {}, json.dumps({"item_id": "i1"})
+
+    girder.rsps.add_callback(responses.POST, re.compile(r".*/bids_hive/job/t1/target/.*"), _cb)
+    job = {"_id": "t1", "kwargs": {"tool_id": "bids-validator", "target": {"folder_id": "f"}}}
+    ctx = dw.Context("http://girder.test/api/v1", job, f"{JOB_TOKEN}-t1", f"{DATA_TOKEN}-t1", str(tmp_path))
+    report = tmp_path / "report.json"
+    report.write_text("{}")
+    assert ctx.upload_target_file(str(report), "reports") == "i1"
+    ctx.post_results({"results": {"errors": 0}})
+    with ctx.open_tool_log() as f:
+        f.write(b"validating\n")
+    dw._upload_tool_log(ctx, "bids-validator", job)
+    paths = [c[0] for c in calls]
+    assert paths[0] == "target/file?name=report.json&dir=reports"
+    assert paths[1] == "target/results"
+    assert paths[-1] == "target/file?name=bids-validator-t1.log&dir=logs"
+    assert all(c[1] == f"{JOB_TOKEN}-t1" for c in calls)
+    assert json.loads(calls[1][2]) == {"results": {"errors": 0}}

@@ -416,3 +416,37 @@ def test_file_size_limits(server, running, monkeypatch):
     monkeypatch.setattr(rest, "_MAX_DERIVATIVE_BYTES", 4)
     assert _code(_file(server, job["_id"], token, body=b"12345")) == 413
     assert Folder().findOne({"parentId": folder["_id"], "name": "derivatives"}) is None
+
+
+# ── I4: il manifest di bids-validator del worker ─────────────────────────────
+
+
+def test_worker_bids_validator_manifest_is_valid():
+    from pathlib import Path
+
+    import yaml
+
+    raw = yaml.safe_load((Path(__file__).resolve().parents[2]
+                          / "hive-worker/hive_worker/manifests/bids-validator.yaml").read_text())
+    m = validate_manifest(raw, "bids-validator")
+    assert m["inputs"] == {"mode": "dataset", "layout": "bids", "exclude": ["derivatives"]}
+    assert m["exit_codes"] == [0, 16] and m["results"]["dataset"]["summary"] == "bids_validator"
+
+
+@pytest.mark.parametrize("codes", [[], [256], [-1], ["16"], [True], 16])
+def test_exit_codes_rejected(codes):
+    with pytest.raises(ValidationException, match="exit_codes"):
+        validate_manifest({**copy.deepcopy(MANIFEST), "exit_codes": codes}, TOOL)
+
+
+@pytest.mark.parametrize("tool", ["mriqc", "bids-validator"])
+def test_normalized_manifest_validates_again(tool):
+    """Approvare un secondo tool rivalida l'intero setting, compreso il manifest gia' normalizzato."""
+    from pathlib import Path
+
+    import yaml
+
+    raw = yaml.safe_load((Path(__file__).resolve().parents[2]
+                          / f"hive-worker/hive_worker/manifests/{tool}.yaml").read_text())
+    once = validate_manifest(raw, tool)
+    assert validate_manifest(copy.deepcopy(once), tool) == once

@@ -104,7 +104,9 @@ def _display(tool, display):
                       "display.metrics.fields")
                 if not isinstance(f.get("key"), str) or not _KEY_RE.match(f["key"]):
                     _fail(tool, "display.metrics.fields.key is not valid")
-                if f.get("format", "0.0000") not in _FORMATS or f.get("better", "higher") not in ("higher", "lower"):
+                # `or`: un manifest gia' normalizzato ha None per i campi assenti e viene rivalidato
+                # quando si approva un altro tool (il setting si valida per intero)
+                if (f.get("format") or "0.0000") not in _FORMATS or (f.get("better") or "higher") not in ("higher", "lower"):
                     _fail(tool, f"display.metrics.fields: format one of {_FORMATS}, better higher|lower")
                 fields.append({
                     "key": f["key"], "label": _text(tool, f.get("label"), "label", 64),
@@ -132,7 +134,12 @@ def validate_manifest(m, tool=None):
     name = m.get("tool") if isinstance(m, dict) else None
     if not isinstance(name, str) or not _TOOL_RE.match(name) or (tool and name != tool):
         raise ValidationException(f"Manifest {tool or '?'}: tool must be {tool or 'a valid tool name'}", "value")
-    _keys(name, m, (*_PUBLIC, "runner", "command", "version_command", "results", "digest"), "the manifest")
+    _keys(name, m, (*_PUBLIC, "runner", "command", "version_command", "exit_codes", "results", "digest"),
+          "the manifest")
+    exit_codes = m.get("exit_codes", [0])
+    if not isinstance(exit_codes, list) or not exit_codes or not all(
+            isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in exit_codes):
+        _fail(name, "exit_codes must be a list of exit codes (0-255)")
     if m.get("digest") is not None and not re.match(r"^[0-9a-f]{64}$", str(m["digest"])):
         _fail(name, "digest is not valid")
     version = _number(name, m.get("version"), "version", False, True)
@@ -201,7 +208,7 @@ def validate_manifest(m, tool=None):
         "description": _text(name, m.get("description"), "description", 300, True),
         "inputs": norm_inputs,
         "params": _params(name, m.get("params") or {}, dataset),
-        "command": m["command"], "version_command": m.get("version_command"),
+        "command": m["command"], "version_command": m.get("version_command"), "exit_codes": exit_codes,
         "resources": resources, "results": out_results,
         "display": _display(name, m.get("display") or []),
         "digest": m.get("digest"),  # impronta del manifest grezzo approvato (la mette approveManifest)

@@ -356,6 +356,19 @@ viaggiano con la promozione. Tool id `bids-validator`: la cartella è `derivativ
 sessioni): se il job fallisce dopo aver caricato i log, `derivatives/<tool>/` resta senza
 `dataset_description.json` finché un job non manda i risultati; il validatore v2 non entra in `derivatives/`
 senza `--recursive`, quindi non lo segnala.
+**I4 (2026-12-23):** validazione dell'intero dataset con bids-validator 3.1.1 (pip `bids-validator-deno`), primo
+manifest `inputs.mode: dataset` (`exclude: [derivatives]`, `exit_codes: [0, 16]`: 16 = errori trovati, il job
+riesce). Worker `bids-validator-worker/` (non root, `WORKER_TOOLS=bids-validator`: l'immagine offre solo i tool
+che sa eseguire), registrato e approvato dall'admin come gli altri. `bids_import` registra il bersaglio
+`bids_import.dataset` (staging o dataset indicizzato) e espone `POST dataset/:id/validate` e `/validate/cancel`
+(WRITE), `GET dataset/:id/validation` (READ); senza BIDS Hive 501. Il runner scarica il sottoalbero con i nomi
+dei file (nomi non sicuri, link, duplicati e conflitti file/cartella saltati), si ferma se annullato, carica il
+report in `derivatives/bids-validator/reports/` e manda un riassunto (validità, conteggi per codice, primi 50
+problemi, versione); un report oltre il limite di upload non perde il riassunto (`report_uploaded: false`). UI:
+"Validate" nella finestra di upload (mai bloccante) e sezione "Validation" nella scheda del dataset. Corretto
+anche: un manifest già normalizzato ora si rivalida (approvare un secondo tool falliva). Limiti: tetto fisso di
+200 GiB e controllo del disco contati anche sui derivati; un `dataset_description.json` già presente nel derivato
+non viene aggiornato con la versione nuova.
 
 **I1 fatto (2026-12-23):** plugin `bids_import/` (entry point `bids_import`, solo server).
 - `POST /bids_import/staging` (`name`, `destinationType`, `destinationId`): cartella privata in

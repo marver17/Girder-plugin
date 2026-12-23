@@ -11,3 +11,4 @@
 **/.env
 freesurfer_license.txt
 **/freesurfer_license.txt
+**/.venv

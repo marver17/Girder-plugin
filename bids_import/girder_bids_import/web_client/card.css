@@ -40,3 +40,6 @@
 .g-bids-footer { margin-top: 10px; text-align: right; }
 .g-bids-reindex { cursor: pointer; margin-left: 8px; }
 .g-bids-reindex.disabled { pointer-events: none; color: #999; }
+.g-bids-validation .label { margin-right: 4px; }
+.g-bids-issues { margin-top: 6px; }
+.g-bids-issues li { margin-bottom: 2px; }

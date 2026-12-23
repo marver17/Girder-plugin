@@ -65,6 +65,8 @@ class Context:
         self._log_done = False
         self._last_message = None
         self.tool_log = None  # percorso dell'output del tool (vedi `open_tool_log`)
+        # job su un bersaglio (I3, mode dataset): risultati e file vanno sulle rotte target/
+        self.target = bool((job.get("kwargs") or {}).get("target"))
         self._tool_log_pos = 0
 
     def start_heartbeat(self, interval):
@@ -181,8 +183,16 @@ class Context:
                                               "Content-Length": str(os.path.getsize(path))})
         return res["item_id"]
 
+    def upload_target_file(self, path, dir):
+        """Job su un bersaglio: file in derivatives/<tool>/<dir>/ della cartella (dir: reports | logs)."""
+        with open(path, "rb") as f:
+            res = self._post("target/file", parameters={"name": os.path.basename(path), "dir": dir},
+                             data=f, headers={"Content-Type": "application/octet-stream",
+                                              "Content-Length": str(os.path.getsize(path))})
+        return res["item_id"]
+
     def post_results(self, payload):
-        self._post("results", json=payload)
+        self._post("target/results" if self.target else "results", json=payload)
 
     def finish(self, status, log_text=None):
         if self._cancelled:
@@ -208,6 +218,12 @@ def _upload_tool_log(ctx, tool, job):
         return
     try:
         ctx.flush_tool_log()
+        if ctx.target:  # dataset intero: nessuna etichetta sub/ses nel nome
+            dest = os.path.join(ctx.tmpdir, f"{tool}-{job_id}.log")
+            os.replace(ctx.tool_log, dest)
+            ctx.tool_log = None
+            ctx.upload_target_file(dest, "logs")
+            return
         kw = job.get("kwargs") or {}
         pl, sl = str(kw.get("participant_label", "")), str(kw.get("session_label", ""))
         if not (re.fullmatch(r"[A-Za-z0-9]+", pl) and re.fullmatch(r"[A-Za-z0-9]+", sl)):

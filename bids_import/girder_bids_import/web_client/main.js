@@ -9,7 +9,7 @@ import { wrap } from '@girder/core/utilities/PluginUtils';
 import HierarchyWidget from '@girder/core/views/widgets/HierarchyWidget';
 
 import './card.css';
-import { cardHtml, MAX_TEXT_BYTES, TEXT_FILE } from './views/card.js';
+import { cardHtml, MAX_TEXT_BYTES, TEXT_FILE, VALIDATION_ACTIVE, VALIDATOR } from './views/card.js';
 import UploadDialog from './views/UploadDialog.js';
 import { uploadAllowed } from './views/upload.js';
 
@@ -43,8 +43,19 @@ function _textFile(item) {
 function _related(folderId, data, folder) {
     const desc = data && data.present ? (data.description || {}) : null;
     if (!desc) return Promise.resolve({});
-    return Promise.all([_lineage(folderId, desc, folder), _textFiles(folderId)])
-        .then(([lineage, textFiles]) => ({ ...lineage, textFiles }));
+    return Promise.all([_lineage(folderId, desc, folder), _textFiles(folderId), _validation(folderId, folder)])
+        .then(([lineage, textFiles, validation]) => ({ ...lineage, textFiles, ...validation }));
+}
+
+/** Validatore approvato nel catalogo dei tool di BIDS Hive (assente: niente pulsante, il resto funziona). */
+const validatorAvailable = () => quiet({ url: 'bids_hive/tools' }).then((tools) => !!(tools && tools[VALIDATOR]));
+
+function _validation(folderId, folder) {
+    return Promise.all([quiet({ url: `bids_import/dataset/${folderId}/validation` }), validatorAvailable()])
+        .then(([validation, available]) => ({
+            validation: validation || {},
+            canValidate: available && (folder._accessLevel ?? -1) >= WRITE,
+        }));
 }
 
 function _lineage(folderId, desc, folder) {
@@ -64,9 +75,12 @@ function _lineage(folderId, desc, folder) {
 }
 
 const WRITE = 1;  // AccessType.WRITE
-let _current = null;  // cartella dell'ultima richiesta: una risposta arrivata tardi non monta una scheda vecchia
+const POLL_MS = 5000;
+let _current = null;
+let _poll = null;  // un solo aggiornamento programmato: rimontare la scheda non moltiplica il polling  // cartella dell'ultima richiesta: una risposta arrivata tardi non monta una scheda vecchia
 
 function _remove() {
+    clearTimeout(_poll);
     $('.g-bids-card').remove();
 }
 
@@ -85,6 +99,19 @@ function _mount(folderId, data, folder, related = {}) {
             .then((fresh) => _related(folderId, fresh, folder).then((rel) => _mount(folderId, fresh, folder, rel)))
             .catch(() => $link.removeClass('disabled').text('Re-read files'));
     });
+    const refresh = () => _related(folderId, data, folder).then((rel) => _mount(folderId, data, folder, rel));
+    $card.on('click', '.g-bids-validate, .g-bids-validate-cancel', (e) => {
+        e.preventDefault();
+        if ($(e.currentTarget).hasClass('disabled')) return;
+        const cancel = $(e.currentTarget).hasClass('g-bids-validate-cancel');
+        $(e.currentTarget).addClass('disabled').text(cancel ? 'Cancelling…' : 'Starting…');
+        restRequest({ method: 'POST', url: `bids_import/dataset/${folderId}/validate${cancel ? '/cancel' : ''}`,
+            data: cancel ? {} : { force: false } }).then(refresh, refresh);
+    });
+    // validazione in corso: la scheda si aggiorna da sola finche' si resta sulla cartella
+    if (VALIDATION_ACTIVE.includes((related.validation || {}).status)) {
+        _poll = setTimeout(() => { if (_current === folderId) refresh(); }, POLL_MS);
+    }
     // sempre in cima: sopra i pannelli di bids_hive gia' montati (quelli che arrivano dopo vanno sotto)
     const $first = $anchor.prevAll('.g-diadema-panel').last();
     ($first.length ? $first : $anchor).before($card);

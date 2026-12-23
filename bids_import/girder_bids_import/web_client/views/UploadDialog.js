@@ -24,7 +24,7 @@ import router from '@girder/core/router';
 import { getCurrentUser } from '@girder/core/auth';
 import { restRequest } from '@girder/core/rest';
 
-import { esc } from './card.js';
+import { esc, validationHtml, VALIDATION_ACTIVE, VALIDATOR } from './card.js';
 import {
     alreadyThere, collectEntries, datasetName, findResumable, formatSize, preview, previewHtml, resumeHtml,
     warningsHtml,
@@ -80,6 +80,8 @@ function uploadFile(folderId, file, onProgress, previous = null) {
     return { promise, cancel, model };
 }
 
+const POLL_MS = 3000;
+
 const STOPPED = 'Upload stopped. The files sent so far stay in your private "BIDS staging" folder.';
 
 const errorText = (err) => (err && err.responseJSON && err.responseJSON.message) || (err && err.message) || 'Request failed';
@@ -93,6 +95,7 @@ const UploadDialog = View.extend({
         'click .g-bids-up-start': '_onStart',
         'click .g-bids-up-stop': '_onStop',
         'click .g-bids-up-publish': '_onPublish',
+        'click .g-bids-up-validate': '_onValidate',
     },
 
     /** @param {object} settings {destinationType: 'folder'|'collection', destination: {_id, name}} */
@@ -129,6 +132,7 @@ const UploadDialog = View.extend({
     <button class="btn btn-default" data-dismiss="modal">Close</button>
     <button class="btn btn-default g-bids-up-stop" style="display:none">Stop</button>
     <button class="btn btn-primary g-bids-up-start" disabled>Upload</button>
+    <button class="btn btn-default g-bids-up-validate" style="display:none">Validate</button>
     <button class="btn btn-success g-bids-up-publish" style="display:none">Publish dataset</button>
   </div></div></div>`).girderModal(this);
         // dopo girderModal (che fa off()): chiudere la finestra ferma l'upload, che altrimenti continuerebbe
@@ -314,7 +318,11 @@ const UploadDialog = View.extend({
             if (this.closed) return;
             this._progress(total, total, `${this.entries.length} files uploaded`
                 + (already ? ` (already there: ${already})` : ''));
-            this.$('.g-bids-up-preview').html(warningsHtml(report));
+            this.$('.g-bids-up-preview').html(`${warningsHtml(report)}<div class="g-bids-up-validation"></div>`);
+            // validazione completa (bids-validator) facoltativa: solo se il validatore e' approvato
+            restRequest({ url: 'bids_hive/tools', error: null }).then((tools) => {
+                if (!this.closed && tools && tools[VALIDATOR]) this.$('.g-bids-up-validate').show();
+            }, () => null);
             this.$('.g-bids-up-stop, .g-bids-up-start').hide();
             this.$('.g-bids-up-publish').show();
         } catch (err) {
@@ -334,6 +342,33 @@ const UploadDialog = View.extend({
         e.preventDefault();
         this.$('.g-bids-up-stop').prop('disabled', true).text('Stopping…');
         this._halt();  // anche un upload rimasto appeso: Retry riparte da quel file
+    },
+
+    /** Valida lo staging con bids-validator; la pubblicazione resta possibile in ogni momento. */
+    async _onValidate(e) {
+        e.preventDefault();
+        this.$('.g-bids-up-validate').prop('disabled', true).text('Validating…');
+        this._error('');
+        try {
+            await restRequest({ method: 'POST', url: `bids_import/dataset/${this.staging._id}/validate`, error: null });
+            this._pollValidation();
+        } catch (err) {
+            this._error(errorText(err));
+            this.$('.g-bids-up-validate').prop('disabled', false).text('Validate');
+        }
+    },
+
+    async _pollValidation() {
+        if (this.closed) return;
+        const state = await restRequest({ url: `bids_import/dataset/${this.staging._id}/validation`, error: null })
+            .catch(() => null);
+        if (this.closed) return;
+        if (state) this.$('.g-bids-up-validation').html(validationHtml(state, false));
+        if (!state || VALIDATION_ACTIVE.includes(state.status)) {  // errore di rete: si riprova
+            setTimeout(() => this._pollValidation(), POLL_MS);
+        } else {
+            this.$('.g-bids-up-validate').prop('disabled', false).text('Validate again');
+        }
     },
 
     async _onPublish(e) {

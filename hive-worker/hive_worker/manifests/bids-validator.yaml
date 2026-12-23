@@ -1,0 +1,35 @@
+# Manifest di bids-validator (I4): valida l'intera cartella bersaglio (staging di bids_import o dataset).
+# Girder lo usa solo dopo l'approvazione dell'admin (Workers, Test). Gli errori di validazione sono avvisi:
+# il validatore esce con 16 quando ne trova, il job finisce comunque bene e il riassunto li elenca.
+tool: bids-validator
+version: 1
+runner: generic
+name: BIDS Validator
+title: BIDS validation      # Name del dataset dei derivati (derivatives/bids-validator/)
+description: bids-validator – checks the dataset against the BIDS specification
+
+inputs:
+  mode: dataset             # tutta la cartella bersaglio, scaricata con i nomi dei file
+  layout: bids
+  exclude: [derivatives]    # il validatore non entra comunque in derivatives/ senza --recursive
+
+params:
+  timeout:
+    type: integer
+    default: 1800
+    min: 60
+    max: 21600
+    label: Timeout (seconds)
+    hint: "Validation reads every file, NIfTI headers included."
+
+command: ["bids-validator-deno", "{input_dir}", "--format", "json", "--outfile", "{output_dir}/report.json",
+          "--no-color"]
+version_command: ["bids-validator-deno", "--version"]
+exit_codes: [0, 16]         # 16 = errori trovati: un esito della validazione, non un guasto
+
+resources: {cpu: 1, memory_gb: 2, gpu: false}
+
+results:
+  dataset:
+    report: report.json     # -> derivatives/bids-validator/reports/report.json
+    summary: bids_validator # conteggi per gravita' e codice, primi 50 problemi

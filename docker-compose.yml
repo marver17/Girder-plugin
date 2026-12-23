@@ -201,6 +201,27 @@ services:
     # on-failure limitato: senza DIADEMA_WORKER_SECRET il worker esce con 2, niente riavvii infiniti
     restart: on-failure:5
 
+  # BIDS Hive – worker di validazione (I4): bids-validator sull'intero dataset (staging di bids_import).
+  # Registrarlo nella pagina admin con URL http://bids-validator-worker:8000 e tool bids-validator,
+  # copiare il secret in BIDS_VALIDATOR_WORKER_SECRET, poi Test e Approve del manifest.
+  bids-validator-worker:
+    build:
+      context: .
+      dockerfile: bids-validator-worker/Dockerfile
+    container_name: girder-bids-validator-worker
+    networks:
+      - girder-dev-net
+    depends_on:
+      - girder
+    environment:
+      - GIRDER_API_URL=http://girder:8080/api/v1
+      - WORKER_SECRET=${BIDS_VALIDATOR_WORKER_SECRET:-}
+      # Dev: il sorgente montato ha la precedenza sulla copia installata nell'immagine (live-edit)
+      - PYTHONPATH=/opt/hive-worker
+    volumes:
+      - ./hive-worker:/opt/hive-worker:ro
+    restart: on-failure:5
+
   # DIADEMA – FreeSurfer worker (freesurfer/freesurfer:8.1.0, coda freesurfer)
   diadema-freesurfer-worker:
     build:

@@ -65,3 +65,11 @@ def test_contenuto_diverso_da_quello_approvato_error_senza_avviare_il_tool(girde
     assert started == [] and girder.downloads == []
     assert girder.final_statuses("j1") == [dw.ERROR]
     assert "approve it again" in "".join(p["params"].get("log", "") for p in girder.puts)
+
+
+def test_worker_tools_limita_i_tool_offerti():
+    """WORKER_TOOLS: l'immagine di bids-validator non offre mriqc (non ne ha il binario)."""
+    code = "import hive_worker as dw, hive_worker.__main__; assert sorted(dw.TASKS) == ['bids-validator'], dw.TASKS"
+    env = dict(os.environ, PYTHONPATH=str(ROOT), WORKER_TOOLS="bids-validator")
+    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-500:]

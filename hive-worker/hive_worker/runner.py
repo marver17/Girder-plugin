@@ -6,6 +6,7 @@ Stesse regole di `mriqc.py`: solo ID nei log del processo, output del tool nel l
 derivati, nessun processo orfano su timeout/cancellazione/errore.
 """
 
+import fnmatch
 import functools
 import gzip
 import hashlib
@@ -33,11 +34,50 @@ MAX_TIMEOUT = 23 * 3600  # il job token dura 24 h
 PROGRESS_EVERY = 6
 DATATYPES = {"anat", "func", "dwi", "perf"}
 PLACEHOLDERS = {"input_dir", "output_dir", "work_dir", "participant", "session"}
+DATASET_PLACEHOLDERS = {"input_dir", "output_dir", "work_dir"}  # mode dataset: niente etichette BIDS
+MAX_ISSUES = 50  # problemi elencati nel riassunto (il report completo e' tra i derivati)
+MAX_CODES = 100
 _LABEL = re.compile(r"[A-Za-z0-9]+")
 
 
 def _fields(text):
     return {f for _, f, _, _ in string.Formatter().parse(text) if f is not None}
+
+
+def summarize_bids_validator(report, version):
+    """Riassunto del report JSON di bids-validator (v2 e successivi): conteggi per gravita' e codice, i primi
+    problemi (errori prima). Gli errori di validazione sono avvisi per l'utente, non un fallimento del job."""
+    data = json.loads(Path(report).read_text())
+    try:
+        issues = [i for i in data["issues"]["issues"] if i.get("severity") != "ignore"]
+        messages = data["issues"].get("codeMessages") or {}
+        [i["code"] for i in issues]
+    except (KeyError, TypeError, AttributeError):
+        raise RuntimeError("unexpected bids-validator report format") from None
+    rank = {"error": 0, "warning": 1}
+    counts = {}
+    for i in issues:
+        key = (i.get("severity", "warning"), i["code"])
+        counts[key] = counts.get(key, 0) + 1
+    codes = sorted(counts.items(), key=lambda kv: (rank.get(kv[0][0], 2), -kv[1], kv[0][1]))
+    summary = data.get("summary") or {}
+    errors = sum(n for (sev, _), n in counts.items() if sev == "error")
+    return {
+        "valid": errors == 0,
+        "errors": errors,
+        "warnings": sum(n for (sev, _), n in counts.items() if sev == "warning"),
+        "codes": [{"code": c, "severity": s, "count": n, "message": str(messages.get(c, ""))[:300]}
+                  for (s, c), n in codes[:MAX_CODES]],
+        "issues": [{"code": i["code"], "severity": i.get("severity"), "location": i.get("location")}
+                   for i in sorted(issues, key=lambda i: rank.get(i.get("severity"), 2))[:MAX_ISSUES]],
+        "files": summary.get("totalFiles"),
+        "schema_version": summary.get("schemaVersion"),
+        "validator_version": version,
+        "timestamp": now_iso(),
+    }
+
+
+SUMMARIES = {"bids_validator": summarize_bids_validator}
 
 
 def load_manifests(directory=MANIFEST_DIR):
@@ -46,9 +86,18 @@ def load_manifests(directory=MANIFEST_DIR):
     out = {}
     for path in sorted(Path(directory).glob("*.yaml")):
         m = yaml.safe_load(path.read_text())
+        dataset = (m.get("inputs") or {}).get("mode") == "dataset"
+        allowed = DATASET_PLACEHOLDERS if dataset else PLACEHOLDERS
         for arg in m["command"]:
-            if _fields(arg) - PLACEHOLDERS:
-                raise ValueError(f"{path.name}: unknown placeholders {sorted(_fields(arg) - PLACEHOLDERS)}")
+            if _fields(arg) - allowed:
+                raise ValueError(f"{path.name}: unknown placeholders {sorted(_fields(arg) - allowed)}")
+        if dataset:
+            spec = m["results"]["dataset"]
+            if _fields(spec["report"]) or spec["report"].startswith("/") or ".." in spec["report"] \
+                    or spec.get("summary") not in (None, *SUMMARIES):
+                raise ValueError(f"{path.name}: invalid results.dataset")
+            out[m["tool"]] = m
+            continue
         spec = m["results"]["per_input"]
         for g in [*spec["derivatives"], *([spec["metrics"]] if spec.get("metrics") else [])]:
             if _fields(g) - {"modality", "stem"} or g.startswith("/") or ".." in g:
@@ -108,6 +157,121 @@ def _download_bids(ctx, inputs, inp, pl, sl):
     return done
 
 
+def _run_command(ctx, manifest, values, timeout):
+    """Esegue il comando del manifest; False se il job e' stato cancellato. Codici di uscita accettati:
+    `exit_codes` del manifest (default [0]; bids-validator esce con 16 quando trova errori)."""
+    name = manifest.get("name", manifest["tool"])
+    cmd = [arg.format_map(values) for arg in manifest["command"]]
+    with ctx.open_tool_log() as out_log:  # su file, non pipe: niente stallo
+        proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        ctx.progress(20, 100, f"{name} running")
+        start, n = time.monotonic(), 0
+        while proc.poll() is None:
+            time.sleep(POLL_SECONDS)
+            ctx.flush_tool_log()
+            if time.monotonic() - start >= timeout:
+                raise TimeoutError(f"{name} timeout")
+            if ctx.cancelled():
+                return False
+            n += 1
+            if n % PROGRESS_EVERY == 0:
+                ctx.progress(20 + int(min(59, 60 * (time.monotonic() - start) / timeout)), 100, f"{name} running")
+    finally:
+        if proc.poll() is None:
+            kill_proc(proc)
+    ctx.flush_tool_log()
+    ctx.log(f"{name} finished in {int(time.monotonic() - start)} s (exit {proc.returncode})\n")
+    if proc.returncode not in manifest.get("exit_codes", [0]):
+        raise RuntimeError(f"{name} failed (exit {proc.returncode})")
+    return True
+
+
+def _safe_name(name):
+    """Un componente di percorso: niente separatori, '.' o '..' (i nomi arrivano da Girder)."""
+    return bool(name) and name not in (".", "..") and not any(c in name for c in "/\\\0")
+
+
+def _excluded(rel, exclude):
+    return any(fnmatch.fnmatchcase(rel, pattern) for pattern in exclude)
+
+
+def _download_dataset(ctx, folder_id, dest, exclude):
+    """Il sottoalbero della cartella in `dest`, con i nomi dei file (dopo la promozione un item contiene
+    .nii.gz e .json). Salta i percorsi in `exclude` (glob sul percorso relativo), i nomi non sicuri, i
+    duplicati e i file link (nessun byte da scaricare). Ritorna il numero di file scaricati."""
+    done, todo = 0, [(folder_id, Path(dest), "")]
+    while todo:
+        fid, path, rel = todo.pop()
+        for sub in ctx.gc.listFolder(fid, parentFolderType="folder"):
+            sub_rel = f"{rel}{sub['name']}"
+            if not _safe_name(sub["name"]):
+                log.warning("folder %s has an unsafe name, skipped", sub["_id"])
+            elif not _excluded(sub_rel, exclude):
+                todo.append((sub["_id"], path / sub["name"], sub_rel + "/"))
+        if ctx.cancelled():
+            return done
+        for item in ctx.gc.listItem(fid):
+            for f in ctx.gc.listFile(item["_id"]):
+                target = path / f["name"]
+                if not _safe_name(f["name"]) or _excluded(f"{rel}{f['name']}", exclude):
+                    continue
+                if f.get("linkUrl") or target.exists() or any(t[1] == target for t in todo):
+                    log.warning("file %s is a link, a duplicate or clashes with a folder, skipped", f["_id"])
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with open(target, "wb") as out:
+                    for chunk in ctx.gc.downloadFileAsIterator(f["_id"]):
+                        out.write(chunk)
+                done += 1
+                if done % 50 == 0:
+                    ctx.progress(10, 100, f"Downloading the dataset ({done} files)")
+    return done
+
+
+def _run_dataset(ctx, params, manifest):
+    """Mode dataset (I4): scarica l'intera cartella bersaglio, esegue il tool, carica il report e un
+    riassunto. Il risultato va su /target/results (corpo `{"results": ...}`)."""
+    name, tool = manifest.get("name", manifest["tool"]), manifest["tool"]
+    target = params.get("target") or {}
+    if not target.get("folder_id"):
+        raise ValueError("no target folder")
+    base = Path(ctx.tmpdir)
+    free = shutil.disk_usage(base).free
+    if int(target.get("size") or 0) > free * 0.9:
+        raise RuntimeError(f"Not enough disk space on the worker for the dataset ({target.get('size')} bytes)")
+    default = manifest.get("params", {}).get("timeout", {}).get("default", 1800)
+    timeout = min(int(params.get("timeout") or default), MAX_TIMEOUT)
+    dirs = {"input_dir": base / "input", "output_dir": base / "output", "work_dir": base / "work"}
+    for d in dirs.values():
+        d.mkdir()
+    ctx.progress(5, 100, "Downloading the dataset")
+    n = _download_dataset(ctx, target["folder_id"], dirs["input_dir"], manifest["inputs"].get("exclude") or [])
+    if ctx.cancelled():
+        return None
+    ctx.log(f"{n} files downloaded\n")
+    if not _run_command(ctx, manifest, {k: str(v) for k, v in dirs.items()}, timeout):
+        return None
+
+    ctx.progress(80, 100, "Uploading the results")
+    spec = manifest["results"]["dataset"]
+    reports = sorted(dirs["output_dir"].glob(spec["report"]))
+    if not reports:
+        raise RuntimeError(f"{name} wrote no report")
+    version = tool_version(manifest["version_command"]) if manifest.get("version_command") else "unknown"
+    results = SUMMARIES[spec["summary"]](reports[0], version) if spec.get("summary") else {"timestamp": now_iso()}
+    results[f"{tool}_version"] = version  # Girder lo mette in GeneratedBy.Version del derivato
+    results["report_uploaded"] = True
+    for report in reports:
+        try:  # un report oltre il limite di Girder (413) non deve buttare il riassunto gia' calcolato
+            ctx.upload_target_file(str(report), "reports")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("report upload failed: %s", type(exc).__name__)
+            results["report_uploaded"] = False
+    ctx.progress(95, 100, "Results uploaded")
+    return {"results": results}
+
+
 def run_manifest(ctx, params, manifest, fallback=None):
     name, tool = manifest.get("name", manifest["tool"]), manifest["tool"]
     approved = params.get("manifest_digest")  # messo da Girder alla consegna, non al lancio
@@ -118,6 +282,8 @@ def run_manifest(ctx, params, manifest, fallback=None):
     if approved != digest(manifest):
         raise RuntimeError(f"The {tool} manifest of this worker differs from the approved one: "
                            "approve it again in the admin page (Workers, Test)")
+    if manifest["inputs"]["mode"] == "dataset":
+        return _run_dataset(ctx, params, manifest)
     inputs = params.get("inputs") or []
     if not inputs:
         raise ValueError("no input")
@@ -147,29 +313,8 @@ def run_manifest(ctx, params, manifest, fallback=None):
     inputs = _download_bids(ctx, inputs, dirs["input_dir"], pl, sl)
 
     values = {**{k: str(v) for k, v in dirs.items()}, "participant": str(pl), "session": str(sl or "")}
-    cmd = [arg.format_map(values) for arg in manifest["command"]]
-    with ctx.open_tool_log() as out_log:  # su file, non pipe: niente stallo
-        proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        ctx.progress(20, 100, f"{name} running")
-        start, n = time.monotonic(), 0
-        while proc.poll() is None:
-            time.sleep(POLL_SECONDS)
-            ctx.flush_tool_log()
-            if time.monotonic() - start >= timeout:
-                raise TimeoutError(f"{name} timeout")
-            if ctx.cancelled():
-                return None
-            n += 1
-            if n % PROGRESS_EVERY == 0:
-                ctx.progress(20 + int(min(59, 60 * (time.monotonic() - start) / timeout)), 100, f"{name} running")
-    finally:
-        if proc.poll() is None:
-            kill_proc(proc)
-    ctx.flush_tool_log()
-    ctx.log(f"{name} finished in {int(time.monotonic() - start)} s (exit {proc.returncode})\n")
-    if proc.returncode != 0:
-        raise RuntimeError(f"{name} failed (exit {proc.returncode})")
+    if not _run_command(ctx, manifest, values, timeout):
+        return None
 
     ctx.progress(80, 100, "Uploading the results")
     out, spec = dirs["output_dir"], manifest["results"]["per_input"]

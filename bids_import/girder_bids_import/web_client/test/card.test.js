@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardHtml, derivativesHtml, derivedFromHtml, linkHtml, participantsHtml, textFilesHtml, TEXT_FILE } from '../views/card.js';
+import { cardHtml, derivativesHtml, validationHtml, derivedFromHtml, linkHtml, participantsHtml, textFilesHtml, TEXT_FILE } from '../views/card.js';
 
 const XSS = '<img src=x onerror=alert(1)>';
 
@@ -100,4 +100,21 @@ test('README e CHANGES: testo con escape, README aperto, troppo grande come link
     assert.match(textFilesHtml([{ name: 'README', url: '/x' }]), /Could not be read/);
     assert.ok(['README', 'readme.md', 'CHANGES.txt', 'README.rst'].every((n) => TEXT_FILE.test(n)));
     assert.ok(!['README.html', 'my_README', 'CHANGES.md.bak'].some((n) => TEXT_FILE.test(n)));
+});
+
+test('validazione: stati, riassunto con codici, pulsanti solo con permesso', () => {
+    assert.equal(validationHtml({}, false), '');
+    assert.match(validationHtml({}, true), /Not validated yet.*g-bids-validate"/);
+    const running = validationHtml({ status: 'running' }, true);
+    assert.match(running, /being validated/);
+    assert.match(running, /g-bids-validate-cancel/);
+    assert.doesNotMatch(validationHtml({ status: 'running' }, false), /Cancel/);
+    const done = validationHtml({ status: 'completed', results: {
+        valid: false, errors: 2, warnings: 1, validator_version: 'bids-validator 3.1.1',
+        codes: [{ code: 'NIFTI_HEADER_UNREADABLE', severity: 'error', count: 2, message: '<b>x</b>' }] } }, false);
+    assert.match(done, /not valid<\/span> 2 errors, 1 warnings/);
+    assert.match(done, /&lt;b&gt;x&lt;\/b&gt;/);  // messaggio del validatore escapato
+    assert.doesNotMatch(done, /Validate again/);
+    assert.match(validationHtml({ status: 'error', error: { message: 'Job finished without results.' } }, true),
+        /without results.*Validate/);
 });

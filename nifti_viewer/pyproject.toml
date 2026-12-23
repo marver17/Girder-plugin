@@ -54,6 +54,9 @@ Repository = "https://github.com/marver17/Girder-plugin"
 [project.entry-points."girder.plugin"]
 nifti_viewer = "girder_nifti_viewer:NiftiViewerPlugin"
 
+[project.entry-points."girder_worker_plugins"]
+nifti_viewer_tasks = "girder_nifti_viewer.worker_plugin:NiftiWorkerPlugin"
+
 [tool.setuptools]
 packages = ["girder_nifti_viewer"]
 zip-safe = false

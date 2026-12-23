@@ -335,97 +335,70 @@ def _uploadHandler(event):
     """
     Event handler to automatically parse NIfTI files on upload.
 
-    Il parsing scarica l'intero file e invoca nibabel: operazioni pesanti che
-    bloccherebbero il thread di richiesta di CherryPy. Le eseguiamo quindi in un
-    thread daemon separato, lasciando ritornare subito l'handler. I modelli
-    Girder usano pymongo (thread-safe), quindi l'aggiornamento dell'item dal
-    thread è sicuro.
+    Il parse scarica l'intero file e invoca nibabel: lavoro pesante che non deve girare nel processo
+    di Girder. L'handler accoda solo il task `nifti_ingest` sulla coda `local` (F1.e), servita dal
+    worker accanto a Girder; l'upload non fallisce se l'accodamento non riesce.
     """
     import logging
-    import threading
 
-    logger = logging.getLogger("girder.plugins.nifti_viewer")
+    from .tasks import nifti_ingest
 
     file = event.info.get("file")
     if not file:
         return
 
     name = file.get("name", "").lower()
-    if not (name.endswith(".nii") or name.endswith(".nii.gz")):
-        return
+    if not (name.endswith(".nii") or name.endswith(".nii.gz")) or not file.get("itemId"):
+        return  # anche i file allegati ad altri modelli (attachedToType) non hanno item da aggiornare
 
-    # Copia difensiva: l'event.info viene riusato dopo il ritorno dell'handler.
-    file_doc = dict(file)
-    thread = threading.Thread(
-        target=_parseUploadedNiftiAsync,
-        args=(file_doc,),
-        name=f"nifti-parse-{file_doc.get('_id')}",
-        daemon=True,
-    )
-    thread.start()
-    logger.info("NIfTI parse offloaded to background thread: file %s", file_doc.get("_id"))
+    try:
+        # niente Job Girder ne' token per l'utente: il task usa i modelli, non l'API, e un dataset
+        # caricato lascerebbe un job senza nome e un token di 180 giorni per ogni NIfTI
+        nifti_ingest.apply_async(args=(str(file["_id"]),), girder_job_disable=True, girder_client_token="")
+    except Exception as e:  # broker irraggiungibile: il file resta, il parse si rifa' con parseNifti
+        logging.getLogger("girder.plugins.nifti_viewer").error(
+            "NIfTI ingest not queued (file %s): %s", file.get("_id"), type(e).__name__
+        )
 
 
-def _parseUploadedNiftiAsync(file):
+def _ingestNiftiFile(file):
     """
-    Worker eseguito in un thread daemon: parsa il NIfTI e aggiorna l'item.
-    Tutte le eccezioni sono loggate e non propagate (il thread è fire-and-forget).
+    Corpo del task nifti_ingest: parsa il NIfTI e aggiorna l'item con una sola scrittura atomica.
+    Tutte le eccezioni sono loggate e non propagate (un task fallito non va ritentato all'infinito).
     """
     import logging
 
     logger = logging.getLogger("girder.plugins.nifti_viewer")
-
-    logger.info("NIfTI Upload Handler (async): file %s", file.get("_id"))
+    logger.info("NIfTI ingest: file %s", file.get("_id"))
 
     try:
-        # Parse the NIfTI file
-        logger.info("Parsing NIfTI file...")
         fileMetadata = _parseNiftiFile(file)
         if fileMetadata is None:
-            logger.warning("Failed to parse NIfTI file")
+            logger.warning("Failed to parse NIfTI file %s", file.get("_id"))
             return
 
-        logger.info(f"Parsed metadata: {list(fileMetadata.keys())}")
-
-        item = Item().load(file["itemId"], force=True)
-        if not item:
-            logger.warning("Failed to load item")
-            return
-
-        logger.info(f'Loaded item: {item["_id"]}')
-
-        # Check for JSON sidecar
-        jsonMetadata = None
-        itemFiles = list(File().find({"itemId": item["_id"]}))
-        logger.info(f"Found {len(itemFiles)} files in item")
-        for itemFile in itemFiles:
-            if itemFile["name"].endswith(".json"):
-                jsonMetadata = _parseJsonFile(itemFile)
+        # Sidecar opzionale, come in parseNifti: illeggibile -> si prosegue senza
+        for itemFile in File().find({"itemId": file["itemId"]}):
+            if itemFile["name"].lower().endswith(".json"):
+                try:
+                    jsonMetadata = _filterSidecar(_parseJsonFile(itemFile))
+                except Exception as e:
+                    logger.warning("Unreadable JSON sidecar (file %s): %s", itemFile["_id"], type(e).__name__)
+                    jsonMetadata = {}
+                if jsonMetadata:
+                    fileMetadata["json_metadata"] = jsonMetadata
                 break
 
-        # Sidecar filtrato e sotto json_metadata, come in parseNifti (prima era fuso in meta, intero)
-        jsonMetadata = _filterSidecar(jsonMetadata)
-        if jsonMetadata:
-            fileMetadata["json_metadata"] = jsonMetadata
-
-        # Update or create nifti metadata in item
-        if "nifti" in item:
-            logger.info("Updating existing nifti metadata")
-            # sostituito, non fuso: niente chiavi vecchie (sidecar intero pre-I0, json_metadata di un altro file)
-            item["nifti"]["meta"] = fileMetadata
-        else:
-            logger.info("Creating new nifti metadata")
-            item["nifti"] = {"meta": fileMetadata, "files": []}
-
-        # Add file info
-        fileInfo = _extractFileData(file)
-        item["nifti"]["files"].append(fileInfo)
-
-        # Scrive solo `nifti`: save() sovrascriverebbe campi concorrenti (es. `diadema`)
-        Item().update({"_id": item["_id"]}, {"$set": {"nifti": item["nifti"]}})
-        logger.info("=== NIfTI Upload Handler Completed Successfully ===")
+        # Scritture atomiche, niente lettura-modifica-scrittura: due ingest concorrenti non si perdono le
+        # voci di `files`, e `diadema` o altri campi dell'item restano intatti. Meta sostituito (niente
+        # chiavi vecchie); il file aggiunto solo se il suo id manca (una riconsegna non duplica).
+        info = _extractFileData(file)
+        Item().update({"_id": file["itemId"]}, {"$set": {"nifti.meta": fileMetadata}})
+        Item().update({"_id": file["itemId"], "nifti.files.id": {"$ne": info["id"]}},
+                      {"$push": {"nifti.files": info}})
+        logger.info("NIfTI ingest done: file %s, item %s", file.get("_id"), file["itemId"])
     except Exception as e:
-        logger.error(f"Error auto-parsing NIfTI file: {str(e)}", exc_info=True)
+        logger.error("Error ingesting NIfTI file %s: %s", file.get("_id"), type(e).__name__, exc_info=True)
 
 
 def _buildSearchConditions(query):

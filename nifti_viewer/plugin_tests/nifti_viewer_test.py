@@ -285,21 +285,6 @@ def test_auto_parse_on_upload(server, admin, folder, sample_nifti_file):
 
 # --- F0.c: privacy dei log e scritture non distruttive ---
 
-class _ThreadInline:
-    """Sostituto di threading.Thread: start() esegue il target subito, senza sleep."""
-
-    def __init__(self, target=None, args=(), kwargs=None, **_):
-        self._target, self._args, self._kwargs = target, args, kwargs or {}
-
-    def start(self):
-        self._target(*self._args, **self._kwargs)
-
-
-class _ThreadNoop(_ThreadInline):
-    def start(self):
-        pass
-
-
 def _upload(sample, item, user, name):
     return Upload().uploadFromFile(
         sample, size=len(sample.getvalue()), name=name,
@@ -336,11 +321,9 @@ def _log_text(records):
 
 
 def test_upload_parse_does_not_log_file_name(server, admin, folder, sample_nifti_file,
-                                             plugin_log, monkeypatch):
+                                             plugin_log, ingest_queue):
     """Il parse in upload non scrive il nome del file nei log; l'ID Girder sì."""
-    import threading
-
-    monkeypatch.setattr(threading, 'Thread', _ThreadInline)
+    ingest_queue.inline = True
     item = Item().createItem('item_neutro', admin, folder)
     _upload(sample_nifti_file, item, admin, 'sub-SYNTHSOGGETTOA_T1w.nii.gz')
 
@@ -379,37 +362,84 @@ def test_search_does_not_log_item_names(server, admin, folder, sample_nifti_file
 
 def test_async_parse_preserves_concurrent_diadema_field(server, admin, folder,
                                                         sample_nifti_file, monkeypatch):
-    """Un campo `diadema` scritto dopo il load dell'item sopravvive al salvataggio del parse."""
-    import threading
-    from girder_nifti_viewer import _parseUploadedNiftiAsync
+    """Un campo `diadema` scritto mentre l'ingest lavora sopravvive alla sua scrittura."""
+    import girder_nifti_viewer as nv
 
-    monkeypatch.setattr(threading, 'Thread', _ThreadNoop)  # niente parse automatico all'upload
     item = Item().createItem('race', admin, folder)
     f = _upload(sample_nifti_file, item, admin, 'r.nii.gz')
 
-    real_load = Item.load
+    real_parse = nv._parseNiftiFile
 
-    def load_then_concurrent_write(self, id, *a, **kw):
-        doc = real_load(self, id, *a, **kw)
-        # Scrittore concorrente: aggiorna solo `diadema` dopo che il parser ha caricato l'item
-        self.collection.update_one({'_id': doc['_id']}, {'$set': {'diadema': {'mriqc': {'status': 'running'}}}})
-        return doc
+    def parse_then_concurrent_write(file):
+        meta = real_parse(file)
+        Item().collection.update_one({'_id': item['_id']}, {'$set': {'diadema': {'mriqc': {'status': 'running'}}}})
+        return meta
 
-    monkeypatch.setattr(Item, 'load', load_then_concurrent_write)
-    _parseUploadedNiftiAsync(dict(f))
-    monkeypatch.undo()
+    monkeypatch.setattr(nv, '_parseNiftiFile', parse_then_concurrent_write)
+    nv._ingestNiftiFile(dict(f))
 
     after = Item().load(item['_id'], force=True)
     assert 'nifti' in after
     assert after.get('diadema') == {'mriqc': {'status': 'running'}}
 
 
+def test_upload_queues_ingest_on_local_queue(server, admin, folder, sample_nifti_file, ingest_queue):
+    """F1.e: l'upload accoda solo l'ID del file; il parse non avviene nel processo di Girder."""
+    from girder_nifti_viewer.tasks import nifti_ingest
+
+    item = Item().createItem('queued', admin, folder)
+    f = _upload(sample_nifti_file, item, admin, 'q.nii.gz')
+    Upload().uploadFromFile(io.BytesIO(b'{}'), size=2, name='q.json', parentType='item', parent=item, user=admin)
+
+    assert ingest_queue == [str(f['_id'])]  # il .json non accoda nulla
+    assert 'nifti' not in Item().load(item['_id'], force=True)
+    assert nifti_ingest.queue == 'local'
+
+
+def test_upload_survives_unreachable_broker(server, admin, folder, sample_nifti_file, monkeypatch, plugin_log):
+    from girder_nifti_viewer import tasks
+
+    def down(*a, **k):
+        raise ConnectionError('broker down')
+
+    monkeypatch.setattr(tasks.nifti_ingest, 'apply_async', down)
+    item = Item().createItem('nobroker', admin, folder)
+    f = _upload(sample_nifti_file, item, admin, 'sub-SYNTHX_T1w.nii.gz')
+    assert f['_id']
+    text = _log_text(plugin_log)
+    assert 'ConnectionError' in text and 'synthx' not in text.lower()
+
+
+def test_ingest_is_atomic_and_idempotent_on_files(server, admin, folder, sample_nifti_file):
+    """Due ingest dello stesso item non si perdono voci di `files`; ripetere un ingest non duplica."""
+    from girder_nifti_viewer import _ingestNiftiFile
+
+    item = Item().createItem('two', admin, folder)
+    a = _upload(sample_nifti_file, item, admin, 'a.nii.gz')
+    sample_nifti_file.seek(0)
+    b = _upload(sample_nifti_file, item, admin, 'b.nii.gz')
+    for f in (a, b, a):
+        _ingestNiftiFile(dict(f))
+    names = [x['name'] for x in Item().load(item['_id'], force=True)['nifti']['files']]
+    assert sorted(names) == ['a.nii.gz', 'b.nii.gz']
+
+
+def test_ingest_tolerates_unreadable_sidecar(server, admin, folder, sample_nifti_file):
+    from girder_nifti_viewer import _ingestNiftiFile
+
+    item = Item().createItem('badjson', admin, folder)
+    Upload().uploadFromFile(io.BytesIO(b'{not json'), size=9, name='x.JSON', parentType='item',
+                            parent=item, user=admin)
+    f = _upload(sample_nifti_file, item, admin, 'x.nii.gz')
+    _ingestNiftiFile(dict(f))
+    meta = Item().load(item['_id'], force=True)['nifti']['meta']
+    assert 'dims' in meta and 'json_metadata' not in meta
+
+
 def test_parse_item_preserves_concurrent_diadema_field(server, admin, folder,
                                                        sample_nifti_file, monkeypatch):
     """Stessa garanzia per il parse sincrono (parseNifti): `diadema` non viene cancellato."""
-    import threading
 
-    monkeypatch.setattr(threading, 'Thread', _ThreadNoop)
     item = Item().createItem('race2', admin, folder)
     _upload(sample_nifti_file, item, admin, 'r.nii.gz')
 
@@ -435,11 +465,9 @@ def test_parse_item_preserves_concurrent_diadema_field(server, admin, folder,
 
 def test_parse_nifti_requires_data_write_scope(server, admin, folder, sample_nifti_file, monkeypatch):
     """Un token con solo DATA_READ non può invocare parseNifti (scrive sull'item)."""
-    import threading
     from girder.constants import TokenScope
     from girder.models.token import Token
 
-    monkeypatch.setattr(threading, 'Thread', _ThreadNoop)
     item = Item().createItem('scope', admin, folder)
     _upload(sample_nifti_file, item, admin, 's.nii.gz')
 
@@ -451,18 +479,15 @@ def test_parse_nifti_requires_data_write_scope(server, admin, folder, sample_nif
 def test_upload_stores_only_whitelisted_sidecar_fields(server, admin, folder, sample_nifti_file,
                                                        sample_json_metadata, monkeypatch):
     """I0: anche l'ingest all'upload filtra il sidecar e lo mette sotto json_metadata."""
-    import threading
 
-    from girder_nifti_viewer import _parseUploadedNiftiAsync
-
-    monkeypatch.setattr(threading, 'Thread', _ThreadNoop)  # un solo scrittore: la chiamata in linea sotto
+    from girder_nifti_viewer import _ingestNiftiFile
 
     item = Item().createItem('upload_sidecar', admin, folder)
     Upload().uploadFromFile(io.BytesIO(sample_json_metadata), size=len(sample_json_metadata),
                             name='s.json', parentType='item', parent=item, user=admin)
     nii = Upload().uploadFromFile(sample_nifti_file, size=len(sample_nifti_file.getvalue()),
                                   name='s.nii.gz', parentType='item', parent=item, user=admin)
-    _parseUploadedNiftiAsync(nii)  # stesso codice del thread, eseguito in linea
+    _ingestNiftiFile(nii)  # il corpo del task, eseguito in linea
 
     meta = Item().load(item['_id'], force=True)['nifti']['meta']
     assert meta['json_metadata']['EchoTime'] == 0.03
@@ -516,3 +541,33 @@ def test_scrub_skips_item_rewritten_meanwhile(admin, folder, monkeypatch):
     monkeypatch.setattr(Item, 'find', lambda self, *a, **k: find_then_race(*a, **k))
     assert nv.scrubStoredSidecars() == 0
     assert Item().load(item['_id'], force=True)['nifti']['meta'] == fresh
+
+
+def test_ingest_task_body_and_worker_registration(server, admin, folder, sample_nifti_file):
+    """Il task tollera un file cancellato prima di partire; il plugin worker espone il modulo dei task."""
+    from bson import ObjectId
+
+    from girder_nifti_viewer.tasks import nifti_ingest
+    from girder_nifti_viewer.worker_plugin import NiftiWorkerPlugin
+
+    nifti_ingest.run(str(ObjectId()))  # file inesistente: nessuna eccezione
+    item = Item().createItem('run', admin, folder)
+    f = _upload(sample_nifti_file, item, admin, 'r.nii.gz')
+    nifti_ingest.run(str(f['_id']))
+    assert Item().load(item['_id'], force=True)['nifti']['meta']['dims']
+
+    import importlib
+    for mod in NiftiWorkerPlugin(None).task_imports():
+        importlib.import_module(mod)
+
+
+def test_ingest_does_not_duplicate_legacy_file_entry(server, admin, folder, sample_nifti_file):
+    """Voce scritta dal vecchio thread con un `created` diverso: stesso id, nessun doppione."""
+    from girder_nifti_viewer import _ingestNiftiFile
+
+    item = Item().createItem('legacy', admin, folder)
+    f = _upload(sample_nifti_file, item, admin, 'l.nii.gz')
+    Item().update({'_id': item['_id']}, {'$set': {'nifti': {'meta': {}, 'files': [
+        {'id': str(f['_id']), 'name': 'l.nii.gz', 'size': 1, 'created': '2020-01-01T00:00:00.123456'}]}}})
+    _ingestNiftiFile(dict(f))
+    assert len(Item().load(item['_id'], force=True)['nifti']['files']) == 1

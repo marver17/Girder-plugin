@@ -142,8 +142,14 @@ Scelte già prese:
   `docker compose exec girder girder shell /workspace/nifti_viewer/scripts/scrub_sidecars.py`.
   Rischio residuo: `ProtocolName` e `SeriesDescription` sono testo libero scritto alla console e restano
   (metadati e ricerca); sono comunque già leggibili da chi ha READ sull'item tramite il file JSON. Da
-  rivalutare con la de-identificazione dell'uploader BIDS. Resta di F1.e: parse fuori dal processo Girder
-  (task sulla coda `local`) e aggiornamento atomico di `files`.
+  rivalutare con la de-identificazione dell'uploader BIDS.
+- **Ingest fuori dal processo Girder (F1.e, 2026-12-23):** l'upload accoda `nifti_ingest` (solo l'ID del
+  file) sulla coda `local`, servita dal worker accanto a Girder (`girder-worker` in dev, `celery-worker` in
+  testing/full; il task è registrato con l'entry point `girder_worker_plugins` di nifti_viewer), senza
+  Job Girder né token utente (`girder_job_disable`). Scritture atomiche: `$set` di `nifti.meta` e `$push`
+  su `nifti.files` solo se l'id del file manca (niente voci perse fra ingest concorrenti, niente doppioni
+  a ripeterlo). Broker giù: l'upload riesce, il parse si rifà con
+  `parseNifti`. `parseNifti` resta sincrono (azione esplicita dell'utente su un item).
 - **Server:** sezione F0.c di `nifti_viewer_test.py`.
 - **Front end:** §5.4.
 
@@ -166,7 +172,8 @@ Principio: cambia solo **consegna e cancellazione**. Stato, progresso, log e fin
 **Note dalla revisione pre-commit di F0.b/F0.c (2026-12-12), da chiudere nei pacchetti che toccano quel codice:**
 - **F1.c/F1.d:** i `logger.info` di `bids_upload_derivative` scrivono ancora il nome BIDS del derivato (Sovrascrittura, Nuovo item, Upload completato) → loggare `target_item_id`/`dtype_id`; i progress "Avvio recon-all/LST-AI: {cmd}" (`freesurfer.py:610`, `lstai.py:229`) e il contenuto della cartella di output (`mriqc.py:374`) mandano nei messaggi del job percorsi temporanei ed etichette `sub-`/`ses-` → nel job solo un messaggio generico, il comando nel logger.
 - **F1.c:** `resolveSessionParticipantLabel` e `getSessionFiles` (`rest.py:1314`, `:1373`) chiamano `bids_resolve_session_label`, che ora non inghiotte gli errori: con READ sulla cartella ma non sulla padre (cartella non `ses-*`) rispondono 500 invece di `session_label: null` → try/except che restituisce None in quei due handler.
-- **F1.e:** l'handler async di `nifti_viewer` fa ancora read-modify-write sul campo `nifti`: due upload concorrenti sullo stesso item possono perdere una voce di `files` → aggiornamento atomico (`$push`/`$set` per chiave) nel nuovo `nifti_ingest`; valutare anche `updated` nel `$set` (`__init__.py:116`, `:369`).
+- **F1.e:** ~~read-modify-write sul campo `nifti` nell'handler async~~ fatto (`$set` + `$addToSet` in
+  `nifti_ingest`). Resta da valutare `updated` nel `$set`.
 - **F1.b/F1.c (da F1.a):** nel claim la scrittura di `diademaTokens` non è condizionata: un `cancelJob` nei millisecondi tra le due scritture lascia il token dati vivo fino a 24 h (rileggere lo stato dopo e revocare se non RUNNING); un cancel durante il reaper revoca anche il job token (il worker riceve 401 invece di status 5: gestirlo come cancellazione); `cleanupStuckJobs` forza ERROR su Mongo e va sostituito dal reaper prima che i job pull usino gli stessi tipi.
 - **F1.c (da F1.b):** il worker sceglie il task da `kwargs["tool_id"]`: il server deve metterlo nei kwargs dei job `diadema_pull`. Job token di 24 h (`TOKEN_DAYS=1`): un job più lungo perde il token a metà. Il heartbeat rimanda gli ultimi `progress*` con `notify=false` (un PUT vuoto non rinnova il lease); un valore di progresso vecchio può essere rimandato per un istante e un PUT bloccato può arrivare dopo la fine (riceve 401, innocuo). Il 401 viene gestito come annullamento.
 

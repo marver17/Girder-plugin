@@ -66,6 +66,7 @@ class DiademaPlugin(GirderPlugin):
         targets.bind()
 
         resource = DiademaResource()
+        targets.bind_routes(resource)
         info["apiRoot"].bids_hive = resource
         # vecchio percorso (prima del nome BIDS Hive): lo usano worker e immagini gia' distribuiti.
         # shortcut: alias senza scadenza, da togliere quando nessun worker chiama piu' /diadema_pipeline

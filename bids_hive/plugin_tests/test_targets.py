@@ -10,13 +10,17 @@ Solo dati sintetici.
 """
 
 import copy
+import json
 
 import pytest
+from bson import ObjectId
 from girder.constants import AccessType
 from girder.exceptions import AccessException, RestException, ValidationException
+from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.setting import Setting
+from girder.models.user import User
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
@@ -32,7 +36,7 @@ from girder_bids_hive.settings import PluginSettings  # noqa: E402
 
 from .test_pull_jobs import outsider, owner  # noqa: E402,F401
 
-TOOL = "bids_validator"
+TOOL = "bids-validator"  # cartella derivatives/bids-validator/ (decisione dell'utente)
 KIND = "test.dataset"
 MANIFEST = {
     "tool": TOOL, "version": 1, "title": "BIDS validation",
@@ -277,3 +281,138 @@ def test_cancel_with_foreign_or_malformed_job(target, owner, job_id):
     targets.cancel(KIND, Folder().load(folder["_id"], force=True), TOOL, owner)
     assert _state(folder)["status"] == "cancelled"
     assert _job(foreign)["status"] == JobStatus.QUEUED
+
+
+# ── I3c: risultati dal worker ────────────────────────────────────────────────
+
+OCTET = "application/octet-stream"
+
+
+@pytest.fixture
+def running(target, owner, fsAssetstore):
+    """Job sul bersaglio preso da un worker: (cartella, job, job token, token dati)."""
+    folder = _dataset(owner)
+    out = targets.launch(KIND, folder, TOOL, owner)
+    payload = pull_jobs.claim_job([TOOL], worker="w1")
+    return folder, _job(out), payload["jobToken"], payload["dataToken"]
+
+
+def _file(server, job_id, token, name="report.json", dir="reports", body=b'{"issues": []}'):
+    return server.request(path=f"/bids_hive/job/{job_id}/target/file", method="POST", token=token,
+                          params={"name": name, "dir": dir}, body=body, type=OCTET, exception=True)
+
+
+def _code(resp):
+    return int(resp.status.split()[0])
+
+
+def _post_results(server, job_id, token, payload):
+    return server.request(path=f"/bids_hive/job/{job_id}/target/results", method="POST", token=token,
+                          body=json.dumps(payload), type="application/json", exception=True)
+
+
+def _path(folder, *names):
+    cur = folder
+    for name in names[:-1]:
+        cur = Folder().findOne({"parentId": cur["_id"], "name": name})
+        assert cur, name
+    return Item().findOne({"folderId": cur["_id"], "name": names[-1]})
+
+
+def _text(item):
+    (f,) = list(Item().childFiles(item))
+    with File().open(f) as fh:
+        return fh.read().decode()
+
+
+def test_file_goes_under_derivatives_and_replaces(server, running):
+    folder, job, token, _ = running
+    assert _code(_file(server, job["_id"], token)) == 200
+    assert _code(_file(server, job["_id"], token, body=b'{"issues": [1]}')) == 200
+    item = _path(folder, "derivatives", TOOL, "reports", "report.json")
+    assert _text(item) == '{"issues": [1]}'  # stesso nome: file sostituito, un solo file
+    assert _code(_file(server, job["_id"], token, name="tool.log", dir="logs")) == 200
+    assert _path(folder, "derivatives", TOOL, "logs", "tool.log")
+
+
+@pytest.mark.parametrize("name,dir", [("../x", "reports"), ("a/b", "logs"), (".hidden", "reports"),
+                                      ("ok.json", "anat"), ("ok.json", ""), ("ok.json", "../x")])
+def test_file_rejects_bad_name_or_dir(server, running, name, dir):
+    folder, job, token, _ = running
+    resp = _file(server, job["_id"], token, name=name, dir=dir)
+    assert _code(resp) == 400
+    assert Folder().findOne({"parentId": folder["_id"], "name": "derivatives"}) is None
+
+
+def test_results_complete_the_target(server, running):
+    folder, job, token, _ = running
+    summary = {"errors": 0, "warnings": 2, "codes": {"README_FILE_MISSING": 1}}
+    resp = _post_results(server, job["_id"], token, {"results": summary})
+    assert _code(resp) == 200
+    assert _state(folder) == {"status": "completed", "job_id": str(job["_id"]), "results": summary}
+    description = json.loads(_text(_path(folder, "derivatives", TOOL, "dataset_description.json")))
+    assert description["DatasetType"] == "derivative" and description["Name"] == "BIDS validation"
+    assert _text(_path(folder, "derivatives", TOOL, ".bidsignore")) == "logs/\nreports/\n"
+    # SUCCESS dopo i risultati: la cartella resta completed
+    Job().updateJob(_job({"job_id": job["_id"]}), status=JobStatus.SUCCESS)
+    assert _state(folder)["status"] == "completed"
+
+
+@pytest.mark.parametrize("payload,code", [
+    ({"results": []}, 400),
+    ({"results": {}, "items": {}}, 400),
+    ({"results": {"$set": 1}}, 400),
+    ({"results": {"a.b": 1}}, 400),
+    ({"results": {"x": "y" * (300 * 1024)}}, 413),
+])
+def test_results_rejections_write_nothing(server, running, payload, code):
+    folder, job, token, _ = running
+    assert _code(_post_results(server, job["_id"], token, payload)) == code
+    assert _state(folder)["status"] == "running" and "results" not in _state(folder)
+
+
+def test_only_the_job_token_of_the_running_job(server, running, owner):
+    folder, job, token, data_token = running
+    assert _code(_file(server, job["_id"], data_token)) == 403  # token dati del proprietario
+    resp = server.request(path=f"/bids_hive/job/{job['_id']}/target/results", method="POST", user=owner,
+                          body=json.dumps({"results": {}}), type="application/json", exception=True)
+    assert _code(resp) in (401, 403)
+    targets.launch(KIND, Folder().load(folder["_id"], force=True), TOOL, owner, force=True)  # rilancio
+    assert _code(_post_results(server, job["_id"], token, {"results": {}})) == 409
+    assert _code(_file(server, job["_id"], token)) == 409
+
+
+def test_owner_without_write_is_rejected(server, running, owner):
+    folder, job, token, _ = running
+    User().update({"_id": owner["_id"]}, {"$set": {"admin": False}})  # il primo utente creato e' admin
+    Folder().setUserAccess(Folder().load(folder["_id"], force=True), owner, AccessType.READ, save=True)
+    assert _code(_file(server, job["_id"], token)) == 403
+    assert _code(_post_results(server, job["_id"], token, {"results": {}})) == 403
+    assert _state(folder)["status"] == "running"
+
+
+def test_target_job_token_is_rejected_by_session_routes(server, running):
+    folder, job, token, _ = running
+    resp = server.request(path=f"/bids_hive/job/{job['_id']}/results", method="POST", token=token,
+                          body=json.dumps({"results": {}, "items": {}}), type="application/json", exception=True)
+    assert _code(resp) == 409
+
+
+def test_session_job_token_is_rejected_by_target_routes(server, running):
+    """Un job senza bersaglio (sessione) o con la cartella bersaglio cancellata: 409, niente scritto."""
+    folder, job, token, _ = running
+    Job().update({"_id": job["_id"]}, {"$unset": {"diademaTarget": ""}}, multi=False)
+    assert _code(_file(server, job["_id"], token)) == 409
+    assert _code(_post_results(server, job["_id"], token, {"results": {}})) == 409
+    Job().update({"_id": job["_id"]}, {"$set": {"diademaTarget": {"kind": KIND, "folderId": str(ObjectId())}}},
+                 multi=False)
+    assert _code(_file(server, job["_id"], token)) == 409
+
+
+def test_file_size_limits(server, running, monkeypatch):
+    from girder_bids_hive import rest
+
+    folder, job, token, _ = running
+    monkeypatch.setattr(rest, "_MAX_DERIVATIVE_BYTES", 4)
+    assert _code(_file(server, job["_id"], token, body=b"12345")) == 413
+    assert Folder().findOne({"parentId": folder["_id"], "name": "derivatives"}) is None

@@ -954,7 +954,7 @@ def _ensure_text_item(folder, name, text, owner):
     Upload().uploadFromFile(io.BytesIO(data), len(data), name, "item", item, owner)
 
 
-def _ensure_derivative_dataset(job, folder, tool, results):
+def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE):
     """BIDS-Derivatives: dataset_description.json (DatasetType, GeneratedBy) e .bidsignore della pipeline."""
     from girder.models.user import User
 
@@ -968,22 +968,20 @@ def _ensure_derivative_dataset(job, folder, tool, results):
     raw = str(results.get(f"{tool}_version") or "")
     found = re.search(r"\d+(?:\.\d+)+\S*", raw)
     description = {
-        "Name": _TOOL_CONFIG[tool]["title_prefix"],
+        # tool sul dataset intero (I3c): non sono in _TOOL_CONFIG, il nome viene dal manifest
+        "Name": (_TOOL_CONFIG.get(tool) or {}).get("title_prefix") or manifest.get("title") or tool,
         "BIDSVersion": "1.9.0",
         "DatasetType": "derivative",
         "GeneratedBy": [{"Name": manifest.get("name") or tool,
                          "Version": found.group(0) if found else (raw or "unknown")}],
     }
     _ensure_text_item(pipeline, "dataset_description.json", json.dumps(description, indent=2) + "\n", owner)
-    _ensure_text_item(pipeline, ".bidsignore", _BIDSIGNORE, owner)
+    _ensure_text_item(pipeline, ".bidsignore", bidsignore, owner)
 
 
-def _registered_pull_job(job_id):
-    """Guardia degli endpoint dei risultati: il token corrente deve essere il job token del claim.
-
-    Ritorna (job, cartella sessione, tool). 400 id non valido; 403 token/job non validi;
-    409 job non RUNNING o sessione rilanciata/non attiva.
-    """
+def _running_pull_job(job_id):
+    """Il job pull RUNNING il cui job token e' quello della richiesta. 400 id non valido; 403 token/job
+    non validi; 409 job non RUNNING. Condivisa con i risultati dei bersagli (targets.py)."""
     try:
         oid = ObjectId(job_id)
     except Exception:
@@ -1001,6 +999,16 @@ def _registered_pull_job(job_id):
         raise RestException("Token not valid for this job", 403)
     if job["status"] != JobStatus.RUNNING:
         raise RestException("The job is not running", 409)
+    return job
+
+
+def _registered_pull_job(job_id):
+    """Guardia degli endpoint dei risultati: il token corrente deve essere il job token del claim.
+
+    Ritorna (job, cartella sessione, tool). 400 id non valido; 403 token/job non validi;
+    409 job non RUNNING o sessione rilanciata/non attiva.
+    """
+    job = _running_pull_job(job_id)
     tool = job.get("tool")
     session_id = job.get("sessionFolderId")
     folder = Folder().load(session_id, force=True, exc=False) if session_id else None
@@ -1011,6 +1019,53 @@ def _registered_pull_job(job_id):
     ):
         raise RestException("Session relaunched or not active", 409)
     return job, folder, tool
+
+
+def _body_size():
+    """Content-Length del corpo grezzo di un derivato: 411 se manca, 413 oltre il limite."""
+    import cherrypy
+
+    try:
+        size = int(cherrypy.request.headers.get("Content-Length", ""))
+    except ValueError:
+        raise RestException("Content-Length is required", 411)
+    if size > _MAX_DERIVATIVE_BYTES:
+        raise RestException("Derivative too large", 413)
+    return size
+
+
+def _store_body(parent, name, size, owner, job):
+    """Il corpo della richiesta come file dell'item `name` in `parent` (stesso nome = file sostituito).
+
+    I file vecchi si tolgono solo a upload riuscito: un upload incompleto o fallito non deve far
+    perdere il derivato precedente. Condivisa con i risultati dei bersagli (targets.py).
+    """
+    import cherrypy
+    from girder.models.upload import Upload
+    from girder.utility import RequestBodyStream
+
+    # Stessa semantica di bids_upload_derivative: stesso nome = file sostituito
+    item = Item().createItem(name, owner, parent, reuseExisting=True)
+    old_files = list(Item().childFiles(item))
+    try:
+        new = Upload().uploadFromFile(
+            RequestBodyStream(cherrypy.request.body), size, name, "item", item, owner
+        )
+    except Exception:
+        logger.warning("[diadema] derivative upload failed (job=%s)", job["_id"])
+        # uploadFromFile non annulla l'upload parziale se solleva: lo si scarta qui
+        for partial in list(Upload().find(
+            {"parentType": "item", "parentId": item["_id"], "userId": owner["_id"]}
+        )):
+            Upload().cancelUpload(partial)
+        raise
+    if "itemId" not in new:  # corpo piu' corto del Content-Length: restituisce l'upload
+        Upload().cancelUpload(new)
+        raise RestException("Incomplete upload", 400)
+    for old in old_files:
+        if old["_id"] != new["_id"]:
+            File().remove(old)
+    return item
 
 
 def _has_unsafe_keys(obj):
@@ -1294,10 +1349,7 @@ class DiademaResource(Resource):
         .errorResponse("Derivative too large", 413)
     )
     def uploadDerivative(self, jobId, name, datatype, params):
-        import cherrypy
-        from girder.models.upload import Upload
         from girder.models.user import User
-        from girder.utility import RequestBodyStream
 
         job, folder, tool = _registered_pull_job(jobId)
         if not _DERIVATIVE_NAME_RE.fullmatch(name) or datatype not in _DERIVATIVE_DATATYPES:
@@ -1310,13 +1362,7 @@ class DiademaResource(Resource):
         prefix = f"sub-{kwargs['participant_label']}_ses-{kwargs['session_label']}_"
         if not name.startswith(prefix):  # nomi BIDS: entita' sub/ses del job in testa
             raise RestException(f"The derivative name must start with {prefix}", 400)
-        try:
-            size = int(cherrypy.request.headers.get("Content-Length", ""))
-        except ValueError:
-            raise RestException("Content-Length is required", 411)
-        if size > _MAX_DERIVATIVE_BYTES:
-            raise RestException("Derivative too large", 413)
-
+        size = _body_size()
         owner = User().load(job["userId"], force=True)
         model, root, root_type = _derivatives_root(job, folder)
         # Permesso verificato al momento dell'upload: il proprietario puo' averlo perso dopo il lancio
@@ -1328,29 +1374,7 @@ class DiademaResource(Resource):
             datatype, (f"sub-{kwargs['participant_label']}", f"ses-{kwargs['session_label']}", datatype))
         for part in parts:
             parent = Folder().createFolder(parent, part, parentType="folder", creator=owner, reuseExisting=True)
-        # Stessa semantica di bids_upload_derivative: stesso nome = file sostituito
-        item = Item().createItem(name, owner, parent, reuseExisting=True)
-        old_files = list(Item().childFiles(item))
-        # I file vecchi si tolgono solo a upload riuscito: un upload incompleto o fallito
-        # non deve far perdere il derivato precedente.
-        try:
-            new = Upload().uploadFromFile(
-                RequestBodyStream(cherrypy.request.body), size, name, "item", item, owner
-            )
-        except Exception:
-            logger.warning("[diadema] derivative upload failed (job=%s)", job["_id"])
-            # uploadFromFile non annulla l'upload parziale se solleva: lo si scarta qui
-            for partial in list(Upload().find(
-                {"parentType": "item", "parentId": item["_id"], "userId": owner["_id"]}
-            )):
-                Upload().cancelUpload(partial)
-            raise
-        if "itemId" not in new:  # corpo piu' corto del Content-Length: restituisce l'upload
-            Upload().cancelUpload(new)
-            raise RestException("Incomplete upload", 400)
-        for old in old_files:
-            if old["_id"] != new["_id"]:
-                File().remove(old)
+        item = _store_body(parent, name, size, owner, job)
         return {"item_id": str(item["_id"])}
 
     @access.token

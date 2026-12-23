@@ -12,8 +12,14 @@ nessun item viene toccato. Nei kwargs va il riferimento alla cartella, non la li
 dataset intero supererebbe il limite del corpo del worker; il worker la percorre con il token dati.
 """
 
+import json
+import logging
+
 from bson import ObjectId
 from girder import events
+from girder.api import access
+from girder.api.describe import Description, autoDescribeRoute
+from girder.api.rest import Resource
 from girder.constants import AccessType
 from girder.exceptions import RestException, ValidationException
 from girder.models.folder import Folder
@@ -24,9 +30,23 @@ from girder_jobs.models.job import Job
 
 from .pull_jobs import HANDLER
 from .rest import _ACTIVE_STATUSES as _ACTIVE
-from .rest import update_folder_from_job
+from .rest import (
+    _DERIVATIVE_NAME_RE,
+    _body_size,
+    _ensure_derivative_dataset,
+    _has_unsafe_keys,
+    _pipeline_folder,
+    _running_pull_job,
+    _store_body,
+    update_folder_from_job,
+)
 
+logger = logging.getLogger(__name__)
 _TARGETS = {}
+# il riassunto sta nel documento della cartella (limite Mongo 16 MB): il report completo va come file
+MAX_SUMMARY_BYTES = 256 * 1024
+_FILE_DIRS = ("reports", "logs")
+_BIDSIGNORE = "logs/\nreports/\n"  # report e log dei tool sul dataset: non sono file BIDS
 
 
 def register_target(kind, *, tools, check=None, max_bytes=None, level=AccessType.WRITE):
@@ -180,3 +200,98 @@ def _sync(event):
 
 def bind():
     events.bind("jobs.job.update.after", "bids_hive_target", _sync)
+
+
+# ── risultati dal worker (I3c) ───────────────────────────────────────────────
+
+
+def _target_job(job_id):
+    """(job, cartella bersaglio, tool) per il job token della richiesta; 409 se la cartella e' stata
+    rilanciata o non e' piu' attiva per questo job (come le sessioni in _registered_pull_job)."""
+    job = _running_pull_job(job_id)
+    target = job.get("diademaTarget") or {}
+    folder = Folder().load(target["folderId"], force=True, exc=False) if target.get("folderId") else None
+    tool = job.get("tool")
+    state = ((folder or {}).get("diadema") or {}).get(tool) or {}
+    if state.get("job_id") != str(job["_id"]) or state.get("status") not in (*_ACTIVE, "completed"):
+        raise RestException("Target relaunched or not active", 409)
+    return job, folder, tool
+
+
+def _owner_with_write(job, folder):
+    """Il proprietario del job, con WRITE ricontrollato adesso: puo' averlo perso dopo il lancio."""
+    from girder.models.user import User
+
+    owner = User().load(job["userId"], force=True)
+    if not Folder().hasAccess(folder, user=owner, level=AccessType.WRITE):
+        raise RestException("The owner no longer has WRITE on the target", 403)
+    return owner
+
+
+class TargetResults(Resource):
+    """Rotte dei risultati dei job sui bersagli; registrate da `DiademaResource` sotto /bids_hive."""
+
+    # access.token: il chiamante e' un worker col job token; l'autorizzazione vera e' in _target_job
+    @access.token
+    @autoDescribeRoute(
+        Description("Uploads a file (raw body) of a target job under derivatives/<tool>/<dir>/ of the target.")
+        .param("jobId", "Job ID", paramType="path")
+        .param("name", "File name", required=True)
+        .param("dir", "reports | logs", required=True)
+        .errorResponse("Invalid name or dir", 400)
+        .errorResponse("Invalid token or permissions lost", 403)
+        .errorResponse("Job not active", 409)
+        .errorResponse("File too large", 413)
+    )
+    def uploadFile(self, jobId, name, dir):
+        job, folder, tool = _target_job(jobId)
+        if not _DERIVATIVE_NAME_RE.fullmatch(name) or dir not in _FILE_DIRS:
+            raise RestException("Invalid name or dir", 400)
+        size = _body_size()
+        owner = _owner_with_write(job, folder)
+        parent = _pipeline_folder(folder, "folder", tool, owner)
+        parent = Folder().createFolder(parent, dir, parentType="folder", creator=owner, reuseExisting=True)
+        item = _store_body(parent, name, size, owner, job)
+        return {"item_id": str(item["_id"])}
+
+    @access.token
+    @autoDescribeRoute(
+        Description("Records the summary of a target job: target folder -> completed.")
+        .param("jobId", "Job ID", paramType="path")
+        .jsonParam("data", "{results: {...}}", paramType="body", requireObject=True)
+        .errorResponse("Invalid body", 400)
+        .errorResponse("Invalid token or permissions lost", 403)
+        .errorResponse("Job not active", 409)
+        .errorResponse("Summary too large", 413)
+    )
+    def postResults(self, jobId, data):
+        job, folder, tool = _target_job(jobId)
+        results = data.get("results")
+        if not isinstance(results, dict) or set(data) != {"results"}:
+            raise RestException("The body must be {results: {...}}", 400)
+        if _has_unsafe_keys(results):
+            raise RestException("Disallowed keys in the results", 400)
+        if len(json.dumps(results)) > MAX_SUMMARY_BYTES:
+            raise RestException("Summary too large: send the full report as a file", 413)
+        _owner_with_write(job, folder)
+        key = f"diadema.{tool}"
+        res = Folder().update(
+            {"_id": folder["_id"], f"{key}.job_id": str(job["_id"]),
+             f"{key}.status": {"$in": [*_ACTIVE, "completed"]}},
+            {"$set": {f"{key}.results": results, f"{key}.status": "completed"},
+             "$unset": {f"{key}.error": ""}},
+            multi=False,
+        )
+        if res.matched_count == 0:
+            raise RestException("Target no longer active", 409)
+        try:
+            _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE)
+        except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
+            logger.warning("[bids_hive] dataset_description not written (job=%s): %s", job["_id"], type(e).__name__)
+        return {"completed": True}
+
+
+def bind_routes(resource):
+    results = TargetResults()
+    resource.route("POST", ("job", ":jobId", "target", "file"), results.uploadFile)
+    resource.route("POST", ("job", ":jobId", "target", "results"), results.postResults)

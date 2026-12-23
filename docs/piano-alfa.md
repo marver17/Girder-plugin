@@ -344,8 +344,18 @@ Dopo la revisione: un manifest dataset è rifiutato per i tool di sessione (`_TO
 non li accetta; stato e job_id scritti insieme dopo il claim; il rilascio su errore tocca solo il proprio claim.
 Limiti: con `force` il job precedente non viene annullato (gira fino alla fine, i suoi update sono ignorati, come
 per le sessioni); la dimensione confrontata con `max_bytes` comprende anche `derivatives/`.
-Da fare: I3c (route `target/file` e `target/results`; `_ensure_derivative_dataset` usa `_TOOL_CONFIG[tool]` e va
-adattato ai tool dataset): fino ad allora un job finito bene chiude in errore ("Job finished without results").
+**I3c (2026-12-23):** risultati dei job sui bersagli, con il job token come per le sessioni.
+`POST /bids_hive/job/:jobId/target/file?name=&dir=reports|logs` (corpo grezzo) scrive in
+`<bersaglio>/derivatives/<tool>/<dir>/<name>` (stesso nome = file sostituito solo a upload riuscito);
+`POST /bids_hive/job/:jobId/target/results` (`{results}`, max 256 KB, niente chiavi `$`/`.`) porta la cartella a
+`completed` e crea `dataset_description.json` (DatasetType derivative, Name = titolo del manifest) e `.bidsignore`
+(`logs/`, `reports/`). Guardia: job RUNNING col proprio job token, cartella non rilanciata, WRITE del proprietario
+ricontrollato. In `rest.py` estratti, senza cambiarli, `_running_pull_job`, `_body_size`, `_store_body`; il token
+di un job su bersaglio resta respinto (409) dalle route di sessione. I derivati stanno dentro lo staging e
+viaggiano con la promozione. Tool id `bids-validator`: la cartella è `derivatives/<tool id>`. Limite (come per le
+sessioni): se il job fallisce dopo aver caricato i log, `derivatives/<tool>/` resta senza
+`dataset_description.json` finché un job non manda i risultati; il validatore v2 non entra in `derivatives/`
+senza `--recursive`, quindi non lo segnala.
 
 **I1 fatto (2026-12-23):** plugin `bids_import/` (entry point `bids_import`, solo server).
 - `POST /bids_import/staging` (`name`, `destinationType`, `destinationId`): cartella privata in

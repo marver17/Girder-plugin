@@ -34,13 +34,17 @@ La ricerca restituisce solo i dataset che l'utente può leggere.
 
 ### participants.tsv (D5): solo aggregati
 
-`bids.participants` contiene il numero di partecipanti e, per colonna, solo aggregati: per le categoriche i
-valori con almeno 5 partecipanti; gli altri, mancanti compresi, sommati in `other` senza nominarli (se
-`other` resta sotto 5 ci finisce anche la cella visibile più piccola); per i numeri mediana e quartili
-arrotondati con almeno 10 valori, mai minimo e massimo; per ID, testo libero e codici numerici solo il
-numero di valori. Sotto 5 partecipanti solo i nomi delle colonne. Le righe restano solo nel file (max 1 MB
-per l'indice). Limite: confrontando l'indice prima e dopo l'aggiunta di un soggetto si ricavano i suoi
-valori; oggi chi legge l'indice legge anche il file. Filtri: `minParticipants`, `hasColumn`.
+`bids.participants` contiene il numero di partecipanti e, per colonna, solo aggregati: conteggi per
+valore delle categoriche, mancanti (`n/a`) in `missing`, mediana e quartili arrotondati per i numeri (con
+almeno 10 valori, mai minimo e massimo), il solo numero di valori per ID, testo libero e codici (colonne con un valore diverso per persona, con
+oltre 20 valori o con nome da identificativo, salvo `Levels` dichiarati in `participants.json`);
+etichette e descrizioni da `participants.json`. Le righe restano solo nel file (max 1 MB per l'indice).
+
+I conteggi sono esatti: la soppressione delle celle piccole (`K` in `participants.py`) è disattivata
+(`K = 1`), perché oggi chi legge l'indice ha READ sul dataset e può già scaricare il file. Va portata a 5
+prima di esporre l'indice a chi non ha accesso al dataset (es. un catalogo aperto): valori sotto soglia
+sommati in `other` senza nominarli, `missing` solo accanto a conteggi visibili. Filtri: `minParticipants`,
+`hasColumn`.
 
 ```python
 gc.get("bids_import/datasets", parameters={"minParticipants": 50, "hasColumn": "group"})

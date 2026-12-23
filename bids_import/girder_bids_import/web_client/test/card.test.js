@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardHtml, derivativesHtml, derivedFromHtml, linkHtml, participantsHtml } from '../views/card.js';
+import { cardHtml, derivativesHtml, derivedFromHtml, linkHtml, participantsHtml, textFilesHtml, TEXT_FILE } from '../views/card.js';
 
 const XSS = '<img src=x onerror=alert(1)>';
 
@@ -84,4 +84,20 @@ test('derivato: link al dataset di origine', () => {
     const html = cardHtml({ present: true, description: { DatasetType: 'derivative' } },
         { source: { _id: 'r1', name: 'raw', bids: {} } });
     assert.match(html, /Derived from <a href="#folder\/r1">raw<\/a>/);
+});
+
+test('README e CHANGES: testo con escape, README aperto, troppo grande come link', () => {
+    const html = textFilesHtml([
+        { name: 'README.md', text: `# Study\n${XSS}\n<script>x</script>` },
+        { name: 'CHANGES', url: '/api/v1/item/c/download', missing: 'large' },
+        { name: 'README.txt', url: '/x', missing: 'multiple' },
+    ]);
+    assert.ok(!html.includes('<img') && !html.includes('<script'));
+    assert.match(html, /<details class="g-bids-section g-bids-textfile" open><summary><h5>README\.md/);
+    assert.match(html, /<details class="g-bids-section g-bids-textfile"><summary><h5>CHANGES/);
+    assert.match(html, /Too large to show here: <a href="\/api\/v1\/item\/c\/download"/);
+    assert.match(html, /more than one file/);
+    assert.match(textFilesHtml([{ name: 'README', url: '/x' }]), /Could not be read/);
+    assert.ok(['README', 'readme.md', 'CHANGES.txt', 'README.rst'].every((n) => TEXT_FILE.test(n)));
+    assert.ok(!['README.html', 'my_README', 'CHANGES.md.bak'].some((n) => TEXT_FILE.test(n)));
 });

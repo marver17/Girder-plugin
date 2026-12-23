@@ -370,6 +370,11 @@ validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
   `bids`); limiti: solo le prime 100 cartelle di `derivatives/` (segnalato nella scheda), nessun uso di
   `SourceDatasets`, nessun link per derivati annidati (`derivatives/<x>/sourcedata/...`) né elenco dei
   `derivatives/` dentro un derivato.
+- **D4 fatto (2026-12-23):** README e CHANGES (anche `.md`, `.txt`, `.rst`) della radice del dataset nella
+  scheda, come testo semplice con escape (niente markdown: nessun HTML del file nella pagina), README aperto e
+  CHANGES chiuso; sopra 256 KB, o se l'item ha più file, solo il link al download. Solo client (`GET item`,
+  `item/:id/files`, `file/:id/download`). Limiti noti: testo decodificato come UTF-8, CHANGES scaricato anche
+  se chiuso, README e README.md mostrati entrambi.
 - Limiti: `.bidsignore` non applicato; controllo sincrono sull'intero albero (da spostare se i dataset
   diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella);
   non installato negli stack di deploy (Dockerfile ed entrypoint elencano tre plugin).

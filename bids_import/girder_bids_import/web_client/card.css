@@ -20,6 +20,10 @@
 .g-bids-bar-fill { display: block; height: 100%; background: #337ab7; }
 .g-bids-bar-muted { background: #aaa; }
 .g-bids-bar-n { flex: 0 0 auto; min-width: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.g-bids-textfile > summary { cursor: pointer; display: list-item; }  /* Bootstrap 3 la mette block: sparisce il triangolo */
+.g-bids-textfile summary h5 { display: inline; }
+.g-bids-text { max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  font-size: 12px; margin: 6px 0 0; background: #fafafa; }
 .g-bids-derived { margin-bottom: 8px; }
 .g-bids-footer { margin-top: 10px; text-align: right; }
 .g-bids-reindex { cursor: pointer; margin-left: 8px; }

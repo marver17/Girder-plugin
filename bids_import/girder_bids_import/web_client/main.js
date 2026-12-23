@@ -4,12 +4,12 @@
  */
 import $ from 'jquery';
 import events from '@girder/core/events';
-import { restRequest } from '@girder/core/rest';
+import { getApiRoot, restRequest } from '@girder/core/rest';
 import { wrap } from '@girder/core/utilities/PluginUtils';
 import HierarchyWidget from '@girder/core/views/widgets/HierarchyWidget';
 
 import './card.css';
-import { cardHtml } from './views/card.js';
+import { cardHtml, MAX_TEXT_BYTES, TEXT_FILE } from './views/card.js';
 
 const quiet = (opts) => restRequest({ ...opts, error: null }).catch(() => null);
 const MAX_DERIVATIVES = 100;
@@ -17,10 +17,35 @@ const childFolders = (parentId, extra = {}) => quiet({
     url: 'folder', data: { parentType: 'folder', parentId, limit: MAX_DERIVATIVES, sort: 'name', ...extra },
 });
 
+/** README e CHANGES nella radice del dataset, README prima; testo scaricato solo sotto MAX_TEXT_BYTES. */
+function _textFiles(folderId) {
+    return quiet({ url: 'item', data: { folderId, limit: 200, sort: 'name' } }).then((items) => {
+        const files = (items || []).filter((i) => TEXT_FILE.test(i.name))
+            .sort((a, b) => (/^README/i.test(b.name) - /^README/i.test(a.name)));
+        return Promise.all(files.map(_textFile));
+    });
+}
+
+/** Un solo file: il testo; piu' file: solo il link (il download dell'item sarebbe uno zip). */
+function _textFile(item) {
+    const base = { name: item.name, url: `${getApiRoot()}/item/${item._id}/download` };
+    if (item.size > MAX_TEXT_BYTES) return Promise.resolve({ ...base, missing: 'large' });
+    return quiet({ url: `item/${item._id}/files`, data: { limit: 2 } }).then((files) => {
+        if (!files || files.length !== 1) return { ...base, missing: files && files.length ? 'multiple' : 'error' };
+        return quiet({ url: `file/${files[0]._id}/download`, dataType: 'text' })
+            .then((text) => (typeof text === 'string' ? { ...base, text } : { ...base, missing: 'error' }));
+    });
+}
+
 /** Raw: cartelle di <dataset>/derivatives. Derivato in <raw>/derivatives/<x>: il dataset di origine. */
 function _related(folderId, data, folder) {
     const desc = data && data.present ? (data.description || {}) : null;
     if (!desc) return Promise.resolve({});
+    return Promise.all([_lineage(folderId, desc, folder), _textFiles(folderId)])
+        .then(([lineage, textFiles]) => ({ ...lineage, textFiles }));
+}
+
+function _lineage(folderId, desc, folder) {
     if (desc.DatasetType !== 'derivative') {
         return childFolders(folderId, { name: 'derivatives' })
             .then((d) => (d && d.length ? childFolders(d[0]._id) : []))

@@ -353,6 +353,12 @@ validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
   da girder_client. Alla promozione `bidsImport` salva anche soggetti, sessioni e file. Prossimi: D2 scheda
   nel web client (e `bids_import` nelle immagini), D3 elenco dei derivati, D4 README/CHANGES, D5
   `participants.tsv` (vedi decisione).
+- **D5 fatto (2026-12-23):** `participants.tsv` (+ `participants.json`) in `bids.participants` come soli
+  aggregati (`participants.py`, puro). Dopo la revisione: valori sotto soglia mai nominati (sommati in
+  `other`, che resta >= 5 o i conteggi non si pubblicano), nessun aggregato sotto 5 partecipanti, quartili
+  arrotondati solo con >= 10 valori, codici numerici trattati come testo, TSV senza quoting, BOM tolto,
+  limite 1 MB, una sola rilettura per upload; filtri `minParticipants` e `hasColumn`. Decisione dell'utente:
+  aggregati, non righe.
 - Limiti: `.bidsignore` non applicato; controllo sincrono sull'intero albero (da spostare se i dataset
   diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella);
   non installato negli stack di deploy (Dockerfile ed entrypoint elencano tre plugin).

@@ -31,3 +31,17 @@ gc.getFolder(folder_id)["bids"]["description"]["Name"]
 ```
 
 La ricerca restituisce solo i dataset che l'utente può leggere.
+
+### participants.tsv (D5): solo aggregati
+
+`bids.participants` contiene il numero di partecipanti e, per colonna, solo aggregati: per le categoriche i
+valori con almeno 5 partecipanti; gli altri, mancanti compresi, sommati in `other` senza nominarli (se
+`other` resta sotto 5 ci finisce anche la cella visibile più piccola); per i numeri mediana e quartili
+arrotondati con almeno 10 valori, mai minimo e massimo; per ID, testo libero e codici numerici solo il
+numero di valori. Sotto 5 partecipanti solo i nomi delle colonne. Le righe restano solo nel file (max 1 MB
+per l'indice). Limite: confrontando l'indice prima e dopo l'aggiunta di un soggetto si ricavano i suoi
+valori; oggi chi legge l'indice legge anche il file. Filtri: `minParticipants`, `hasColumn`.
+
+```python
+gc.get("bids_import/datasets", parameters={"minParticipants": 50, "hasColumn": "group"})
+```

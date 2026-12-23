@@ -249,12 +249,20 @@ class BidsImportResource(Resource):
         .param("name", "Substring of the dataset Name (case-insensitive).", required=False)
         .param("bidsVersion", "Exact BIDSVersion.", required=False)
         .param("generatedBy", "Pipeline name in GeneratedBy (exact).", required=False)
+        .param("minParticipants", "At least this many participants (participants.tsv).", required=False,
+               dataType="integer")
+        .param("hasColumn", "participants.tsv has this column (e.g. age, sex, group).", required=False)
         .param("includeStaging", "Also list staging folders not yet promoted.", required=False,
                dataType="boolean", default=False)
         .pagingParams(defaultSort="bids.description.Name")
     )
-    def findDatasets(self, datasetType, name, bidsVersion, generatedBy, includeStaging, limit, offset, sort):
+    def findDatasets(self, datasetType, name, bidsVersion, generatedBy, minParticipants, hasColumn,
+                     includeStaging, limit, offset, sort):
         q = {"bids": {"$exists": True}}
+        if minParticipants is not None:
+            q["bids.participants.count"] = {"$gte": minParticipants}
+        if hasColumn:
+            q["bids.participants.columns.name"] = hasColumn
         if not includeStaging:  # uno staging non e' ancora un dataset pubblicato
             q["$or"] = [{"bidsImport": {"$exists": False}}, {"bidsImport.promoted": {"$exists": True}}]
         if datasetType:

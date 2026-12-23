@@ -12,32 +12,61 @@ from girder.models.folder import Folder
 from girder.models.item import Item
 
 from .description import sanitize
+from .participants import summarize
 
 logger = logging.getLogger("girder.plugins.bids_import")
 
 DESCRIPTION = "dataset_description.json"
+PARTICIPANTS_TSV = "participants.tsv"
+PARTICIPANTS_JSON = "participants.json"
+WATCHED = frozenset({DESCRIPTION, PARTICIPANTS_TSV, PARTICIPANTS_JSON})
 MAX_DESCRIPTION_BYTES = 1024 * 1024
+MAX_PARTICIPANTS_BYTES = 1024 * 1024  # ~10k soggetti; il parse avviene nella richiesta di upload
 
 
-def read_description(folder, exclude_item=None, exclude_file=None):
+def _read_text(folder, name, max_bytes, exclude_item=None, exclude_file=None):
     """
-    dict del file; None se assente; False se illeggibile (link, troppo grande, JSON non valido).
+    Testo del file `name` della cartella; None se assente; False se illeggibile (link, troppo grande, non UTF-8).
     exclude_*: l'item o il file che sta per essere cancellato, rinominato o spostato (eventi prima del fatto).
     """
-    item = Item().findOne({"folderId": folder["_id"], "name": DESCRIPTION, "_id": {"$ne": exclude_item}})
+    item = Item().findOne({"folderId": folder["_id"], "name": name, "_id": {"$ne": exclude_item}})
     if item is None:
         return None
     # item con piu' file: vale il piu' recente
     file = next(iter(File().find({"itemId": item["_id"], "_id": {"$ne": exclude_file}},
                                  sort=[("created", -1)], limit=1)), None)
     # anche i link (linkUrl, nessun assetstore): non sono un file del dataset
-    if file is None or file.get("linkUrl") or file.get("size") is None or file["size"] > MAX_DESCRIPTION_BYTES:
+    if file is None or file.get("linkUrl") or file.get("size") is None or file["size"] > max_bytes:
         return False
     try:
         with File().open(file) as fh:
-            return json.loads(fh.read().decode("utf-8"))
-    except (ValueError, UnicodeDecodeError, OSError):
+            return fh.read().decode("utf-8-sig")  # BOM dei file esportati da Excel
+    except (UnicodeDecodeError, OSError):
         return False
+
+
+def _read_json(folder, name, max_bytes, **exclude):
+    text = _read_text(folder, name, max_bytes, **exclude)
+    if text is None or text is False:
+        return text
+    try:
+        return json.loads(text)
+    except ValueError:
+        return False
+
+
+def read_description(folder, **exclude):
+    """dict del file; None se assente; False se illeggibile (link, troppo grande, JSON non valido)."""
+    return _read_json(folder, DESCRIPTION, MAX_DESCRIPTION_BYTES, **exclude)
+
+
+def read_participants(folder, **exclude):
+    """Solo aggregati di participants.tsv (+ participants.json), None se assente o non riconosciuto."""
+    tsv = _read_text(folder, PARTICIPANTS_TSV, MAX_PARTICIPANTS_BYTES, **exclude)
+    if not tsv:
+        return None
+    sidecar = _read_json(folder, PARTICIPANTS_JSON, MAX_DESCRIPTION_BYTES, **exclude)
+    return summarize(tsv, sidecar if isinstance(sidecar, dict) else None)
 
 
 def index_dataset(folder, **exclude):
@@ -52,6 +81,9 @@ def index_dataset(folder, **exclude):
         return None
     doc = {**sanitize(raw if raw is not False else {}), "readable": raw is not False,
            "indexed": datetime.datetime.now(datetime.timezone.utc)}
+    participants = read_participants(folder, **exclude)  # solo aggregati, mai le righe
+    if participants:
+        doc["participants"] = participants
     Folder().update({"_id": folder["_id"]}, {"$set": {"bids": doc}})
     return doc
 
@@ -67,36 +99,47 @@ def _reindex(folder_id, **exclude):
 
 
 def on_upload(event):
-    """data.process: un dataset_description.json caricato (anche dai worker) aggiorna l'indice della cartella."""
+    """data.process: descrizione o file dei partecipanti caricati (anche dai worker) aggiornano l'indice."""
     file = event.info.get("file") or {}
     item = Item().load(file["itemId"], force=True) if file.get("itemId") else None
-    if item and item["name"] == DESCRIPTION:  # vale il nome dell'item, come in read_description
+    if item and item["name"] in WATCHED:  # vale il nome dell'item, come in read_description
         _reindex(item["folderId"])
 
 
+_moved_in = set()  # id degli item rinominati o spostati verso un nome osservato: si reindicizza dopo il save
+
+
 def on_item_save(event):
-    """Prima del salvataggio: la descrizione rinominata o spostata non vale piu' per la cartella di partenza."""
+    """
+    Prima del salvataggio: il file rinominato o spostato non vale piu' per la cartella di partenza; quello
+    che arriva sotto un nome osservato si reindicizza dopo. La creazione e l'upload no: li copre data.process.
+    """
     doc = event.info
     old = Item().findOne({"_id": doc["_id"]}, fields=["name", "folderId"]) if doc.get("_id") else None
-    if old and old["name"] == DESCRIPTION and (doc.get("name"), doc.get("folderId")) != (DESCRIPTION, old["folderId"]):
+    if not old or (doc.get("name"), doc.get("folderId")) == (old["name"], old["folderId"]):
+        return
+    if old["name"] in WATCHED:
         _reindex(old["folderId"], exclude_item=doc["_id"])
+    if doc.get("name") in WATCHED:
+        _moved_in.add(doc["_id"])
 
 
 def on_item_saved(event):
-    """Dopo il salvataggio: descrizione rinominata in, o spostata in, una cartella."""
-    if event.info.get("name") == DESCRIPTION:
+    """Dopo il salvataggio: file arrivato sotto un nome osservato (rinomina o spostamento)."""
+    if event.info.get("_id") in _moved_in:
+        _moved_in.discard(event.info["_id"])
         _reindex(event.info.get("folderId"))
 
 
 def on_item_remove(event):
-    if event.info.get("name") == DESCRIPTION:
+    if event.info.get("name") in WATCHED:
         _reindex(event.info.get("folderId"), exclude_item=event.info["_id"])
 
 
 def on_file_remove(event):
     file = event.info
     item = Item().load(file["itemId"], force=True) if file.get("itemId") else None
-    if item and item["name"] == DESCRIPTION:
+    if item and item["name"] in WATCHED:
         _reindex(item["folderId"], exclude_file=file["_id"])
 
 

@@ -16,6 +16,7 @@ class BidsImportPlugin(GirderPlugin):
         Folder().exposeFields(level=AccessType.READ, fields={"bidsImport", "bids"})
         # indici parziali: solo le cartelle indicizzate, non tutte quelle di Girder con valore nullo
         partial = {"partialFilterExpression": {"bids": {"$exists": True}}}
-        Folder().ensureIndices([("bids.description.DatasetType", partial), ("bids.description.Name", partial)])
+        Folder().ensureIndices([("bids.description.DatasetType", partial), ("bids.description.Name", partial),
+                                ("bids.participants.columns.name", partial)])
         dataset.bind()
         info["apiRoot"].bids_import = BidsImportResource()

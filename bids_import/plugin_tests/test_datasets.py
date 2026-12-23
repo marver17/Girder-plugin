@@ -175,3 +175,54 @@ def test_anonymous_sees_public_datasets_only(server, people, datasets):
     resp = server.request(path="/bids_import/datasets")
     assert resp.status == "200 OK" and [f["name"] for f in resp.json] == ["study-raw"]
     assert server.request(path=f"/bids_import/dataset/{datasets['raw']['_id']}").status == "200 OK"
+
+
+# --- D5: participants.tsv, solo aggregati ---
+
+PARTICIPANTS = "participant_id\tage\tsex\n" + "".join(
+    f"sub-{i:02d}\t{30 + i}\t{'F' if i % 2 else 'M'}\n" for i in range(1, 13))
+
+
+def _upload_text(folder, user, name, text):
+    data = text.encode()
+    return Upload().uploadFromFile(io.BytesIO(data), len(data), name, parentType="folder", parent=folder, user=user)
+
+
+def test_participants_are_indexed_as_aggregates_only(server, people, datasets):
+    raw, admin = datasets["raw"], people["admin"]
+    _upload_text(raw, admin, "participants.tsv", PARTICIPANTS)
+    _upload_json(raw, admin, {"sex": {"Levels": {"F": "female", "M": "male"}}}, name="participants.json")
+
+    folder = server.request(path=f"/folder/{raw['_id']}", user=people["colleague"]).json
+    part = folder["bids"]["participants"]
+    assert part["count"] == 12
+    sex = next(c for c in part["columns"] if c["name"] == "sex")
+    assert sex["counts"] == {"F": 6, "M": 6} and sex["labels"] == {"F": "female", "M": "male"}
+    assert "sub-01" not in json.dumps(folder)  # nessuna riga, nessun ID su Mongo e nelle risposte
+
+    def names(**params):
+        return [f["name"] for f in server.request(path="/bids_import/datasets", user=admin, params=params).json]
+
+    assert names(minParticipants=10) == ["study-raw"] and names(minParticipants=13) == []
+    assert names(hasColumn="sex") == ["study-raw"] and names(hasColumn="diagnosis") == []
+
+    Item().remove(Item().findOne({"folderId": raw["_id"], "name": "participants.tsv"}))
+    bids = Folder().load(raw["_id"], force=True)["bids"]
+    assert "participants" not in bids and bids["description"]["Name"] == "Study Raw"
+
+
+def test_participants_uploaded_before_the_description_are_picked_up(people):
+    admin = people["admin"]
+    folder = Folder().createFolder(people["collection"], "late", parentType="collection", creator=admin)
+    _upload_text(folder, admin, "participants.tsv", PARTICIPANTS)
+    assert "bids" not in Folder().load(folder["_id"], force=True)  # senza descrizione non e' un dataset
+    _upload_json(folder, admin, {"Name": "Late", "BIDSVersion": "1.9.0"})
+    assert Folder().load(folder["_id"], force=True)["bids"]["participants"]["count"] == 12
+
+
+def test_empty_description_is_unreadable(people):
+    admin = people["admin"]
+    folder = Folder().createFolder(people["collection"], "empty", parentType="collection", creator=admin)
+    Upload().uploadFromFile(io.BytesIO(b""), 0, "dataset_description.json", parentType="folder",
+                            parent=folder, user=admin)
+    assert Folder().load(folder["_id"], force=True)["bids"]["readable"] is False

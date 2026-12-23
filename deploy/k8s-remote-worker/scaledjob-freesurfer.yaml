@@ -53,7 +53,7 @@ spec:
               - --pool=solo
               - --concurrency=1
               - --heartbeat-interval=0
-              - --include=girder_diadema_pipeline.tasks
+              - --include=girder_bids_hive.tasks
               - --without-gossip
               - --without-mingle
               - --without-heartbeat

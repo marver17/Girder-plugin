@@ -293,6 +293,18 @@ plugin o `_TOOL_CONFIG`.
   sul manifest, revoca di un'approvazione dalla pagina admin, rimozione del codice statico dopo la
   validazione.
 
+#### Nome: BIDS Hive (2026-12-23)
+
+`diadema_pipeline` si chiama **BIDS Hive** (`bids_hive`, worker `hive-worker`); DIADEMA ne è una
+configurazione. Rinominato solo il livello visibile (cartelle, pacchetti, entry point, nome mostrato, route
+REST, bundle web, Dockerfile, deploy). Restano col nome vecchio: nomi Celery dei task, code, campo `diadema`,
+setting `diadema.*`, handler `diadema_pull`, variabili `DIADEMA_*`, nomi dei servizi Docker; `/diadema_pipeline`
+resta come alias di `/bids_hive`. In questo documento i riferimenti precedenti alla data restano col nome
+vecchio. Da fare negli ambienti: ricostruire le immagini (contengono il pacchetto `girder-diadema-pipeline`;
+gli entrypoint lo disinstallano) e, per i worker remoti Kubernetes, ricostruire le immagini prima di applicare
+gli YAML aggiornati (`--include=girder_bids_hive.tasks`); aggiornare Girder prima dei worker push (il nuovo
+`hive-worker` chiama `/bids_hive`, che un Girder precedente non ha).
+
 #### Uploader BIDS: plugin `bids_import` (decisioni del 2026-12-23)
 
 Analisi di partenza: rapporto dell'agente girder-architect del 2026-12-23 (staging, promozione, worker di validazione).

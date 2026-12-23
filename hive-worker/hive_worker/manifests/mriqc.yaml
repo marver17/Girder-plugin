@@ -1,0 +1,57 @@
+# Manifest del tool MRIQC (F1.h). Girder lo legge da GET /manifest e lo usa solo dopo
+# l'approvazione dell'admin (vale per questo contenuto: ogni modifica va riapprovata); finche'
+# non e' approvato il worker esegue mriqc.py. Il comando resta qui, nell'immagine del worker.
+tool: mriqc
+version: 2
+runner: generic          # "python" = torna a hive_worker/mriqc.py
+name: MRIQC              # nei messaggi di progresso e di errore
+title: DIADEMA MRI QC    # titolo dei job e del dataset BIDS temporaneo
+description: MRIQC – Image Quality Metrics for structural and functional MRI
+
+inputs:
+  mode: all_matching     # tutti i NIfTI della sessione con una di queste modalita'
+  modalities: [T1w, T2w, bold, dwi]
+  layout: bids           # il worker ricrea sub-/ses-/<datatype>/ nella cartella di input
+
+params:
+  modality:
+    type: enum
+    values: [T1w, T2w, bold, dwi]
+    optional: true
+    label: MRI modality
+    hint: "Filter on the session files. Empty: all modalities, detected from the file name."
+  timeout:
+    type: integer
+    default: 1800
+    min: 300
+    max: 82800
+    label: Timeout (seconds)
+    hint: "MRIQC typically takes 5-30 min. Default: 30 min."
+
+command: ["mriqc", "{input_dir}", "{output_dir}", "participant",
+          "--participant-label", "{participant}", "--no-sub",
+          "-w", "{work_dir}", "--verbose-reports"]
+version_command: ["mriqc", "--version"]
+
+resources: {cpu: 4, memory_gb: 8, gpu: false}
+
+results:
+  per_input:             # per ogni input: derivati e metriche ({stem} = nome BIDS dell'input, {modality})
+    derivatives: ["**/{stem}.html", "**/{stem}.json"]   # .html -> radice della pipeline (report)
+    metrics: "**/{stem}.json"
+
+display:
+  - widget: metrics
+    title: MRI QC
+    fields:
+      - {key: snr_total, label: "SNR (total)", format: "0.00"}
+      - {key: cnr, label: CNR, format: "0.00"}
+      - {key: cjv, label: CJV, format: "0.000", better: lower}
+      - {key: efc, label: EFC, format: "0.000", better: lower}
+      - {key: fber, label: FBER, format: "0.0"}
+      - {key: tsnr, label: tSNR, format: "0.00"}
+      - {key: fd_mean, label: "FD (mean)", format: "0.000", unit: mm, warn_above: 0.5}
+    others: true         # le altre metriche in una sezione richiudibile
+  - widget: files
+    label: Visual report
+    suffix: .html

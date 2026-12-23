@@ -71,7 +71,7 @@ generata dallo stack `deploy/full`.
 1. Accedere a Girder (`https://127.0.0.1` o la porta configurata) e caricare
    un NIfTI di test sintetico in una cartella BIDS `sub-XX/ses-XX/anat`.
 2. Lanciare MRIQC sulla sessione dall'interfaccia (pagina della cartella
-   `ses-XX`) o via API `POST /api/v1/diadema_pipeline/session/{folderId}/run/mriqc`.
+   `ses-XX`) o via API `POST /api/v1/bids_hive/session/{folderId}/run/mriqc`.
    Il lancio da singolo item non esiste più.
 3. Osservare i log di `external-mriqc-worker`: deve scaricare l'input via
    `GET /api/v1/file/{id}/download` su `https://127.0.0.1/...`, eseguire

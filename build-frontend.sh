@@ -3,7 +3,7 @@
 # Da eseguire UNA VOLTA prima di docker compose up (o dopo modifiche ai file JS).
 #
 # Uso: bash build-frontend.sh
-#      bash build-frontend.sh diadema_pipeline   (solo un plugin)
+#      bash build-frontend.sh bids_hive   (solo un plugin)
 
 set -e
 
@@ -11,7 +11,7 @@ WORKSPACE="$(cd "$(dirname "$0")" && pwd)"
 
 PLUGINS=(
     "nifti_viewer"
-    "diadema_pipeline"
+    "bids_hive"
     "oauth2"
 )
 

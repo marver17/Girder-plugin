@@ -1,0 +1,27 @@
+{
+  "name": "@girder/bids-hive",
+  "version": "0.1.0",
+  "description": "BIDS Hive web client – MRI QC, FreeSurfer, LST-AI",
+  "type": "module",
+  "files": ["dist", "package.json"],
+  "main": "./dist/bids-hive.umd.cjs",
+  "module": "./dist/bids-hive.js",
+  "exports": {
+    ".": {
+      "import": "./dist/bids-hive.js",
+      "require": "./dist/bids-hive.umd.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch"
+  },
+  "girderPlugin": {
+    "name": "bids_hive",
+    "main": "./main.js"
+  },
+  "devDependencies": {
+    "vite": "^4.3.9"
+  }
+}

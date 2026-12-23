@@ -19,12 +19,12 @@ RUN pip install --no-cache-dir -e /opt/girder/clients/python
 RUN pip install --no-cache-dir -e /opt/girder/worker
 RUN pip install --no-cache-dir -e /opt/girder/plugins/worker
 
-# Plugin diadema_pipeline baked nell'immagine (install non-editable).
+# Plugin bids_hive baked nell'immagine (install non-editable).
 # Per il live-edit in dev, i compose dev/testing montano il sorgente su
-# /opt/diadema_pipeline e sovrascrivono `command:` con una pip install -e.
-COPY diadema_pipeline /opt/diadema_pipeline
-RUN rm -rf /opt/diadema_pipeline/build /opt/diadema_pipeline/*.egg-info && \
-    pip install --no-cache-dir --no-build-isolation --no-deps /opt/diadema_pipeline
+# /opt/bids_hive e sovrascrivono `command:` con una pip install -e.
+COPY bids_hive /opt/bids_hive
+RUN rm -rf /opt/bids_hive/build /opt/bids_hive/*.egg-info && \
+    pip install --no-cache-dir --no-build-isolation --no-deps /opt/bids_hive
 
 WORKDIR /opt
 
@@ -36,4 +36,4 @@ CMD ["celery", "-A", "girder_worker.app", "worker", \
      "--pool=solo", \
      "--concurrency=1", \
      "--heartbeat-interval=0", \
-     "--include=girder_diadema_pipeline.tasks"]
+     "--include=girder_bids_hive.tasks"]

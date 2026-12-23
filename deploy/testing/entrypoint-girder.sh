@@ -19,10 +19,12 @@ fi
 
 install_plugins() {
     echo "──── Installazione plugin Girder ────────────────────────────────"
+    # nome precedente di bids_hive: due entry point registrerebbero le stesse route
+    pip uninstall -y -q girder-diadema-pipeline 2>/dev/null || true
     for plugin in \
         "$WORKSPACE/oauth2" \
         "$WORKSPACE/nifti_viewer" \
-        "$WORKSPACE/diadema_pipeline"; do
+        "$WORKSPACE/bids_hive"; do
         if [ -f "$plugin/pyproject.toml" ] || [ -f "$plugin/setup.py" ]; then
             # Evita conflitti setuptools su riavvii ripetuti (workspace montato).
             # Non fatale: un egg-info root-owned (creato da un worker) non deve
@@ -43,7 +45,7 @@ restore_built_frontends() {
     echo "──── Ripristino frontend pre-compilati ──────────────────────────"
     # cartella plugin:modulo Python (oauth2 → girder_oauth)
     for entry in oauth2:girder_oauth nifti_viewer:girder_nifti_viewer \
-                 diadema_pipeline:girder_diadema_pipeline; do
+                 bids_hive:girder_bids_hive; do
         local plugin_name="${entry%%:*}"
         local pkg_mod="${entry##*:}"
         local site_dir

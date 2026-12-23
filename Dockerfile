@@ -1,6 +1,6 @@
 ######### Dockerfile for Girder 5 #########
 # Builds a Girder 5 server image with the DIADEMA plugins
-# (oauth2, nifti_viewer, diadema_pipeline) pre-installed.
+# (oauth2, nifti_viewer, bids_hive) pre-installed.
 #
 # Girder is served as an ASGI app via uvicorn, as recommended by the
 # Girder 5 deployment guide:
@@ -74,11 +74,11 @@ RUN cd /plugins/nifti_viewer/girder_nifti_viewer/web_client && \
     npm install && npm run build
 RUN pip install --no-cache-dir /plugins/nifti_viewer
 
-# ── Plugin: diadema_pipeline (with frontend build) ───────────────────────────
-COPY ./diadema_pipeline /plugins/diadema_pipeline
-RUN cd /plugins/diadema_pipeline/girder_diadema_pipeline/web_client && \
+# ── Plugin: bids_hive (with frontend build) ───────────────────────────
+COPY ./bids_hive /plugins/bids_hive
+RUN cd /plugins/bids_hive/girder_bids_hive/web_client && \
     npm install && npm run build
-RUN pip install --no-cache-dir /plugins/diadema_pipeline
+RUN pip install --no-cache-dir /plugins/bids_hive
 
 # Trim npm cache to reduce image size
 RUN npm cache clean --force

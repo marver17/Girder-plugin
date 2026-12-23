@@ -183,7 +183,7 @@ const NiftiView = View.extend({
 
         // Re-render extension widgets when DIADEMA results change (e.g. after
         // polling updates the model). Extension widgets (incl. QC results) are
-        // contributed via the global widget registry by the diadema_pipeline plugin.
+        // contributed via the global widget registry by the bids_hive plugin.
         this.listenTo(this.item, 'change:diadema', () => {
             this._renderExtensionWidgets();
         });

@@ -163,15 +163,15 @@ services:
       - CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS=true
       - DIADEMA_MRIQC_OUTPUT_DIR=${DIADEMA_MRIQC_OUTPUT_DIR:-/data/diadema/mriqc}
     volumes:
-      - ./diadema_pipeline:/opt/diadema_pipeline
+      - ./bids_hive:/opt/bids_hive
       - diadema_mriqc_data:/data/diadema/mriqc # output persistente
     # Dev: reinstalla in editable mode dal volume (live-edit di tasks.py).
     # L'immagine contiene già il plugin baked per il deploy.
     command: >
-      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/diadema_pipeline &&
+      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
              celery -A girder_worker.app worker --queues=diadema_mriqc --loglevel=info
              --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_diadema_pipeline.tasks"
+             --include=girder_bids_hive.tasks"
     restart: unless-stopped
 
   # DIADEMA – worker MRIQC (F1.g): Girder gli consegna i job con POST http://diadema-pull-worker:8000/jobs.
@@ -193,11 +193,11 @@ services:
       - WORKER_SECRET=${DIADEMA_WORKER_SECRET:-}
       - WORKER_PORT=8000
     volumes:
-      - ./diadema-worker:/opt/diadema-worker
+      - ./hive-worker:/opt/hive-worker
     # Dev: installa il worker dal sorgente montato (live-edit); niente Celery, niente RabbitMQ.
     command: >
-      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/diadema-worker &&
-             python -m diadema_worker"
+      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/hive-worker &&
+             python -m hive_worker"
     # on-failure limitato: senza DIADEMA_WORKER_SECRET il worker esce con 2, niente riavvii infiniti
     restart: on-failure:5
 
@@ -225,14 +225,14 @@ services:
       - FS_LICENSE=/usr/local/freesurfer/license.txt
       - DIADEMA_SUBJECTS_DIR=${DIADEMA_SUBJECTS_DIR:-/data/diadema/subjects}
     volumes:
-      - ./diadema_pipeline:/opt/diadema_pipeline
+      - ./bids_hive:/opt/bids_hive
       - diadema_subjects_data:/data/diadema/subjects # output persistente
     # Dev: reinstalla in editable mode dal volume (live-edit di tasks.py).
     command: >
-      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/diadema_pipeline &&
+      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
              celery -A girder_worker.app worker --queues=freesurfer --loglevel=info
              --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_diadema_pipeline.tasks"
+             --include=girder_bids_hive.tasks"
     restart: unless-stopped
 
   # DIADEMA – LST-AI worker (jqmcginnis/lst-ai:v1.2.0, coda lstai)
@@ -258,14 +258,14 @@ services:
       - CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS=true
       - DIADEMA_LSTAI_OUTPUT_DIR=${DIADEMA_LSTAI_OUTPUT_DIR:-/data/diadema/lstai}
     volumes:
-      - ./diadema_pipeline:/opt/diadema_pipeline
+      - ./bids_hive:/opt/bids_hive
       - diadema_lstai_data:/data/diadema/lstai # output persistente
     # Dev: reinstalla in editable mode dal volume (live-edit di tasks.py).
     command: >
-      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/diadema_pipeline &&
+      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
              celery -A girder_worker.app worker --queues=lstai --loglevel=info
              --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_diadema_pipeline.tasks"
+             --include=girder_bids_hive.tasks"
     restart: unless-stopped
     # Decommentare su host con GPU NVIDIA (richiesto se si lancia con useGpu=true):
     # deploy:

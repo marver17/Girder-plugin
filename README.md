@@ -11,16 +11,16 @@ of *"A Collaborative Framework for Neuroimaging Data Management Using Girder"*.
 |--------|-----------|---------|-------------|
 | 🧠 **NIfTI Viewer** | `nifti_viewer/` | **1.0.0** | Interactive 2D viewer for NIfTI files with BIDS-aware browsing, automatic metadata extraction and advanced metadata search. |
 | 🔐 **OAuth2** | `oauth2/` | **1.0.0** | OAuth2 authentication supporting multiple identity providers (Google, GitHub, Microsoft, Keycloak, Globus, CILogon, LinkedIn, Box, Bitbucket). |
-| ⚙️ **DIADEMA Pipeline** | `diadema_pipeline/` | **0.1.0** | Orchestrates the neuroimaging processing pipeline (MRIQC, FreeSurfer, LST-AI) through Celery workers, with REST endpoints and a launch/monitoring UI. |
+| ⚙️ **BIDS Hive** | `bids_hive/` | **0.1.0** | Orchestrates the neuroimaging processing pipeline (MRIQC, FreeSurfer, LST-AI) through Celery workers, with REST endpoints and a launch/monitoring UI. |
 
 Each plugin follows [Semantic Versioning](https://semver.org/); see the
 `CHANGELOG.md` inside each plugin directory.
 
 ## Processing workers
 
-The DIADEMA Pipeline plugin dispatches long-running jobs to containerized
+The BIDS Hive plugin dispatches long-running jobs to containerized
 Celery workers. The task implementations live in
-`diadema_pipeline/girder_diadema_pipeline/tasks/`; each worker is a Docker image
+`bids_hive/girder_bids_hive/tasks/`; each worker is a Docker image
 that loads them via entry points.
 
 | Worker | Directory | Celery queue | Base image |
@@ -81,7 +81,7 @@ filesystem assetstore and core settings on first start.
 .
 ├── oauth2/                  # OAuth2 plugin
 ├── nifti_viewer/            # NIfTI viewer plugin
-├── diadema_pipeline/        # Pipeline orchestration plugin (+ worker tasks)
+├── bids_hive/        # Pipeline orchestration plugin (+ worker tasks)
 ├── diadema-mriqc-worker/    # MRIQC worker image
 ├── freesurfer-worker/       # FreeSurfer worker image
 ├── lst-worker/              # LST-AI worker image

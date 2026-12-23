@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-Four Girder 5 plugins (`oauth2/`, `nifti_viewer/`, `diadema_pipeline/`, `bids_import/`) plus the Docker
+Four Girder 5 plugins (`oauth2/`, `nifti_viewer/`, `bids_hive/`, `bids_import/`) plus the Docker
 worker images that execute their neuroimaging pipelines (`diadema-mriqc-worker/`,
 `freesurfer-worker/`, `lst-worker/`), and the deployment stacks under `deploy/`.
 
@@ -25,7 +25,7 @@ docker compose up --build
 
 # Rebuild plugin web clients after JS changes (run on the host, before/while the stack is up)
 bash build-frontend.sh                  # all plugins with a web_client
-bash build-frontend.sh diadema_pipeline # just one
+bash build-frontend.sh bids_hive # just one
 
 # Deployment stacks
 cd deploy/testing && docker compose up -d --build   # production-like, no LST-AI worker
@@ -41,7 +41,7 @@ collected together.
 
 ```bash
 M="--mongo-uri=mongodb://mongodb:27017"
-docker compose exec girder pytest /workspace/diadema_pipeline/plugin_tests/ -v $M
+docker compose exec girder pytest /workspace/bids_hive/plugin_tests/ -v $M
 docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/ -v $M
 docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/nifti_viewer_test.py::test_name -v $M
 docker compose exec girder pytest /workspace/oauth2/plugin_tests/ -v $M
@@ -66,7 +66,7 @@ These are Girder 5 APIs; do not replace them with hand-rolled equivalents.
   `girder.plugin` entry point (`pyproject.toml` / `setup.py`). The entry-point *name* is the
   plugin's internal identifier. `DISPLAY_NAME` is the user-facing name.
 - **`load(self, info)`** is the only initialization hook. `info["apiRoot"]` is where REST
-  resources are attached (`info["apiRoot"].diadema_pipeline = DiademaResource()`), and
+  resources are attached (`info["apiRoot"].bids_hive = DiademaResource()`), and
   `info["serverRoot"]` is passed to `registerPluginStaticContent`. Import submodules *inside*
   `load()`, not at module top level — importing `settings.py` there is what registers its
   validators/defaults.
@@ -112,20 +112,30 @@ Sources: [Girder plugin development docs](https://girder.readthedocs.io/en/lates
   **Migration in progress:** until a tool is migrated, it still runs on its Celery queue
   (`diadema_mriqc`, `freesurfer`, `lstai`) and everything below about `worker_entry.py` applies.
 
-## The DIADEMA pipeline: how a job actually flows
+## Names: BIDS Hive (formerly `diadema_pipeline`)
 
-`diadema_pipeline` is the only non-trivial plugin. Runs are launched only at
+The pipeline plugin is **BIDS Hive** (`bids_hive/`, package `girder_bids_hive`, REST `/bids_hive`), its push
+worker is `hive-worker/` (`hive_worker`); DIADEMA is one configuration of it (tools, workers, titles). Renamed
+on 2026-12-23, visible layer only. **Deliberately kept with the old name, do not "fix":** the Celery task names
+`girder_diadema_pipeline.tasks.*` (queued messages, remote images), the queues, the `diadema` field on items
+and folders, the `diadema.*` settings, the `diadema_pull` job handler, the `DIADEMA_*` env vars and the Docker
+service names (they appear in registered worker URLs). `/diadema_pipeline` is still mounted as an alias of
+`/bids_hive` for workers already deployed.
+
+## BIDS Hive (DIADEMA tools): how a job actually flows
+
+`bids_hive` is the only non-trivial plugin. Runs are launched only at
 **session level** (`/session/:folderId/run/:toolId`, which fans out over the NIfTI items of a BIDS
 session); there are no item-level run/cancel/reset routes. Workers still write per-item status via
 `PUT /:id/processing/:toolId`. Status is mirrored between item and session by
 `_propagate_item_status_to_session` / `_propagate_session_status_to_items` in
-[rest.py](diadema_pipeline/girder_diadema_pipeline/rest.py); a change to one path usually needs the
+[rest.py](bids_hive/girder_bids_hive/rest.py); a change to one path usually needs the
 mirror in the other.
 
 A third surface, **batch** (`/batch/run/:toolId`, `/batch/:batchId/status|cancel`), is a pure
 fan-out over session runs: one request dispatches N independent session runs (N Girder Jobs,
 N Celery tasks). There is no batch task on the worker side. The `DiademaBatch` document
-([models/batch.py](diadema_pipeline/girder_diadema_pipeline/models/batch.py)) only records what was
+([models/batch.py](bids_hive/girder_bids_hive/models/batch.py)) only records what was
 launched; progress is always read from `folder.diadema.<tool>.status`. Batch and single-session
 runs share `_validate_run_params`, `_build_session_task_kwargs`, `_claim_session` and
 `_cancel_session_job`, so that defaults and validation are applied in one place. Don't fork that
@@ -135,7 +145,7 @@ KEDA creates one pod per queued message.
 State lives on the Girder document under the `diadema` field (per-tool sub-documents), written by
 `update_diadema_tool` / `update_diadema_tool_on_folder`.
 
-Tasks live in [tasks/](diadema_pipeline/girder_diadema_pipeline/tasks/) — one module per tool plus
+Tasks live in [tasks/](bids_hive/girder_bids_hive/tasks/) — one module per tool plus
 `_helpers.py` (BIDS resolution, idempotency, progress, upload). They are Celery tasks loaded into
 the workers through the **second** entry point, `girder_worker_plugins` →
 `worker_entry:load_worker_plugin`. Routing is by queue name only (`diadema_mriqc`, `freesurfer`,
@@ -176,15 +186,15 @@ relying on it blindly; this is a synthesis, not a guarantee every step is comple
    new queue — `deploy/testing`, `deploy/full`, or `deploy/k8s-remote-worker`.
 
 For a tool on the push model (F1.g) steps 1, 5, 6, 7 and 9 become: `run(ctx, params)` registered
-with `@register("<tool>")` in `diadema-worker/` (tool output via `ctx.open_tool_log()`), `"pull": True`
+with `@register("<tool>")` in `hive-worker/` (tool output via `ctx.open_tool_log()`), `"pull": True`
 in `_TOOL_CONFIG`, and the worker's URL and tools registered in the admin page (Workers section).
-With a manifest (F1.h, MRIQC first) the tool is described by `diadema_worker/manifests/<tool>.yaml`
+With a manifest (F1.h, MRIQC first) the tool is described by `hive_worker/manifests/<tool>.yaml`
 (params, command, results, display widgets) run by `runner.py`, validated by
-`girder_diadema_pipeline/manifest.py` and active only after the admin clicks Approve (Workers → Test).
+`girder_bids_hive/manifest.py` and active only after the admin clicks Approve (Workers → Test).
 
 ### worker_entry.py is load-bearing
 
-[worker_entry.py](diadema_pipeline/girder_diadema_pipeline/worker_entry.py) monkey-patches
+[worker_entry.py](bids_hive/girder_bids_hive/worker_entry.py) monkey-patches
 `girder_worker` and overrides Celery config. Each patch documents a real production failure in its
 comment; read them before touching anything there. The invariants that repeatedly broke:
 
@@ -227,7 +237,7 @@ relevant section above in full before editing, and prefer the smallest possible 
 
 | File / area | Why it's risky |
 |---|---|
-| `diadema_pipeline/girder_diadema_pipeline/worker_entry.py` | Each patch fixes a specific past production failure (see invariants above); reverting or "simplifying" any line likely reintroduces it. |
+| `bids_hive/girder_bids_hive/worker_entry.py` | Each patch fixes a specific past production failure (see invariants above); reverting or "simplifying" any line likely reintroduces it. |
 | `deploy/full/` (nginx TLS, `init-certs`) | Certificate/trust chain wiring; Celery's AMQPS trust is configured separately from `REQUESTS_CA_BUNDLE` and easy to break silently. |
 | `.env`, `freesurfer_license.txt`, internal CA files | Git-ignored, per-environment secrets — never commit, never hardcode a value from one environment as a "default". |
 | `rest.py` status-propagation functions | Item-level and session-level status are mirrored manually; a fix applied to only one side reintroduces drift. |

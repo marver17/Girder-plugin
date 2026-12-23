@@ -193,14 +193,14 @@ services:
       GIRDER_API_URL: "http://girder:8080/api/v1"
       DIADEMA_MRIQC_OUTPUT_DIR: /data/diadema/mriqc
     volumes:
-      - ../../diadema_pipeline:/opt/diadema_pipeline
+      - ../../bids_hive:/opt/bids_hive
       - diadema_mriqc_data:/data/diadema/mriqc
     # Testing: reinstalla in editable mode dal volume (live-edit di tasks.py).
     command: >
-      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/diadema_pipeline &&
+      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
              celery -A girder_worker.app worker --queues=diadema_mriqc --loglevel=info
              --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_diadema_pipeline.tasks"
+             --include=girder_bids_hive.tasks"
     restart: unless-stopped
 
   # ── FreeSurfer worker – coda 'freesurfer' ─────────────────────────────────
@@ -220,16 +220,16 @@ services:
       FS_LICENSE: /usr/local/freesurfer/license.txt
       DIADEMA_SUBJECTS_DIR: /data/diadema/subjects
     volumes:
-      - ../../diadema_pipeline:/opt/diadema_pipeline
+      - ../../bids_hive:/opt/bids_hive
       - diadema_subjects_data:/data/diadema/subjects
       # Licenza FreeSurfer dall'host (percorso configurato in .env)
       - ${FREESURFER_LICENSE_PATH:-./license.txt}:/usr/local/freesurfer/license.txt:ro
     # Testing: reinstalla in editable mode dal volume (live-edit di tasks.py).
     command: >
-      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/diadema_pipeline &&
+      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
              celery -A girder_worker.app worker --queues=freesurfer --loglevel=info
              --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_diadema_pipeline.tasks"
+             --include=girder_bids_hive.tasks"
     restart: unless-stopped
 
 # ─────────────────────────────────────────────────────────────────────────────

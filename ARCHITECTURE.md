@@ -71,7 +71,7 @@ When the stack starts, the containers come up in an order guaranteed by their de
         │   girder user before the server starts)
         ▼
   [3] Girder Server
-        │  ┌─ installs the plugins (oauth2, nifti_viewer, diadema_pipeline)
+        │  ┌─ installs the plugins (oauth2, nifti_viewer, bids_hive)
         │  ├─ runs bootstrap_girder.py
         │  │     ├── creates the assetstore if it does not exist
         │  │     ├── applies settings (brand, registration policy, ...)
@@ -149,7 +149,7 @@ Binary files (NIfTI images, report PDFs, analysis output) are not stored in Mong
 
 The plugins are **Python packages** installed in the same process as Girder. At startup Girder loads them automatically and each one can:
 
-- add its own **REST endpoints** (e.g. `/api/v1/diadema_pipeline/session/{folderId}/run/{toolId}`)
+- add its own **REST endpoints** (e.g. `/api/v1/bids_hive/session/{folderId}/run/{toolId}`)
 - define **Celery tasks** that will be executed by the workers
 - add **widgets** to the web interface
 
@@ -162,7 +162,7 @@ The plugins are **Python packages** installed in the same process as Girder. At 
   girder_nifti_viewer
   └── adds a UI widget for 3D visualization of NIfTI files
 
-  girder_diadema_pipeline
+  girder_bids_hive
   ├── adds REST endpoints to launch the pipelines
   ├── defines the "diadema_mriqc" task → diadema_mriqc queue
   └── defines the "freesurfer" task    → freesurfer queue
@@ -211,7 +211,7 @@ Full sequence from the user's request to completion:
   ════════════════════════════════════════════════════
   Browser
     │
-    │  POST /api/v1/diadema_pipeline/session/{folderId}/run/mriqc
+    │  POST /api/v1/bids_hive/session/{folderId}/run/mriqc
     │  ?modality=T1w&timeout=1800 ...
     │  Girder-Token: <user token>
     ▼

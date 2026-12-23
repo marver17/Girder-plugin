@@ -158,7 +158,7 @@ curl -s -u admin:changeme_admin \
   http://localhost:8080/api/v1/system/plugins | python3 -m json.tool
 ```
 
-Verifica che `oauth2`, `nifti_viewer` e `diadema_pipeline` siano presenti
+Verifica che `oauth2`, `nifti_viewer` e `bids_hive` siano presenti
 nell'elenco dei plugin abilitati.
 
 ### Coda Celery attiva
@@ -207,7 +207,7 @@ i plugin da `/workspace/` (installazione normale, senza editable mode):
 ```
 oauth2
 nifti_viewer
-diadema_pipeline
+bids_hive
 ```
 
 I pacchetti vengono cachati nel volume `diadema-test-girder-data`

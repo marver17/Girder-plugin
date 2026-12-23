@@ -217,3 +217,17 @@ def test_job_su_bersaglio_usa_le_rotte_target(girder, tmp_path):
     assert paths[-1] == "target/file?name=bids-validator-t1.log&dir=logs"
     assert all(c[1] == f"{JOB_TOKEN}-t1" for c in calls)
     assert json.loads(calls[1][2]) == {"results": {"errors": 0}}
+
+
+def test_finish_chiude_anche_la_notifica_di_progresso(girder, ctx):
+    """Lo stato finale porta il progresso: senza, la notifica di Girder resta 'in corso' al 95%."""
+    ctx.progress(95, 100, "Results uploaded")
+    ctx.finish(SUCCESS)
+    final = [p["params"] for p in girder.puts if int(p["params"].get("status", 0)) == SUCCESS][-1]
+    assert (float(final["progressCurrent"]), float(final["progressTotal"])) == (100, 100)
+
+
+def test_finish_error_senza_progresso_chiude_la_notifica_in_errore(girder, ctx):
+    ctx.finish(ERROR)
+    final = [p["params"] for p in girder.puts if int(p["params"].get("status", 0)) == ERROR][-1]
+    assert float(final["progressTotal"]) == 0  # indeterminato: nessun 100% per un job fallito

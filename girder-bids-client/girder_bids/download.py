@@ -1,0 +1,107 @@
+"""Download dei derivati di una pipeline con il layout BIDS. Nessun file fuori da `dest`."""
+import re
+from pathlib import Path
+
+from .errors import GirderBidsError, NotFound, PermissionDenied, translate
+
+# come _SUBJECT_FOLDER_NAME_RE di bids_hive/rest.py
+_SUBJECT = re.compile(r"sub[-_][A-Za-z0-9]+", re.IGNORECASE)
+_WINDOWS_RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.IGNORECASE)
+
+
+def safe_name(name):
+    """Un solo componente di percorso: i nomi arrivano da Girder e non sono affidabili."""
+    # ':' e gli altri, i nomi riservati e il punto/spazio finale: Windows li rifiuta o li riscrive
+    return (bool(name) and not name.endswith((".", " ")) and not any(c in name for c in '/\\\0:<>"|?*')
+            and not _WINDOWS_RESERVED.fullmatch(name))
+
+
+def derivatives_root(gc, session):
+    """(id, tipo, etichetta sub) risalendo dalla sessione. Stessa regola di `_derivatives_root` in
+    bids_hive/rest.py (senza override): il primo antenato con dataset_description.json, altrimenti la
+    collection. `sub` e' il nome della cartella soggetto."""
+    doc, sub = session, None
+    try:
+        with translate():
+            for _ in range(16):
+                if sub is None and _SUBJECT.fullmatch(doc["name"]):
+                    sub = doc["name"]
+                if next(iter(gc.listItem(doc["_id"], name="dataset_description.json")), None):
+                    return doc["_id"], "folder", sub
+                if doc["parentCollection"] == "collection":
+                    return doc["parentId"], "collection", sub
+                if doc["parentCollection"] != "folder":
+                    break
+                doc = gc.getFolder(doc["parentId"])
+    except PermissionDenied as e:
+        raise PermissionDenied(f"Cannot download the derivatives of session {session['_id']}: READ access on "
+                               "its parent folders up to the dataset root is needed", status=e.status) from None
+    raise NotFound(f"Cannot determine the derivatives root of folder {session['_id']}")
+
+
+def _child(gc, parent_id, parent_type, name):
+    return next(iter(gc.listFolder(parent_id, parentFolderType=parent_type, name=name)), None)
+
+
+def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, written=None):
+    """`<root>/derivatives/<tool>/` in `dest`. Con `sub`/`ses` (nomi delle cartelle) solo quella sessione:
+    il suo sottoalbero piu' i file di radice e di logs/ col suo prefisso (i report HTML di MRIQC)."""
+    pipeline = _child(gc, root_id, root_type, "derivatives")
+    pipeline = pipeline and _child(gc, pipeline["_id"], "folder", tool)
+    if not pipeline:
+        raise NotFound(f"No readable derivatives/{tool} folder under {root_type} {root_id}")
+    wanted = None
+    if ses:
+        # stesse etichette che il server mette nel job: "001" se manca la cartella soggetto
+        pl = re.sub(r"^sub[-_]", "", sub, flags=re.IGNORECASE) if sub else "001"
+        sl = re.sub(r"^ses[-_]", "", ses, flags=re.IGNORECASE)
+        wanted = (f"sub-{pl}", f"ses-{sl}")
+
+    dest = Path(dest).resolve()
+    done = []
+    written = {} if written is None else written
+
+    def claim(target, resource_id):
+        # casefold: su macOS e Windows due nomi che differiscono per maiuscole sono lo stesso file
+        if written.setdefault(str(target).casefold(), resource_id) != resource_id:
+            raise GirderBidsError(f"Two resources would be written to the same path (id {resource_id} and "
+                                  f"{written[str(target).casefold()]}): duplicate names on Girder")
+
+    def files_of(folder_id, local, keep=None):
+        for item in gc.listItem(folder_id):
+            # nomi dei file, non dell'item (un item puo' avere .nii.gz e .json)
+            for f in gc.listFile(item["_id"]):
+                if keep and not keep(f["name"]):
+                    continue
+                target = local / f["name"]
+                # resolve(): un symlink gia' presente in dest non deve portare la scrittura fuori
+                if not safe_name(f["name"]) or not target.resolve().is_relative_to(dest):
+                    raise GirderBidsError(f"Unsafe file name, not downloaded (file {f['_id']})")
+                claim(target, f["_id"])
+                gc.downloadFile(f["_id"], str(target))
+                done.append(target)
+
+    def tree(folder_id, local):
+        files_of(folder_id, local)
+        for child in gc.listFolder(folder_id, parentFolderType="folder"):
+            if not safe_name(child["name"]):
+                raise GirderBidsError(f"Unsafe folder name, not downloaded (folder {child['_id']})")
+            claim(local / child["name"], child["_id"])
+            tree(child["_id"], local / child["name"])
+
+    with gc.session():
+        if wanted is None:
+            tree(pipeline["_id"], dest)
+            return done
+        prefix = f"{wanted[0]}_{wanted[1]}"
+        mine = re.compile(re.escape(prefix) + r"[_.]")
+        files_of(pipeline["_id"], dest,
+                 lambda n: n in ("dataset_description.json", ".bidsignore") or bool(mine.match(n)))
+        logs = _child(gc, pipeline["_id"], "folder", "logs")
+        if logs:
+            files_of(logs["_id"], dest / "logs", lambda n: bool(mine.match(n)))
+        folder = _child(gc, pipeline["_id"], "folder", wanted[0])
+        folder = folder and _child(gc, folder["_id"], "folder", wanted[1])
+        if folder:
+            tree(folder["_id"], dest / wanted[0] / wanted[1])
+    return done

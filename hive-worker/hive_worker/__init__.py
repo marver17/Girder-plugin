@@ -197,7 +197,13 @@ class Context:
     def finish(self, status, log_text=None):
         if self._cancelled:
             return
-        params = {"status": status}
+        # il progresso insieme allo stato finale: Girder rimanda la notifica di progresso solo se cambia
+        # il progresso, altrimenti la notifica resta "in corso" all'ultimo valore (es. 95%)
+        with self._lock:
+            last = dict(self._last or {})
+        params = {"status": status, **last}
+        if status == SUCCESS:
+            params.update(progressCurrent=100, progressTotal=100, progressMessage="Done")
         if log_text:
             params["log"] = log_text
         try:

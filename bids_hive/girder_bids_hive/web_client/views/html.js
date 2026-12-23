@@ -82,7 +82,7 @@ export function statusFallbackBadgeHtml(status) {
 export function batchPanelHeadingHtml(name) {
     return `
             <div class="panel-heading" style="font-weight:600;">
-              DIADEMA – batch analysis
+              BIDS Hive – batch analysis
               <small class="text-muted" style="font-weight:normal;">
                 ${esc(name)}
               </small>

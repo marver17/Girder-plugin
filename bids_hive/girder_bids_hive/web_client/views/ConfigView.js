@@ -232,7 +232,7 @@ function buildTemplate(settings) {
   <div class="panel panel-default">
     <div class="panel-heading"><strong>Panels and launch</strong></div>
     <div class="panel-body">
-      <p class="text-muted">How the DIADEMA panel appears at each level of the BIDS dataset.</p>
+      <p class="text-muted">How the BIDS Hive panel appears at each level of the BIDS dataset.</p>
       ${PANEL_LEVELS.map(({ key, label }) => `
       <div class="form-group">
         <label>${label}</label>
@@ -359,7 +359,7 @@ var ConfigView = View.extend({
         }).fail((err) => {
             events.trigger('g:alert', {
                 icon: 'cancel',
-                text: 'Could not load the DIADEMA settings: ' +
+                text: 'Could not load the BIDS Hive settings: ' +
                       (err.responseJSON?.message || err.statusText),
                 type: 'danger',
                 timeout: 6000,
@@ -538,7 +538,7 @@ var ConfigView = View.extend({
             );
             events.trigger('g:alert', {
                 icon: 'ok',
-                text: 'DIADEMA configuration saved.',
+                text: 'BIDS Hive configuration saved.',
                 type: 'success',
                 timeout: 3000,
             });

@@ -312,13 +312,25 @@ def test_derivative_name_boundary_is_accepted(server, owner, worker, session):
     """18: 1 e 255 caratteri validi sono accettati."""
     folder, _ = session
     job, body = _running(server, owner, worker, folder)
-    for name in ("a", "A" + "b" * 254):
+    prefix = "sub-001_ses-01_"
+    for name in (prefix + "a", prefix + "b" * (255 - len(prefix))):
         assert _derivative(server, job["_id"], body["jobToken"], name=name).status == "200 OK"
+
+
+@pytest.mark.parametrize("name", ["a.json", "sub-002_ses-01_T1w.json", "sub-001_ses-02_T1w.json", "sub-001_T1w.json"])
+def test_derivative_name_without_the_job_sub_ses_is_400(server, owner, worker, session, name):
+    """BIDS: il nome di ogni derivato comincia con le entita' sub/ses del job."""
+    folder, _ = session
+    job, body = _running(server, owner, worker, folder)
+    before = _state()
+    resp = _derivative(server, job["_id"], body["jobToken"], name=name)
+    assert resp.status == "400 Bad Request" and "sub-001_ses-01_" in resp.json["message"]
+    assert _state() == before
 
 
 @pytest.mark.parametrize("datatype", ["bogus", "", "ANAT", "../anat", "anat/x", "fmap"])
 def test_derivative_invalid_datatype_is_400(server, owner, worker, session, datatype):
-    """18: datatype fuori da {anat, func, dwi, perf, logs} -> 400, nulla scritto."""
+    """18: datatype fuori da {anat, func, dwi, perf, report, logs} -> 400, nulla scritto."""
     folder, _ = session
     job, body = _running(server, owner, worker, folder)
     before = _state()
@@ -330,17 +342,20 @@ def test_derivative_invalid_datatype_is_400(server, owner, worker, session, data
     assert _state() == before
 
 
-@pytest.mark.parametrize("datatype", ["anat", "func", "dwi", "perf", "logs"])
+@pytest.mark.parametrize("datatype", ["anat", "func", "dwi", "perf", "report", "logs"])
 def test_derivative_valid_datatypes(server, owner, worker, session, datatype):
-    """18: i datatype ammessi (logs: output del tool, F1.g) creano la loro cartella sotto sub/ses."""
+    """18: i datatype ammessi e la loro collocazione BIDS (report e logs fuori da sub/ses)."""
     folder, _ = session
     job, body = _running(server, owner, worker, folder)
 
     resp = _derivative(server, job["_id"], body["jobToken"], datatype=datatype)
 
     assert resp.status == "200 OK"
-    ses = _walk(_dataset_root(), ["derivatives", "mriqc", "sub-001", "ses-01", datatype])
-    assert ses is not None
+    # BIDS-Derivatives: report alla radice della pipeline, log in logs/ (in .bidsignore), il resto sotto sub/ses
+    path = {"report": [], "logs": ["logs"]}.get(datatype, ["sub-001", "ses-01", datatype])
+    parent = _walk(_dataset_root(), ["derivatives", "mriqc", *path])
+    assert parent is not None
+    assert Item().findOne({"folderId": parent["_id"], "name": "sub-001_ses-01_T1w.json"}) is not None
 
 
 def test_derivative_size_cap(server, owner, worker, session, monkeypatch):
@@ -675,3 +690,40 @@ def test_results_unsafe_keys_are_400_and_write_nothing(server, owner, worker, se
     assert resp.status == "400 Bad Request"
     assert _state() == before
     assert _sess(folder)["status"] == "running"
+
+
+# ── BIDS-Derivatives: descrizione della pipeline ────────────────────────────
+
+
+def _text_of(folder, name):
+    from girder.models.file import File
+
+    item = Item().findOne({"folderId": folder["_id"], "name": name})
+    if item is None:
+        return None
+    (f,) = list(Item().childFiles(item))
+    with File().open(f) as fh:
+        return fh.read().decode()
+
+
+def test_results_write_dataset_description_and_bidsignore_once(server, owner, worker, session):
+    """Ai risultati: derivatives/mriqc/dataset_description.json (derivative, GeneratedBy) e .bidsignore;
+    un file gia' presente (es. scritto dall'utente) non viene toccato."""
+    folder, items = session
+    job, body = _running(server, owner, worker, folder)
+    payload = _payload(items[0])
+    payload["results"]["mriqc_version"] = "MRIQC v24.0.2"  # come lo stampa `mriqc --version`
+    assert _results(server, job["_id"], body["jobToken"], payload).status == "200 OK"
+
+    pipeline = _walk(_dataset_root(), ["derivatives", "mriqc"])
+    desc = json.loads(_text_of(pipeline, "dataset_description.json"))
+    assert desc["DatasetType"] == "derivative" and desc["BIDSVersion"]
+    assert desc["GeneratedBy"] == [{"Name": "mriqc", "Version": "24.0.2"}]
+    assert _text_of(pipeline, ".bidsignore") == "logs/\n*.html\n"
+
+    # secondo job: la descrizione esistente resta quella
+    job2, body2 = _running(server, owner, worker, folder)
+    payload["results"]["mriqc_version"] = "99"
+    _results(server, job2["_id"], body2["jobToken"], payload)
+    assert json.loads(_text_of(pipeline, "dataset_description.json"))["GeneratedBy"][0]["Version"] == "24.0.2"
+    assert len(list(Item().find({"folderId": pipeline["_id"], "name": "dataset_description.json"}))) == 1

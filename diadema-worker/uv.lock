@@ -237,6 +237,8 @@ source = { editable = "." }
 dependencies = [
     { name = "girder-client", version = "3.2.24", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "girder-client", version = "5.0.27", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "pyyaml", version = "6.0.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "pyyaml", version = "6.0.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
 ]
 
 [package.optional-dependencies]
@@ -250,6 +252,7 @@ dev = [
 requires-dist = [
     { name = "girder-client" },
     { name = "pytest", marker = "extra == 'dev'" },
+    { name = "pyyaml" },
     { name = "responses", marker = "extra == 'dev'" },
 ]
 provides-extras = ["dev"]

@@ -15,16 +15,13 @@ import $ from 'jquery';
 import { restRequest } from '@girder/core/rest';
 import events from '@girder/core/events';
 
-import MriqcTool     from './tools/mriqc';
-import FreesurferTool from './tools/freesurfer';
-import LstaiTool     from './tools/lstai';
+import { TOOLS } from './tools/index';
 
 import { sessionFileRowHtml, fileOptionHtml, statusFallbackBadgeHtml } from './html';
 import { renderParamForm, buildParamFieldHTML } from './paramForm';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
 import { makeCollapsible, refreshSummary } from './panelMode';
 
-const TOOLS = [MriqcTool, FreesurferTool, LstaiTool];
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -801,6 +798,10 @@ const DiademaPanel = {
                 type: 'success',
                 timeout: 5000,
             });
+            // es. dataset senza dataset_description.json: il job parte, ma i derivati escono dal dataset BIDS
+            (response.warnings || []).forEach((w) => events.trigger('g:alert', {
+                icon: 'attention', text: w, type: 'warning', timeout: 12000,  // g:alert fa gia' l'escape del testo
+            }));
 
             const curDiadema = Object.assign({}, DiademaPanel._getViewModel(view).get('diadema') || {});
             curDiadema[tool.id] = Object.assign({}, curDiadema[tool.id] || {}, { status: 'queued' });

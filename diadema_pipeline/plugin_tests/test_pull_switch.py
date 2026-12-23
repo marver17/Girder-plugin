@@ -132,13 +132,14 @@ def _only_job():
 
 
 def _inputs(files, mods):
-    """`inputs` attesi: ordinati per item_id, con le 4 chiavi del design."""
+    """`inputs` attesi: ordinati per item_id, le 4 chiavi del design e lo `stem` BIDS."""
     rows = [
         {
             "item_id": str(files[m][0]["_id"]),
             "file_id": str(files[m][1]["_id"]),
             "modality": m,
             "datatype": _ITEMS[m][0],
+            "stem": _ITEMS[m][1].removesuffix(".nii.gz"),  # nome BIDS originale (entita' conservate)
         }
         for m in mods
     ]
@@ -184,7 +185,8 @@ def test_run_creates_pull_job(server, owner, mri_session, no_dispatch):
     assert job["meta"] == {"session": f"#folder/{folder['_id']}"}
 
     kwargs = job["kwargs"]
-    assert set(kwargs) == {"tool_id", "participant_label", "session_label", "inputs", "timeout"}
+    assert set(kwargs) == {"tool_id", "participant_label", "session_label", "inputs", "timeout",
+                            "embed_report_figures"}
     assert kwargs["tool_id"] == "mriqc"
     assert kwargs["participant_label"] == "001"
     assert kwargs["session_label"] == "01"
@@ -233,7 +235,8 @@ def test_output_dir_and_keep_work_dir_never_in_kwargs(server, owner, mri_session
     assert resp.status == "200 OK", resp.json
 
     kwargs = _only_job()["kwargs"]
-    assert set(kwargs) == {"tool_id", "participant_label", "session_label", "inputs", "timeout"}
+    assert set(kwargs) == {"tool_id", "participant_label", "session_label", "inputs", "timeout",
+                            "embed_report_figures"}
     assert DATA_ROOT not in json.dumps(kwargs)
 
 
@@ -503,7 +506,7 @@ def test_batch_creates_one_pull_job_per_session(server, owner, no_dispatch):
         [f] = list(File().find({"itemId": item["_id"]}))
         assert job["kwargs"]["inputs"] == [{
             "item_id": str(item["_id"]), "file_id": str(f["_id"]),
-            "modality": "T1w", "datatype": "anat",
+            "modality": "T1w", "datatype": "anat", "stem": f"{sub}_ses-01_T1w",
         }]
         assert _sess(folder) == {"status": "queued", "job_id": str(job["_id"])}
         assert _item_status(item) == "queued"
@@ -730,3 +733,49 @@ def test_invalid_timeout_is_400(server, owner, mri_session, timeout):
     assert resp.status == "400 Bad Request", resp.json
     assert _diadema(folder) is None
     assert Job().find({}).count() == 0
+
+
+# ── BIDS: radice del dataset ─────────────────────────────────────────────────
+
+
+def test_run_without_bids_root_warns_but_launches(server, owner, mri_session, no_dispatch):
+    """Senza dataset_description.json fra gli antenati il lancio parte, con un avviso nella risposta;
+    con la radice BIDS nessun avviso."""
+    from girder.models.collection import Collection
+
+    folder, _ = mri_session
+    resp = _run(server, owner, folder)
+    assert resp.status == "200 OK" and "warnings" not in resp.json
+    # derivati nel dataset della sessione: il report puo' incorporare le figure
+    assert _only_job()["kwargs"]["embed_report_figures"] is True
+
+    coll = Collection().createCollection("raw-no-bids", creator=owner, public=False)
+    sub = Folder().createFolder(coll, "sub-002", parentType="collection", creator=owner)
+    ses = Folder().createFolder(sub, "ses-01", parentType="folder", creator=owner)
+    anat = Folder().createFolder(ses, "anat", parentType="folder", creator=owner)
+    _add_item(anat, owner, "sub-002_ses-01_T1w.nii.gz")
+    resp = _run(server, owner, ses)
+    assert resp.status == "200 OK", resp.json
+    (warning,) = resp.json["warnings"]
+    assert "dataset_description.json" in warning and "raw-no-bids/derivatives" in warning
+    job = _decoded(Job().load(resp.json["job_id"], force=True))
+    assert job["kwargs"]["embed_report_figures"] is False  # fuori dal dataset: niente figure dei pazienti
+
+    # batch: stesso avviso, una volta sola
+    ses2 = Folder().createFolder(sub, "ses-02", parentType="folder", creator=owner)
+    anat2 = Folder().createFolder(ses2, "anat", parentType="folder", creator=owner)
+    _add_item(anat2, owner, "sub-002_ses-02_T1w.nii.gz")
+    resp = _run_batch(server, owner, "mriqc", sub, [{"folderId": str(ses2["_id"])}])
+    assert resp.status == "200 OK", resp.json
+    assert resp.json["warnings"] == [warning.replace("ses-01", "ses-02")] or len(resp.json["warnings"]) == 1
+
+
+def test_bold_without_task_gets_no_stem(server, owner, no_dispatch):
+    """BIDS: un bold senza `task-` non e' un nome valido: niente stem, il worker lo ricostruisce."""
+    folder, files = _make_session(owner, mods=("bold",))
+    item, f = files["bold"]
+    Item().update({"_id": item["_id"]}, {"$set": {"name": "sub-001_ses-01_run-1_bold.nii.gz"}})
+    File().update({"_id": f["_id"]}, {"$set": {"name": "sub-001_ses-01_run-1_bold.nii.gz"}})
+    assert _run(server, owner, folder).status == "200 OK"
+    (inp,) = _only_job()["kwargs"]["inputs"]
+    assert inp["modality"] == "bold" and "stem" not in inp

@@ -14,16 +14,13 @@ import $ from 'jquery';
 import View from '@girder/core/views/View';
 import { restRequest } from '@girder/core/rest';
 
-import MriqcTool      from './tools/mriqc';
-import FreesurferTool from './tools/freesurfer';
-import LstaiTool      from './tools/lstai';
+import { TOOLS } from './tools/index';
 
 import BatchLaunchDialog from './BatchLaunchDialog';
 import BatchMonitor from './BatchMonitor';
 import { isPending } from './status';
 import { batchPanelHeadingHtml } from './html';
 
-const TOOLS = [MriqcTool, FreesurferTool, LstaiTool];
 
 // Chiave localStorage con cui riagganciare il monitor dopo un reload: è
 // l'equivalente batch di DiademaPanel._resumeActiveJobs.

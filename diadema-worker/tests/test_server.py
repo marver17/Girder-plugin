@@ -1,7 +1,8 @@
 """
 Test F1.g: server HTTP del worker (`make_server`), chiamato da Girder.
 
-    GET  /health  -> 200 {"status": "idle"|"busy", "tools": [...]}
+    GET  /health  -> 200 {"status": "idle"|"busy", "tools": [...], "manifests": {tool: impronta}}
+    GET  /manifest -> 200 {tool: manifest} dei tool registrati
     POST /jobs    -> 202 job preso (eseguito in un thread), 409 occupato, 400 payload non valido
     Entrambi richiedono l'header `X-Diadema-Worker-Secret` uguale a WORKER_SECRET (403 altrimenti).
 
@@ -57,7 +58,7 @@ def _claim(jid="j1"):
 
 def test_health_idle_and_tools(server):
     base, *_ = server
-    assert _req(base, "/health") == (200, {"status": "idle", "tools": ["fake"]})
+    assert _req(base, "/health") == (200, {"status": "idle", "tools": ["fake"], "manifests": {}})
 
 
 @pytest.mark.parametrize("secret", [None, "", "x" * 40])
@@ -115,3 +116,15 @@ def test_long_log_goes_in_the_body_in_chunks(girder, run_worker, registry):
     chunks = [p["params"]["log"] for p in girder.puts if p["id"] == "j1" and "log" in p["params"]]
     assert "".join(chunks) == big
     assert max(map(len, chunks)) <= dw.LOG_CHUNK
+
+
+def test_manifest_only_registered_tools_and_secret(server, registry):
+    base, *_ = server
+    assert _req(base, "/manifest", secret="x" * 40)[0] == 403
+    assert _req(base, "/manifest") == (200, {})  # "fake" non ha manifest
+    registry["mriqc"] = lambda ctx, params: None
+    code, body = _req(base, "/manifest")
+    assert code == 200 and list(body) == ["mriqc"] and body["mriqc"]["version"] == 2
+    from diadema_worker.runner import digest
+
+    assert _req(base, "/health")[1]["manifests"] == {"mriqc": digest(body["mriqc"])}  # dopo il giro JSON

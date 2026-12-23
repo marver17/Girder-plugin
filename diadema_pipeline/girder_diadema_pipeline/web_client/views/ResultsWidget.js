@@ -12,9 +12,12 @@
  *   diadema_lstai_results     → { lesion_count, total_volume_ml, ... }
  */
 
+import $ from 'jquery';
 import { restRequest } from '@girder/core/rest';
 import View from '@girder/core/views/View';
 import { esc, statusBadgeHtml, freesurferSectionHtml, lstaiSectionHtml, emptyAlertHtml } from './html';
+import { metricsWidgetHtml, filesWidgetHtml } from './manifest';
+import { loadToolManifests } from './tools/index';
 
 // ── Etichette per chiavi metriche ────────────────────────────────────────────
 const MRIQC_LABELS = {
@@ -79,6 +82,7 @@ const DiademaResultsWidget = View.extend({
                 enabled,
                 mriqcResults:  enabled.mriqc      !== false ? mriqcResults   : null,
                 mriqcStatus:   mriqcData.status,
+                mriqcRaw:      enabled.mriqc !== false ? mriqcData.results : null,
                 fsResults:     enabled.freesurfer  !== false ? fsResults      : null,
                 fsStatus:      fsData.status,
                 lstaiResults:  enabled.lstai       ? lstaiData.results        : null,
@@ -89,6 +93,7 @@ const DiademaResultsWidget = View.extend({
             return {
                 mriqcResults:  mriqcData.results,
                 mriqcStatus:   mriqcData.status,
+                mriqcRaw:      mriqcData.results,
                 fsResults:     fsData.results,
                 fsStatus:      fsData.status,
                 lstaiResults:  lstaiData.results,
@@ -99,8 +104,8 @@ const DiademaResultsWidget = View.extend({
 
     render() {
         this.$el.html('<div class="g-widget-loading"><i class="icon-spin4 animate-spin"></i> Loading…</div>');
-        this.fetchData()
-            .then(data => this._renderContent(data))
+        $.when(this.fetchData(), loadToolManifests())
+            .then((data, manifests) => this._renderContent({ ...data, manifests }))
             .catch(err => this._renderEmpty(err));
         return this;
     },
@@ -108,7 +113,16 @@ const DiademaResultsWidget = View.extend({
     _renderContent(data) {
         let html = '<div class="g-diadema-results">';
 
-        if (data.mriqcResults) {
+        // manifest approvato con widget (F1.h): la vista nasce dal manifest e i campi li sceglie il
+        // manifest (risultati non filtrati da widget_fields_mriqc); senza, la vista scritta a mano
+        const mriqcDisplay = ((data.manifests || {}).mriqc || {}).display || [];
+        if (data.mriqcRaw && mriqcDisplay.length) {
+            mriqcDisplay.forEach((w, i) => {
+                html += w.widget === 'metrics'
+                    ? metricsWidgetHtml(w, data.mriqcRaw, data.mriqcStatus)
+                    : `<div class="g-diadema-files" data-widget="${i}"></div>`;
+            });
+        } else if (data.mriqcResults) {
             html += this._renderMriqcSection(data.mriqcResults, data.mriqcStatus);
         }
         if (data.fsResults) {
@@ -120,6 +134,21 @@ const DiademaResultsWidget = View.extend({
 
         html += '</div>';
         this.$el.html(html);
+        if (data.mriqcRaw && mriqcDisplay.length) this._fillFiles(mriqcDisplay, data.mriqcRaw);
+    },
+
+    // Widget `files`: nomi dei derivati letti con i permessi dell'utente (quelli senza READ spariscono)
+    _fillFiles(display, results) {
+        const ids = (results.derivative_item_ids || []).slice(0, 50);
+        if (!ids.length) return;
+        $.when(...ids.map(id => restRequest({ url: `item/${id}`, error: null }).then(it => it, () => $.Deferred().resolve(null))))
+            .then((...items) => {
+                const found = items.map(it => (Array.isArray(it) ? it[0] : it)).filter(Boolean);
+                this.$('.g-diadema-files').each((_, el) => {
+                    const w = display[Number(el.getAttribute('data-widget'))];
+                    if (w && w.widget === 'files') el.innerHTML = filesWidgetHtml(w, found);
+                });
+            });
     },
 
     // ── MRI QC ────────────────────────────────────────────────────────────────

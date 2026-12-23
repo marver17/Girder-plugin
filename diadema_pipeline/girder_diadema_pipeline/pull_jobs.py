@@ -29,6 +29,9 @@ from girder.models.user import User
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
+from .manifest import digest
+from .manifest import digest as manifest_digest  # il parametro `digest` di approveManifest lo nasconde
+
 logger = logging.getLogger(__name__)
 
 HANDLER = "diadema_pull"
@@ -255,10 +258,14 @@ def _has_queued(caps):
 
 
 def _health(worker, timeout=(2, 3)):
-    """`GET {url}/health` col secret; {} se il worker non risponde come un worker DIADEMA."""
+    return _worker_get(worker, "/health", timeout)
+
+
+def _worker_get(worker, path, timeout=(3, 5)):
+    """`GET {url}{path}` col secret: il corpo (dict) o {"error": messaggio per l'admin}."""
     try:
         resp = requests.get(
-            f"{worker['url']}/health",
+            f"{worker['url']}{path}",
             headers={SECRET_HEADER: worker["secret"]},
             timeout=timeout,
             allow_redirects=False,
@@ -294,11 +301,24 @@ def dispatch():
                 continue
             # prima di toccare il job: senza un job compatibile o con il worker giu'/occupato il
             # job resta QUEUED (niente RUNNING->QUEUED a ogni giro, niente notifiche a vuoto)
-            if not _has_queued(worker["tools"]) or _health(worker).get("status") != "idle":
+            if not _has_queued(worker["tools"]):
                 continue
-            payload = claim_job(worker["tools"], worker=worker["name"])
+            health = _health(worker)
+            if health.get("status") != "idle":
+                continue
+            # tool con manifest approvato: solo ai worker che ne hanno lo stesso contenuto
+            approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
+            offered = health.get("manifests") if isinstance(health.get("manifests"), dict) else {}
+            tools = [t for t in worker["tools"]
+                     if t not in approved or offered.get(t) == approved[t].get("digest")]
+            if not tools:
+                continue
+            payload = claim_job(tools, worker=worker["name"])
             if not payload["job"]:
                 continue
+            kwargs = payload["job"]["kwargs"] or {}
+            if kwargs.get("tool_id") in approved:  # alla consegna: vale anche per i job gia' in coda
+                kwargs["manifest_digest"] = approved[kwargs["tool_id"]]["digest"]
             if not _deliver(worker, payload):
                 _release(payload["job"]["_id"], payload["job"]["diademaAttempts"] - 1)
 
@@ -343,12 +363,55 @@ class PullJobs(Resource):
             return {"ok": False, "message": body["error"]}
         tools = body.get("tools") or []
         missing = [t for t in worker["tools"] if t not in tools]
-        return {
+        approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
+        offered = _worker_get(worker, "/manifest")
+        manifests = {
+            t: {"version": m.get("version"), "approved": (approved.get(t) or {}).get("version"),
+                "current": (approved.get(t) or {}).get("digest") == digest(m),
+                # per l'admin: cosa approverebbe (impronta da rimandare ad Approve, comando eseguito)
+                "digest": digest(m), "command": m.get("command")}
+            for t, m in offered.items() if t in worker["tools"] and isinstance(m, dict)
+        }
+        out = {
             "ok": not missing,
             "status": body.get("status"),
             "tools": tools,
+            "manifests": manifests,
             "message": f"Missing tools on the worker: {', '.join(missing)}" if missing else "OK",
         }
+        if "error" in offered:  # es. worker precedente a F1.h, senza GET /manifest
+            out["manifestError"] = offered["error"]
+        return out
+
+    @access.admin
+    @autoDescribeRoute(
+        Description("Approves the manifest a registered worker offers for a tool (GET {url}/manifest).")
+        .param("name", "Worker name in diadema.workers.")
+        .param("tool", "Tool whose manifest is approved.")
+        .param("digest", "Digest shown by the Test button: the manifest must still be that one.")
+        .errorResponse("Unknown worker, tool not assigned to it, or invalid manifest.", 400)
+        .errorResponse("The worker's manifest changed after the Test.", 409)
+    )
+    def approveManifest(self, name, tool, digest):
+        from .settings import PluginSettings
+
+        worker = next((w for w in Setting().get(PluginSettings.WORKERS) or [] if w["name"] == name), None)
+        if not worker or tool not in worker["tools"]:
+            raise RestException("Unknown worker or tool not assigned to it.")
+        # letto qui dal server, mai dal browser: si approva cio' che il worker esegue davvero
+        offered = _worker_get(worker, "/manifest")
+        if "error" in offered:
+            raise RestException(offered["error"])
+        if not isinstance(offered.get(tool), dict):
+            raise RestException(f"The worker offers no manifest for {tool}.")
+        current = manifest_digest(offered[tool])
+        if current != digest:  # si approva solo cio' che l'admin ha visto nel Test
+            raise RestException("The worker's manifest changed since the Test: test it again.", 409)
+        approved = dict(Setting().get(PluginSettings.TOOL_MANIFESTS) or {})
+        approved[tool] = {**offered[tool], "digest": current}
+        doc = Setting().set(PluginSettings.TOOL_MANIFESTS, approved)  # valida; 400 se non valido
+        logger.info("[diadema_pipeline] manifest %s v%s approved", tool, doc["value"][tool]["version"])
+        return {"tool": tool, "version": doc["value"][tool]["version"]}
 
     # shortcut: solo admin; per KEDA (scaling F1.g livello 3) serve una credenziale dedicata
     @access.admin

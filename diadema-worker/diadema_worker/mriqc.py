@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from diadema_worker import register
+from diadema_worker.report import inline_html_reports
 
 log = logging.getLogger("diadema_worker")
 
@@ -67,6 +68,17 @@ def _sanitize_floats(obj):
     return obj
 
 
+def input_stem(it, pl, sl):
+    """Nome BIDS dell'input: quello originale mandato dal server (entita' acq-/run-/task-...) se coerente
+    con sub/ses/modalita', altrimenti ricostruito dalla sola modalita'."""
+    prefix = f"sub-{pl}" + (f"_ses-{sl}" if sl else "")
+    mod, stem = it["modality"], it.get("stem")
+    if isinstance(stem, str) and re.fullmatch(rf"{prefix}(_[a-z]+-[A-Za-z0-9]+)*_{mod}", stem) \
+            and (mod != "bold" or "_task-" in stem):  # BIDS: il bold vuole l'entita' task
+        return stem
+    return f"{prefix}_task-rest_{mod}" if mod == "bold" else f"{prefix}_{mod}"
+
+
 @register("mriqc")
 def run(ctx, params):
     inputs = params.get("inputs") or []
@@ -93,14 +105,12 @@ def run(ctx, params):
     (inp / "dataset_description.json").write_text(
         json.dumps({"Name": "DIADEMA MRI QC", "BIDSVersion": "1.6.0", "DatasetType": "raw"}))
 
-    prefix = f"sub-{pl}" + (f"_ses-{sl}" if sl else "")
     ctx.progress(5, 100, "Downloading the inputs")
     done = []
     for it in inputs:
         mod = it["modality"]
         dest = inp / f"sub-{pl}" / (f"ses-{sl}" if sl else "") / it["datatype"]
-        stem = f"{prefix}_task-rest_{mod}" if mod == "bold" else f"{prefix}_{mod}"
-        nii = dest / f"{stem}.nii.gz"
+        nii = dest / f"{input_stem(it, pl, sl)}.nii.gz"
         if nii.exists():  # stessa modalita' due volte: si sovrascriverebbero, si tiene il primo
             log.warning("input %s duplicated, skipped", it["item_id"])
             continue
@@ -151,10 +161,15 @@ def run(ctx, params):
     modalities, items, all_ids = {}, {}, []
     for it in inputs:
         mod = it["modality"]
-        jsons = sorted(out.glob(f"**/*_{mod}.json"))
-        htmls = sorted(out.glob(f"**/*_{mod}*.html"))
+        stem = input_stem(it, pl, sl)
+        jsons = sorted(out.glob(f"**/{stem}.json"))
+        htmls = sorted(out.glob(f"**/{stem}.html"))
         metrics = _sanitize_floats(json.loads(jsons[0].read_text())) if jsons else {}
-        ids = [ctx.upload_derivative(str(p), it["datatype"]) for p in htmls + jsons]
+        if params.get("embed_report_figures"):  # figure dentro l'HTML: il report scaricato da Girder e' completo
+            inline_html_reports(htmls, out)
+        # report nella radice della pipeline (layout di MRIQC), metriche in sub-/ses-/<datatype>/
+        ids = ([ctx.upload_derivative(str(p), "report") for p in htmls]
+               + [ctx.upload_derivative(str(p), it["datatype"]) for p in jsons])
         all_ids += ids
         modalities[mod] = metrics
         items[it["item_id"]] = {"metrics": metrics, "modality": mod, "timestamp": now_iso(),

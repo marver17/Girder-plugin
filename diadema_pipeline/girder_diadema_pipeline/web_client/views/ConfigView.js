@@ -318,6 +318,7 @@ var ConfigView = View.extend({
             this._renderWorkers();
         },
         'click .g-diadema-worker-test': '_onTestWorker',
+        'click .g-diadema-manifest-approve': '_onApproveManifest',
         'focus .g-dw-secret': function (e) { e.currentTarget.select(); },
         'click .g-diadema-launch-remove': function (e) {
             const id = $(e.currentTarget).data('id');
@@ -428,9 +429,39 @@ var ConfigView = View.extend({
         restRequest({ method: 'POST', url: 'diadema_pipeline/workers/test', data: { name }, error: null })
             .done((r) => {
                 const detail = r.ok ? `${r.status}, tools: ${(r.tools || []).join(', ')}` : r.message;
-                $res.html(`<span class="${r.ok ? 'text-success' : 'text-danger'}">${_escAttr(detail)}</span>`);
+                // manifest offerti (F1.h): uno nuovo o cambiato vale solo dopo Approve
+                const manifests = Object.entries(r.manifests || {}).map(([tool, m]) => {
+                    // `current`: il contenuto coincide con quello approvato (impronta), non solo la versione
+                    const current = m.current;
+                    const state = current ? `manifest v${m.version} approved`
+                        : m.approved ? `manifest v${m.version} changed since the approved v${m.approved}: `
+                            + `${tool} jobs are not sent to this worker until it is approved`
+                            : `manifest v${m.version} not approved (the worker runs its built-in task)`;
+                    const details = `<details style="display:inline-block"><summary>details</summary>`
+                        + `<code>${_escAttr((m.command || []).join(' '))}</code><br>`
+                        + `<small>digest ${_escAttr(String(m.digest || '').slice(0, 12))}</small></details>`;
+                    const approve = current ? '' : ` <button class="btn btn-warning btn-xs g-diadema-manifest-approve" `
+                        + `data-tool="${_escAttr(tool)}" data-digest="${_escAttr(m.digest || '')}">Approve</button>`;
+                    return `<br><small>${_escAttr(tool)}: ${_escAttr(state)}${approve} ${details}</small>`;
+                }).join('');
+                const manifestError = r.manifestError
+                    ? `<br><small class="text-warning">Manifests not available: ${_escAttr(r.manifestError)}</small>` : '';
+                $res.html(`<span class="${r.ok ? 'text-success' : 'text-danger'}">${_escAttr(detail)}</span>${manifests}${manifestError}`);
             })
             .fail((err) => $res.html(`<span class="text-danger">${_escAttr(err.responseJSON?.message || 'Test failed')}</span>`));
+    },
+
+    _onApproveManifest: function (e) {
+        const $btn = $(e.currentTarget).prop('disabled', true);
+        const $row = $btn.closest('tr');
+        const name = this._workers[$row.data('index')].name;
+        restRequest({ method: 'POST', url: 'diadema_pipeline/workers/manifest/approve',
+            data: { name, tool: $btn.data('tool'), digest: String($btn.data('digest')) }, error: null })
+            .done(() => $row.find('.g-diadema-worker-test').trigger('click'))
+            .fail((err) => {
+                $btn.prop('disabled', false);
+                $btn.parent().append(` <span class="text-danger">${_escAttr(err.responseJSON?.message || 'Approval failed')}</span>`);
+            });
     },
 
     _onAddLaunchUser: function () {

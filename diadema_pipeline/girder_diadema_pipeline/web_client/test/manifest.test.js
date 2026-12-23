@@ -1,0 +1,71 @@
+// Test (node --test) di views/manifest.js: form e widget generati dal manifest approvato (F1.h).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { toolFromManifest, metricsWidgetHtml, filesWidgetHtml, formatValue } from '../views/manifest.js';
+
+const XSS = '<img src=x onerror=alert(1)>';
+
+const BASE = {
+    id: 'mriqc', label: 'MRI QC', icon: 'icon-chart-bar', description: 'static',
+    params: [
+        { name: 'participantLabel', type: 'text', default: '' },
+        { name: 'modality', type: 'select', default: '', options: [{ value: '', label: 'All (auto-detected)' }, { value: 'T1w', label: 'T1-weighted (T1w)' }] },
+        { name: 'timeout', type: 'number', default: 1800, min: 300, max: 7200 },
+        { name: 'derivativesRootId', type: 'text', default: '' },
+    ],
+};
+const M = {
+    tool: 'mriqc', version: 1, name: 'MRIQC', description: 'from manifest',
+    params: {
+        modality: { type: 'enum', values: ['T1w', 'bold'], optional: true, label: 'MRI modality' },
+        timeout: { type: 'integer', default: 1800, min: 300, max: 82800, label: 'Timeout (seconds)' },
+    },
+};
+
+test('il form tiene i parametri comuni e prende dal manifest modality e timeout', () => {
+    const t = toolFromManifest(M, BASE);
+    assert.deepEqual(t.params.map(p => p.name), ['participantLabel', 'modality', 'timeout', 'derivativesRootId']);
+    const mod = t.params[1];
+    assert.deepEqual(mod.options, [
+        { value: '', label: 'All (auto-detected)' },
+        { value: 'T1w', label: 'T1-weighted (T1w)' },
+        { value: 'bold', label: 'bold' },
+    ]);
+    assert.equal(t.params[2].max, 82800);
+    assert.equal(t.label, 'MRI QC');
+    assert.equal(t.icon, 'icon-chart-bar');
+    assert.equal(t.description, 'from manifest');
+});
+
+test('un parametro governato dal manifest ma assente dal manifest sparisce dal form', () => {
+    const t = toolFromManifest({ ...M, params: { timeout: M.params.timeout } }, BASE);
+    assert.ok(!t.params.some(p => p.name === 'modality'));
+});
+
+test('formatValue: decimali dal formato, unita, testo escapato', () => {
+    assert.equal(formatValue(0.123456, { format: '0.00', unit: 'mm' }), '0.12 mm');
+    assert.equal(formatValue(2.5), '2.5');
+    assert.equal(formatValue(XSS), '&lt;img src=x onerror=alert(1)&gt;');
+});
+
+test('metrics: campi del manifest, soglia, altre metriche richiudibili, niente HTML iniettato', () => {
+    const w = {
+        widget: 'metrics', title: XSS, others: true,
+        fields: [{ key: 'cjv', label: 'CJV', format: '0.000', better: 'lower' },
+            { key: 'fd_mean', label: 'FD', format: '0.00', warn_above: 0.5 }, { key: 'missing', label: 'X' }],
+    };
+    const html = metricsWidgetHtml(w, { modality: 'T1w', metrics: { cjv: 0.41234, fd_mean: 0.7, [XSS]: 1, bids_meta: {} } }, 'completed');
+    assert.ok(!html.includes('<img'));
+    assert.match(html, /<td title="Lower is better">CJV<\/td><td>0\.412<\/td>/);
+    assert.match(html, /<tr class="text-danger"><td>FD<\/td><td>0\.70 &#9888;<\/td>/);
+    assert.match(html, /All metrics \(1\)/);  // gli oggetti (bids_meta) non sono metriche
+    assert.ok(!html.includes('>X<'));
+});
+
+test('files: solo il suffisso, link alla pagina Girder in una nuova scheda', () => {
+    const html = filesWidgetHtml({ label: 'Visual report', suffix: '.html' },
+        [{ _id: 'a1', name: 'sub-001_T1w.html' }, { _id: 'a2', name: 'sub-001_T1w.json' }, { _id: 'a3', name: `${XSS}.html` }]);
+    assert.match(html, /href="#item\/a1" target="_blank" rel="noopener noreferrer">sub-001_T1w\.html/);
+    assert.ok(!html.includes('a2') && !html.includes('<img'));
+    assert.equal(filesWidgetHtml({ label: 'x', suffix: '.html' }, []), '');
+});

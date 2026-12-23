@@ -152,6 +152,7 @@ Principio: cambia solo **consegna e cancellazione**. Stato, progresso, log e fin
 | F1.e | `nifti_ingest` come task Celery sulla coda `local`; l'handler di upload fa solo `.delay()`; sidecar salvato solo per i campi della whitelist; ricerca senza `Institution*`, `DeviceSerialNumber`, `StationName` |
 | F1.f | Uscita dei tool DIADEMA da Celery: via `worker_entry.py`, le code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS 5671 e l'utente RabbitMQ remoto; KEDA su `metrics-api`. Prima vanno ridichiarati heartbeat, prefetch e `acks_late` per il worker `celery,local` |
 | F1.g | Worker definiti dall'admin per URL (rete Docker, Kubernetes, altro), consegna push da Girder, un job alla volta per worker, log completi salvati (vedi sotto) |
+| F1.h | Tool descritti da un manifest YAML nel worker (parametri, comando, risultati, widget), approvato dall'admin; MRIQC per primo (vedi sotto) |
 
 **Note dalla revisione pre-commit di F0.b/F0.c (2026-12-12), da chiudere nei pacchetti che toccano quel codice:**
 - **F1.c/F1.d:** i `logger.info` di `bids_upload_derivative` scrivono ancora il nome BIDS del derivato (Sovrascrittura, Nuovo item, Upload completato) → loggare `target_item_id`/`dtype_id`; i progress "Avvio recon-all/LST-AI: {cmd}" (`freesurfer.py:610`, `lstai.py:229`) e il contenuto della cartella di output (`mriqc.py:374`) mandano nei messaggi del job percorsi temporanei ed etichette `sub-`/`ses-` → nel job solo un messaggio generico, il comando nel logger.
@@ -229,6 +230,76 @@ Prova E2E del modello pull (2026-12-23, MRIQC su template MNI152): successo in 6
 - **Test:** dispatch al worker libero, 409 che passa al successivo, nessun worker libero (resta in
   coda e parte alla fine di un altro job), worker irraggiungibile, secret sbagliato rifiutato dal
   worker, log intero caricato anche su errore, setting non valido rifiutato.
+
+#### F1.h: tool descritti da manifest YAML (decisione del 2026-12-23)
+
+Obiettivo: aggiungere un tool (o un worker) con un file YAML, senza toccare `rest.py`, il JavaScript del
+plugin o `_TOOL_CONFIG`.
+
+- **Dove sta:** `diadema-worker/diadema_worker/manifests/<tool>.yaml`, nell'immagine del worker; il
+  worker lo espone con `GET /manifest` (stesso secret di `/health`).
+- **Approvazione:** il pulsante Test della sezione Workers mostra la versione offerta e quella approvata;
+  Approve fa rileggere il manifest a Girder (lato server, mai dal browser), lo valida e lo salva in
+  `diadema.tool_manifests`. Una versione nuova resta inattiva finché non la si approva: il job porta
+  `manifest_version` e il worker rifiuta una versione diversa dalla sua.
+- **Schema chiuso** (`girder_diadema_pipeline/manifest.py`): chiavi sconosciute rifiutate, niente regex,
+  niente HTML nei testi, segnaposto del comando limitati a `input_dir`, `output_dir`, `work_dir`,
+  `participant`, `session`; glob dei risultati relative e senza `..`. Parametri: solo quelli che il server
+  sa usare (`modality`, `timeout`). Widget: `metrics`, `files`.
+- **Worker:** `runner.py` esegue il manifest (`runner: generic`); `runner: python` torna al task Python
+  (`mriqc.py`, intatto). La suite MRIQC gira su entrambi i runner (parità).
+- **Girder:** `GET diadema_pipeline/tools` dà a ogni utente autenticato il manifest senza comando; il
+  lancio MRIQC usa modalità e limiti del timeout del manifest approvato; senza manifest, le regole fisse.
+- **Interfaccia:** il form di lancio (sessione e batch) e il widget dei risultati del viewer nascono dal
+  manifest; senza, le definizioni statiche (`views/tools/*.js`) e la vista scritta a mano. Il widget
+  `files` porta alla pagina Girder del derivato (report HTML mai aperti dentro Girder).
+- **Report e BIDS (2026-12-23):** il report HTML incorpora le figure (data URI, solo file della cartella di
+  output: `diadema_worker/report.py`), altrimenti scaricato da Girder resta senza immagini. Layout
+  BIDS-Derivatives: `derivatives/<tool>/dataset_description.json` (`DatasetType: derivative`, `GeneratedBy`) e
+  `.bidsignore` (`logs/`, `*.html`) creati ai risultati se mancano; report alla radice della pipeline; log in
+  `derivatives/<tool>/logs/sub-<pl>_ses-<sl>_<tool>-<job>.log`; ogni derivato comincia con `sub-<pl>_ses-<sl>_`;
+  gli input portano il nome BIDS originale (`stem`, entità `acq-`/`run-`/`task-` conservate); senza
+  `dataset_description.json` fra gli antenati il lancio parte con un avviso.
+- **Figure del report e dati clinici:** i mosaici di MRIQC possono mostrare il volto. Le figure si incorporano
+  solo se i derivati stanno nel dataset BIDS della sessione (chi li legge vede già le immagini sorgente:
+  `embed_report_figures` nei kwargs); con radice esplicita o collection il report resta senza figure. Report
+  oltre 90 MiB con le figure: si carica senza (limite dei derivati 100 MiB).
+- **Approvazione:** il Test mostra comando e impronta; Approve rimanda l'impronta vista e riceve 409 se il
+  manifest è cambiato nel frattempo.
+- **Migrazione:** le sessioni elaborate prima di F1.h hanno il report in `sub-*/ses-*/<datatype>/` e i log in
+  `sub-*/ses-*/logs/`; un nuovo lancio scrive nel layout nuovo e i vecchi file restano (da pulire a mano).
+  Un worker con immagine precedente carica il log come `<tool>-<job>.log`: rifiutato (400), il job non fallisce.
+- **Stato (2026-12-23):** MRIQC fatto. E2E: approvazione dalla pagina admin, MRIQC su
+  sub-mni SUCCESS col runner generico, form e widget verificati nel browser. Test: plugin 386 + 2 skip,
+  worker 98, JS 15.
+- **Da fare:** parametri passati al comando (`flag`), input `one` (file scelto), widget `summary`,
+  `table`, `overlay` (Niivue), parser Python registrati (statistiche FreeSurfer), FreeSurfer e LST-AI
+  sul manifest, revoca di un'approvazione dalla pagina admin, rimozione del codice statico dopo la
+  validazione.
+
+#### Uploader BIDS: plugin `bids_import` (decisioni del 2026-12-23)
+
+Analisi di partenza: rapporto dell'agente girder-architect del 2026-12-23 (staging, promozione, worker di validazione).
+Decisioni dell'utente:
+- **Alfa:** solo dataset BIDS già pronti (cartella o file da browser, girder-client per i grandi); niente DICOM→BIDS.
+- **Zip:** per ora no.
+- **Validazione:** bids-validator (v2) nel worker; gli errori sono un **avviso**, non bloccano la promozione.
+  L'utente può anche **saltare la validazione**.
+- **Defacing:** opzionale (strumento da scegliere: pydeface o mri_deface).
+- **Chi carica:** chiunque abbia WRITE sulla destinazione; nessun gruppo dedicato.
+- **Forma:** **plugin installabile a parte** (`bids_import`), non un modulo di `diadema_pipeline`. Per non
+  importarne le parti interne, `diadema_pipeline` deve offrire un'interfaccia pubblica e piccola per i job su
+  worker con un bersaglio diverso dalla sessione (es. `register_target(kind, ...)` chiamato nel `load()` del
+  plugin `bids_import`).
+- **Aperto:** il validatore scarica il dataset intero (default proposto, più sicuro) o solo JSON/TSV e header.
+- **Prerequisito:** F1.e (`nifti_ingest`): oggi il sidecar JSON è copiato intero nei metadati dell'item e
+  campi come `InstitutionName`, `DeviceSerialNumber`, `StationName` finiscono su Mongo e nella ricerca
+  (`nifti_viewer/girder_nifti_viewer/__init__.py:340-361`, `:432-442`). Whitelist prima di dati reali.
+
+Pacchetti: I0 = F1.e; I1 staging e promozione (plugin `bids_import`, solo server); I2 pannello di upload con
+anteprima sub/ses/datatype; I3 bersaglio generico dei job in `diadema_pipeline` (interfaccia pubblica); I4
+manifest `inputs.mode: dataset`, report di validazione, worker `bids-import`; I5 avvisi e scelta "salta
+validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
 
 ### Traccia T: app trame, repository di dati medici su Girder (in parallelo con F1)
 

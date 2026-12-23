@@ -21,6 +21,7 @@ import { restRequest } from '@girder/core/rest';
 
 import { renderParamForm, collectParamValues, diffFromDefaults } from './paramForm';
 import { badgeHtml, isPending } from './status';
+import { esc } from './html';
 
 const BatchLaunchDialog = View.extend({
 
@@ -346,6 +347,10 @@ const BatchLaunchDialog = View.extend({
             error: null,
         }).done((resp) => {
             this.trigger('g:batchLaunched', resp);
+            // es. dataset senza dataset_description.json: i job partono, i derivati escono dal dataset
+            (resp.warnings || []).forEach((w) => events.trigger('g:alert', {
+                icon: 'attention', text: w, type: 'warning', timeout: 12000,  // g:alert fa gia' l'escape
+            }));
             if (resp.skipped || resp.failed) {
                 // Non far sparire l'informazione in un alert a scomparsa: se
                 // qualcosa non è partito l'utente deve poter leggere perché.
@@ -371,9 +376,9 @@ const BatchLaunchDialog = View.extend({
         const rows = (resp.targets || [])
             .filter(t => t.dispatch !== 'queued')
             .map(t => `<tr>
-                <td>${t.path || t.sessionLabel || t.folderId}</td>
+                <td>${esc(t.path || t.sessionLabel || t.folderId)}</td>
                 <td>${badgeHtml(t.dispatch)}</td>
-                <td class="text-muted">${t.message || ''}</td>
+                <td class="text-muted">${esc(t.message || '')}</td>
             </tr>`).join('');
 
         this.$('.g-batch-body').html(`

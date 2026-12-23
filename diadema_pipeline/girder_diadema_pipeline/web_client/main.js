@@ -18,7 +18,11 @@ import './routes';
 import DiademaPanel      from './views/DiademaPanel';
 import DiademaResultsWidget from './views/ResultsWidget';
 import BatchPanel        from './views/BatchPanel';
-import { uiConfig, modeFor, makeCollapsible } from './views/panelMode';
+import { uiConfig as _uiConfig, modeFor, makeCollapsible } from './views/panelMode';
+import { loadToolManifests } from './views/tools/index';
+
+// i pannelli si montano dopo i manifest approvati: form e widget nascono gia' da quelli
+const uiConfig = () => loadToolManifests().then(() => _uiConfig());
 
 // ── 1a. Inietta il pannello nella Item View (item singolo) ─────────────────────
 wrap(ItemView, 'render', function (render) {

@@ -6,7 +6,7 @@ Il log del job (fasi, output del tool, causa dell'errore) lo vedono proprietario
 completo del tool e' caricato tra i derivati della sessione (lo legge chi ha READ sul dataset, che
 vede gia' le stesse etichette). Il log va sempre nel corpo dei PUT, mai nella query string.
 Nel logger del processo solo ID job/tool e tipo d'eccezione (clinical-data-rules).
-Contratto: `tests/test_worker.py`. Dipende solo da `girder_client` e dalla stdlib.
+Contratto: `tests/test_worker.py`. Dipende da `girder_client`, PyYAML (manifest) e dalla stdlib.
 """
 
 import hmac
@@ -200,13 +200,19 @@ class Context:
                 raise
 
 
-def _upload_tool_log(ctx, tool, job_id):
-    """Log completo del tool tra i derivati (`logs/<tool>-<job>.log`); un errore qui non cambia l'esito."""
+def _upload_tool_log(ctx, tool, job):
+    """Log completo del tool tra i derivati (`derivatives/<tool>/logs/sub-<pl>_ses-<sl>_<tool>-<job>.log`,
+    escluso da .bidsignore); un errore qui non cambia l'esito."""
+    job_id = job["_id"]
     if not ctx.tool_log or not os.path.exists(ctx.tool_log) or ctx._cancelled:
         return
     try:
         ctx.flush_tool_log()
-        dest = os.path.join(ctx.tmpdir, f"{tool}-{job_id}.log")
+        kw = job.get("kwargs") or {}
+        pl, sl = str(kw.get("participant_label", "")), str(kw.get("session_label", ""))
+        if not (re.fullmatch(r"[A-Za-z0-9]+", pl) and re.fullmatch(r"[A-Za-z0-9]+", sl)):
+            raise ValueError("labels")
+        dest = os.path.join(ctx.tmpdir, f"sub-{pl}_ses-{sl}_{tool}-{job_id}.log")
         os.replace(ctx.tool_log, dest)
         ctx.tool_log = None
         ctx.upload_derivative(dest, "logs")
@@ -229,14 +235,14 @@ def _handle(api_url, claim):
                 ctx.post_results(out)  # dentro la finestra heartbeat: la lease resta viva
         finally:
             ctx.stop_heartbeat()
-        _upload_tool_log(ctx, tool, job["_id"])
+        _upload_tool_log(ctx, tool, job)
         ctx.finish(SUCCESS)
     except Context.Cancelled:
         log.info("job %s tool %s cancelled", job["_id"], tool)
     except Exception as e:
         log.error("job %s tool %s failed: %s", job["_id"], tool, type(e).__name__)
         try:
-            _upload_tool_log(ctx, tool, job["_id"])
+            _upload_tool_log(ctx, tool, job)
             ctx.finish(ERROR, ctx._clip(f"Error: {type(e).__name__}: {e}\n") or None)
         except Exception as e2:
             log.error("job %s: final status not sent: %s", job["_id"], type(e2).__name__)
@@ -249,7 +255,7 @@ MAX_BODY = 1_000_000
 
 
 def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
-    """Server HTTP del worker: `GET /health`, `POST /jobs`; un job alla volta."""
+    """Server HTTP del worker: `GET /health`, `GET /manifest`, `POST /jobs`; un job alla volta."""
     handle = handle or _handle
     busy = threading.Lock()
 
@@ -269,10 +275,18 @@ def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
             return False
 
         def do_GET(self):
-            if self.path != "/health":
+            if self.path not in ("/health", "/manifest"):
                 return self._reply(404, {"message": "not found"})
-            if self._authorized():
-                self._reply(200, {"status": "busy" if busy.locked() else "idle", "tools": sorted(TASKS)})
+            if not self._authorized():
+                return
+            from diadema_worker.runner import MANIFESTS, digest  # qui: runner importa questo modulo
+
+            offered = {t: m for t, m in MANIFESTS.items() if t in TASKS}
+            if self.path == "/manifest":
+                return self._reply(200, offered)
+            # impronte dei manifest: Girder consegna un tool solo se coincide con quella approvata
+            self._reply(200, {"status": "busy" if busy.locked() else "idle", "tools": sorted(TASKS),
+                              "manifests": {t: digest(m) for t, m in offered.items()}})
 
         def do_POST(self):
             if self.path != "/jobs":

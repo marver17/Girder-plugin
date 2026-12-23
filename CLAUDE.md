@@ -177,6 +177,9 @@ relying on it blindly; this is a synthesis, not a guarantee every step is comple
 For a tool on the push model (F1.g) steps 1, 5, 6, 7 and 9 become: `run(ctx, params)` registered
 with `@register("<tool>")` in `diadema-worker/` (tool output via `ctx.open_tool_log()`), `"pull": True`
 in `_TOOL_CONFIG`, and the worker's URL and tools registered in the admin page (Workers section).
+With a manifest (F1.h, MRIQC first) the tool is described by `diadema_worker/manifests/<tool>.yaml`
+(params, command, results, display widgets) run by `runner.py`, validated by
+`girder_diadema_pipeline/manifest.py` and active only after the admin clicks Approve (Workers → Test).
 
 ### worker_entry.py is load-bearing
 

@@ -48,6 +48,8 @@ class PluginSettings:
     # ── Worker di calcolo (F1.g): Girder consegna i job a questi URL ──────────
     # Lista di {"name", "url", "tools": [...], "enabled": bool, "secret"}; secret generato se assente
     WORKERS = "diadema.workers"
+    # {tool: manifest} approvati dall'admin (F1.h): copia validata di GET {worker}/manifest
+    TOOL_MANIFESTS = "diadema.tool_manifests"
 
 
 # ── Default ──────────────────────────────────────────────────────────────────
@@ -134,6 +136,11 @@ def _default_launch_users():
 @setting_utilities.default(PluginSettings.WORKERS)
 def _default_workers():
     return []
+
+
+@setting_utilities.default(PluginSettings.TOOL_MANIFESTS)
+def _default_tool_manifests():
+    return {}
 
 
 # ── Validatori ───────────────────────────────────────────────────────────────
@@ -290,3 +297,13 @@ def _validate_workers(doc):
             "secret": secret or secrets.token_urlsafe(32),
         })
     doc["value"] = out
+
+
+@setting_utilities.validator(PluginSettings.TOOL_MANIFESTS)
+def _validate_tool_manifests(doc):
+    from .manifest import validate_manifest
+
+    value = doc["value"]
+    if not isinstance(value, dict):
+        raise ValidationException("tool_manifests must be an object {tool: manifest}", "value")
+    doc["value"] = {tool: validate_manifest(m, tool) for tool, m in value.items()}

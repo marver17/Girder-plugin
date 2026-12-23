@@ -584,8 +584,15 @@ _MRIQC_MODALITIES = {"t1w": "T1w", "t2w": "T2w", "bold": "bold", "dwi": "dwi"}
 def _build_mriqc_pull_kwargs(folder, p):
     """kwargs del job pull MRIQC: input risolti dal server (mai percorsi scelti dal client)."""
     from .pull_jobs import TOKEN_DAYS
+    from .settings import PluginSettings
     from .tasks._helpers import bids_detect_modality
 
+    # manifest approvato (F1.h): restringe modalita' e timeout; senza, valgono le regole fisse
+    manifest = (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).get("mriqc")
+    handled = set(manifest["inputs"]["modalities"]) if manifest else None
+    mparams = manifest["params"] if manifest else {}
+    if p.get("modality") and "modality" in mparams and p["modality"] not in mparams["modality"]["values"]:
+        raise RestException("modality not allowed by the MRIQC manifest", 400)
     selected = {f.strip() for f in (p.get("selectedFileIds") or "").split(",") if f.strip()}
     inputs = []
     for item in _list_session_nifti_items(folder):
@@ -600,6 +607,8 @@ def _build_mriqc_pull_kwargs(folder, p):
         modality = _MRIQC_MODALITIES.get((modality or "").lower())
         if not modality or (p.get("modality") and modality != p["modality"]):
             continue
+        if handled is not None and modality not in handled:
+            continue
         if selected and str(nifti["_id"]) not in selected:
             continue
         inputs.append(
@@ -608,6 +617,7 @@ def _build_mriqc_pull_kwargs(folder, p):
                 "file_id": str(nifti["_id"]),
                 "modality": modality,
                 "datatype": datatype,
+                "_name": nifti.get("name", ""),
             }
         )
     if not inputs:
@@ -626,32 +636,78 @@ def _build_mriqc_pull_kwargs(folder, p):
             label = cur["name"][4:]
     # il token dura TOKEN_DAYS: il timeout del tool resta sotto il giorno
     raw_timeout = p.get("timeout")
+    spec = mparams.get("timeout")
     try:
-        timeout = int(1800 if raw_timeout in (None, "") else raw_timeout)
+        timeout = int((spec["default"] if spec else 1800) if raw_timeout in (None, "") else raw_timeout)
     except (TypeError, ValueError):
         raise RestException("invalid timeout", 400)
     if timeout <= 0:
         raise RestException("timeout must be positive", 400)
+    if spec and not spec["min"] <= timeout <= spec["max"]:
+        raise RestException(f"timeout must be between {spec['min']} and {spec['max']} seconds", 400)
     timeout = min(timeout, TOKEN_DAYS * 86400 - 3600)
+    pl = label or "001"
+    sl = re.sub(r"^ses[-_]", "", folder["name"], flags=re.IGNORECASE)
+    # figure del report (mosaici, anche del volto) solo se i derivati stanno nel dataset della sessione:
+    # chi li legge vede gia' le immagini sorgente; altrove (radice esplicita o collection) no
+    _, root, root_type = _derivatives_root({"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder)
+    embed = root_type == "folder" and _is_dataset_root(root) and _is_ancestor(root, folder)
+    for it in inputs:  # nome BIDS originale (entita' acq-/run-/task-...) se coerente con sub/ses/modalita'
+        stem = _bids_stem(it.pop("_name"), pl, sl, it["modality"])
+        if stem:
+            it["stem"] = stem
     return {
         "tool_id": "mriqc",
-        "participant_label": label or "001",
-        "session_label": re.sub(r"^ses[-_]", "", folder["name"], flags=re.IGNORECASE),
+        "participant_label": pl,
+        "session_label": sl,
         "inputs": inputs,
         "timeout": timeout,
+        "embed_report_figures": embed,
     }
+
+
+def _is_ancestor(root, folder):
+    cur = folder
+    for _ in range(32):
+        if cur["_id"] == root["_id"]:
+            return True
+        if cur.get("parentCollection") != "folder":
+            return False
+        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        if not cur:
+            return False
+    return False
+
+
+_BIDS_ENTITY = r"_[a-z]+-[A-Za-z0-9]+"
+
+
+def _bids_stem(name, pl, sl, modality):
+    """`sub-<pl>[_ses-<sl>](_<entita'>-<valore>)*_<modalita'>` dal nome del file, o None."""
+    stem = re.sub(r"\.nii(\.gz)?$", "", name or "", flags=re.IGNORECASE)
+    ses = f"_ses-{re.escape(sl)}" if sl else ""
+    pattern = rf"sub-{re.escape(pl)}{ses}(?:{_BIDS_ENTITY})*_{re.escape(modality)}"
+    if modality == "bold" and "_task-" not in stem:  # BIDS: il bold vuole l'entita' task
+        return None
+    return stem if re.fullmatch(pattern, stem) else None
 
 
 def _check_pull_root(user, folder, tool_id, p):
     """Tool pull: la radice effettiva dei derivati (esplicita o implicita) deve esistere e
-    essere scrivibile dall'utente, cosi' l'errore emerge al lancio e non dopo l'esecuzione."""
+    essere scrivibile dall'utente, cosi' l'errore emerge al lancio e non dopo l'esecuzione.
+    Ritorna un avviso (o None) se la radice e' la collection: nessun dataset BIDS trovato."""
     if not _TOOL_CONFIG[tool_id].get("pull"):
         return
-    model, root, _ = _derivatives_root(
+    model, root, root_type = _derivatives_root(
         {"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder
     )
     if not model.hasAccess(root, user=user, level=AccessType.WRITE):
         raise RestException("No write permission on the derivatives root", 403)
+    if root_type == "collection":
+        # nessun dataset_description.json fra gli antenati: si lancia lo stesso, ma lo si dice
+        return ("No BIDS dataset root (dataset_description.json) found: the derivatives will be written "
+                f"under {root.get('name', 'the collection')}/derivatives, outside the dataset.")
+    return None
 
 
 def _processing_forbidden(folder, tool_id):
@@ -863,7 +919,56 @@ def _cancel_session_job(folder, tool_id):
 # 100 MiB: cherrypy limita comunque il corpo a server.max_request_body_size (default 100 MiB)
 _MAX_DERIVATIVE_BYTES = 100 * 1024 * 1024
 _DERIVATIVE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
-_DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "logs")  # logs: output completo del tool (F1.g)
+# report: HTML nella radice della pipeline (come MRIQC); logs: derivatives/<tool>/logs/, escluso da .bidsignore
+_DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "report", "logs")
+_BIDSIGNORE = "logs/\n*.html\n"
+
+
+def _pipeline_folder(root, root_type, tool, owner):
+    """`derivatives/<tool>` sotto la radice (creata se manca)."""
+    parent, parent_type = root, root_type
+    for part in ("derivatives", tool):
+        parent = Folder().createFolder(parent, part, parentType=parent_type, creator=owner, reuseExisting=True)
+        parent_type = "folder"
+    return parent
+
+
+def _ensure_text_item(folder, name, text, owner):
+    """Crea `name` nella cartella se non c'e' (un file gia' presente, magari dell'utente, non si tocca)."""
+    import io
+
+    from girder.models.upload import Upload
+
+    # reuseExisting: due risultati concorrenti non creano "dataset_description.json (1)"
+    item = Item().createItem(name, owner, folder, reuseExisting=True)
+    if next(Item().childFiles(item, limit=1), None) is not None:
+        return
+    data = text.encode()
+    Upload().uploadFromFile(io.BytesIO(data), len(data), name, "item", item, owner)
+
+
+def _ensure_derivative_dataset(job, folder, tool, results):
+    """BIDS-Derivatives: dataset_description.json (DatasetType, GeneratedBy) e .bidsignore della pipeline."""
+    from girder.models.user import User
+
+    from .settings import PluginSettings
+
+    owner = User().load(job["userId"], force=True)
+    model, root, root_type = _derivatives_root(job, folder)
+    pipeline = _pipeline_folder(root, root_type, tool, owner)
+    manifest = (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).get(tool) or {}
+    # `mriqc --version` stampa "MRIQC v25.1.0...": in GeneratedBy.Version va solo il numero
+    raw = str(results.get(f"{tool}_version") or "")
+    found = re.search(r"\d+(?:\.\d+)+\S*", raw)
+    description = {
+        "Name": _TOOL_CONFIG[tool]["title_prefix"],
+        "BIDSVersion": "1.9.0",
+        "DatasetType": "derivative",
+        "GeneratedBy": [{"Name": manifest.get("name") or tool,
+                         "Version": found.group(0) if found else (raw or "unknown")}],
+    }
+    _ensure_text_item(pipeline, "dataset_description.json", json.dumps(description, indent=2) + "\n", owner)
+    _ensure_text_item(pipeline, ".bidsignore", _BIDSIGNORE, owner)
 
 
 def _registered_pull_job(job_id):
@@ -955,6 +1060,8 @@ class DiademaResource(Resource):
         pull = PullJobs()
         self.route("GET", ("job", "stats"), pull.stats)
         self.route("POST", ("workers", "test"), pull.testWorker)
+        self.route("POST", ("workers", "manifest", "approve"), pull.approveManifest)
+        self.route("GET", ("tools",), self.getTools)
         self.route("POST", ("job", ":jobId", "force_cancelled"), self.forceJobCancelled)
         self.route("POST", ("job", ":jobId", "derivative"), self.uploadDerivative)
         self.route("POST", ("job", ":jobId", "results"), self.postResults)
@@ -1188,6 +1295,14 @@ class DiademaResource(Resource):
         job, folder, tool = _registered_pull_job(jobId)
         if not _DERIVATIVE_NAME_RE.fullmatch(name) or datatype not in _DERIVATIVE_DATATYPES:
             raise RestException("Invalid name or datatype", 400)
+        kwargs = job.get("kwargs") or {}
+        if isinstance(kwargs, str):
+            kwargs = json.loads(kwargs)
+        if not kwargs.get("participant_label") or not kwargs.get("session_label"):
+            raise RestException("sub/ses labels missing from the job", 409)
+        prefix = f"sub-{kwargs['participant_label']}_ses-{kwargs['session_label']}_"
+        if not name.startswith(prefix):  # nomi BIDS: entita' sub/ses del job in testa
+            raise RestException(f"The derivative name must start with {prefix}", 400)
         try:
             size = int(cherrypy.request.headers.get("Content-Length", ""))
         except ValueError:
@@ -1201,20 +1316,11 @@ class DiademaResource(Resource):
         if not model.hasAccess(root, user=owner, level=AccessType.WRITE):
             raise RestException("The owner no longer has WRITE on the derivatives root", 403)
 
-        kwargs = job.get("kwargs") or {}
-        if isinstance(kwargs, str):
-            kwargs = json.loads(kwargs)
-        if not kwargs.get("participant_label") or not kwargs.get("session_label"):
-            raise RestException("sub/ses labels missing from the job", 409)
-        parent, parent_type = root, root_type
-        for part in (
-            "derivatives", tool, f"sub-{kwargs['participant_label']}",
-            f"ses-{kwargs['session_label']}", datatype,
-        ):
-            parent = Folder().createFolder(
-                parent, part, parentType=parent_type, creator=owner, reuseExisting=True
-            )
-            parent_type = "folder"
+        parent = _pipeline_folder(root, root_type, tool, owner)
+        parts = {"report": (), "logs": ("logs",)}.get(
+            datatype, (f"sub-{kwargs['participant_label']}", f"ses-{kwargs['session_label']}", datatype))
+        for part in parts:
+            parent = Folder().createFolder(parent, part, parentType="folder", creator=owner, reuseExisting=True)
         # Stessa semantica di bids_upload_derivative: stesso nome = file sostituito
         item = Item().createItem(name, owner, parent, reuseExisting=True)
         old_files = list(Item().childFiles(item))
@@ -1300,6 +1406,10 @@ class DiademaResource(Resource):
             )
         # Gli item saltati dal worker (ancora attivi) tornano senza stato
         _propagate_session_status_to_items(folder["_id"], tool, {"status": "completed"})
+        try:
+            _ensure_derivative_dataset(job, folder, tool, results)
+        except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
+            logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"], type(e).__name__)
         return {"completed": True, "items": len(docs)}
 
     @access.user(scope=TokenScope.DATA_WRITE)
@@ -1583,7 +1693,7 @@ class DiademaResource(Resource):
         _validate_override_files(current_user, folder, run_params)
 
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
-        _check_pull_root(current_user, folder, toolId, run_params)
+        warning = _check_pull_root(current_user, folder, toolId, run_params)
         celery_task, task_kwargs = _build_session_task_kwargs(folder, toolId, run_params)
 
         # ── Controllo double-run: claim atomico dello stato 'queued' ──────────
@@ -1599,11 +1709,14 @@ class DiademaResource(Resource):
         cfg = _TOOL_CONFIG[toolId]
         soft_limit = _tool_soft_time_limit(toolId, task_kwargs)
         try:
-            return self._dispatchSessionTool(
+            out = self._dispatchSessionTool(
                 folder, toolId, cfg, current_user, celery_task, task_kwargs,
                 soft_time_limit=soft_limit,
                 derivatives_root_id=derivativesRootId or None,
             )
+            if warning:
+                out["warnings"] = [warning]
+            return out
         except Exception:
             # Rilascia il claim 'queued' per non bloccare i run successivi
             _release_session_claim(folder["_id"], toolId)
@@ -2037,7 +2150,7 @@ class DiademaResource(Resource):
         skip_completed = bool(body.get("skipCompleted", True))
         cfg = _TOOL_CONFIG[toolId]
 
-        results = []
+        results, warnings = [], []
         for raw in raw_targets:
             folder_id = raw.get("folderId") if isinstance(raw, dict) else raw
             entry = {
@@ -2082,7 +2195,9 @@ class DiademaResource(Resource):
 
             # kwargs PRIMA del claim: un target senza input o con kwargs non costruibili resta intatto
             try:
-                _check_pull_root(user, folder, toolId, run_params)
+                warning = _check_pull_root(user, folder, toolId, run_params)
+                if warning and warning not in warnings:
+                    warnings.append(warning)
                 celery_task, task_kwargs = _build_session_task_kwargs(folder, toolId, run_params)
             except RestException as exc:
                 entry["message"] = exc.message
@@ -2141,7 +2256,7 @@ class DiademaResource(Resource):
                 )
 
         counts = _count_by(results, "dispatch")
-        return {
+        out = {
             "batch_id": batch_id,
             "tool": toolId,
             "queued": counts.get(DISPATCH_QUEUED, 0),
@@ -2149,6 +2264,9 @@ class DiademaResource(Resource):
             "failed": counts.get(DISPATCH_FAILED, 0),
             "targets": results,
         }
+        if warnings:
+            out["warnings"] = warnings
+        return out
 
     @access.user(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(
@@ -2288,6 +2406,16 @@ class DiademaResource(Resource):
         ]
 
     # ── Settings endpoints ────────────────────────────────────────────────────
+
+    @access.user
+    @autoDescribeRoute(
+        Description("Approved tool manifests, without command: launch form and results widgets (F1.h).")
+    )
+    def getTools(self, params):
+        from .manifest import public_view
+        from .settings import PluginSettings
+
+        return {t: public_view(m) for t, m in (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).items()}
 
     @access.user
     @autoDescribeRoute(

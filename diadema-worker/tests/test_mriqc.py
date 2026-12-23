@@ -55,20 +55,30 @@ class FakeProc:
             if p.is_file():
                 env.layout[p.relative_to(inp).as_posix()] = p.read_bytes()
         if env.exit_code == 0 and not env.hang:
-            self._write_output(Path(cmd[2]))
+            self._write_output(inp, Path(cmd[2]))
         out = kw.get("stdout")
         if hasattr(out, "write"):  # output del tool su file (F1.g)
             out.write(f"mriqc sintetico avviato\x1b[0m\n{env.stderr}".encode())
 
     @staticmethod
-    def _write_output(out):
-        specs = [("anat", "sub-001_ses-01_T1w", {"snr": 12.5, "cjv": float("nan")}),
-                 ("func", "sub-001_ses-01_task-rest_bold", {"fd_mean": 0.25, "tsnr": float("inf")})]
-        for dt, stem, metrics in specs:
-            d = out / "sub-001" / "ses-01" / dt
+    def _write_output(inp, out):
+        """Come MRIQC: per ogni input `<stem>.nii.gz` scrive `sub-*/ses-*/<dt>/<stem>.json` e `<stem>.html`."""
+        metrics_by_mod = {"T1w": {"snr": 12.5, "cjv": float("nan")},
+                          "bold": {"fd_mean": 0.25, "tsnr": float("inf")}}
+        for nii in sorted(inp.rglob("*.nii.gz")):
+            stem, rel = nii.name[:-len(".nii.gz")], nii.parent.relative_to(inp)
+            d = out / rel
             d.mkdir(parents=True, exist_ok=True)
+            metrics = metrics_by_mod.get(stem.rsplit("_", 1)[1], {"snr": 1.0})
             (d / f"{stem}.json").write_text(json.dumps(metrics))  # scrive NaN/Infinity come MRIQC
-            (out / f"{stem}.html").write_text(f"<html>report sintetico {stem}</html>")
+            # come MRIQC: figure in file separati, richiamate con percorsi relativi
+            fig = out / "sub-001" / "figures" / f"{stem}_desc-zoomed.svg"
+            fig.parent.mkdir(parents=True, exist_ok=True)
+            fig.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+            (out / f"{stem}.html").write_text(
+                f'<html>report sintetico {stem}<img src="./sub-001/figures/{fig.name}">'
+                f'<a href="./sub-001/figures/{fig.name}">x</a><object data="../../etc/passwd.svg"></object>'
+                f'<img src="./sub-001/figures/missing.svg"><a href="#About">a</a></html>')
 
     def poll(self):
         self.polls += 1
@@ -106,12 +116,18 @@ class MriqcEnv:
         return Path(self.cmd[1]).parent
 
 
-@pytest.fixture
-def mq(registry, monkeypatch):
-    """Importa `diadema_worker.mriqc` dentro il test (fallisce per-test se manca) e fa i finti."""
-    import diadema_worker.mriqc as mod
+@pytest.fixture(params=["python", "generic"])
+def mq(registry, monkeypatch, request):
+    """Ogni test gira due volte: `mriqc.py` e runner generico col manifest `mriqc.yaml` (parita')."""
+    import diadema_worker.mriqc as legacy
+    import diadema_worker.runner as runner
 
-    registry["mriqc"] = mod.run  # il registro e' isolato; la registrazione vera e' coperta dal test 1
+    if request.param == "python":
+        mod, registry["mriqc"] = legacy, legacy.run  # registro isolato; quella vera e' nel test 1
+    else:
+        mod, m = runner, runner.MANIFESTS["mriqc"]
+        # manifest approvato: Girder mette l'impronta nei kwargs alla consegna
+        registry["mriqc"] = lambda ctx, p: runner.run_manifest(ctx, {**p, "manifest_digest": runner.digest(m)}, m)
     env = MriqcEnv()
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: FakeProc(env, cmd, **kw))
     monkeypatch.setattr(os, "getpgid", lambda pid: 999)
@@ -129,7 +145,8 @@ def mq(registry, monkeypatch):
 
 def _add(girder, jid="j1", inputs=INPUTS, **over):
     girder.files.update({F_T1: NII_GZ, F_BOLD: NII_RAW})
-    kw = {"participant_label": "001", "session_label": "01", "timeout": 60, "inputs": inputs, **over}
+    kw = {"participant_label": "001", "session_label": "01", "timeout": 60, "inputs": inputs,
+          "embed_report_figures": True, **over}
     girder.add_job(jid, "mriqc", caps=["mriqc"], **kw)
 
 
@@ -196,9 +213,16 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     assert Path(cmd[1]).parent == Path(cmd[2]).parent == work.parent
     # upload coi JOB token e datatype giusto
     got = {(d["name"], d["datatype"]) for d in girder.derivatives}
-    assert got == {("sub-001_ses-01_T1w.json", "anat"), ("sub-001_ses-01_T1w.html", "anat"),
+    # layout BIDS-Derivatives: metriche in sub-/ses-/<dt>/, report alla radice, log in logs/ (.bidsignore)
+    assert got == {("sub-001_ses-01_T1w.json", "anat"), ("sub-001_ses-01_T1w.html", "report"),
                    ("sub-001_ses-01_task-rest_bold.json", "func"),
-                   ("sub-001_ses-01_task-rest_bold.html", "func"), ("mriqc-j1.log", "logs")}
+                   ("sub-001_ses-01_task-rest_bold.html", "report"), ("sub-001_ses-01_mriqc-j1.log", "logs")}
+    # report autosufficiente: figure incorporate, fuori-cartella e mancanti restano come erano
+    (report,) = [d["body"].decode() for d in girder.derivatives if d["name"] == "sub-001_ses-01_T1w.html"]
+    assert report.count('src="data:image/svg+xml;base64,') == 1 and 'src="./sub-001/figures/sub-001' not in report
+    assert 'href="./sub-001/figures/sub-001_ses-01_T1w_desc-zoomed.svg"' in report  # link lasciati com'erano
+    assert 'data="../../etc/passwd.svg"' in report and 'src="./sub-001/figures/missing.svg"' in report
+    assert 'href="#About"' in report
     (tool_log,) = [d for d in girder.derivatives if d["datatype"] == "logs"]
     assert tool_log["body"].startswith(b"mriqc sintetico avviato")
     # log del job: fasi e output del tool
@@ -249,7 +273,7 @@ def test_05_exit_diverso_da_zero_error_con_stderr_nel_log(girder, run_worker, mq
     assert girder.final_statuses("j1") == [ERROR]
     assert girder.results_posts == []
     # F1.g: lo stderr va nel log del job e il log intero tra i derivati, anche su errore
-    assert [(d["name"], d["datatype"]) for d in girder.derivatives] == [("mriqc-j1.log", "logs")]
+    assert [(d["name"], d["datatype"]) for d in girder.derivatives] == [("sub-001_ses-01_mriqc-j1.log", "logs")]
     assert SECRET_STDERR.encode() in girder.derivatives[0]["body"]
     assert SECRET_STDERR in girder.put_text()
     assert "MRIQC failed (exit 1)" in girder.put_text()
@@ -446,3 +470,60 @@ def test_18_progress_periodico_durante_il_poll(girder, run_worker, mq, monkeypat
     run_worker("--max-tasks", "1")
     running = [p for p in girder.puts if p["params"].get("progressMessage") == "MRIQC running"]
     assert len(running) >= 3  # 1 iniziale + periodici
+
+
+# ── nomi BIDS degli input ────────────────────────────────────────────────────
+
+
+def test_19_nome_bids_originale_con_entita_e_due_run_della_stessa_modalita(girder, run_worker, mq):
+    """Lo `stem` mandato dal server conserva acq-/run-: due T1w non si sovrascrivono piu'."""
+    env, _ = mq
+    run2 = {"item_id": "e5" * 12, "file_id": "e6" * 12, "modality": "T1w", "datatype": "anat",
+            "stem": "sub-001_ses-01_acq-mprage_run-2_T1w"}
+    girder.files["e6" * 12] = NII_GZ
+    inputs = [{**INPUTS[0], "stem": "sub-001_ses-01_acq-mprage_run-1_T1w"}, run2,
+              {**INPUTS[1], "stem": "sub-001_ses-01_task-nback_bold"}]
+    _add(girder, inputs=inputs)
+    run_worker("--max-tasks", "1")
+    assert set(env.layout) >= {"sub-001/ses-01/anat/sub-001_ses-01_acq-mprage_run-1_T1w.nii.gz",
+                               "sub-001/ses-01/anat/sub-001_ses-01_acq-mprage_run-2_T1w.nii.gz",
+                               "sub-001/ses-01/func/sub-001_ses-01_task-nback_bold.nii.gz"}
+    names = {d["name"] for d in girder.derivatives}
+    assert {"sub-001_ses-01_acq-mprage_run-2_T1w.json", "sub-001_ses-01_acq-mprage_run-2_T1w.html",
+            "sub-001_ses-01_task-nback_bold.json"} <= names
+    items = girder.results_posts[0]["payload"]["items"]
+    assert set(items) == {I_T1, "e5" * 12, I_BOLD} and _find(items["e5" * 12], "snr") == [12.5]
+
+
+@pytest.mark.parametrize("stem", ["../../x_T1w", "sub-002_ses-01_T1w", "sub-001_ses-01_bold", "sub-001_ses-01_acq-a b_T1w"])
+def test_20_stem_non_coerente_si_ricostruisce_dalla_modalita(girder, run_worker, mq, stem):
+    env, _ = mq
+    _add(girder, inputs=[{**INPUTS[0], "stem": stem}])
+    run_worker("--max-tasks", "1")
+    assert "sub-001/ses-01/anat/sub-001_ses-01_T1w.nii.gz" in env.layout
+    assert girder.final_statuses("j1") == [SUCCESS]
+
+
+def test_21_bold_senza_task_prende_task_rest(girder, run_worker, mq):
+    env, _ = mq
+    _add(girder, inputs=[{**INPUTS[1], "stem": "sub-001_ses-01_run-1_bold"}])
+    run_worker("--max-tasks", "1")
+    assert "sub-001/ses-01/func/sub-001_ses-01_task-rest_bold.nii.gz" in env.layout
+
+
+def test_22_figure_solo_se_il_server_lo_consente(girder, run_worker, mq):
+    """Derivati fuori dal dataset della sessione: chi li legge potrebbe non vedere le immagini sorgente."""
+    _add(girder, embed_report_figures=False)
+    run_worker("--max-tasks", "1")
+    (report,) = [d["body"].decode() for d in girder.derivatives if d["name"] == "sub-001_ses-01_T1w.html"]
+    assert "data:image" not in report and 'src="./sub-001/figures/' in report
+
+
+def test_23_report_troppo_grande_resta_senza_figure(girder, run_worker, mq, monkeypatch):
+    import diadema_worker.report as rep
+
+    monkeypatch.setattr(rep, "MAX_REPORT_BYTES", 100)
+    _add(girder)
+    run_worker("--max-tasks", "1")
+    (report,) = [d["body"].decode() for d in girder.derivatives if d["name"] == "sub-001_ses-01_T1w.html"]
+    assert "data:image" not in report and girder.final_statuses("j1") == [SUCCESS]

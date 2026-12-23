@@ -343,6 +343,16 @@ validazione"; I6 defacing opzionale. Post-alfa: DICOM→BIDS, zip.
   privato anche se la radice "BIDS staging" è condivisa. Il download di una cartella da Girder mette i file
   di un item con più file sotto il nome dell'item: per un layout BIDS (I4) i percorsi si ricostruiscono dai
   nomi dei file.
+- **D1 fatto (2026-12-23), non committato:** indice dei dataset su Mongo. `dataset_description.json` filtrato
+  (`description.py`, campi e tipi chiusi) nel campo `bids` della cartella radice, esposto a READ; aggiornato
+  all'upload del file (`data.process`; i derivati scritti da BIDS Hive solo se `bids_import` è installato nella
+  stessa istanza Girder), a cancellazione, rinomina e spostamento della descrizione (eventi `model.item.*` e
+  `model.file.remove`), alla promozione e con `POST /bids_import/dataset/:id/index`; la ricerca esclude gli
+  staging non promossi (`includeStaging`). Una copia di cartella non porta l'indice: si rifà con `/index`. `GET /bids_import/dataset/:id` e `GET /bids_import/datasets`
+  (filtri `datasetType`, `name`, `bidsVersion`, `generatedBy`, paginazione, permessi Girder): interrogabile
+  da girder_client. Alla promozione `bidsImport` salva anche soggetti, sessioni e file. Prossimi: D2 scheda
+  nel web client (e `bids_import` nelle immagini), D3 elenco dei derivati, D4 README/CHANGES, D5
+  `participants.tsv` (vedi decisione).
 - Limiti: `.bidsignore` non applicato; controllo sincrono sull'intero albero (da spostare se i dataset
   diventano molto grandi); nessuna lista degli staging né annullamento dedicato (si usa la cartella);
   non installato negli stack di deploy (Dockerfile ed entrypoint elencano tre plugin).

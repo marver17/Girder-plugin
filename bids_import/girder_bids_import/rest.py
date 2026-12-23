@@ -4,7 +4,6 @@ finche' non viene promossa. La promozione la sposta nella destinazione con i per
 come se fosse stata creata li'. Nei log di processo solo ID: i nomi dei file sono dati clinici.
 """
 import datetime
-import json
 import logging
 import re
 
@@ -20,13 +19,13 @@ from girder.models.folder import Folder
 from girder.models.item import Item
 
 from .check import check_paths
+from .dataset import index_dataset, read_description
 
 logger = logging.getLogger("girder.plugins.bids_import")
 
 STAGING_ROOT = "BIDS staging"
 _DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _NIFTI = (".nii.gz", ".nii")
-_MAX_DESCRIPTION_BYTES = 1024 * 1024
 
 
 def _destination(user, dest_type, dest_id, level=AccessType.WRITE):
@@ -92,23 +91,8 @@ def _walk(folder, prefix=""):
         yield from _walk(sub, f"{prefix}{sub['name']}/")
 
 
-def _read_description(folder):
-    item = Item().findOne({"folderId": folder["_id"], "name": "dataset_description.json"})
-    if item is None:
-        return None
-    file = next(Item().childFiles(item, limit=1), None)
-    # anche i link (linkUrl, nessun assetstore): non sono un file del dataset
-    if file is None or file.get("linkUrl") or file.get("size") is None or file["size"] > _MAX_DESCRIPTION_BYTES:
-        return False
-    try:
-        with File().open(file) as fh:
-            return json.loads(fh.read().decode("utf-8"))
-    except (ValueError, UnicodeDecodeError, OSError):
-        return False
-
-
 def _check(folder):
-    return check_paths([path for path, _ in _walk(folder)], _read_description(folder))
+    return check_paths([path for path, _ in _walk(folder)], read_description(folder))
 
 
 def _group_sidecars(folder):
@@ -147,6 +131,9 @@ class BidsImportResource(Resource):
         self.route("POST", ("staging",), self.createStaging)
         self.route("GET", ("staging", ":id", "check"), self.checkStaging)
         self.route("POST", ("staging", ":id", "promote"), self.promoteStaging)
+        self.route("GET", ("dataset", ":id"), self.getDataset)
+        self.route("POST", ("dataset", ":id", "index"), self.indexDataset)
+        self.route("GET", ("datasets",), self.findDatasets)
 
     @access.user(scope=TokenScope.DATA_WRITE)
     @filtermodel(model=Folder)
@@ -220,8 +207,11 @@ class BidsImportResource(Resource):
         # i permessi della destinazione, su tutto il sottoalbero: come se il dataset fosse nato li'
         folder = _apply_access(folder, dest.get("access", {}), bool(dest.get("public")))
         folder["bidsImport"] = {**info, "promoted": datetime.datetime.now(datetime.timezone.utc),
-                                "warnings": len(report["warnings"])}
+                                "warnings": len(report["warnings"]), "subjects": report["subjects"],
+                                "sessions": report["sessions"], "files": report["files"]}
         folder = Folder().save(folder)
+        index_dataset(folder)  # dopo il save: il documento caricato prima non deve sovrascrivere `bids`
+        folder = Folder().load(folder["_id"], force=True)
 
         # ingest dei NIfTI che ora hanno il sidecar nello stesso item (nifti_viewer ascolta data.process).
         # info ridotta a file e assetstore: un listener che legge anche `upload` qui non lo trova
@@ -230,3 +220,50 @@ class BidsImportResource(Resource):
         logger.info("BIDS staging %s promoted by user %s (%d warnings)", folder["_id"], user["_id"],
                     len(report["warnings"]))
         return {"folder": Folder().filter(folder, user), **report}
+
+    @access.public(scope=TokenScope.DATA_READ)
+    @autoDescribeRoute(
+        Description("BIDS description of a dataset folder, as indexed from its dataset_description.json.")
+        .notes("present=false when the folder is not a BIDS dataset root (or was never indexed).")
+        .modelParam("id", "The dataset root folder.", model=Folder, level=AccessType.READ)
+    )
+    def getDataset(self, folder):
+        bids = folder.get("bids")
+        return {"folderId": folder["_id"], "present": bids is not None, **(bids or {})}
+
+    @access.user(scope=TokenScope.DATA_WRITE)
+    @autoDescribeRoute(
+        Description("Read dataset_description.json again and update the dataset index.")
+        .modelParam("id", "The dataset root folder.", model=Folder, level=AccessType.WRITE)
+    )
+    def indexDataset(self, folder):
+        bids = index_dataset(folder)
+        return {"folderId": folder["_id"], "present": bids is not None, **(bids or {})}
+
+    @access.public(scope=TokenScope.DATA_READ)
+    @filtermodel(model=Folder)
+    @autoDescribeRoute(
+        Description("Find BIDS datasets you can read.")
+        .notes("Filters combine with AND. The result is the dataset folders with their `bids` field.")
+        .param("datasetType", "raw or derivative.", required=False, enum=["raw", "derivative"])
+        .param("name", "Substring of the dataset Name (case-insensitive).", required=False)
+        .param("bidsVersion", "Exact BIDSVersion.", required=False)
+        .param("generatedBy", "Pipeline name in GeneratedBy (exact).", required=False)
+        .param("includeStaging", "Also list staging folders not yet promoted.", required=False,
+               dataType="boolean", default=False)
+        .pagingParams(defaultSort="bids.description.Name")
+    )
+    def findDatasets(self, datasetType, name, bidsVersion, generatedBy, includeStaging, limit, offset, sort):
+        q = {"bids": {"$exists": True}}
+        if not includeStaging:  # uno staging non e' ancora un dataset pubblicato
+            q["$or"] = [{"bidsImport": {"$exists": False}}, {"bidsImport.promoted": {"$exists": True}}]
+        if datasetType:
+            q["bids.description.DatasetType"] = datasetType
+        if name:
+            q["bids.description.Name"] = {"$regex": re.escape(name), "$options": "i"}
+        if bidsVersion:
+            q["bids.description.BIDSVersion"] = bidsVersion
+        if generatedBy:
+            q["bids.description.GeneratedBy.Name"] = generatedBy
+        return Folder().findWithPermissions(q, sort=sort, user=self.getCurrentUser(), level=AccessType.READ,
+                                            limit=limit, offset=offset)

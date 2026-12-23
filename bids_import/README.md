@@ -13,3 +13,21 @@ Il sidecar sta nello stesso item del NIfTI, come si aspettano nifti_viewer e le 
 di una cartella da Girder mette però i file di un item con più file sotto il nome dell'item
 (`anat/sub-01_T1w.nii.gz/sub-01_T1w.json`): per un layout BIDS si ricostruiscono i percorsi dai nomi
 dei file (come fanno i worker), non dal download della cartella.
+
+## Indice dei dataset (D1)
+
+Ogni cartella che contiene un `dataset_description.json` (dataset raw, `derivatives/<pipeline>/`) ha il
+campo `bids`, scritto solo dal server: descrizione filtrata (campi e tipi chiusi, testi e liste limitati),
+`valid`, `readable`, `isDerivative`, `indexed`. Si aggiorna quando il file viene caricato (anche dai worker)
+e alla promozione; `POST /bids_import/dataset/:id/index` lo rifà a mano.
+
+```python
+import girder_client
+gc = girder_client.GirderClient(apiUrl="https://<girder>/api/v1")
+gc.authenticate(apiKey="...")
+gc.get("bids_import/datasets", parameters={"datasetType": "derivative", "generatedBy": "MRIQC"})
+gc.get("bids_import/datasets", parameters={"name": "study", "limit": 50, "offset": 0})
+gc.getFolder(folder_id)["bids"]["description"]["Name"]
+```
+
+La ricerca restituisce solo i dataset che l'utente può leggere.

@@ -66,7 +66,7 @@ def test_catalog(h):
     assert h.mriqc.id == "mriqc" and h.bids_validator.id == "bids-validator"
     assert not hasattr(h, "freesurfer")
     assert "bids_validator" in dir(h)
-    with pytest.raises(girder_bids.ToolNotAvailable, match="whole dataset"):
+    with pytest.raises(girder_bids.ParameterError, match="whole dataset"):
         h.bids_validator.run(ses(h))
 
 

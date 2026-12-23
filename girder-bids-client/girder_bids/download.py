@@ -43,10 +43,12 @@ def _child(gc, parent_id, parent_type, name):
     return next(iter(gc.listFolder(parent_id, parentFolderType=parent_type, name=name)), None)
 
 
-def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, written=None, tree_job=None):
+def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, written=None, tree_job=None,
+                      keep=None):
     """`<root>/derivatives/<tool>/` in `dest`. Con `sub`/`ses` (nomi delle cartelle) solo quella sessione:
     il suo sottoalbero piu' i file di radice e di logs/ col suo prefisso (i report HTML di MRIQC).
-    `tree_job` (tool che caricano una cartella per soggetto): sottoalbero `sub-X_ses-Y/` e solo il log di quel job."""
+    `tree_job` (tool che caricano una cartella per soggetto): sottoalbero `sub-X_ses-Y/` e solo il log di quel job.
+    `keep` = (filtro radice, filtro logs/): solo quei file (analisi di gruppo)."""
     pipeline = _child(gc, root_id, root_type, "derivatives")
     pipeline = pipeline and _child(gc, pipeline["_id"], "folder", tool)
     if not pipeline:
@@ -78,6 +80,8 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
                 # resolve(): un symlink gia' presente in dest non deve portare la scrittura fuori
                 if not safe_name(f["name"]) or not target.resolve().is_relative_to(dest):
                     raise GirderBidsError(f"Unsafe file name, not downloaded (file {f['_id']})")
+                if written.get(str(target).casefold()) == f["_id"]:
+                    continue  # gia' scaricato da un'altra sessione del batch (config-*.toml, description)
                 claim(target, f["_id"])
                 gc.downloadFile(f["_id"], str(target))
                 done.append(target)
@@ -91,6 +95,12 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
             tree(child["_id"], local / child["name"])
 
     with gc.session():
+        if keep:
+            files_of(pipeline["_id"], dest, keep[0])
+            logs = _child(gc, pipeline["_id"], "folder", "logs")
+            if logs:
+                files_of(logs["_id"], dest / "logs", keep[1])
+            return done
         if wanted is None:
             tree(pipeline["_id"], dest)
             return done
@@ -100,8 +110,15 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
                  lambda n: n in ("dataset_description.json", ".bidsignore") or bool(mine.match(n)))
         logs = _child(gc, pipeline["_id"], "folder", "logs")
         if logs:
+            # config-<data>_<uuid>.toml (MRIQC 26) non dice di che sessione e': si scaricano tutti
             files_of(logs["_id"], dest / "logs",
-                     lambda n: bool(mine.match(n)) and (not tree_job or n.endswith(f"-{tree_job}.log")))
+                     lambda n: (bool(mine.match(n)) and (not tree_job or n.endswith(f"-{tree_job}.log")))
+                     or (not tree_job and n.startswith("config-") and n.endswith(".toml")))
+        # figure dei report MRIQC: sub-X/figures/, fuori dalla cartella della sessione
+        subject = None if tree_job else _child(gc, pipeline["_id"], "folder", wanted[0])
+        figures = subject and _child(gc, subject["_id"], "folder", "figures")
+        if figures:
+            files_of(figures["_id"], dest / wanted[0] / "figures", lambda n: bool(mine.match(n)))
         parts = (prefix,) if tree_job else wanted
         folder, local = pipeline, dest
         for part in parts:

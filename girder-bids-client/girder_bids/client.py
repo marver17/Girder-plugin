@@ -18,7 +18,17 @@ from .errors import (
     translate,
 )
 from .history import history
-from .jobs import Run, Validation, already_active, bids_path, job_tool, launch_batch, launch_run
+from .jobs import (
+    DatasetRun,
+    Run,
+    Validation,
+    already_active,
+    bids_path,
+    job_tool,
+    launch_batch,
+    launch_dataset,
+    launch_run,
+)
 from .upload import upload
 
 _OBJECT_ID = re.compile(r"[0-9a-fA-F]{24}")
@@ -60,10 +70,11 @@ class _Folder:
         self._path = self._path or bids_path(self.hive, doc=self.doc)
         return f"<{type(self).__name__} {self._path} id={self.id}>"
 
-    def history(self, tool=None):
-        """Job (tuoi, o tutti quelli che Girder ti lascia vedere) su questa cartella e le sue sessioni, dal
-        piu' recente: dizionari con job_id, tool, status, created, user, session, params, version."""
-        return history(self, tool)
+    def history(self, tool=None, limit=50):
+        """Job di tutti gli utenti su questa cartella e le sue sottocartelle leggibili, dal piu' recente (al
+        massimo `limit`, fino a 500): dizionari con job_id, tool, status, created, user, session, params,
+        version, superseded_by, batch_id."""
+        return history(self, tool, limit)
 
     def _child(self, cls, prefix, label, children=None):
         """Sottocartella `<prefix>-<label>`; l'etichetta vale con o senza prefisso."""
@@ -96,9 +107,13 @@ class Dataset(_Folder):
         return [s for sub in self.subjects() for s in sub.sessions()]
 
     def download_derivatives(self, tool, dest):
-        """Tutta `derivatives/<tool>/` del dataset in `dest`, con lo stesso layout. Ritorna i percorsi."""
+        """Tutta `derivatives/<tool>/` del dataset in `dest`, con lo stesso layout. Ritorna i percorsi.
+        Per mriqc-group, che scrive dentro quelli di MRIQC, e' `derivatives/mriqc/`."""
+        tool = self.hive._tool_id(tool)
+        found = self.hive.tools().get(tool)
+        tool = (found and (found.manifest.get("inputs") or {}).get("derivative")) or tool
         with translate():
-            return download_pipeline(self.hive.gc, self.id, "folder", self.hive._tool_id(tool), dest)
+            return download_pipeline(self.hive.gc, self.id, "folder", tool, dest)
 
 
 class Subject(_Folder):
@@ -193,13 +208,14 @@ class Tool:
     def _usage(self):
         call = f"h.{self.id.replace('-', '_')}.{self._method or 'run'}"
         lines = [f"{self.cli or self.id}: {self.manifest.get('description') or ''}",
-                 "Launch with h.validate(dataset); parameters are not accepted." if self._dataset_level() else
+                 f"usage: {call}(dataset, force=False, **params)" if self._dataset_level() else
                  f"usage: {call}(session | subject | dataset, force=False, skip_completed=True, **params)",
                  "", "parameters (Python name, CLI flag, type, default, accepted values):"]
         for name, spec in self._specs.items():
             if "values" in spec or "allowed" in spec:
                 accepted = ", ".join(map(str, spec.get("values") or spec.get("allowed")))
                 accepted = f"list of: {accepted}" if spec["type"] == "flags" else accepted
+                accepted = f"one or a list of: {accepted}" if spec.get("multiple") else accepted
             elif "min" in spec or "max" in spec:
                 accepted = f"{spec.get('min', '')}..{spec.get('max', '')}"
             else:
@@ -219,6 +235,8 @@ class Tool:
     def _unknown(self, name):
         """Errore per un parametro sconosciuto, con il nome Python piu' probabile."""
         wanted = name.lstrip("-").lower()
+        if not wanted:  # "--" o "--=x"
+            return ParameterError(f"{self.id}: empty parameter name. Parameters: {list(self._specs)}")
         hint = ""
         for known, spec in self._specs.items():
             if (spec.get("flag") or "").lstrip("-").lower() == wanted:
@@ -244,8 +262,11 @@ class Tool:
             if spec is None:
                 raise self._unknown(name)
             kind = spec["type"]
-            if kind == "enum" and value not in spec["values"]:
-                raise ParameterError(f"{name} must be one of {spec['values']}")
+            if kind == "enum":
+                many = spec.get("multiple") and isinstance(value, (list, tuple))
+                if any(v not in spec["values"] for v in (value if many else [value])):
+                    raise ParameterError(f"{name} must be one of {spec['values']}")
+                value = list(value) if many else value
             if kind == "boolean" and type(value) is not bool:
                 raise ParameterError(f"{name} must be True or False")
             if kind in ("integer", "float"):
@@ -340,12 +361,21 @@ class Tool:
         return nifti[0]
 
     def run(self, target, /, *, force=False, skip_completed=True, **params):
-        """`Session` -> `Run`; `Subject`/`Dataset` -> `Batch` sulle loro sessioni.
+        """`Session` -> `Run`; `Subject`/`Dataset` -> `Batch` sulle loro sessioni. I tool di livello dataset
+        (es. mriqc-group) vogliono un `Dataset` e ritornano una `DatasetRun` (bids-validator: `Validation`).
 
         `force` rilancia anche con un job attivo; `skip_completed` vale solo per il batch.
         """
         if self._dataset_level():
-            raise ToolNotAvailable(f"{self.id} works on a whole dataset: use h.validate(dataset)")
+            if not isinstance(target, Dataset):
+                raise ParameterError(f"{self.id} works on a whole dataset: pass h.dataset(...)")
+            params = self.check_params(params)
+            if self.id == "bids-validator":
+                if params:
+                    raise ParameterError("bids-validator accepts no parameters: the server uses the defaults")
+                return self.hive.validate(target, force)
+            # la route del dataset accetta solo timeout (unico parametro ammesso in un manifest dataset)
+            return launch_dataset(self.hive, self.id, target, params.get("timeout"), force, self.command(params))
         files = self._role_files(params)
         if files and not isinstance(target, Session):
             raise ParameterError(f"Input files ({', '.join(files)}) can be chosen only when launching one session")
@@ -399,7 +429,7 @@ class Hive:
         return name
 
     def job(self, job_id):
-        """Riaggancia un job: `Run` (o `Validation`) con tool e cartella ricavati dal job stesso."""
+        """Riaggancia un job: `Run` (o `DatasetRun`, `Validation`) con tool e cartella ricavati dal job stesso."""
         if not isinstance(job_id, str) or not _OBJECT_ID.fullmatch(job_id):
             raise NotFound("Expected a Girder job id")
         with translate():
@@ -413,16 +443,19 @@ class Hive:
         folder_id = ref.removeprefix("#folder/") or job.get("sessionFolderId")
         if not folder_id:
             raise NotFound(f"Job {job_id} does not record its session folder: use session.run_of('{tool}')")
-        if meta.get("target") and tool == "bids-validator":
-            return Validation(self, folder_id, job_id)
+        if meta.get("target"):
+            if tool == "bids-validator":
+                return Validation(self, folder_id, job_id)
+            return DatasetRun(self, tool, folder_id, job_id)
         return Run(self, tool, folder_id, job_id)
 
-    def upload(self, local_dir, destination, name=None, validate=True, verbose=True):
+    def upload(self, local_dir, destination, name=None, validate=True, verbose=True, prune=False):
         """Carica un dataset BIDS locale e lo pubblica in `destination` (collection o cartella: percorso, id
         o oggetto). Ritorna il `Dataset`, con `.warnings` (struttura) e `.validation` (o None).
 
-        Passa per uno staging privato: se si interrompe, rilanciando lo stesso comando si riprende."""
-        return upload(self, local_dir, destination, name, validate, verbose)
+        Passa per uno staging privato: se si interrompe, rilanciando lo stesso comando si riprende. Se lo staging
+        ha file che in `local_dir` non ci sono piu', ci si ferma con `Conflict`: `prune=True` li cancella."""
+        return upload(self, local_dir, destination, name, validate, verbose, prune)
 
     def _folder(self, cls, ref):
         """Cartella da percorso Girder (`/collection/...`, `/user/...`) o id."""

@@ -13,10 +13,10 @@ from .errors import (
     ToolNotAvailable,
     WaitTimeout,
 )
-from .jobs import Batch, Run, Validation
+from .jobs import Batch, DatasetRun, Run, Validation
 
 __all__ = [
-    "connect", "Hive", "Dataset", "Subject", "Session", "Tool", "Run", "Batch", "Validation",
+    "connect", "Hive", "Dataset", "Subject", "Session", "Tool", "Run", "Batch", "Validation", "DatasetRun",
     "GirderBidsError", "PermissionDenied", "NotFound", "Conflict", "JobAlreadyActive", "ToolNotAvailable",
     "ParameterError", "JobFailed", "BatchFailed", "WaitTimeout", "ResultsNotAvailable",
 ]

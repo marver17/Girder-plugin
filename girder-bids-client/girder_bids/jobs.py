@@ -37,15 +37,16 @@ def job_tool(job_type):
     return JOB_TYPES.get(job_type)
 
 
-def bids_path(hive, folder_id=None, doc=None):
+def bids_path(hive, folder_id=None, doc=None, get=None):
     """"ds001/sub-01/ses-01" di una cartella, per i repr; l'id se non si riesce a risalire."""
     try:
-        doc = doc or hive.gc.getFolder(folder_id)
+        get = get or hive.gc.getFolder
+        doc = doc or get(folder_id)
         names = [doc["name"]]
         for _ in range(2):
             if not re.match(r"(sub|ses)[-_]", names[0], re.IGNORECASE) or doc["parentCollection"] != "folder":
                 break
-            doc = hive.gc.getFolder(doc["parentId"])
+            doc = get(doc["parentId"])
             names.insert(0, doc["name"])
         return "/".join(names)
     except Exception:  # un repr non deve mai sollevare
@@ -243,6 +244,30 @@ class Validation(Run):
             return download_pipeline(self.hive.gc, self.folder_id, "folder", self.tool, dest)
 
 
+class DatasetRun(Run):
+    """Un job di un tool sull'intero dataset (es. mriqc-group); lo stato e' sulla cartella del dataset."""
+
+    def cancel(self):
+        if self._folder_state().get("job_id") != self.job_id:
+            raise GirderBidsError(f"Job {self.job_id} is no longer the current job of folder {self.folder_id}")
+        with translate():
+            self.hive.gc.post(f"bids_hive/dataset/{self.folder_id}/cancel/{self.tool}")
+
+    def download(self, dest):
+        """Derivati del tool in `dest`. Se il tool scrive nella pipeline di un altro (`inputs.derivative`,
+        es. l'analisi di gruppo di MRIQC): solo i file `group_*` alla radice e il log di questo job."""
+        self.results()
+        tool = self.hive.tools().get(self.tool)
+        derivative = tool and (tool.manifest.get("inputs") or {}).get("derivative")
+        keep = None
+        if derivative:
+            keep = (lambda n: n == "dataset_description.json" or n.startswith("group_"),
+                    lambda n: self.job_id in n)
+        with translate():
+            return download_pipeline(self.hive.gc, self.folder_id, "folder", derivative or self.tool, dest,
+                                     keep=keep)
+
+
 class Batch:
     """N job di sessione lanciati insieme. `runs` sono quelli accodati, `skipped` i bersagli non lanciati."""
 
@@ -257,7 +282,8 @@ class Batch:
         self._sessions = {t["folderId"]: t.get("path") for t in targets}
         self.runs = [Run(hive, tool, t["folderId"], t["jobId"], command=command)
                      for t in targets if t.get("jobId")]
-        self.skipped = [{"session": t.get("path"), "folderId": t["folderId"], "dispatch": t["dispatch"], "message": redact(t["message"])}
+        self.skipped = [{"session": t.get("path"), "folderId": t["folderId"], "dispatch": t["dispatch"],
+                         "message": redact(t["message"]), "activeJobId": t.get("activeJobId")}
                         for t in targets if not t.get("jobId")]
 
     def __repr__(self):
@@ -357,16 +383,19 @@ class Batch:
 
 
 def already_active(error, run):
-    """Aggiunge a un `JobAlreadyActive` il job attivo, letto dallo stato del bersaglio."""
-    try:
-        state = run._folder_state()
-    except GirderBidsError:
-        return error
-    if state.get("status") not in ACTIVE or not state.get("job_id"):
-        return error
-    job_id = state["job_id"]
+    """Aggiunge a un `JobAlreadyActive` il job attivo: `extra.job_id` del server, altrimenti lo stato del
+    bersaglio."""
+    job_id = error.extra.get("job_id")
+    if not isinstance(job_id, str):
+        try:
+            state = run._folder_state()
+        except GirderBidsError:
+            return error
+        if state.get("status") not in ACTIVE or not state.get("job_id"):
+            return error
+        job_id = state["job_id"]
     out = JobAlreadyActive(f"{error}. Active job {job_id}: reattach with h.job('{job_id}')", status=error.status)
-    out.job_id = job_id
+    out.job_id, out.extra = job_id, error.extra
     return out
 
 
@@ -381,6 +410,16 @@ def launch_run(hive, tool, session, params, force, command=""):
     if out.get("warnings"):
         log.warning("job %s: the server returned warnings, see run.warnings", out["job_id"])
     return Run(hive, tool, session.id, out["job_id"], out.get("warnings") or (), command)
+
+
+def launch_dataset(hive, tool, dataset, timeout, force, command=""):
+    query = {"force": force} if timeout is None else {"timeout": timeout, "force": force}
+    try:
+        with translate(conflict=JobAlreadyActive):
+            out = hive.gc.post(f"bids_hive/dataset/{dataset.id}/run/{tool}", parameters=query)
+    except JobAlreadyActive as e:
+        raise already_active(e, DatasetRun(hive, tool, dataset.id, None)) from None
+    return DatasetRun(hive, tool, dataset.id, out["job_id"], command=command)
 
 
 def launch_batch(hive, tool, root, params, force, skip_completed, command=""):

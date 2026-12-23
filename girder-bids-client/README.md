@@ -31,6 +31,69 @@ v.results()["valid"]
 h.gc                                           # il GirderClient sottostante, per tutto il resto
 ```
 
+## Riga di comando
+
+`pip install` mette anche il comando `girder-bids`, sopra la stessa API Python.
+
+```bash
+export GIRDER_API_URL=https://girder.example.org/api/v1        # o --api-url
+export GIRDER_API_KEY=...                                      # o GIRDER_TOKEN; senza, le chiede al terminale
+
+girder-bids upload ./ds001 /collection/X [--name ds001] [--no-validate] [--prune] [--quiet]
+girder-bids validate /collection/X/ds001 --wait                # riepilogo e dove sta il report
+girder-bids datasets [--name study]
+girder-bids tools                                              # tool approvati
+girder-bids tools mriqc                                        # parametri, come un --help
+girder-bids run mriqc /collection/X/ds001/sub-01/ses-01 --modality T1w --modality T2w --wait
+girder-bids run mriqc /collection/X/ds001 --despike --nprocs 4           # soggetto o dataset: batch
+girder-bids run mriqc-group /collection/X/ds001 --wait                   # tool sull'intero dataset
+girder-bids run freesurfer SESSION_ID --directive=-all --flags=-qcache --t1w FILE_ID
+girder-bids job JOB_ID [--wait] [--log [--tail 50]]
+girder-bids download-derivatives /collection/X/ds001 mriqc ./out
+```
+
+I parametri di `run` vanno **dopo** il bersaglio e seguono il manifest: `--nome valore` (vale anche con `-` al
+posto di `_`), `--flag`/`--no-flag` per i booleani, opzione ripetuta per le liste; i valori che iniziano con
+`-` si scrivono `--nome=-valore`. `--wait-timeout` e' il limite dell'attesa del client, `--timeout` quello del
+tool. `--json` scrive un solo documento JSON su stdout, `--debug` mostra la traccia.
+
+| Codice | Significato |
+|---|---|
+| 0 | tutto bene (anche: dataset pubblicato senza validatore disponibile, con "validation not run") |
+| 1 | errore: permessi, rete, job fallito o annullato, attesa scaduta, ripresa di un upload che richiede `--prune` |
+| 2 | uso sbagliato: opzione, parametro, nome o tool non valido, credenziale sulla riga di comando |
+| 3 | validazione non superata (`validate`/`run bids-validator` con `--wait`); per `upload` il dataset **e' pubblicato** ma ha errori o la validazione non si e' conclusa |
+| 130 | interrotto con Ctrl-C (i job lanciati continuano) |
+
+Le credenziali non si passano mai come argomento (finirebbero in `ps` e nella history): le opzioni il cui nome
+contiene `key`, `token`, `pass`, `secret`, `auth` o `cred` sono rifiutate. Un parametro di un tool con uno di
+questi nomi, o con il nome di un'opzione di `girder-bids` (`force`, `wait`, `json`...), si passa solo da Python. Il certificato HTTPS e' sempre verificato; con una CA interna impostare
+`REQUESTS_CA_BUNDLE`. Nei messaggi d'errore le etichette sub-/ses- sono oscurate; `job --log`, gli avvisi di
+struttura di `upload` e l'elenco dei file in `--json` non lo sono.
+
+## Cambiamenti in 0.3.0
+
+- **corretto un errore che perdeva file alla ripresa di un upload** (0.2.0): un file cambiato in locale, gia'
+  nello staging, veniva cancellato invece che sostituito. Un dataset pubblicato con la 0.2.0 dopo aver ripreso
+  un upload con file modificati va controllato (file mancanti);
+- la ripresa di un upload non cancella piu' dallo staging i file assenti in locale senza `prune=True` / `--prune`;
+- comando `girder-bids` (vedi sopra);
+- `history()` usa `GET bids_hive/folder/:id/jobs`: elenca i job di **tutti** gli utenti sulle cartelle
+  leggibili, con il loro login in `user`; `params` e' disponibile anche senza essere admin; nuovi campi
+  `updated`, `superseded_by`, `batch_id`; argomento `limit` (predefinito 50, massimo 500). I job lanciati prima
+  che il server registrasse il bersaglio non compaiono;
+- `JobAlreadyActive.job_id` viene dalla risposta del server; le voci saltate di un batch hanno `activeJobId`;
+  le eccezioni hanno `.extra`;
+- tool di livello dataset: `h.mriqc_group.run(ds)` (ritorna una `DatasetRun`), `h.bids_validator.run(ds)`
+  equivale a `h.validate(ds)` (prima dava `ToolNotAvailable`). `run.download()` di mriqc-group scarica i
+  `group_*` e il log del job; tutto `derivatives/mriqc/` con `ds.download_derivatives("mriqc", dest)`;
+- `modality` accetta una lista se il manifest ha `multiple: true` (`h.mriqc.run(ses, modality=["T1w", "T2w"])`);
+  i tool ancora su Celery ne accettano una sola (`ParameterError`);
+- derivati MRIQC 26: il download di una sessione prende anche `sub-X/figures/` e `logs/config-*.toml` (questi
+  non dicono di che sessione sono: si scaricano tutti, anche quelli di altri soggetti, finche' il worker non li
+  nomina con sessione o job). Il `+iqms.json` non contiene piu' i valori: leggerli da
+  `run.results()["modalities"]` (o dal `.parquet`).
+
 ## Cambiamenti in 0.2.0
 
 Rispetto a 0.1.0, da controllare negli script esistenti:
@@ -50,8 +113,10 @@ ds.validation.wait().results()["valid"]        # bids-validator, lanciato dopo l
 ```
 
 I file passano da uno staging privato e compaiono nella destinazione solo alla pubblicazione. Se si
-interrompe, lo stesso comando riprende: i file gia' arrivati si saltano (il file interrotto riparte da capo) e
-dallo staging si toglie cio' che in locale non c'e' piu'. Senza sha512 dal server un file si considera gia'
+interrompe, lo stesso comando riprende: i file gia' arrivati si saltano (il file interrotto riparte da capo).
+Se lo staging contiene file che in locale non ci sono, ci si ferma con `Conflict` senza toccare nulla (potrebbero
+essere l'unica copia, o la cartella locale quella sbagliata): con `prune=True` (`--prune`) si cancellano dallo
+staging. Senza sha512 dal server un file si considera gia'
 arrivato se ha la stessa dimensione ed e' stato modificato almeno 5 minuti prima del caricamento. Se
 l'interruzione e' avvenuta durante la pubblicazione, a cartella gia' spostata, il comando ripete solo la
 pubblicazione: si pubblica lo staging com'era, senza le modifiche locali successive (`ds.repeated_promotion`
@@ -88,9 +153,8 @@ etichette dei soggetti e log **non oscurati**: controllare prima di incollarli i
 `batch.download()` comprendono anche le sessioni saltate perche' gia' completate, con un avviso: possono
 venire da lanci con parametri diversi (`batch.skipped` dice quali).
 
-`history` mostra solo cio' che Girder restituisce all'utente. `user` e' il proprio login o `None` (job di un
-altro: il server non dice di chi); `params` c'e' per i job lanciati in batch da se' (per gli admin, per tutti);
-`version` solo per l'ultimo job di ogni tool sulla sessione.
+`history` richiede READ sulla cartella e mostra i job di chiunque li abbia lanciati; `version` c'e' per i job
+che l'hanno registrata.
 
 ## Usare un tool come da riga di comando
 
@@ -132,12 +196,11 @@ Con un URL `http://` non locale l'API key e il token viaggiano in chiaro: fuori 
 
 Limiti:
 
-- i job dei tool non ancora migrati a manifest (coda Celery) non registrano la sessione: `h.job` non li
-  riaggancia (usare `ses.run_of`) e nello storico compare solo l'ultimo per sessione;
+- i job dei tool non ancora migrati a manifest (coda Celery) che non registrano la sessione non si
+  riagganciano con `h.job` (usare `ses.run_of`);
 - il server esegue i tool solo su cartelle `ses-XX`: un dataset senza sessioni non e' lanciabile;
-- `bids-validator` e' un manifest di livello dataset, si usa con `h.validate`. I tool di sessione descritti
-  da manifest stanno arrivando lato server: oggi un tool del catalogo che il server non lancia per sessione
-  da' `ToolNotAvailable`, e un tool senza manifest approvato non compare;
+- i tool di livello dataset accettano solo `timeout`; `h.validate` non accetta parametri (la route di
+  `bids_import` usa il timeout del manifest);
 - `run.cancel()` e `batch.cancel()` usano route che annullano il job *corrente* della sessione, che puo'
   essere stato rilanciato da altri (le route non accettano `job_id`);
 - `download` cerca i derivati nella radice predefinita del server: un job lanciato altrove con una radice

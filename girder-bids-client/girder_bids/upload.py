@@ -8,7 +8,7 @@ from pathlib import Path
 
 from girder_client import HttpError
 
-from .errors import Conflict, GirderBidsError, NotFound, PermissionDenied, translate
+from .errors import Conflict, GirderBidsError, NotFound, ParameterError, PermissionDenied, translate
 
 log = logging.getLogger("girder_bids")
 
@@ -98,19 +98,27 @@ def _already_there(doc, path):
     return path.stat().st_mtime + _CLOCK_MARGIN <= created.timestamp()
 
 
-def _prune(gc, staging_id, wanted):
+def _count_files(gc, folder_id):
+    return (sum(len(list(gc.listFile(i["_id"]))) for i in gc.listItem(folder_id))
+            + sum(_count_files(gc, c["_id"]) for c in gc.listFolder(folder_id, parentFolderType="folder")))
+
+
+def _prune(gc, staging_id, wanted, prune):
     """Toglie dallo staging (privato e non pubblicato) cio' che non c'e' piu' in locale, doppioni compresi.
+    Se ci sono file assenti in locale e `prune` e' falso non cancella nulla e solleva `Conflict`: la copia
+    nello staging potrebbe essere l'unica, o `local_dir` quella sbagliata.
     Ritorna ({percorso: (item_id, file)} di cio' che resta, n. di file tolti, n. di cartelle tolte)."""
     folders_wanted = {"/".join(parts[:i]) for parts in (p.split("/") for p in wanted) for i in range(1, len(parts))}
-    kept, removed_files, removed_folders = {}, 0, 0
+    kept, doomed, removed_files, removed_folders, absent = {}, [], 0, 0, 0
 
     def walk(folder_id, prefix):
-        nonlocal removed_files, removed_folders
+        nonlocal removed_files, removed_folders, absent
         for child in gc.listFolder(folder_id, parentFolderType="folder"):
             if prefix + child["name"] in folders_wanted:
                 walk(child["_id"], f"{prefix}{child['name']}/")
             else:
-                gc.delete(f"folder/{child['_id']}")
+                absent += _count_files(gc, child["_id"])
+                doomed.append(f"folder/{child['_id']}")
                 removed_folders += 1
         for item in gc.listItem(folder_id):
             files, extra = list(gc.listFile(item["_id"])), []
@@ -120,14 +128,20 @@ def _prune(gc, staging_id, wanted):
                     kept[relative] = (item["_id"], f)
                 else:
                     extra.append(f)
+                    absent += relative not in wanted  # un doppione si toglie comunque: in locale c'e'
             removed_files += len(extra)
             if len(extra) == len(files):
-                gc.delete(f"item/{item['_id']}")
+                doomed.append(f"item/{item['_id']}")
             else:
-                for f in extra:
-                    gc.delete(f"file/{f['_id']}")
+                doomed.extend(f"file/{f['_id']}" for f in extra)
 
     walk(staging_id, "")
+    if absent and not prune:
+        raise Conflict(f"The staging folder {staging_id} has {absent} file(s) that are not in local_dir: nothing "
+                       "was changed. Check that local_dir is the right one and complete (those may be the only "
+                       "copies). To delete them from the staging folder pass prune=True (--prune)")
+    for path in doomed:
+        gc.delete(path)
     return kept, removed_files, removed_folders
 
 
@@ -149,9 +163,12 @@ def _send(gc, folder_id, files, staged, say):
             item_id, doc = staged[relative]
             if _already_there(doc, path):
                 already += 1
-            else:  # solo quel file, nello stesso item: puo' contenere anche il sidecar (o il suo NIfTI)
-                gc.uploadFileToItem(item_id, str(path), filename=filename)  # prima il nuovo: niente buchi se si interrompe
-                gc.delete(f"file/{doc['_id']}")
+            else:
+                # solo quel file, sul posto: l'item puo' contenere anche il sidecar (o il suo NIfTI). Non
+                # uploadFileToItem, che a pari nome riusa lo stesso file (o non carica nulla): cancellare poi il
+                # "vecchio" lo perdeva. Il contenuto precedente resta finche' il nuovo non e' arrivato tutto
+                with path.open("rb") as stream:
+                    gc.uploadFileContents(doc["_id"], stream, path.stat().st_size)
         say(f"file {n}/{len(files)}")
     if already:
         say(f"{already} file(s) were already there")
@@ -167,20 +184,20 @@ def _show_warnings(warnings):
         print(f"  {code} ({len(paths)}): {', '.join(str(p) for p in paths[:5])}{more}")
 
 
-def upload(hive, local_dir, destination, name, validate, verbose):
+def upload(hive, local_dir, destination, name, validate, verbose, prune=False):
     from .client import Dataset
 
     root = Path(local_dir).resolve()
     if not root.is_dir():
-        raise GirderBidsError("local_dir is not a directory")
+        raise ParameterError("local_dir is not a directory")
     files = local_files(root)
     if not files:
-        raise GirderBidsError("local_dir has no files")
+        raise ParameterError("local_dir has no files")
     if name is None:  # come il pannello web
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", root.name)
         name = re.sub(r"^[^A-Za-z0-9]+", "", name)[:100].rstrip("._-") or "bids-dataset"
     if not _DATASET_NAME.fullmatch(name):
-        raise GirderBidsError("Dataset name: letters, digits, '.', '_' or '-', at most 100 characters")
+        raise ParameterError("Dataset name: letters, digits, '.', '_' or '-', at most 100 characters")
     gc = hive.gc
     dest_id, dest_type = _destination(hive, destination)
     say = print if verbose else (lambda *a, **k: None)
@@ -209,7 +226,7 @@ def upload(hive, local_dir, destination, name, validate, verbose):
                 staged = {}
                 if folder:
                     say(f"Resuming staging folder {folder['_id']}")
-                    staged, gone_files, gone_folders = _prune(gc, folder["_id"], {r for r, _ in files})
+                    staged, gone_files, gone_folders = _prune(gc, folder["_id"], {r for r, _ in files}, prune)
                     if gone_files or gone_folders:
                         say(f"Removed from the staging folder, no longer in local_dir: {gone_files} file(s), "
                             f"{gone_folders} folder(s)")

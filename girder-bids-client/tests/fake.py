@@ -103,8 +103,9 @@ class UploadFakeGC(FakeGC):
     def uploadFileToFolder(self, folder_id, path, filename=None):
         self.uploaded.append((folder_id, filename))
 
-    def uploadFileToItem(self, item_id, path, filename=None):
-        self.replaced.append((item_id, filename))
+    def uploadFileContents(self, file_id, stream, size):
+        assert len(stream.read()) == size
+        self.replaced.append(file_id)
 
     def delete(self, path):
         self.deleted.append(path)

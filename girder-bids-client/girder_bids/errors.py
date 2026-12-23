@@ -8,11 +8,13 @@ from girder_client import HttpError
 
 
 class GirderBidsError(Exception):
-    """Base di tutti gli errori del client; `status` e' il codice HTTP, se c'e'."""
+    """Base di tutti gli errori del client; `status` e' il codice HTTP, se c'e'; `extra` i dati strutturati
+    che il server aggiunge all'errore."""
 
-    def __init__(self, message, status=None):
+    def __init__(self, message, status=None, extra=None):
         super().__init__(message)
         self.status = status
+        self.extra = extra or {}
 
 
 class PermissionDenied(GirderBidsError):
@@ -28,7 +30,7 @@ class Conflict(GirderBidsError):
 
 
 class JobAlreadyActive(Conflict):
-    """`job_id` e' il job attivo, se lo stato del bersaglio lo dice: `h.job(e.job_id)` lo riaggancia."""
+    """`job_id` e' il job attivo, se il server o lo stato del bersaglio lo dicono: `h.job(e.job_id)` lo riaggancia."""
 
     job_id = None
 
@@ -79,11 +81,14 @@ def redact(text):
     return _LABEL.sub(r"\1-***", str(text))
 
 
-def _server_message(exc):
+def _server_error(exc):
+    """(messaggio oscurato, extra) dal corpo della risposta."""
     try:
-        return redact(json.loads(exc.responseText)["message"])
-    except (ValueError, KeyError, TypeError):
-        return "no message from the server"
+        body = json.loads(exc.responseText)
+        extra = body.get("extra")
+        return redact(body["message"]), extra if isinstance(extra, dict) else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "no message from the server", None
 
 
 @contextlib.contextmanager
@@ -92,12 +97,16 @@ def translate(conflict=Conflict):
     try:
         yield
     except HttpError as e:
-        message = _server_message(e)
+        message, extra = _server_error(e)
         if message.startswith("Unsupported tool"):
             cls = ToolNotAvailable
+        elif e.status == 400 and "one modality at a time" in message:
+            cls = ParameterError
         else:
             cls = {401: PermissionDenied, 403: PermissionDenied, 404: NotFound, 409: conflict}.get(
                 e.status, GirderBidsError)
-        raise cls(f"Girder returned {e.status}: {message}", status=e.status) from None
+        error = cls(f"Girder returned {e.status}: {message}", status=e.status)
+        error.extra = extra or {}
+        raise error from None
     except requests.RequestException as e:
         raise GirderBidsError(f"Communication with Girder failed ({type(e).__name__})") from None

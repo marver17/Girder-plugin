@@ -126,24 +126,18 @@ def test_repr_never_raises(h):
     assert "folder nope" in repr(girder_bids.Run(h, "mriqc", "nope", "j1"))
 
 
-def test_history(h, gc, monkeypatch):
-    jobs = [{"_id": "j2", "type": "diadema_mriqc", "status": 3, "created": "2", "meta": {"session": "#folder/e1"},
-             "kwargs": {"params": {"x": 1}, "timeout": 600}},
-            {"_id": "j1", "type": "diadema_mriqc", "status": 4, "created": "1", "meta": {"session": "#folder/e1"}},
-            {"_id": "j9", "type": "diadema_mriqc", "status": 3, "created": "0", "meta": {"session": "#folder/zz"}}]
-    gc.listResource = lambda path, params=None: jobs[1:2] if path == "job" else jobs
-    gc.routes[("GET", "user/me")] = {"login": "me"}
-    gc.routes[RESULTS] = state("completed", job="j2", results={"mriqc_version": "24.0"})
-    gc.routes[("GET", "bids_hive/batch")] = [{"batch_id": "b1", "tool": "mriqc"}]
-    gc.routes[("GET", "bids_hive/batch/b1/status")] = {"params": {"modality": "T1w", "timeout": None},
-                                                       "targets": [{"jobId": "j1"}]}
-    gc.session = FakeGC.session.__get__(gc)
-    rows = ses(h).history("mriqc")
+def test_history(h, gc):
+    gc.routes[("GET", "bids_hive/folder/e1/jobs")] = [
+        {"job_id": "j2", "tool": "mriqc", "status": "completed", "session_folder_id": "e1", "user": {"login": "you"},
+         "params": {"timeout": 600, "params": {"x": 1}}, "tool_version": "26.1", "batch_id": "b1"},
+        {"job_id": "j1", "tool": "mriqc", "status": "inactive", "session_folder_id": "e1", "user": {"login": None},
+         "params": {}}]
+    rows = ses(h).history("mriqc", limit=2)
     assert [(r["job_id"], r["status"], r["user"], r["version"], r["params"]) for r in rows] == [
-        ("j2", "completed", None, "24.0", {"x": 1, "timeout": 600}),
-        ("j1", "error", "me", None, {"modality": "T1w"})]
-    assert rows[0]["session"] == "ds001/sub-01/ses-01"
-    assert [r["job_id"] for r in Dataset(h, gc.folders["ds"]).history()] == ["j2", "j1"]
+        ("j2", "completed", "you", "26.1", {"x": 1, "timeout": 600}), ("j1", "queued", None, None, None)]
+    assert rows[0]["session"] == "ds001/sub-01/ses-01" and rows[0]["batch_id"] == "b1"
+    assert ("GET", "bids_hive/folder/e1/jobs", {"limit": 2, "toolId": "mriqc"}) in gc.calls
+    assert not [c for c in gc.calls if c[1].startswith("job")]
 
 
 # upload
@@ -221,7 +215,19 @@ def test_resume_replaces_only_the_stale_file(local):
     g = staged(local)
     g.files["f1"]["created"] = EARLIER  # NIfTI vecchio: il sidecar nello stesso item resta
     resume(g, local, verbose=False)
-    assert (g.deleted, g.uploaded, g.replaced) == (["file/f1"], [], [("i1", "sub-01_T1w.nii.gz")])
+    assert (g.deleted, g.uploaded, g.replaced) == ([], [], ["f1"])
+
+
+def test_resume_stops_before_deleting_what_is_not_local(local):
+    g = staged(local)
+    (local / "sub-01" / "anat" / "sub-01_T1w.json").unlink()
+    with pytest.raises(girder_bids.Conflict, match="1 file.*--prune"):
+        girder_bids.Hive(g).upload(local, "dest", validate=False, verbose=False)
+    assert (g.deleted, g.uploaded, g.replaced) == ([], [], [])
+    (local / "sub-01" / "anat" / "sub-01_T1w.nii.gz").unlink()  # tutto il soggetto: cartella intera assente
+    with pytest.raises(girder_bids.Conflict, match="2 file"):
+        girder_bids.Hive(g).upload(local, "dest", validate=False, verbose=False)
+    assert g.deleted == []
 
 
 def test_resume_removes_what_is_no_longer_local(local, capsys):
@@ -230,7 +236,7 @@ def test_resume_removes_what_is_no_longer_local(local, capsys):
     g.item("stg/sub-01/anat", "old.json", "old.bval")
     g.folder("stg/sub-02", "sub-02", "stg")
     g.item("stg", "dataset_description.json")  # doppione
-    resume(g, local)
+    resume(g, local, prune=True)
     assert sorted(g.deleted) == ["folder/stg/sub-02", "item/i2", "item/i3", "item/i4"]
     assert "Removed from the staging folder" in capsys.readouterr().out
 
@@ -282,22 +288,6 @@ def test_upload_rejects_two_links_to_one_folder(local):
     (local / "sub-02").symlink_to(local / "sub-01")
     with pytest.raises(girder_bids.GirderBidsError, match="same folder"):
         girder_bids.Hive(upload_gc()).upload(local, "dest")
-
-
-def test_history_stops_before_the_folder_existed(h, gc):
-    for folder in gc.folders.values():
-        folder["created"] = "2026-02-01"
-
-    def pages(path, params=None):
-        yield {"_id": "j2", "type": "diadema_mriqc", "status": 3, "created": "2026-03-01",
-               "meta": {"session": "#folder/e1"}}
-        yield {"_id": "j1", "type": "diadema_mriqc", "status": 3, "created": "2026-01-01"}
-        raise AssertionError("paged past the age of the folder")
-
-    gc.listResource = pages
-    gc.routes[("GET", "user/me")] = {"login": "me"}
-    gc.routes[("GET", "bids_hive/batch")] = []
-    assert [r["job_id"] for r in ses(h).history("mriqc")] == ["j2"]
 
 
 def test_upload_rejects_broken_links(local):

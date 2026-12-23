@@ -99,7 +99,11 @@ def test_upload_reattach_log_history(h, user, tmp_path, capsys):
         staging = staging_ids[0]
         # un file arrivato e poi tolto in locale non deve essere pubblicato
         gc.uploadFileToFolder(staging, str(anat / "sub-01_ses-01_T1w.json"), filename="removed.txt")
-        ds = h.upload(root, dest, validate=False)
+        with pytest.raises(girder_bids.Conflict, match="--prune"):
+            h.upload(root, dest, validate=False, verbose=False)
+        assert "removed.txt" in [i["name"] for i in gc.listItem(staging)]
+        capsys.readouterr()
+        ds = h.upload(root, dest, validate=False, prune=True)
         out = capsys.readouterr().out
         assert "Resuming" in out and "4 file(s) were already there" in out and "Removed" in out
         assert "removed.txt" not in [i["name"] for i in gc.listItem(ds.id)]
@@ -130,11 +134,11 @@ def test_upload_reattach_log_history(h, user, tmp_path, capsys):
         assert rows[0]["user"] and rows[0]["params"]["timeout"]
         assert [r["job_id"] for r in ds.history("mriqc")] == [run.job_id]
 
-        # non admin con sola lettura: niente log, niente job altrui nello storico, messaggio chiaro
+        # non admin con sola lettura: niente log, ma lo storico (READ) mostra anche i job altrui
         _grant(h, "collection", coll["_id"], user["id"], READ)
         mine = user["hive"]
         theirs = mine.dataset(ds.id)
-        assert theirs.history() == []
+        assert [r["job_id"] for r in theirs.history()] == [run.job_id]
         with pytest.raises(girder_bids.PermissionDenied):
             mine.job(run.job_id)
         with pytest.raises(girder_bids.PermissionDenied, match="read-only"):
@@ -143,10 +147,50 @@ def test_upload_reattach_log_history(h, user, tmp_path, capsys):
         own = mine.mriqc.run(theirs.subject("01").session("01"), modality="T1w")
         jobs.append(own.job_id)
         own.cancel()
-        assert [(r["job_id"], r["status"]) for r in mine.dataset(ds.id).history()] == [(own.job_id, "cancelled")]
+        assert [(r["job_id"], r["status"]) for r in mine.dataset(ds.id).history()] == [
+            (own.job_id, "cancelled"), (run.job_id, "cancelled")]
         assert mine.job(own.job_id).log() is not None
     finally:
         for job_id in jobs:
             _quietly(gc.put, f"job/{job_id}/cancel")
             _quietly(gc.delete, f"job/{job_id}")
         gc.delete(f"collection/{coll['_id']}")
+
+
+def test_resume_replaces_files_of_a_different_size(h, tmp_path):
+    root = tmp_path / "ds-size"
+    root.mkdir()
+    (root / "dataset_description.json").write_text('{"Name": "s", "BIDSVersion": "1.9.0"}')
+    contents = {"grows.txt": (b"short", b"a much longer content"), "shrinks.txt": (b"a much longer content", b"s")}
+    for name, (before, _) in contents.items():
+        (root / name).write_bytes(before)
+    gc = h.gc
+    coll = gc.createCollection(f"girder-bids-client-test-{uuid.uuid4().hex[:8]}")
+    staging = None
+    try:
+        post = gc.post
+
+        def failing(path, *args, **kwargs):
+            nonlocal staging
+            if path.endswith("/promote"):
+                staging = path.split("/")[2]
+                raise girder_bids.GirderBidsError("simulated interruption")
+            return post(path, *args, **kwargs)
+
+        gc.post = failing
+        try:
+            with pytest.raises(girder_bids.GirderBidsError, match="simulated"):
+                h.upload(root, f"/collection/{coll['name']}", validate=False, verbose=False)
+        finally:
+            del gc.post
+        for name, (_, after) in contents.items():
+            (root / name).write_bytes(after)
+        ds = h.upload(root, f"/collection/{coll['name']}", validate=False, verbose=False)
+        for name, (_, after) in contents.items():
+            item = next(iter(gc.listItem(ds.id, name=name)))
+            [file] = gc.listFile(item["_id"])
+            assert b"".join(gc.downloadFileAsIterator(file["_id"])) == after and file["size"] == len(after)
+    finally:
+        gc.delete(f"collection/{coll['_id']}")
+        if staging:
+            _quietly(gc.delete, f"folder/{staging}")

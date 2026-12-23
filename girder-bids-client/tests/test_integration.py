@@ -111,7 +111,7 @@ def test_non_admin_permissions(h, data, user):
         ses = ds.subject("01").session("01")
         with pytest.raises(girder_bids.PermissionDenied):
             mine.mriqc.run(ses)
-        with pytest.raises(girder_bids.NotFound, match="WRITE"):  # batch/targets e' vuoto senza WRITE
+        with pytest.raises(girder_bids.PermissionDenied, match="read-only"):  # batch/targets e' vuoto senza WRITE
             mine.mriqc.run(ds)
 
         _grant(h, "collection", coll_id, user["id"], WRITE)
@@ -134,7 +134,7 @@ def test_navigation(h, data):
     assert any(d.id == ds.id for d in h.datasets(name="synthetic client test"))
     with pytest.raises(girder_bids.NotFound):
         h.dataset("/collection/does-not-exist-client-test")
-    assert "modality" in h.mriqc.params
+    assert "modality" in h.mriqc.params()
 
 
 def test_run_conflict_cancel_and_batch(h, data):
@@ -196,3 +196,5 @@ def test_validate_and_download_report(h, data, tmp_path):
     assert "valid" in v.results()
     paths = {str(p.relative_to(tmp_path)) for p in v.download(tmp_path)}
     assert any(p.startswith("reports/") for p in paths), paths
+    whole = ds.download_derivatives("bids_validator", tmp_path / "all")
+    assert {str(p.relative_to(tmp_path / "all")) for p in whole} >= paths

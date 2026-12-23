@@ -1,5 +1,7 @@
+from pathlib import Path
+
 import pytest
-from fake import FakeGC, http_error
+from fake import MANIFESTS, FakeGC, http_error
 
 import girder_bids
 from girder_bids import jobs
@@ -244,3 +246,137 @@ def test_download_without_read_on_root(h, gc, tmp_path, monkeypatch):
     monkeypatch.setattr(gc, "getFolder", get_folder)
     with pytest.raises(girder_bids.PermissionDenied, match="dataset root is needed"):
         run.download(tmp_path)
+
+
+def freesurfer_manifest():
+    """Il manifest vero del worker, ridotto alle chiavi pubbliche di GET /tools."""
+    path = Path(__file__).parents[2] / "hive-worker/hive_worker/manifests/freesurfer.yaml"
+    if not path.exists():
+        pytest.skip("hive-worker manifest not available")
+    m = pytest.importorskip("yaml").safe_load(path.read_text())
+    public = ("tool", "version", "cli", "name", "title", "description", "inputs", "params", "resources")
+    return {**{k: m[k] for k in public}, "level": "session"}
+
+
+@pytest.fixture
+def fs(gc, h):
+    gc.routes[("GET", "bids_hive/tools")] = {**MANIFESTS, "freesurfer": freesurfer_manifest()}
+    gc.routes[("POST", "bids_hive/session/e1/run/freesurfer")] = {"job_id": "j1"}
+    return h.freesurfer
+
+
+DEFAULTS = "recon-all -s <subject> -i <T1w> [-T2 <T2w> -T2pial] [-FLAIR <FLAIR> -FLAIRpial] -all"
+
+
+def test_cli_method_launches(h, gc, fs):
+    run = h.freesurfer.recon_all(ses(h), openmp=8, three_t=True, parallel=True, flags=("-parallel", "-qcache"),
+                                 timeout=600)
+    assert gc.calls[-1][2] == {"openmp": 8, "three_t": True, "parallel": True,
+                               "flags": '["-parallel", "-qcache"]', "timeout": 600, "force": False}
+    assert run.command() == f"{DEFAULTS} -openmp 8 -parallel -3T -no-isrunning -qcache"
+    assert repr(run) == f"<Run freesurfer ds001/sub-01/ses-01 job=j1: {run.command()}>"
+    assert fs.command({"no_isrunning": False, "hemi": "lh", "keep_subject_dir": True}) == \
+        f"{DEFAULTS} -hemi lh -openmp 4"
+    assert fs.command({"directive": "-autorecon2", "no_isrunning": False}) == \
+        "recon-all -s <subject> [-T2 <T2w> -T2pial] [-FLAIR <FLAIR> -FLAIRpial] -autorecon2 -openmp 4"
+    assert "recon_all" in dir(fs) and not hasattr(fs, "other")
+    assert not hasattr(h.bids_validator, "recon_all")
+
+
+T1A, T1B, T2, ITEM = "a" * 24, "b" * 24, "c" * 24, "d" * 24
+
+
+def test_role_files(h, gc, fs):
+    gc.items[ITEM] = {"_id": ITEM}
+    gc.files[T2] = {"_id": T2, "name": "x.nii.gz", "itemId": ITEM}
+    run = fs.recon_all(ses(h), t1w=T1A, t2w={"_id": ITEM})  # file id e item
+    assert gc.calls[-1][2] == {"t1wFileId": T1A, "t2wFileId": T2, "force": False}
+    assert "-i <T1w> -T2 <T2w> -T2pial -all" in run.command()  # con la T2 scelta il server non usa la FLAIR
+    run = fs.recon_all(ses(h), t1w=[T1A, T1B], t2w=T2)
+    assert gc.calls[-1][2] == {"t1wFileId": f"{T1A},{T1B}", "t2wFileId": T2, "force": False}
+    assert run.command().startswith("recon-all -s <subject> -i <T1w> -i <T1w> -T2 <T2w> -T2pial -all")
+
+
+@pytest.mark.parametrize("files", [{"t2w": [T1A, T1B]}, {"t1w": []}, {"t1w": "sub-01_T1w.nii.gz"}])
+def test_role_files_rejected(h, fs, files):
+    with pytest.raises(girder_bids.ParameterError) as e:
+        fs.recon_all(ses(h), **files)
+    assert "sub-01" not in str(e.value) and not [c for c in h.gc.calls if c[0] == "POST"]
+
+
+def test_role_files_need_one_session(h, gc, fs):
+    with pytest.raises(girder_bids.ParameterError, match="one session"):
+        fs.recon_all(Dataset(h, gc.folders["ds"]), t1w=T1A)
+
+
+def test_tree_download(h, gc, fs, tmp_path, caplog):
+    run = fs.recon_all(ses(h))
+    gc.routes[("GET", "bids_hive/session/e1/results")] = {"diadema": {"freesurfer": {
+        "status": "completed", "job_id": "j1", "results": {"tree_uploaded": False}}}}
+    gc.folder("der", "derivatives", "ds")
+    gc.folder("pipe", "freesurfer", "der")
+    gc.item("pipe", "dataset_description.json")
+    gc.item("pipe", ".bidsignore")
+    gc.folder("logs", "logs", "pipe")
+    for name in ("sub-01_ses-01_freesurfer-j1.log", "sub-01_ses-01_freesurfer-j0.log",
+                 "sub-02_ses-01_freesurfer-j1.log"):
+        gc.item("logs", name)
+    gc.folder("subj", "sub-01_ses-01", "pipe")
+    gc.folder("other", "sub-01_ses-011", "pipe")
+    gc.item("other", "nope")
+    gc.folder("surf", "surf", "subj")
+    gc.item("surf", "lh.white")
+    paths = run.download(tmp_path)
+    assert sorted(str(p.relative_to(tmp_path)) for p in paths) == [
+        ".bidsignore", "dataset_description.json", "logs/sub-01_ses-01_freesurfer-j1.log",
+        "sub-01_ses-01/surf/lh.white"]
+    assert "only statistics" in caplog.text
+
+
+def test_cli_method_batch_keeps_lists(h, gc, fs):
+    gc.routes[("GET", "bids_hive/batch/targets")] = {"targets": [
+        {"folder_id": "e1", "subject_label": "sub-01", "session_label": "ses-01", "path": "p"}]}
+    gc.routes[("POST", "bids_hive/batch/run/freesurfer")] = {"batch_id": "b", "targets": [
+        {"folderId": "e1", "jobId": "j1", "dispatch": "queued", "message": None}]}
+    batch = fs.recon_all(Dataset(h, gc.folders["ds"]), flags=["-qcache"])
+    assert gc.calls[-1][2]["params"] == {"flags": ["-qcache"]}
+    assert batch.command() == batch.runs[0].command() == f"{DEFAULTS} -openmp 4 -no-isrunning -qcache"
+    assert batch.command() in repr(batch)
+
+
+def test_usage(fs, capsys):
+    fs.usage()
+    text = capsys.readouterr().out
+    assert text.strip() == fs.recon_all.__doc__ and fs.recon_all.__name__ == "recon_all"
+    for part in ("h.freesurfer.recon_all(", "openmp", "-openmp", "1..32", "OpenMP threads", "-autorecon1",
+                 "list of: -parallel, -qcache", "t1w", "-FLAIR", "list of up to 10"):
+        assert part in text
+    assert fs.params()["openmp"]["flag"] == "-openmp"
+
+
+@pytest.mark.parametrize("params,message", [
+    ({"opnemp": 2}, "Did you mean 'openmp'"),
+    ({"t1": "x"}, "Did you mean 't1w'"),
+    ({"-openmp": 2}, "is the parameter 'openmp'"),
+    ({"-3T": True}, "is the parameter 'three_t'"),
+    ({"qcache": True}, r"flags=\['-qcache'\]"),
+    ({"autorecon1": True}, "directive='-autorecon1'"),
+    ({"openmp": 64}, "between 1 and 32"),
+    ({"openmp": True}, "an integer"),
+    ({"three_t": "yes"}, "True or False"),
+    ({"directive": "-nope"}, "one of"),
+    ({"flags": "-qcache"}, "must be a list"),
+    ({"flags": ["-qcach"]}, "Did you mean '-qcache'"),
+])
+def test_cli_params_rejected(h, fs, params, message):
+    with pytest.raises(girder_bids.ParameterError, match=message):
+        fs.recon_all(ses(h), **params)
+    assert not [c for c in h.gc.calls if c[0] == "POST"]
+
+
+def test_float_param(h, gc):
+    tool = girder_bids.Tool(h, "x", {"params": {"thr": {"type": "float", "min": 0.0, "max": 1.0}}})
+    assert tool.check_params({"thr": 1}) == {"thr": 1}
+    for bad in (float("nan"), "0.5", 2.0):
+        with pytest.raises(girder_bids.ParameterError):
+            tool.check_params({"thr": bad})

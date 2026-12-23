@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "girder-bids-client"
-version = "0.1.0"
+version = "0.2.0"
 description = "Client Python per lanciare i tool BIDS Hive sui worker di Girder"
 readme = "README.md"
 license = "Apache-2.0"
@@ -13,7 +13,7 @@ requires-python = ">=3.10"
 dependencies = ["girder-client>=5.0,<6", "requests"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "nibabel", "numpy"]
+dev = ["pytest>=8", "nibabel", "numpy", "pyyaml"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["girder_bids"]

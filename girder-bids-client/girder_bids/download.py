@@ -43,9 +43,10 @@ def _child(gc, parent_id, parent_type, name):
     return next(iter(gc.listFolder(parent_id, parentFolderType=parent_type, name=name)), None)
 
 
-def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, written=None):
+def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, written=None, tree_job=None):
     """`<root>/derivatives/<tool>/` in `dest`. Con `sub`/`ses` (nomi delle cartelle) solo quella sessione:
-    il suo sottoalbero piu' i file di radice e di logs/ col suo prefisso (i report HTML di MRIQC)."""
+    il suo sottoalbero piu' i file di radice e di logs/ col suo prefisso (i report HTML di MRIQC).
+    `tree_job` (tool che caricano una cartella per soggetto): sottoalbero `sub-X_ses-Y/` e solo il log di quel job."""
     pipeline = _child(gc, root_id, root_type, "derivatives")
     pipeline = pipeline and _child(gc, pipeline["_id"], "folder", tool)
     if not pipeline:
@@ -99,9 +100,13 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
                  lambda n: n in ("dataset_description.json", ".bidsignore") or bool(mine.match(n)))
         logs = _child(gc, pipeline["_id"], "folder", "logs")
         if logs:
-            files_of(logs["_id"], dest / "logs", lambda n: bool(mine.match(n)))
-        folder = _child(gc, pipeline["_id"], "folder", wanted[0])
-        folder = folder and _child(gc, folder["_id"], "folder", wanted[1])
+            files_of(logs["_id"], dest / "logs",
+                     lambda n: bool(mine.match(n)) and (not tree_job or n.endswith(f"-{tree_job}.log")))
+        parts = (prefix,) if tree_job else wanted
+        folder, local = pipeline, dest
+        for part in parts:
+            folder = folder and _child(gc, folder["_id"], "folder", part)
+            local = local / part
         if folder:
-            tree(folder["_id"], dest / wanted[0] / wanted[1])
+            tree(folder["_id"], local)
     return done

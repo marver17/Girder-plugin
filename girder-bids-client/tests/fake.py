@@ -9,7 +9,7 @@ MANIFESTS = {
     "mriqc": {"description": "MRIQC", "inputs": {"mode": "all_matching"}, "params": {
         "modality": {"type": "enum", "values": ["T1w", "T2w"], "optional": True},
         "timeout": {"type": "integer", "default": 1800, "min": 300, "max": 82800}}},
-    "bids-validator": {"inputs": {"mode": "dataset"}, "params": {}},
+    "bids-validator": {"level": "dataset", "inputs": {"mode": "dataset"}, "params": {}},
 }
 
 
@@ -39,6 +39,11 @@ class FakeGC:
     # API usata dal client
     def _route(self, method, path, params):
         self.calls.append((method, path, params))
+        if method == "GET" and (method, path) not in self.routes:
+            if path.startswith("job/"):
+                return {"log": []}
+            if path.endswith("/results"):
+                return {"diadema": {}}
         out = self.routes[(method, path)]
         if isinstance(out, list) and out and out[0] == "seq":  # risposte in sequenza, l'ultima si ripete
             out = out.pop(1) if len(out) > 2 else out[1]
@@ -51,6 +56,11 @@ class FakeGC:
 
     def post(self, path, parameters=None, json=None):
         return self._route("POST", path, json if json is not None else parameters)
+
+    def getItem(self, iid):
+        if iid not in self.items:
+            raise http_error(400, f"Invalid item id ({iid}).")
+        return self.items[iid]
 
     def getFolder(self, fid):
         return self.folders[fid]
@@ -74,3 +84,27 @@ class FakeGC:
 
     def resourceLookup(self, path):
         raise http_error(400, f"Path not found: {path}")
+
+
+class UploadFakeGC(FakeGC):
+    """Scritture usate dall'upload: cartelle, file, cancellazioni."""
+
+    def __init__(self):
+        super().__init__()
+        self.uploaded, self.deleted, self.replaced = [], [], []
+
+    def listFolder(self, parent, parentFolderType="folder", name=None):
+        return super().listFolder(parent, parentFolderType, name)
+
+    def loadOrCreateFolder(self, name, parent, parent_type):
+        found = self.listFolder(parent, parent_type, name=name)
+        return found[0] if found else self.folder(f"{parent}/{name}", name, parent, parent_type)
+
+    def uploadFileToFolder(self, folder_id, path, filename=None):
+        self.uploaded.append((folder_id, filename))
+
+    def uploadFileToItem(self, item_id, path, filename=None):
+        self.replaced.append((item_id, filename))
+
+    def delete(self, path):
+        self.deleted.append(path)

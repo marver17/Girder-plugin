@@ -1,9 +1,12 @@
 """Connessione, oggetti BIDS (dataset/soggetto/sessione) e catalogo dei tool."""
+import difflib
+import math
 import os
 import re
 
 import girder_client
 
+from .download import download_pipeline
 from .errors import (
     GirderBidsError,
     JobAlreadyActive,
@@ -14,7 +17,9 @@ from .errors import (
     redact,
     translate,
 )
-from .jobs import Validation, launch_batch, launch_run
+from .history import history
+from .jobs import Run, Validation, already_active, bids_path, job_tool, launch_batch, launch_run
+from .upload import upload
 
 _OBJECT_ID = re.compile(r"[0-9a-fA-F]{24}")
 
@@ -45,13 +50,20 @@ class _Folder:
     def __init__(self, hive, doc):
         self.hive = hive
         self.doc = doc
+        self._path = None
 
     @property
     def id(self):
         return self.doc["_id"]
 
     def __repr__(self):
-        return f"<{type(self).__name__} {self.id}>"
+        self._path = self._path or bids_path(self.hive, doc=self.doc)
+        return f"<{type(self).__name__} {self._path} id={self.id}>"
+
+    def history(self, tool=None):
+        """Job (tuoi, o tutti quelli che Girder ti lascia vedere) su questa cartella e le sue sessioni, dal
+        piu' recente: dizionari con job_id, tool, status, created, user, session, params, version."""
+        return history(self, tool)
 
     def _child(self, cls, prefix, label, children=None):
         """Sottocartella `<prefix>-<label>`; l'etichetta vale con o senza prefisso."""
@@ -80,10 +92,21 @@ class Dataset(_Folder):
     def subjects(self):
         return self._children(Subject, "sub")
 
+    def _sessions(self):
+        return [s for sub in self.subjects() for s in sub.sessions()]
+
+    def download_derivatives(self, tool, dest):
+        """Tutta `derivatives/<tool>/` del dataset in `dest`, con lo stesso layout. Ritorna i percorsi."""
+        with translate():
+            return download_pipeline(self.hive.gc, self.id, "folder", self.hive._tool_id(tool), dest)
+
 
 class Subject(_Folder):
     def sessions(self):
         return self._children(Session, "ses")
+
+    def _sessions(self):
+        return self.sessions()
 
     def session(self, label):
         sessions = self.sessions()
@@ -93,21 +116,61 @@ class Subject(_Folder):
 
 
 class Session(_Folder):
-    pass
+    def _sessions(self):
+        return [self]
+
+    def _state(self):
+        with translate():
+            return self.hive.gc.get(f"bids_hive/session/{self.id}/results").get("diadema") or {}
+
+    def runs(self):
+        """L'ultimo job di ogni tool su questa sessione, come `Run` (anche lanciati altrove)."""
+        return [Run(self.hive, tool, self.id, state["job_id"])
+                for tool, state in self._state().items() if state.get("job_id")]
+
+    def run_of(self, tool):
+        """La `Run` dell'ultimo job di `tool` (es. "mriqc", "recon_all") su questa sessione."""
+        wanted = self.hive._tool_id(tool)
+        for run in self.runs():
+            if run.tool == wanted:
+                return run
+        raise NotFound(f"No {wanted} job on session folder {self.id}")
 
 
 class Tool:
-    """Un tool del catalogo (manifest approvato): `run(sessione | soggetto | dataset, **parametri)`."""
+    """Un tool del catalogo (manifest approvato): `run(sessione | soggetto | dataset, **parametri)`.
+
+    Se il manifest ha `cli`, lo stesso lancio si chiama col nome del comando: `h.freesurfer.recon_all(...)`.
+    I parametri si passano col nome Python del manifest; `usage()` mostra accanto il flag CLI.
+    """
 
     def __init__(self, hive, tool_id, manifest):
         self.hive = hive
         self.id = tool_id
         self.manifest = manifest
-        self.params = manifest.get("params") or {}
+        self._specs = manifest.get("params") or {}
+        # inputs.mode roles (es. recon-all): {ruolo: {modalities, min, max, flag, after?}}
+        self._roles = (manifest.get("inputs") or {}).get("roles") or {}
+        self.cli = manifest.get("cli")
+        self._method = re.sub(r"[-.]", "_", self.cli) if self.cli else None
+
+    def __getattr__(self, name):
+        if name.startswith("_") or name != self.__dict__.get("_method"):
+            raise AttributeError(name)
+
+        def command(target, /, *, force=False, skip_completed=True, **params):
+            return self.run(target, force=force, skip_completed=skip_completed, **params)
+
+        command.__name__ = command.__qualname__ = name
+        command.__doc__ = self._usage()  # help(h.<tool>.<comando>) fa da --help
+        return command
+
+    def __dir__(self):
+        return [*super().__dir__(), *([self._method] if self._method else [])]
 
     def __repr__(self):
         parts = []
-        for name, spec in self.params.items():
+        for name, spec in self._specs.items():
             if spec["type"] == "enum":
                 parts.append(f"{name}={'|'.join(spec['values'])}")
             else:
@@ -115,37 +178,185 @@ class Tool:
                 parts.append(f"{name}: {spec['type']}{limits}")
         return f"<Tool {self.id}: {self.manifest.get('description', '')} ({', '.join(parts)})>"
 
+    def params(self):
+        """{nome Python: specifica del manifest} (type, default, min/max, values/allowed, flag, hint)."""
+        return {name: dict(spec) for name, spec in self._specs.items()}
+
+    def usage(self):
+        """Stampa i parametri come un `--help`."""
+        print(self._usage())
+
+    def _dataset_level(self):
+        return (self.manifest.get("level") == "dataset"
+                or (self.manifest.get("inputs") or {}).get("mode") == "dataset")
+
+    def _usage(self):
+        call = f"h.{self.id.replace('-', '_')}.{self._method or 'run'}"
+        lines = [f"{self.cli or self.id}: {self.manifest.get('description') or ''}",
+                 "Launch with h.validate(dataset); parameters are not accepted." if self._dataset_level() else
+                 f"usage: {call}(session | subject | dataset, force=False, skip_completed=True, **params)",
+                 "", "parameters (Python name, CLI flag, type, default, accepted values):"]
+        for name, spec in self._specs.items():
+            if "values" in spec or "allowed" in spec:
+                accepted = ", ".join(map(str, spec.get("values") or spec.get("allowed")))
+                accepted = f"list of: {accepted}" if spec["type"] == "flags" else accepted
+            elif "min" in spec or "max" in spec:
+                accepted = f"{spec.get('min', '')}..{spec.get('max', '')}"
+            else:
+                accepted = "True, False" if spec["type"] == "boolean" else ""
+            default = spec.get("default", "optional" if spec.get("optional") else "-")
+            lines.append(f"  {name:<14} {spec.get('flag') or '-':<12} {spec['type']:<8} {default!s:<10} {accepted}")
+            text = " ".join(t for t in (spec.get("label"), spec.get("hint")) if t)
+            if text:
+                lines.append(f"      {text}")
+        if self._roles:
+            lines += ["", "input files (optional; default: the server picks them by modality):"]
+            for role, spec in self._roles.items():
+                many = f"one id or a list of up to {spec['max']}" if spec.get("max", 1) > 1 else "one id"
+                lines.append(f"  {role:<14} {spec['flag']:<12} {'/'.join(spec['modalities'])} file or item: {many}")
+        return "\n".join(lines)
+
+    def _unknown(self, name):
+        """Errore per un parametro sconosciuto, con il nome Python piu' probabile."""
+        wanted = name.lstrip("-").lower()
+        hint = ""
+        for known, spec in self._specs.items():
+            if (spec.get("flag") or "").lstrip("-").lower() == wanted:
+                hint = f" The CLI flag {spec['flag']} is the parameter '{known}'."
+            for flag in spec.get("allowed") or ():
+                if flag.lstrip("-").lower() == wanted:
+                    hint = f" Pass it as {known}=['{flag}']."
+            for flag in spec["values"] if spec.get("as_flag") else ():
+                if flag.lstrip("-").lower() == wanted:
+                    hint = f" Pass it as {known}='{flag}'."
+        if not hint:
+            close = difflib.get_close_matches(wanted.replace("-", "_"), [*self._specs, *self._roles], n=1)
+            hint = f" Did you mean '{close[0]}'?" if close else ""
+        return ParameterError(f"{self.id} has no parameter '{name}'.{hint} Parameters: {list(self._specs)}")
+
     def check_params(self, params):
         """Controllo lato client con i limiti del manifest, solo per errori chiari: decide il server."""
         out = {}
         for name, value in params.items():
             if value is None:
                 continue
-            spec = self.params.get(name)
+            spec = self._specs.get(name)
             if spec is None:
-                raise ParameterError(f"{self.id} has no parameter '{name}'. Parameters: {list(self.params)}")
-            if spec["type"] == "enum" and value not in spec["values"]:
+                raise self._unknown(name)
+            kind = spec["type"]
+            if kind == "enum" and value not in spec["values"]:
                 raise ParameterError(f"{name} must be one of {spec['values']}")
-            if spec["type"] == "integer":
-                if type(value) is not int:
-                    raise ParameterError(f"{name} must be an integer")
-                if not spec["min"] <= value <= spec["max"]:
-                    raise ParameterError(f"{name} must be between {spec['min']} and {spec['max']}")
+            if kind == "boolean" and type(value) is not bool:
+                raise ParameterError(f"{name} must be True or False")
+            if kind in ("integer", "float"):
+                if type(value) not in ((int,) if kind == "integer" else (int, float)):
+                    raise ParameterError(f"{name} must be {'an integer' if kind == 'integer' else 'a number'}")
+                low, high = spec.get("min", -math.inf), spec.get("max", math.inf)
+                if not (math.isfinite(value) and low <= value <= high):
+                    raise ParameterError(f"{name} must be between {low} and {high}")
+            if kind == "flags":
+                if not isinstance(value, (list, tuple)):
+                    raise ParameterError(f"{name} must be a list, e.g. {name}={spec['allowed'][:1]}")
+                for flag in value:
+                    if flag not in spec["allowed"]:
+                        close = difflib.get_close_matches(str(flag), spec["allowed"], n=1)
+                        hint = f" Did you mean '{close[0]}'?" if close else ""
+                        raise ParameterError(f"{name}: '{flag}' is not allowed.{hint} Allowed: {spec['allowed']}")
+                value = list(value)
             out[name] = value
         return out
 
-    def run(self, target, *, force=False, skip_completed=True, **params):
+    def command(self, params, files=None):
+        """Riga di comando equivalente, solo indicativa: segnaposto al posto di soggetto e file, niente percorsi.
+        `files`: {ruolo: [id]} scelti dall'utente."""
+        files = files or {}
+        specs = {n: s for n, s in self._specs.items() if n != "timeout"}  # limite del job, non un'opzione
+        # se il manifest ha argomenti a flag, in argv vanno solo quelli (keep_subject_dir non e' di recon-all)
+        flagged = {n: s for n, s in specs.items() if "flag" in s or s.get("as_flag") or s["type"] == "flags"}
+        args = []
+        for name, spec in (flagged or specs).items():
+            value = params.get(name, spec.get("default"))
+            if value is None:
+                continue
+            if not flagged:  # non si sa come il worker li passi: solo quelli chiesti dall'utente
+                args += [f"{name}={value}"] if name in params else []
+            elif spec["type"] == "flags":
+                args += [f for f in value if f not in args]
+            elif spec.get("as_flag"):
+                args.append(value)
+            elif spec["type"] == "boolean":
+                args += [spec["flag"]] if value else []
+            else:
+                args += [spec["flag"], str(value)]
+        words = [self.cli or self.id]
+        if self._roles:
+            words += ["-s", "<subject>"]
+            resume = self.manifest["inputs"].get("resume") or {}
+            resuming = bool(set(args) & set(resume.get("flags") or ()))
+            # come il server: scelta a mano la T2 (o la FLAIR), l'altra non si usa per la superficie piale
+            pial_chosen = any(spec.get("after") and files.get(role) for role, spec in self._roles.items())
+            for role, spec in self._roles.items():
+                if pial_chosen and spec.get("after") and not files.get(role):
+                    continue
+                if resuming and role in (resume.get("skip_roles") or ()):
+                    continue
+                count = len(files.get(role, ()))
+                part = [spec["flag"], f"<{spec['modalities'][0]}>"] * max(count, 1)
+                part += [spec["after"]] if spec.get("after") else []
+                # ruolo facoltativo non scelto: c'e' solo se la sessione ha il file
+                words += part if count or spec.get("min") else [f"[{' '.join(part)}]"]
+        return " ".join(words + args)
+
+    def _role_files(self, params):
+        """Toglie da `params` i file per ruolo (`t1w=`, `t2w=`...) e li risolve in id file."""
+        files = {}
+        for role, spec in self._roles.items():
+            value = params.pop(role, None)
+            if value is None:
+                continue
+            refs = list(value) if isinstance(value, (list, tuple)) else [value]
+            if not 1 <= len(refs) <= spec.get("max", 1):
+                raise ParameterError(f"{role} takes from 1 to {spec.get('max', 1)} file(s)")
+            files[role] = [self._file_id(role, ref) for ref in refs]
+        return files
+
+    def _file_id(self, role, ref):
+        """Id file da un id (di file o di item) o da un documento Girder."""
+        ref = ref.get("_id") if isinstance(ref, dict) else ref
+        if not isinstance(ref, str) or not _OBJECT_ID.fullmatch(ref):
+            raise ParameterError(f"{role}: pass a Girder file or item id")
+        try:
+            with translate():
+                item = self.hive.gc.getItem(ref)
+        except GirderBidsError as e:
+            if e.status != 400:  # 400 "invalid item id": e' l'id di un file
+                raise
+            return ref
+        with translate():
+            nifti = [f["_id"] for f in self.hive.gc.listFile(item["_id"])
+                     if f["name"].lower().endswith((".nii", ".nii.gz"))]
+        if len(nifti) != 1:
+            raise ParameterError(f"{role}: item {ref} does not have exactly one NIfTI file, pass the file id")
+        return nifti[0]
+
+    def run(self, target, /, *, force=False, skip_completed=True, **params):
         """`Session` -> `Run`; `Subject`/`Dataset` -> `Batch` sulle loro sessioni.
 
         `force` rilancia anche con un job attivo; `skip_completed` vale solo per il batch.
         """
-        if (self.manifest.get("inputs") or {}).get("mode") == "dataset":
+        if self._dataset_level():
             raise ToolNotAvailable(f"{self.id} works on a whole dataset: use h.validate(dataset)")
+        files = self._role_files(params)
+        if files and not isinstance(target, Session):
+            raise ParameterError(f"Input files ({', '.join(files)}) can be chosen only when launching one session")
         params = self.check_params(params)
+        command = self.command(params, files)
         if isinstance(target, Session):
-            return launch_run(self.hive, self.id, target, params, force)
+            # override della route di sessione (t1wFileId...), piu' file di un ruolo separati da virgole
+            chosen = {f"{role}FileId": ",".join(ids) for role, ids in files.items()}
+            return launch_run(self.hive, self.id, target, {**params, **chosen}, force, command)
         if isinstance(target, (Subject, Dataset)):
-            return launch_batch(self.hive, self.id, target, params, force, skip_completed)
+            return launch_batch(self.hive, self.id, target, params, force, skip_completed, command)
         raise TypeError("target must be a Session, Subject or Dataset")
 
 
@@ -179,6 +390,39 @@ class Hive:
 
     def __dir__(self):
         return [*super().__dir__(), *(t.replace("-", "_") for t in self._catalog or {})]
+
+    def _tool_id(self, name):
+        """Id del tool da id, nome con `_` o nome del comando (recon_all -> freesurfer)."""
+        for tool_id, tool in self.tools().items():
+            if name in (tool_id, tool_id.replace("-", "_"), tool.cli, tool._method):
+                return tool_id
+        return name
+
+    def job(self, job_id):
+        """Riaggancia un job: `Run` (o `Validation`) con tool e cartella ricavati dal job stesso."""
+        if not isinstance(job_id, str) or not _OBJECT_ID.fullmatch(job_id):
+            raise NotFound("Expected a Girder job id")
+        with translate():
+            job = self.gc.get(f"job/{job_id}")
+        kind = job.get("type") or ""
+        tool = job_tool(kind)
+        if not tool:
+            raise NotFound(f"Job {job_id} is not a BIDS tool job")
+        meta = job.get("meta") or {}
+        ref = str(meta.get("session") or meta.get("target") or "")
+        folder_id = ref.removeprefix("#folder/") or job.get("sessionFolderId")
+        if not folder_id:
+            raise NotFound(f"Job {job_id} does not record its session folder: use session.run_of('{tool}')")
+        if meta.get("target") and tool == "bids-validator":
+            return Validation(self, folder_id, job_id)
+        return Run(self, tool, folder_id, job_id)
+
+    def upload(self, local_dir, destination, name=None, validate=True, verbose=True):
+        """Carica un dataset BIDS locale e lo pubblica in `destination` (collection o cartella: percorso, id
+        o oggetto). Ritorna il `Dataset`, con `.warnings` (struttura) e `.validation` (o None).
+
+        Passa per uno staging privato: se si interrompe, rilanciando lo stesso comando si riprende."""
+        return upload(self, local_dir, destination, name, validate, verbose)
 
     def _folder(self, cls, ref):
         """Cartella da percorso Girder (`/collection/...`, `/user/...`) o id."""
@@ -218,7 +462,10 @@ class Hive:
 
     def validate(self, dataset, force=False):
         """Lancia bids-validator sull'intero dataset; ritorna una `Validation`."""
-        with translate(conflict=JobAlreadyActive):
-            out = self.gc.post(f"bids_import/dataset/{dataset.id}/validate", parameters={"force": force})
+        try:
+            with translate(conflict=JobAlreadyActive):
+                out = self.gc.post(f"bids_import/dataset/{dataset.id}/validate", parameters={"force": force})
+        except JobAlreadyActive as e:
+            raise already_active(e, Validation(self, dataset.id, None)) from None
         return Validation(self, dataset.id, out["job_id"])
 

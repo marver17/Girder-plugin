@@ -25,7 +25,8 @@ that loads them via entry points.
 
 | Worker | Directory | Celery queue | Base image |
 |--------|-----------|--------------|------------|
-| MRIQC | `diadema-mriqc-worker/` | `diadema_mriqc` | `nipreps/mriqc` (pinned digest) |
+| MRIQC (push, default) | `hive-worker/mriqc.Dockerfile` | none (HTTP push) | `nipreps/mriqc:26.1.1` (pinned digest) |
+| MRIQC (Celery fallback, off by default) | `diadema-mriqc-worker/` | `diadema_mriqc` | `nipreps/mriqc` 25.1 (pinned digest) |
 | FreeSurfer | `freesurfer-worker/` | `freesurfer` | `freesurfer/freesurfer:8.1.0` |
 | LST-AI | `lst-worker/` | `lstai` | `jqmcginnis/lst-ai:v1.2.0` |
 

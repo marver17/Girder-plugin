@@ -203,7 +203,7 @@ def run(ctx, params):
     inputs = done
     download_metadata(ctx, params.get("aux"), inputs, inp, pl, sl)
 
-    cmd = ["mriqc", str(inp), str(out), "participant", "--participant-label", pl, "--no-sub",
+    cmd = ["mriqc", str(inp), str(out), "participant", "--participant-label", pl, "--no-sub", "--notrack",
            "-w", str(work), "--verbose-reports"]
     # su file, non pipe (niente stallo): il log va nel job a blocchi e intero tra i derivati
     with ctx.open_tool_log() as out_log:

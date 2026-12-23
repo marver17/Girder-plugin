@@ -294,8 +294,11 @@ plugin o `_TOOL_CONFIG`.
   validazione.
 
 **Fedeltà MRIQC al comando locale (2026-12-23):**
-- Il worker push MRIQC di sviluppo è su 26.1.1 (`hive-worker/mriqc.Dockerfile`, utente non root `mriqc`); gli
-  stack `deploy/testing` e `deploy/full` restano sull'immagine 25.1.0.dev45 (dove `random_seed` non esiste).
+- Il worker push MRIQC di sviluppo è su 26.1.1 (`hive-worker/mriqc.Dockerfile`, utente non root `mriqc`), e dallo
+  stesso worker anche `deploy/testing` e `deploy/full` (servizio `diadema-pull-worker`, da registrare nella pagina
+  admin). Il worker Celery 25.1.0.dev45 resta nel profilo compose `celery-mriqc` come ripiego (li' `random_seed`
+  non esiste). `deploy/k8s-remote-worker` usa ancora quel task Celery: con MRIQC in push non riceve job.
+- `--notrack` e' fisso in tutti i comandi MRIQC (manifest, fallback python, task Celery).
 - Risultati identici al locale solo con la stessa versione e `--random-seed` fissato: senza, MRIQC non è
   deterministico.
 - `mriqc-group` legge solo `derivatives/mriqc` nella radice del dataset e solo gli IQM della 26.

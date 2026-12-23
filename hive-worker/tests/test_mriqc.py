@@ -208,7 +208,7 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     cmd = env.cmd
     assert cmd[0] == "mriqc" and cmd[3] == "participant"
     assert cmd[cmd.index("--participant-label") + 1] == "001"
-    assert "--no-sub" in cmd and "--verbose-reports" in cmd
+    assert "--no-sub" in cmd and "--notrack" in cmd and "--verbose-reports" in cmd
     work = Path(cmd[cmd.index("-w") + 1])
     assert (Path(cmd[1]).name, Path(cmd[2]).name, work.name) == ("input", "output", "work")
     assert Path(cmd[1]).parent == Path(cmd[2]).parent == work.parent

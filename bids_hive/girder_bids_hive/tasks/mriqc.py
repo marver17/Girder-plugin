@@ -299,6 +299,7 @@ def run_mriqc_task(task, **kwargs):
             "--participant-label",
             participant_label,
             "--no-sub",
+            "--notrack",
             "-w",
             str(work_dir),
             "--verbose-reports",

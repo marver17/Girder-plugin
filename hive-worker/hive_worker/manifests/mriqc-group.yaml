@@ -3,7 +3,7 @@
 # vanno rilanciate. Tool a parte e non un parametro di
 # mriqc: lavora sul dataset (mode dataset), non sulla sessione. Va su un worker con l'immagine di MRIQC.
 tool: mriqc-group
-version: 1
+version: 2
 runner: generic
 name: MRIQC
 title: MRIQC group report
@@ -22,7 +22,7 @@ params:
     max: 21600
     label: Timeout (seconds)
 
-command: ["mriqc", "{input_dir}", "{output_dir}", "group", "--no-sub", "-w", "{work_dir}"]
+command: ["mriqc", "{input_dir}", "{output_dir}", "group", "--no-sub", "--notrack", "-w", "{work_dir}"]
 version_command: ["mriqc", "--version"]
 
 resources: {cpu: 2, memory_gb: 4, gpu: false}

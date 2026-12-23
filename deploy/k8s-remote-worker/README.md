@@ -1,5 +1,10 @@
 # Worker DIADEMA su cluster Kubernetes remoto
 
+> **MRIQC non passa piu' da qui.** MRIQC gira sul worker push (`diadema-pull-worker`, MRIQC 26.1.1) accanto a
+> Girder: la coda `diadema_mriqc` resta vuota e KEDA non crea pod MRIQC. Il cluster riceve job MRIQC solo con il
+> ripiego Celery (profilo `celery-mriqc` e `pull: False` per mriqc in `_TOOL_CONFIG`), che usa MRIQC 25.1.
+> Per un worker push remoto si registra nella pagina admin un URL raggiungibile (vedi `docs/piano-alfa.md`).
+
 Manifest per eseguire i worker MRIQC e FreeSurfer (`scaledjob-mriqc.yaml`,
 `scaledjob-freesurfer.yaml` — pattern replicabile anche per LST-AI) su un
 cluster Kubernetes ospitato in un'altra struttura, raggiungendo RabbitMQ e Girder della sede

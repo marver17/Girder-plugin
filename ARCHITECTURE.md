@@ -51,7 +51,7 @@ Each type of analysis has its **own dedicated queue**, so the specialized worker
 ```
   RabbitMQ
   ├── queue: celery         → celery-worker        (generic jobs)
-  ├── queue: diadema_mriqc  → diadema-mriqc-worker (DIADEMA MRIQC)
+  ├── queue: diadema_mriqc  → diadema-mriqc-worker (DIADEMA MRIQC, solo ripiego Celery: MRIQC gira sul worker push)
   ├── queue: freesurfer     → freesurfer-worker    (FreeSurfer)
   └── queue: lstai          → lstai-worker         (LST-AI)
 ```

@@ -50,7 +50,7 @@ cp /path/to/license.txt deploy/testing/freesurfer_license.txt
 Se non hai la licenza e vuoi avviare lo stack senza FreeSurfer:
 
 ```bash
-docker compose up -d mongodb redis rabbitmq girder celery-worker diadema-mriqc-worker
+docker compose up -d mongodb redis rabbitmq girder celery-worker diadema-pull-worker
 ```
 
 ### 3. Build frontend
@@ -67,6 +67,20 @@ cd deploy/testing
 docker compose up -d
 ```
 
+### 5. Registrazione del worker MRIQC
+
+MRIQC (26.1.1) gira sul worker push `diadema-pull-worker`; finche' non e' registrato i job restano in coda.
+
+1. Da admin, pagina DIADEMA, sezione Workers: nome a scelta, URL `http://diadema-pull-worker:8000`,
+   tool `mriqc` e `mriqc-group`.
+2. Copia il secret mostrato in `DIADEMA_WORKER_SECRET` nel file `.env`.
+3. `docker compose up -d diadema-pull-worker`
+4. Nella stessa pagina: Test, poi Approve dei manifest `mriqc` e `mriqc-group` (da ripetere quando
+   un aggiornamento cambia il manifest).
+
+Il vecchio worker Celery `diadema-mriqc-worker` (MRIQC 25.1) e' nel profilo `celery-mriqc` e non parte di
+default: se esiste gia' un container, rimuovilo con `docker compose rm -sf diadema-mriqc-worker`.
+
 ---
 
 ## Servizi
@@ -78,7 +92,7 @@ docker compose up -d
 | `diadema-test-rabbitmq`             | Message broker Celery      | –               |
 | `diadema-test-girder`               | Girder HTTP server         | –               |
 | `diadema-test-celery-worker`        | Worker Girder generico     | `celery`        |
-| `diadema-test-diadema-mriqc-worker` | Worker DIADEMA MRIQC       | `diadema_mriqc` |
+| `diadema-test-pull-worker`          | Worker MRIQC 26 (push)     | – (HTTP)        |
 | `diadema-test-freesurfer-worker`    | Worker FreeSurfer          | `freesurfer`    |
 
 ---
@@ -179,7 +193,7 @@ docker compose ps
 # Log in tempo reale
 docker compose logs -f girder
 docker compose logs -f celery-worker
-docker compose logs -f diadema-mriqc-worker
+docker compose logs -f diadema-pull-worker
 docker compose logs -f diadema-freesurfer-worker
 
 # Riavviare solo un servizio
@@ -221,6 +235,6 @@ rebuilddare le immagini: basta `docker compose restart <worker>`.
 
 ### Build immagini worker
 
-Le immagini `diadema-mriqc-worker` e `diadema-freesurfer-worker` sono pesanti
+Le immagini `diadema-pull-worker` e `diadema-freesurfer-worker` sono pesanti
 (contengono nipreps/mriqc e FreeSurfer completi). Il primo build richiede
 diversi minuti. I build successivi usano la cache Docker.

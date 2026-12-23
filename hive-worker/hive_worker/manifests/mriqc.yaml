@@ -2,7 +2,7 @@
 # l'approvazione dell'admin (vale per questo contenuto: ogni modifica va riapprovata); finche'
 # non e' approvato il worker esegue mriqc.py. Il comando resta qui, nell'immagine del worker.
 tool: mriqc
-version: 3
+version: 4
 runner: generic          # "python" = torna a hive_worker/mriqc.py
 cli: mriqc               # nome del comando per il ricercatore (client Python)
 name: MRIQC              # nei messaggi di progresso e di errore
@@ -55,7 +55,7 @@ params:
                     label: Minimum BOLD time points}
 
 command: ["mriqc", "{input_dir}", "{output_dir}", "participant",
-          "--participant-label", "{participant}", "--no-sub",
+          "--participant-label", "{participant}", "--no-sub", "--notrack",
           "-w", "{work_dir}"]
 version_command: ["mriqc", "--version"]
 

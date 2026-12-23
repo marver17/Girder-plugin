@@ -177,9 +177,37 @@ services:
     user: girder
     restart: unless-stopped
 
-  # ── DIADEMA MRIQC worker – coda 'diadema_mriqc' ───────────────────────────
+  # ── DIADEMA MRIQC worker (push, MRIQC 26) ────────────────────────────────
+  # Girder consegna i job con POST http://diadema-pull-worker:8000/jobs. Una volta: registrare quell'URL
+  # (tool mriqc e mriqc-group) nella pagina admin DIADEMA, sezione Workers, copiare il secret mostrato in
+  # DIADEMA_WORKER_SECRET (.env), `docker compose up -d diadema-pull-worker`, poi Test e Approve dei manifest.
+
+  diadema-pull-worker:
+    build:
+      context: ../../
+      dockerfile: hive-worker/mriqc.Dockerfile
+    image: diadema-pull-worker:testing
+    container_name: diadema-test-pull-worker
+    networks: [diadema-test-net]
+    depends_on:
+      girder:
+        condition: service_healthy
+    environment:
+      PYTHONUNBUFFERED: "1"
+      GIRDER_API_URL: "http://girder:8080/api/v1"
+      WORKER_SECRET: ${DIADEMA_WORKER_SECRET:-}
+      WORKER_PORT: "8000"
+      # solo i tool che questa immagine sa eseguire
+      WORKER_TOOLS: "mriqc,mriqc-group"
+    # senza secret il worker esce con 2: niente riavvii infiniti
+    restart: on-failure:5
+
+  # ── Ripiego Celery (coda 'diadema_mriqc', MRIQC 25.1): non parte di default ──
+  # Girder manda MRIQC al worker push; questo serve solo tornando a Celery nel codice
+  # (`_TOOL_CONFIG["mriqc"]["pull"] = False`) e da' i risultati di MRIQC 25.1, non di 26.
 
   diadema-mriqc-worker:
+    profiles: ["celery-mriqc"]
     build:
       context: ../../
       dockerfile: diadema-mriqc-worker/Dockerfile

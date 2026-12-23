@@ -16,6 +16,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - `GET /bids_hive/folder/:folderId/jobs`: job history for readers of the folder; tool version stored on the job.
 
 ### Changed
+- `--notrack` is now always passed to MRIQC; the deploy stacks run MRIQC 26.1.1 on the push worker (register it in the admin page).
+- Manifests `mriqc` v4 and `mriqc-group` v2: re-approve them (Workers → Test, Approve), otherwise their jobs fail.
+- The remote Kubernetes worker (`deploy/k8s-remote-worker`) no longer receives MRIQC jobs: MRIQC runs on the push worker
+  next to Girder, unless the Celery fallback (`celery-mriqc` profile and `pull: False`) is used.
 - Existing derivative folders: missing `.bidsignore` lines are appended, `GeneratedBy.Version` is updated when the
   plugin wrote the description, and the 25.1 IQM JSON of the same session is replaced by `*+iqms.json`.
 - With a Celery worker MRIQC takes one modality only (400 otherwise).

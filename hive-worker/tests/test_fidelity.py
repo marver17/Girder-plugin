@@ -176,3 +176,31 @@ def test_gruppo_su_derivati_25_1_chiede_di_rilanciare(tmp_path):
     ctx.cancelled = lambda: False
     with pytest.raises(RuntimeError, match="rerun the sessions with MRIQC 26"):
         runner._run_dataset(ctx, {"target": {"folder_id": "root", "size": 0}}, runner.MANIFESTS["mriqc-group"])
+
+
+def test_notrack_fisso_in_ogni_comando_mriqc():
+    """Nessun dato di utilizzo verso i NiPreps: non e' un parametro, quindi non si puo' disattivare."""
+    for tool in ("mriqc", "mriqc-group"):
+        m = runner.MANIFESTS[tool]
+        assert "--notrack" in m["command"]
+        assert not [s for s in m["params"].values() if "track" in s.get("flag", "")]
+    repo = Path(__file__).resolve().parents[2]
+    for source in ("hive-worker/hive_worker/mriqc.py", "bids_hive/girder_bids_hive/tasks/mriqc.py"):
+        assert '"--notrack"' in (repo / source).read_text(), source
+
+
+@pytest.mark.parametrize("stack", ["testing", "full"])
+def test_stack_di_deploy_con_worker_mriqc_push(stack):
+    """MRIQC va sul modello push: gli stack costruiscono il worker 26, quello Celery non parte di default."""
+    import yaml
+
+    repo = Path(__file__).resolve().parents[2]
+    services = yaml.safe_load((repo / f"deploy/{stack}/docker-compose.yml").read_text())["services"]
+    push = services["diadema-pull-worker"]
+    assert push["build"]["dockerfile"] == "hive-worker/mriqc.Dockerfile"
+    assert push["environment"]["WORKER_SECRET"] == "${DIADEMA_WORKER_SECRET:-}"
+    assert services["diadema-mriqc-worker"]["profiles"] == ["celery-mriqc"]
+    assert push["environment"]["WORKER_TOOLS"] == "mriqc,mriqc-group"
+    if stack == "full":  # HTTPS verso nginx: deve fidarsi della CA interna
+        ca = push["environment"]["REQUESTS_CA_BUNDLE"]
+        assert any(str(v).endswith(f"{ca.rsplit('/', 1)[0]}:ro") for v in push.get("volumes", [])), push.get("volumes")

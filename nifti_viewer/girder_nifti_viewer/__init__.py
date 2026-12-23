@@ -101,6 +101,7 @@ class NiftiItem(Resource):
 
         # Combine metadata
         combinedMeta = {**niftiMeta}
+        jsonMeta = _filterSidecar(jsonMeta)
         if jsonMeta:
             combinedMeta["json_metadata"] = jsonMeta
 
@@ -246,6 +247,61 @@ def _get_time_units(header):
         return "unknown"
 
 
+# Campi del sidecar BIDS salvati nei metadati dell'item (ricercabili da chiunque legga l'item): solo
+# parametri di acquisizione. Fuori tutto il resto, in particolare Institution*, DeviceSerialNumber,
+# StationName, date e orari, Patient*: il file JSON resta scaricabile da chi ha accesso all'item.
+SIDECAR_FIELDS = frozenset({
+    "Modality", "Manufacturer", "ManufacturersModelName", "MagneticFieldStrength", "SoftwareVersions",
+    "ProtocolName", "SeriesDescription", "SequenceName", "PulseSequenceType", "ScanningSequence",
+    "SequenceVariant", "ScanOptions", "ImageType", "MRAcquisitionType", "ReceiveCoilName",
+    "TransmitCoilName", "BodyPartExamined", "TaskName", "RepetitionTime", "EchoTime", "InversionTime",
+    "FlipAngle", "SliceThickness", "SpacingBetweenSlices", "SliceTiming", "EchoTrainLength",
+    "PhaseEncodingDirection", "EffectiveEchoSpacing", "TotalReadoutTime", "PixelBandwidth",
+    "ParallelReductionFactorInPlane", "PartialFourier", "PercentPhaseFOV", "AcquisitionMatrixPE",
+    "ConversionSoftware", "ConversionSoftwareVersion",
+})
+
+
+def _filterSidecar(meta):
+    """Tiene solo i campi di SIDECAR_FIELDS; un sidecar che non e' un oggetto JSON diventa {}."""
+    if not isinstance(meta, dict):
+        return {}
+    return {k: v for k, v in meta.items() if k in SIDECAR_FIELDS}
+
+
+# chiavi che _parseNiftiFile ricava dall'header: tutto il resto in nifti.meta viene dal sidecar
+_HEADER_FIELDS = frozenset({
+    "dimensions", "pixelSpacing", "dataType", "units", "dims", "pixdim", "datatype", "qform_code",
+    "sform_code", "time_units", "file_type", "orientation", "affine", "voxelSize", "voxel_volume",
+    "imageSize",
+})
+
+
+def scrubStoredSidecars():
+    """
+    Migrazione (I0): applica SIDECAR_FIELDS agli item gia' ingeriti, dove il sidecar e' salvato intero
+    in nifti.meta.json_metadata (parseNifti) o fuso in nifti.meta (upload). Idempotente; il file JSON
+    dell'item non viene toccato. Ritorna il numero di item modificati.
+    """
+    changed = 0
+    for item in Item().find({"nifti.meta": {"$exists": True}}, fields=["nifti.meta"]):
+        meta = item["nifti"]["meta"]
+        if not isinstance(meta, dict):
+            continue
+        clean = {k: v for k, v in meta.items() if k in _HEADER_FIELDS}
+        sidecar = _filterSidecar({k: v for k, v in meta.items() if k not in _HEADER_FIELDS
+                                  and k != "json_metadata"})
+        sidecar.update(_filterSidecar(meta.get("json_metadata")))
+        if sidecar:
+            clean["json_metadata"] = sidecar
+        if clean != meta:
+            # solo nifti.meta: `files` e `diadema` restano com'erano
+            # condizionale: un parse arrivato nel frattempo ha gia' scritto meta filtrato, non va riscritto
+            res = Item().update({"_id": item["_id"], "nifti.meta": meta}, {"$set": {"nifti.meta": clean}})
+            changed += res.modified_count
+    return changed
+
+
 def _parseJsonFile(file):
     """
     Parse JSON sidecar file (e.g., BIDS-style metadata).
@@ -347,19 +403,19 @@ def _parseUploadedNiftiAsync(file):
                 jsonMetadata = _parseJsonFile(itemFile)
                 break
 
+        # Sidecar filtrato e sotto json_metadata, come in parseNifti (prima era fuso in meta, intero)
+        jsonMetadata = _filterSidecar(jsonMetadata)
+        if jsonMetadata:
+            fileMetadata["json_metadata"] = jsonMetadata
+
         # Update or create nifti metadata in item
         if "nifti" in item:
             logger.info("Updating existing nifti metadata")
-            # Update existing metadata
-            item["nifti"]["meta"].update(fileMetadata)
-            if jsonMetadata:
-                item["nifti"]["meta"].update(jsonMetadata)
+            # sostituito, non fuso: niente chiavi vecchie (sidecar intero pre-I0, json_metadata di un altro file)
+            item["nifti"]["meta"] = fileMetadata
         else:
             logger.info("Creating new nifti metadata")
-            # Create new metadata
             item["nifti"] = {"meta": fileMetadata, "files": []}
-            if jsonMetadata:
-                item["nifti"]["meta"].update(jsonMetadata)
 
         # Add file info
         fileInfo = _extractFileData(file)
@@ -432,13 +488,7 @@ def _buildSearchConditions(query):
         # Hardware scanner
         "nifti.meta.json_metadata.Manufacturer",
         "nifti.meta.json_metadata.ManufacturersModelName",
-        "nifti.meta.json_metadata.DeviceSerialNumber",
-        "nifti.meta.json_metadata.StationName",
         "nifti.meta.json_metadata.SoftwareVersions",
-        # Istituzione
-        "nifti.meta.json_metadata.InstitutionName",
-        "nifti.meta.json_metadata.InstitutionAddress",
-        "nifti.meta.json_metadata.InstitutionalDepartmentName",
         # Acquisizione
         "nifti.meta.json_metadata.MagneticFieldStrength",
         "nifti.meta.json_metadata.ReceiveCoilName",

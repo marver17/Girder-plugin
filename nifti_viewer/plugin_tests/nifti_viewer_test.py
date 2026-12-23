@@ -39,7 +39,12 @@ def sample_json_metadata():
         'FlipAngle': 90,
         'MagneticFieldStrength': 3.0,
         'Manufacturer': 'TestScanner',
-        'ProtocolName': 'T1_MPRAGE'
+        'ProtocolName': 'T1_MPRAGE',
+        # identificativi: non devono finire nei metadati dell'item
+        'InstitutionName': 'Ospedale Test',
+        'DeviceSerialNumber': '12345',
+        'StationName': 'MRC0001',
+        'AcquisitionDateTime': '2026-01-01T10:00:00',
     }
     return json.dumps(metadata).encode('utf-8')
 
@@ -168,6 +173,7 @@ def test_parse_nifti_with_json(server, user, admin, folder, sample_nifti_file, s
     assert 'EchoTime' in json_meta
     assert json_meta['EchoTime'] == 0.03
     assert json_meta['Manufacturer'] == 'TestScanner'
+    assert not {'InstitutionName', 'DeviceSerialNumber', 'StationName', 'AcquisitionDateTime'} & set(json_meta)
     
     # Check that both files are referenced (files è una lista di dict)
     files = item['nifti']['files']
@@ -440,3 +446,73 @@ def test_parse_nifti_requires_data_write_scope(server, admin, folder, sample_nif
     token = Token().createToken(admin, scope=[TokenScope.DATA_READ])
     resp = server.request(path=f'/item/{item["_id"]}/parseNifti', method='POST', token=token)
     assert resp.status.split()[0] in ("401", "403")
+
+
+def test_upload_stores_only_whitelisted_sidecar_fields(server, admin, folder, sample_nifti_file,
+                                                       sample_json_metadata, monkeypatch):
+    """I0: anche l'ingest all'upload filtra il sidecar e lo mette sotto json_metadata."""
+    import threading
+
+    from girder_nifti_viewer import _parseUploadedNiftiAsync
+
+    monkeypatch.setattr(threading, 'Thread', _ThreadNoop)  # un solo scrittore: la chiamata in linea sotto
+
+    item = Item().createItem('upload_sidecar', admin, folder)
+    Upload().uploadFromFile(io.BytesIO(sample_json_metadata), size=len(sample_json_metadata),
+                            name='s.json', parentType='item', parent=item, user=admin)
+    nii = Upload().uploadFromFile(sample_nifti_file, size=len(sample_nifti_file.getvalue()),
+                                  name='s.nii.gz', parentType='item', parent=item, user=admin)
+    _parseUploadedNiftiAsync(nii)  # stesso codice del thread, eseguito in linea
+
+    meta = Item().load(item['_id'], force=True)['nifti']['meta']
+    assert meta['json_metadata']['EchoTime'] == 0.03
+    for key in ('InstitutionName', 'DeviceSerialNumber', 'StationName', 'AcquisitionDateTime'):
+        assert key not in meta and key not in meta['json_metadata']
+
+
+def test_search_ignores_identifying_sidecar_fields():
+    from girder_nifti_viewer import _buildSearchConditions
+
+    fields = {k for c in _buildSearchConditions('x') for k in c}
+    assert not any(f.split('.')[-1].startswith(('Institution', 'DeviceSerial', 'Station')) for f in fields)
+
+
+def test_scrub_stored_sidecars_cleans_old_items(admin, folder):
+    """Migrazione: item ingeriti prima di I0, con sidecar intero in json_metadata o fuso in meta."""
+    from girder_nifti_viewer import scrubStoredSidecars
+
+    old_parse = Item().createItem('old_parse', admin, folder)
+    old_upload = Item().createItem('old_upload', admin, folder)
+    header = {'dims': [2, 2, 2], 'orientation': 'RAS'}
+    Item().update({'_id': old_parse['_id']}, {'$set': {'nifti': {'files': [{'name': 'a'}], 'meta': {
+        **header, 'json_metadata': {'EchoTime': 0.03, 'InstitutionName': 'H', 'StationName': 'S'}}}}})
+    Item().update({'_id': old_upload['_id']}, {'$set': {'diadema': {'mriqc': {'status': 'success'}},
+                                                     'nifti': {'files': [], 'meta': {
+        **header, 'RepetitionTime': 2.0, 'DeviceSerialNumber': '1', 'PatientName': 'X'}}}})
+
+    assert scrubStoredSidecars() == 2
+    a = Item().load(old_parse['_id'], force=True)
+    b = Item().load(old_upload['_id'], force=True)
+    assert a['nifti'] == {'files': [{'name': 'a'}], 'meta': {**header, 'json_metadata': {'EchoTime': 0.03}}}
+    assert b['nifti']['meta'] == {**header, 'json_metadata': {'RepetitionTime': 2.0}}
+    assert b['diadema'] == {'mriqc': {'status': 'success'}}
+    assert scrubStoredSidecars() == 0  # idempotente
+
+
+def test_scrub_skips_item_rewritten_meanwhile(admin, folder, monkeypatch):
+    """Un parse concorrente fra la lettura e la scrittura vince: la migrazione non lo sovrascrive."""
+    import girder_nifti_viewer as nv
+
+    item = Item().createItem('raced', admin, folder)
+    Item().update({'_id': item['_id']}, {'$set': {'nifti': {'files': [], 'meta': {'dims': [1], 'StationName': 'S'}}}})
+    fresh = {'dims': [2], 'json_metadata': {'EchoTime': 0.01}}
+    real_find = Item().find
+
+    def find_then_race(*a, **k):
+        docs = list(real_find(*a, **k))
+        Item().update({'_id': item['_id']}, {'$set': {'nifti.meta': fresh}})
+        return docs
+
+    monkeypatch.setattr(Item, 'find', lambda self, *a, **k: find_then_race(*a, **k))
+    assert nv.scrubStoredSidecars() == 0
+    assert Item().load(item['_id'], force=True)['nifti']['meta'] == fresh

@@ -135,6 +135,15 @@ Scelte già prese:
   parallelo da un worker.
 - `POST /item/:id/parseNifti` richiede `DATA_WRITE` (prima bastava un token di sola lettura).
 - **Rimandati a F1.e:** parse fuori dal processo Girder, whitelist del sidecar.
+- **Whitelist del sidecar (I0, 2026-12-23):** fatta. `nifti_viewer.SIDECAR_FIELDS` (solo parametri di
+  acquisizione) vale per `parseNifti` e per l'ingest all'upload, che ora salva anch'esso sotto
+  `nifti.meta.json_metadata` invece di fondere il sidecar in `meta`; la ricerca non usa più `Institution*`,
+  `DeviceSerialNumber`, `StationName`. Gli item già ingeriti si puliscono una volta per ambiente (idempotente):
+  `docker compose exec girder girder shell /workspace/nifti_viewer/scripts/scrub_sidecars.py`.
+  Rischio residuo: `ProtocolName` e `SeriesDescription` sono testo libero scritto alla console e restano
+  (metadati e ricerca); sono comunque già leggibili da chi ha READ sull'item tramite il file JSON. Da
+  rivalutare con la de-identificazione dell'uploader BIDS. Resta di F1.e: parse fuori dal processo Girder
+  (task sulla coda `local`) e aggiornamento atomico di `files`.
 - **Server:** sezione F0.c di `nifti_viewer_test.py`.
 - **Front end:** §5.4.
 

@@ -1,8 +1,7 @@
 """
-Test F1.a: consegna dei job DIADEMA via HTTPS ("opzione B"), costruita su `girder_jobs`.
-Descrivono il comportamento CORRETTO: sul codice attuale falliscono.
+Test F1.a/F1.g: coda dei job DIADEMA costruita su `girder_jobs` (claim, lease, reaper, token).
 
-CONTRATTO API (fissato qui; lo usa anche il worker `diadema-worker`, F1.b)
+CONTRATTO (lo usa anche il worker `diadema-worker`)
 =========================================================================
 
 Job
@@ -14,28 +13,25 @@ Job
       - `diademaLeaseUntil`  datetime, impostato al claim e rinnovato da ogni `PUT /job/:id`
                              fatto col job token (binding su `jobs.job.update`)
 
-Autenticazione
-    Il worker e' un utente di servizio del gruppo `remote-workers`; usa una API key (token di
-    sessione ottenuto dalla key) nell'header `Girder-Token`.
+Consegna (F1.g)
+    Non c'e' piu' una rotta di claim: il dispatcher di Girder chiama `claim_job(caps, worker)`
+    per ogni worker libero di `diadema.workers` e consegna il payload con `POST {url}/jobs`
+    (contratto della consegna: `test_pull_push.py`). Qui `_claim` simula un giro del dispatcher.
 
-POST /diadema_pipeline/job/claim
-    Parametro `caps`: lista JSON di stringhe, le capacita' del worker (es. '["mriqc","gpu"]').
-    Un job e' compatibile se `diademaCaps` e' sottoinsieme di `caps`.
-    Prima di scegliere il job gira il reaper (vedi sotto). Si prende il QUEUED compatibile piu'
+claim_job(caps, worker)
+    `caps`: le capacita' (tool) del worker. Un job e' compatibile se `diademaCaps` e'
+    sottoinsieme di `caps`. Si prende il QUEUED compatibile piu'
     vecchio (campo `created`) e lo si porta a RUNNING con `Job().updateJob` (update condizionato
-    sullo stato: chi perde la corsa prova il successivo).
-    Risposte:
-      - 200 `{"job": {...}, "jobToken": str, "dataToken": str, "leaseSeconds": int}`
+    sullo stato: chi perde la corsa prova il successivo); `diademaWorker` = nome del worker.
+    Ritorna:
+      - `{"job": {...}, "jobToken": str, "dataToken": str, "leaseSeconds": int}`
         `job` contiene almeno `_id`, `status` (2), `kwargs`, `diademaCaps`, `diademaAttempts`.
         `jobToken`: scope esattamente `jobs.job_<id>`, senza utente (si usa per PUT/GET /job/:id).
         `dataToken`: token breve (<= 24 h) dell'utente proprietario del job, per i dati:
         scope solo `core.data.read` e `core.data.write` (mai USER_AUTH: niente API key, ecc.).
-      - 200 `{"job": null}` se non c'e' nessun job compatibile (niente 204: il client JSON
-        del worker non deve gestire corpi vuoti).
-      - 400 se `caps` non e' una lista JSON di stringhe.
-      - 401 anonimo; 403 utente autenticato non nel gruppo `remote-workers` (nemmeno admin).
+      - `{"job": null}` se non c'e' nessun job compatibile.
 
-Reaper (all'inizio di ogni claim)
+Reaper (all'inizio di ogni giro del dispatcher)
     Job `diadema_pull` RUNNING con `diademaLeaseUntil` nel passato:
       - `diademaAttempts` < 3  -> QUEUED, job token e token dati revocati (fencing);
       (anche un job RUNNING senza lease, p.es. portato a RUNNING via REST, e' recuperato)
@@ -51,7 +47,7 @@ Fine job
     il worker lo legge con `GET /job/:id` (campo `status` == 5) e si ferma.
 
 GET /diadema_pipeline/job/stats   (per KEDA `metrics-api`)
-    Solo utenti del gruppo `remote-workers` o admin (401 anonimo, 403 altri).
+    Solo admin (401 anonimo, 403 altri); per KEDA servira' una credenziale dedicata.
     200 `{"queued": {"<cap>": n, ...}, "running": {"<cap>": n, ...}}`: conta i job
     `diadema_pull` per ciascuna capacita' in `diademaCaps` (un job con piu' capacita' conta in
     ciascuna). Gli altri handler non contano.
@@ -76,12 +72,12 @@ pytestmark = [
 ]
 
 from girder import events
-from girder.models.api_key import ApiKey
-from girder.models.group import Group
 from girder.models.token import Token
 from girder.models.user import User
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
+
+from girder_diadema_pipeline.pull_jobs import claim_job, reap_expired
 
 QUEUED, RUNNING, SUCCESS, ERROR, CANCELED = (
     JobStatus.QUEUED,
@@ -120,12 +116,8 @@ def admin_user(admin):
 
 
 def _make_worker(name):
-    worker = User().createUser(name, "password", "Wk", name, f"{name}@example.com")
-    grp = Group().findOne({"name": "remote-workers"}) or Group().createGroup(
-        "remote-workers", worker
-    )
-    Group().addUser(grp, worker)
-    return worker
+    """Worker come utente con login = nome del worker in `diadema.workers` (F1.g: niente gruppo)."""
+    return User().createUser(name, "password", "Wk", name, f"{name}@example.com")
 
 
 @pytest.fixture
@@ -139,9 +131,8 @@ def worker2(worker):
 
 
 def _key_token(user):
-    """Token di sessione ottenuto da una API key dell'utente (come fa il worker)."""
-    key = ApiKey().createApiKey(user, "worker-key")
-    return str(ApiKey().createToken(key["key"])[1]["_id"])
+    """Nome del worker a cui il dispatcher consegna (era il token della API key del claim)."""
+    return user["login"]
 
 
 def _job(owner, caps=("mriqc",), handler="diadema_pull", age=0):
@@ -164,14 +155,17 @@ def _reload(job):
     return Job().load(job["_id"], force=True)
 
 
-def _claim(server, token, caps=("mriqc",), raw_caps=None):
-    return server.request(
-        path="/diadema_pipeline/job/claim",
-        method="POST",
-        token=token,
-        params={"caps": raw_caps if raw_caps is not None else json.dumps(list(caps))},
-        exception=True,
-    )
+class _Resp:
+    status = "200 OK"
+
+    def __init__(self, body):
+        self.json = body
+
+
+def _claim(server, worker_name, caps=("mriqc",)):
+    """Come un giro del dispatcher per un worker: reaper, poi claim (payload in forma JSON)."""
+    reap_expired()
+    return _Resp(json.loads(json.dumps(claim_job(list(caps), worker=worker_name), default=str)))
 
 
 def _utc(dt):
@@ -208,36 +202,6 @@ def _claimed(server, owner, wtoken, caps=("mriqc",)):
 
 def test_schedule_moves_pull_job_to_queued(server, owner):
     job = _job(owner)
-    assert _reload(job)["status"] == QUEUED
-
-
-# ── permessi del claim ───────────────────────────────────────────────────────
-
-
-def test_claim_anonymous_is_401(server, owner):
-    job = _job(owner)
-    resp = server.request(
-        path="/diadema_pipeline/job/claim", method="POST", params={"caps": '["mriqc"]'}, exception=True
-    )
-    assert resp.status == "401 Unauthorized"
-    assert _reload(job)["status"] == QUEUED
-
-
-@pytest.mark.parametrize("who", ["outsider", "owner", "admin_user"])
-def test_claim_not_in_remote_workers_is_403(server, owner, outsider, admin_user, who):
-    job = _job(owner)
-    user = {"outsider": outsider, "owner": owner, "admin_user": admin_user}[who]
-    resp = _claim(server, _key_token(user))
-    assert resp.status == "403 Forbidden"
-    assert _reload(job)["status"] == QUEUED
-
-
-@pytest.mark.parametrize("raw", ["not-json", '"mriqc"', "[1, 2]", '{"a": 1}'])
-def test_claim_invalid_caps_is_400(server, owner, worker, raw):
-    job = _job(owner)
-    resp = _claim(server, _key_token(worker), raw_caps=raw)
-    assert resp.status == "400 Bad Request"
-    assert "caps" in resp.json["message"]  # non il 400 generico di rotta inesistente
     assert _reload(job)["status"] == QUEUED
 
 
@@ -532,7 +496,7 @@ def test_tokens_revoked_at_end_of_job(server, owner, worker, final):
 # ── stats (KEDA) ─────────────────────────────────────────────────────────────
 
 
-def test_stats_counts_by_capability(server, owner, worker):
+def test_stats_counts_by_capability(server, owner, worker, admin_user):
     _job(owner, caps=("freesurfer",))
     _job(owner, caps=("freesurfer",))
     _job(owner, caps=("mriqc",))
@@ -544,7 +508,7 @@ def test_stats_counts_by_capability(server, owner, worker):
     )
 
     resp = server.request(
-        path="/diadema_pipeline/job/stats", token=_key_token(worker), exception=True
+        path="/diadema_pipeline/job/stats", user=admin_user, exception=True
     )
     assert resp.status == "200 OK"
     assert resp.json == {

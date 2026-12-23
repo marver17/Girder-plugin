@@ -7,6 +7,7 @@
  *   1. Directory – percorsi per ogni worker
  *   2. Widget – visibilità per tool e campi da mostrare
  *   3. Pannelli e lancio – comparsa per livello BIDS, utenti abilitati al lancio
+ *   4. Worker – URL dove è ospitato ogni worker (rete Docker, Kubernetes, ...), tool, secret
  */
 
 import $ from 'jquery';
@@ -255,6 +256,27 @@ function buildTemplate(settings) {
     </div>
   </div>
 
+  <!-- ── 4. Worker ──────────────────────────────────────────────────── -->
+  <div class="panel panel-default">
+    <div class="panel-heading"><strong>Workers</strong></div>
+    <div class="panel-body">
+      <p class="text-muted small">
+        Where each worker is hosted: Girder sends it the jobs at this URL (one job at a time).
+        Examples: <code>http://diadema-pull-worker:8000</code> (Docker network),
+        <code>http://mriqc.diadema.svc:8000</code> (Kubernetes). Plain <code>http</code> only inside
+        a Docker/Kubernetes or private network; anywhere else use <code>https</code>.
+        The secret is generated on save: copy it into the worker environment as <code>WORKER_SECRET</code>.
+      </p>
+      <table class="table table-condensed" id="g-diadema-workers">
+        <thead><tr>
+          <th>Name</th><th>URL</th><th>Tools (comma separated)</th><th>Enabled</th><th>Secret</th><th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+      <button class="btn btn-default btn-sm" id="g-diadema-worker-add"><i class="icon-plus"></i> Add worker</button>
+    </div>
+  </div>
+
   <!-- ── Azioni ───────────────────────────────────────────────────────── -->
   <div class="g-diadema-config-actions">
     <button class="btn btn-primary" id="g-diadema-save">
@@ -285,6 +307,18 @@ var ConfigView = View.extend({
         // (che ha data-toggle="collapse" e collasserebbe il panel)
         'click .g-diadema-tool-check': function (e) { e.stopPropagation(); },
         'click #g-diadema-launch-add': '_onAddLaunchUser',
+        'click #g-diadema-worker-add': function () {
+            this._syncWorkers();
+            this._workers.push({ name: '', url: '', tools: [], enabled: true });
+            this._renderWorkers();
+        },
+        'click .g-diadema-worker-remove': function (e) {
+            this._syncWorkers();
+            this._workers.splice($(e.currentTarget).closest('tr').data('index'), 1);
+            this._renderWorkers();
+        },
+        'click .g-diadema-worker-test': '_onTestWorker',
+        'focus .g-dw-secret': function (e) { e.currentTarget.select(); },
         'click .g-diadema-launch-remove': function (e) {
             const id = $(e.currentTarget).data('id');
             this._launchUsers = this._launchUsers.filter((u) => u.id !== id);
@@ -295,6 +329,7 @@ var ConfigView = View.extend({
     initialize: function (settings) {
         this._settings = {};
         this._launchUsers = [];  // [{id, login}]: si salvano solo gli id
+        this._workers = [];  // [{name, url, tools, enabled, secret}]
         this._loadSettings();
     },
 
@@ -307,8 +342,10 @@ var ConfigView = View.extend({
             // lista subito completa (login = id finché non arriva il nome): un Salva anticipato
             // non deve mai mandare una lista vuota e togliere la restrizione
             this._launchUsers = (resp['diadema.launch_users'] || []).map((id) => ({ id, login: id }));
+            this._workers = resp['diadema.workers'] || [];
             this.render();
             this._renderLaunchUsers();
+            this._renderWorkers();
             this._launchUsers.forEach((entry) => {
                 restRequest({ url: `user/${entry.id}`, error: null }).done((u) => {
                     entry.login = u.login;
@@ -348,6 +385,52 @@ var ConfigView = View.extend({
                   <a class="g-diadema-launch-remove" data-id="${_escAttr(u.id)}" style="cursor:pointer">
                     <i class="icon-cancel"></i></a></li>`).join('')
             : '<li class="text-muted">No restriction</li>');
+    },
+
+    _renderWorkers: function () {
+        const rows = this._workers.map((w, i) => `
+            <tr data-index="${i}">
+              <td><input class="form-control input-sm g-dw-name" value="${_escAttr(w.name)}" placeholder="mriqc-1"></td>
+              <td><input class="form-control input-sm g-dw-url" value="${_escAttr(w.url)}" placeholder="http://host:8000"></td>
+              <td><input class="form-control input-sm g-dw-tools" value="${_escAttr((w.tools || []).join(', '))}" placeholder="mriqc"></td>
+              <td><input type="checkbox" class="g-dw-enabled" ${w.enabled !== false ? 'checked' : ''}></td>
+              <td>${w.secret
+                ? `<input class="form-control input-sm g-dw-secret" readonly value="${_escAttr(w.secret)}"
+                          style="font-family:monospace;min-width:200px">`
+                : '<span class="text-muted small">generated on save</span>'}</td>
+              <td style="white-space:nowrap">
+                <button class="btn btn-default btn-xs g-diadema-worker-test" ${w.secret ? '' : 'disabled'}
+                        title="Save first, then test the connection">Test</button>
+                <a class="g-diadema-worker-remove" style="cursor:pointer" title="Remove"><i class="icon-cancel"></i></a>
+                <div class="small g-dw-result"></div>
+              </td>
+            </tr>`).join('');
+        this.$('#g-diadema-workers tbody').html(rows ||
+            '<tr><td colspan="6" class="text-muted">No workers: jobs stay queued</td></tr>');
+    },
+
+    _syncWorkers: function () {
+        // i campi modificati nella tabella tornano nello stato prima di ogni re-render/salvataggio
+        const self = this;
+        this.$('#g-diadema-workers tbody tr[data-index]').each(function () {
+            const w = self._workers[$(this).data('index')];
+            w.name = $(this).find('.g-dw-name').val().trim();
+            w.url = $(this).find('.g-dw-url').val().trim();
+            w.tools = $(this).find('.g-dw-tools').val().split(',').map((t) => t.trim()).filter(Boolean);
+            w.enabled = $(this).find('.g-dw-enabled').is(':checked');
+        });
+    },
+
+    _onTestWorker: function (e) {
+        const $row = $(e.currentTarget).closest('tr');
+        const name = this._workers[$row.data('index')].name;
+        const $res = $row.find('.g-dw-result').html('<span class="text-muted">Testing...</span>');
+        restRequest({ method: 'POST', url: 'diadema_pipeline/workers/test', data: { name }, error: null })
+            .done((r) => {
+                const detail = r.ok ? `${r.status}, tools: ${(r.tools || []).join(', ')}` : r.message;
+                $res.html(`<span class="${r.ok ? 'text-success' : 'text-danger'}">${_escAttr(detail)}</span>`);
+            })
+            .fail((err) => $res.html(`<span class="text-danger">${_escAttr(err.responseJSON?.message || 'Test failed')}</span>`));
     },
 
     _onAddLaunchUser: function () {
@@ -396,6 +479,7 @@ var ConfigView = View.extend({
             'diadema.widget_fields_freesurfer': fieldsFs,
             'diadema.panel_modes':             panelModes,
             'diadema.launch_users':            this._launchUsers.map((u) => u.id),
+            'diadema.workers':                 this._workers,
         };
     },
 
@@ -405,6 +489,7 @@ var ConfigView = View.extend({
         $btn.prop('disabled', true);
         $msg.html('<span class="text-muted">Saving...</span>');
 
+        this._syncWorkers();
         const payload = this._collectSettings();
 
         restRequest({
@@ -412,8 +497,11 @@ var ConfigView = View.extend({
             url: 'diadema_pipeline/settings',
             contentType: 'application/json',
             data: JSON.stringify(payload),
-        }).done(() => {
+        }).done((resp) => {
             $btn.prop('disabled', false);
+            // secret generati dal server: si mostrano subito per copiarli nel worker
+            this._workers = resp.updated['diadema.workers'] || [];
+            this._renderWorkers();
             $msg.html(
                 '<span class="text-success"><i class="icon-ok"></i> Saved successfully</span>'
             );
@@ -423,7 +511,7 @@ var ConfigView = View.extend({
                 type: 'success',
                 timeout: 3000,
             });
-            this._settings = payload;
+            this._settings = { ...payload, 'diadema.workers': this._workers };
             resetUiConfig();
             setTimeout(() => $msg.html(''), 4000);
         }).fail((err) => {

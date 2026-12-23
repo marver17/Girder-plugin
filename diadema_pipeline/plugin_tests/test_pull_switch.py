@@ -179,7 +179,9 @@ def test_run_creates_pull_job(server, owner, mri_session, no_dispatch):
     assert job["diademaCaps"] == ["mriqc"]
     assert job["sessionFolderId"] == str(folder["_id"])
     assert job["tool"] == "mriqc"
-    assert job["title"] == f"DIADEMA MRI QC – session {folder['_id']}"  # niente sub-/ses-
+    # etichette BIDS nel titolo (F1.g): il job e' privato, lo vedono proprietario e admin
+    assert job["title"] == "DIADEMA MRI QC – sub-001 / ses-01"
+    assert job["meta"] == {"session": f"#folder/{folder['_id']}"}
 
     kwargs = job["kwargs"]
     assert set(kwargs) == {"tool_id", "participant_label", "session_label", "inputs", "timeout"}

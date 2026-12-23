@@ -27,6 +27,7 @@ dependencies = [
     "girder-worker>=5.0.0a1",
     "girder-plugin-worker>=5.0.0a1",
     "girder-client>=5.0.0a1",
+    "requests",
     "nibabel>=5.2.0",
     "numpy>=1.24.0",
 ]

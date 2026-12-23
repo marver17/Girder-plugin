@@ -151,6 +151,7 @@ Principio: cambia solo **consegna e cancellazione**. Stato, progresso, log e fin
 | F1.d | FreeSurfer (upload assorbito nello stesso `run()`, JSON statistiche con nome fisso), poi LST-AI |
 | F1.e | `nifti_ingest` come task Celery sulla coda `local`; l'handler di upload fa solo `.delay()`; sidecar salvato solo per i campi della whitelist; ricerca senza `Institution*`, `DeviceSerialNumber`, `StationName` |
 | F1.f | Uscita dei tool DIADEMA da Celery: via `worker_entry.py`, le code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS 5671 e l'utente RabbitMQ remoto; KEDA su `metrics-api`. Prima vanno ridichiarati heartbeat, prefetch e `acks_late` per il worker `celery,local` |
+| F1.g | Worker definiti dall'admin per URL (rete Docker, Kubernetes, altro), consegna push da Girder, un job alla volta per worker, log completi salvati (vedi sotto) |
 
 **Note dalla revisione pre-commit di F0.b/F0.c (2026-12-12), da chiudere nei pacchetti che toccano quel codice:**
 - **F1.c/F1.d:** i `logger.info` di `bids_upload_derivative` scrivono ancora il nome BIDS del derivato (Sovrascrittura, Nuovo item, Upload completato) → loggare `target_item_id`/`dtype_id`; i progress "Avvio recon-all/LST-AI: {cmd}" (`freesurfer.py:610`, `lstai.py:229`) e il contenuto della cartella di output (`mriqc.py:374`) mandano nei messaggi del job percorsi temporanei ed etichette `sub-`/`ses-` → nel job solo un messaggio generico, il comando nel logger.
@@ -164,6 +165,70 @@ tentativi esauriti, token revocato al requeue e a fine job, cancellazione vista 
 senza API key, worker ucciso che non resta "running", risultati rifiutati senza job token.
 
 Front end: §5.5.
+
+#### F1.g: worker definiti dall'admin per URL, consegna push (decisione del 2026-12-23)
+
+Decisione: un worker è **un URL dove è ospitato** (rete Docker, Kubernetes, altra macchina), con i tool
+che sa eseguire. Al Run è **Girder a chiamare il worker** (push), non più il worker a chiedere
+lavoro (claim). Supera la consegna di F1.a/F1.b; resta tutto il resto: job `girder_jobs`, job token
+e token dati per job, progresso e stato con `PUT /job/:id`, lease, reaper, stato DIADEMA guidato dal job.
+Prova E2E del modello pull (2026-12-23, MRIQC su template MNI152): successo in 6 min, errore gestito.
+
+- **Definizione (setting `diadema.workers`, pagina admin DIADEMA):** elenco di
+  `{name, url, tools, enabled, secret}`. Esempi di URL: `http://diadema-mriqc-worker:8000` (rete
+  Docker), `http://mriqc.diadema.svc:8000` (Service Kubernetes nello stesso cluster),
+  `https://worker.ente.example` (cluster remoto, anche via WireGuard). Validazione: schema
+  http/https, tool esistenti, nomi unici. `secret` generato dal server, mostrato per copiarlo
+  nell'ambiente del worker (`WORKER_SECRET`); Girder lo manda in un header a ogni chiamata.
+  Pulsante "Test" che chiama `GET {url}/health` dal server e mostra versione e stato (libero/occupato).
+- **Consegna:** al Run il job resta QUEUED; il dispatcher sceglie un worker abilitato con il tool e
+  fa `POST {url}/jobs` con id, kwargs, job token e token dati. 202: job RUNNING con lease. 409
+  (occupato, **un job alla volta per worker**) o errore di rete: worker successivo; nessuno libero:
+  resta QUEUED. Il dispatcher gira a ogni Run, a ogni fine job e ogni 15 s (anche reaper).
+- **URL di ritorno:** il worker sa da sé come raggiungere Girder (`GIRDER_API_URL` nel suo ambiente:
+  `http://girder:8080/api/v1` in Docker, l'URL pubblico https altrove); Girder non lo manda.
+- **Annullamento:** nessuna chiamata al worker. Il worker lo vede già dal `PUT`/`GET /job` (stato
+  CANCELED, oppure 401 per i token revocati) e ferma il tool.
+- **Log, tutti salvati:** il worker manda nel log del job una riga per fase e l'output completo del
+  tool (stdout e stderr, a blocchi). Per non superare i 16 MB del documento Mongo, nel job resta la
+  coda (ultime ~2000 righe) e il log intero viene caricato come file nella cartella dei derivati della
+  sessione (`logs/<tool>-<jobId>.log`). L'output contiene etichette `sub-`/`ses-` e percorsi
+  temporanei: lo vedono solo il proprietario del job e gli admin, che hanno già accesso ai dati.
+- **Pagina dei job:** titolo `DIADEMA MRI QC – sub-xx / ses-yy`, link alla sessione nei metadati
+  del job, worker che l'ha eseguito.
+- **Worker (`diadema-worker/`):** il loop di claim diventa un piccolo server HTTP (libreria standard,
+  un job alla volta) con `GET /health` e `POST /jobs`, entrambi col secret; i task `run(ctx, params)`
+  non cambiano.
+- **Deploy:** Docker, servizio nella rete dello stack; Kubernetes, Deployment + Service (o Ingress per
+  un cluster remoto).
+- **Scaling in base alle risorse (soprattutto per i batch), da valutare in tre livelli:**
+  1. *Requisiti per tool:* ogni tool dichiara CPU, RAM e GPU che gli servono (es. MRIQC 4 CPU/8 GB,
+     FreeSurfer 1–4 CPU/8 GB, LST-AI GPU). In Kubernetes diventano `requests`/`limits` del pod, così
+     lo scheduler mette i pod solo su nodi con risorse libere; in Docker, limiti del container.
+  2. *Capacità del worker:* `/health` riporta risorse totali e libere; il worker accetta un job solo
+     se il tool ci sta, quindi "un job alla volta" diventa il caso minimo e una macchina grande
+     esegue più job leggeri insieme. Il dispatcher sceglie il worker con più margine.
+  3. *Pool che scala:* un URL può essere un pool (Service Kubernetes davanti a un Deployment): KEDA
+     scala le repliche dalla coda per tool (`GET /job/stats`, che resta) fino a un massimo deciso
+     dall'admin, e il cluster autoscaler aggiunge nodi se servono. Scale-to-zero possibile: con
+     repliche a 0 il job resta QUEUED finché `/health` non risponde. In Docker niente autoscaling:
+     repliche fisse.
+  Da decidere: precedenza fra un batch grande e i Run singoli (oggi il primo arrivato), per esempio
+  turni per utente o per batch, così un batch di 200 sessioni non blocca gli altri.
+- **Tolti:** `POST /job/claim`, gruppo `remote-workers`, API key dei worker, `WORKER_CAPS`
+  (`GET /job/stats` ora solo admin, finché KEDA non avrà una credenziale dedicata).
+- **Stato (2026-12-23): base fatta, non committata.** Setting e sezione Workers nella pagina admin
+  (con "Test"), dispatcher con `/health` prima della consegna, titolo e link del job, worker HTTP,
+  log completi (nel corpo dei PUT, a blocchi da 64 000 caratteri, senza codici ANSI; file
+  `logs/<tool>-<job>.log` tra i derivati), `http` solo verso host interni, compose e `CLAUDE.md`.
+  E2E sullo stack dev: errore con la causa nel log, secondo job in coda partito alla fine del primo,
+  successo su template MNI152. Residui minori della revisione: worker spenti rallentano il giro
+  (timeout di 2 s ciascuno, serve un backoff); `is_private` accetta anche loopback e link-local;
+  `logs` non è un datatype BIDS; il log del job può perdere l'inizio (il file intero resta).
+  Da fare: livelli 1–3 dello scaling, `ARCHITECTURE.md`, credenziale dedicata per `job/stats`.
+- **Test:** dispatch al worker libero, 409 che passa al successivo, nessun worker libero (resta in
+  coda e parte alla fine di un altro job), worker irraggiungibile, secret sbagliato rifiutato dal
+  worker, log intero caricato anche su errore, setting non valido rifiutato.
 
 ### Traccia T: app trame, repository di dati medici su Girder (in parallelo con F1)
 

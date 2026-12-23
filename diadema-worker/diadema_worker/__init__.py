@@ -1,20 +1,23 @@
-"""Worker pull DIADEMA (opzione B): claim dei job via HTTPS, esecuzione, stato col job token.
+"""Worker DIADEMA (F1.g): riceve i job da Girder con `POST /jobs`, li esegue, stato col job token.
 
-Il `progressMessage` di `ctx.progress` non deve contenere percorsi, nomi di file o etichette
-sub-/ses- (clinical-data-rules).
+Girder conosce il worker solo per URL (setting `diadema.workers`) e lo autentica col secret
+condiviso (`WORKER_SECRET`, header `X-Diadema-Worker-Secret`). Un job alla volta: 409 se occupato.
+Il log del job (fasi, output del tool, causa dell'errore) lo vedono proprietario e admin; il log
+completo del tool e' caricato tra i derivati della sessione (lo legge chi ha READ sul dataset, che
+vede gia' le stesse etichette). Il log va sempre nel corpo dei PUT, mai nella query string.
+Nel logger del processo solo ID job/tool e tipo d'eccezione (clinical-data-rules).
 Contratto: `tests/test_worker.py`. Dipende solo da `girder_client` e dalla stdlib.
-Nei log solo ID job/tool e tipo d'eccezione (clinical-data-rules).
 """
 
-import argparse
+import hmac
 import json
 import logging
 import os
-import random
+import re
 import shutil
 import tempfile
 import threading
-import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import girder_client
 
@@ -23,6 +26,11 @@ log = logging.getLogger("diadema_worker")
 TASKS = {}  # tool_id -> run(ctx, params)
 
 QUEUED, RUNNING, SUCCESS, ERROR, CANCELED = 1, 2, 3, 4, 5
+SECRET_HEADER = "X-Diadema-Worker-Secret"
+JOB_LOG_LIMIT = 1_000_000  # caratteri nel log del job (documento Mongo max 16 MB); il resto nel file
+LOG_CHUNK = 64_000  # caratteri per PUT: blocchi uniformi (girder_jobs tiene n voci = 4 MB / ultima voce)
+TRUNCATED = "\n[job log truncated: the full log is saved with the derivatives]\n"
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # colori del terminale: illeggibili nella pagina del job
 
 
 def register(tool_id):
@@ -53,6 +61,11 @@ class Context:
         self._thread = None
         self._lock = threading.Lock()
         self._last = {"progressCurrent": 0, "progressTotal": 0}  # valori neutri prima del primo progress
+        self._log_sent = 0
+        self._log_done = False
+        self._last_message = None
+        self.tool_log = None  # percorso dell'output del tool (vedi `open_tool_log`)
+        self._tool_log_pos = 0
 
     def start_heartbeat(self, interval):
         """Thread daemon: ogni `interval` secondi rimanda l'ultimo progresso (senza notifica).
@@ -82,7 +95,9 @@ class Context:
         """PUT/GET sul job col job token; 401 o status CANCELED => cancellato, mai eccezione."""
         try:
             if method == "put":
-                res = self._jobgc.put(f"job/{self._id}", parameters=params)
+                # nel corpo (form), mai nella query string: il log finirebbe nei log di accesso e
+                # oltre ~8 KB nginx/uvicorn rifiuterebbero la richiesta
+                res = self._jobgc.put(f"job/{self._id}", data=params)
             else:
                 res = self._jobgc.get(f"job/{self._id}")
         except (OSError, girder_client.HttpError) as e:
@@ -98,10 +113,46 @@ class Context:
         if res.get("status") == CANCELED:
             self._cancelled = True
 
+    def _clip(self, text):
+        """Testo da aggiungere al log del job entro `JOB_LOG_LIMIT` ("" oltre il limite)."""
+        if self._log_done or not text:
+            return ""
+        room = JOB_LOG_LIMIT - self._log_sent
+        if len(text) > room:
+            text, self._log_done = text[:room] + TRUNCATED, True
+        self._log_sent += len(text)
+        return text
+
     def progress(self, current, total, message):
         with self._lock:
             self._last = {"progressCurrent": current, "progressTotal": total, "progressMessage": message}
-        self._call("put", progressCurrent=current, progressTotal=total, progressMessage=message)
+        params = {"progressCurrent": current, "progressTotal": total, "progressMessage": message}
+        if message != self._last_message:  # una riga di log per fase
+            self._last_message = message
+            line = self._clip(f"{message}\n")
+            if line:
+                params["log"] = line
+        self._call("put", **params)
+
+    def log(self, text):
+        """Aggiunge testo al log del job (oltre `JOB_LOG_LIMIT` solo nel file dei derivati)."""
+        text = self._clip(text)
+        for i in range(0, len(text), LOG_CHUNK):
+            self._call("put", log=text[i:i + LOG_CHUNK])
+
+    def open_tool_log(self):
+        """File binario per stdout/stderr del tool; `flush_tool_log` ne manda le righe nuove al job."""
+        self.tool_log = os.path.join(self.tmpdir, "tool.log")
+        return open(self.tool_log, "ab")
+
+    def flush_tool_log(self):
+        if not self.tool_log or not os.path.exists(self.tool_log):
+            return
+        with open(self.tool_log, "rb") as f:
+            f.seek(self._tool_log_pos)
+            chunk = f.read()
+        self._tool_log_pos += len(chunk)
+        self.log(_ANSI.sub("", chunk.decode("utf-8", "replace")))
 
     def cancelled(self):
         if not self._cancelled:
@@ -149,6 +200,20 @@ class Context:
                 raise
 
 
+def _upload_tool_log(ctx, tool, job_id):
+    """Log completo del tool tra i derivati (`logs/<tool>-<job>.log`); un errore qui non cambia l'esito."""
+    if not ctx.tool_log or not os.path.exists(ctx.tool_log) or ctx._cancelled:
+        return
+    try:
+        ctx.flush_tool_log()
+        dest = os.path.join(ctx.tmpdir, f"{tool}-{job_id}.log")
+        os.replace(ctx.tool_log, dest)
+        ctx.tool_log = None
+        ctx.upload_derivative(dest, "logs")
+    except Exception as e:
+        log.warning("job %s: tool log not uploaded: %s", job_id, type(e).__name__)
+
+
 def _handle(api_url, claim):
     job = claim["job"]
     tool = (job.get("kwargs") or {}).get("tool_id")
@@ -156,7 +221,7 @@ def _handle(api_url, claim):
     try:
         ctx.tmpdir = tempfile.mkdtemp(prefix="diadema-")
         if tool not in TASKS:
-            raise LookupError("unknown tool")
+            raise LookupError(f"unknown tool {tool!r}")
         ctx.start_heartbeat(claim.get("leaseSeconds", 300) / 3)
         try:
             out = TASKS[tool](ctx, job["kwargs"])
@@ -164,13 +229,15 @@ def _handle(api_url, claim):
                 ctx.post_results(out)  # dentro la finestra heartbeat: la lease resta viva
         finally:
             ctx.stop_heartbeat()
+        _upload_tool_log(ctx, tool, job["_id"])
         ctx.finish(SUCCESS)
     except Context.Cancelled:
         log.info("job %s tool %s cancelled", job["_id"], tool)
     except Exception as e:
         log.error("job %s tool %s failed: %s", job["_id"], tool, type(e).__name__)
         try:
-            ctx.finish(ERROR, "Error while running the job.")
+            _upload_tool_log(ctx, tool, job["_id"])
+            ctx.finish(ERROR, ctx._clip(f"Error: {type(e).__name__}: {e}\n") or None)
         except Exception as e2:
             log.error("job %s: final status not sent: %s", job["_id"], type(e2).__name__)
     finally:
@@ -178,44 +245,73 @@ def _handle(api_url, claim):
             shutil.rmtree(ctx.tmpdir, ignore_errors=True)
 
 
-def main(argv=None, *, sleep=time.sleep, clock=time.monotonic):
-    ap = argparse.ArgumentParser(prog="diadema-worker")
-    ap.add_argument("--max-tasks", type=int)
-    ap.add_argument("--max-idle", type=float)
-    args = ap.parse_args(argv)
+MAX_BODY = 1_000_000
 
-    api_url, key = os.environ.get("GIRDER_API_URL"), os.environ.get("GIRDER_API_KEY")
-    if not api_url or not key:
-        log.error("missing configuration: GIRDER_API_URL and GIRDER_API_KEY")
-        return 2
-    caps = [c.strip() for c in os.environ.get("WORKER_CAPS", "").split(",") if c.strip()]
 
-    gc = girder_client.GirderClient(apiUrl=api_url)
-    gc.authenticate(apiKey=key)
+def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
+    """Server HTTP del worker: `GET /health`, `POST /jobs`; un job alla volta."""
+    handle = handle or _handle
+    busy = threading.Lock()
 
-    done, n, last_work = 0, 0, clock()
-    while True:
-        if args.max_tasks is not None and done >= args.max_tasks:
-            return 0
-        try:
-            claim = gc.post("diadema_pipeline/job/claim", parameters={"caps": json.dumps(caps)})
-        except (OSError, girder_client.HttpError) as e:
-            log.warning("claim failed: %s", type(e).__name__)
-            claim = None
-            status = getattr(e, "status", None)
-            if status == 403:  # non nel gruppo remote-workers: inutile riprovare
-                return 1
-            if status == 401:  # sessione scaduta: nuovo login, il claim si ripete dopo il backoff
+    class Handler(BaseHTTPRequestHandler):
+        def _reply(self, code, body):
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authorized(self):
+            if hmac.compare_digest(self.headers.get(SECRET_HEADER, "").encode(), secret.encode()):
+                return True
+            self._reply(403, {"message": "invalid secret"})
+            return False
+
+        def do_GET(self):
+            if self.path != "/health":
+                return self._reply(404, {"message": "not found"})
+            if self._authorized():
+                self._reply(200, {"status": "busy" if busy.locked() else "idle", "tools": sorted(TASKS)})
+
+        def do_POST(self):
+            if self.path != "/jobs":
+                return self._reply(404, {"message": "not found"})
+            if not self._authorized():
+                return
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= MAX_BODY:
+                    raise ValueError("size")
+                claim = json.loads(self.rfile.read(size))
+                if not (claim["job"]["_id"] and claim["jobToken"] and claim["dataToken"]):
+                    raise ValueError("payload")
+            except (ValueError, KeyError, TypeError):
+                return self._reply(400, {"message": "invalid job"})
+            if not busy.acquire(blocking=False):
+                return self._reply(409, {"message": "busy"})
+
+            def run():
                 try:
-                    gc.authenticate(apiKey=key)
-                except (OSError, girder_client.HttpError) as e2:
-                    log.warning("login failed: %s", type(e2).__name__)
-        if claim and claim.get("job"):
-            _handle(api_url, claim)
-            done, n, last_work = done + 1, 0, clock()
-            continue
-        # jitter in (0, cap]
-        sleep(min(60, 2 * 2**n) * (1 - random.random()))
-        n += 1
-        if args.max_idle is not None and clock() - last_work >= args.max_idle:
-            return 0
+                    handle(api_url, claim)
+                finally:
+                    busy.release()
+
+            threading.Thread(target=run, name=f"job-{claim['job']['_id']}", daemon=True).start()
+            self._reply(202, {"accepted": claim["job"]["_id"]})
+
+        def log_message(self, fmt, *args):  # solo metodo e percorso: mai header o corpo
+            log.info("%s %s", self.command, self.path)
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def main(argv=None):
+    api_url, secret = os.environ.get("GIRDER_API_URL"), os.environ.get("WORKER_SECRET", "")
+    if not api_url or len(secret) < 32:
+        log.error("missing configuration: GIRDER_API_URL and WORKER_SECRET (at least 32 characters)")
+        return 2
+    server = make_server(api_url, secret, int(os.environ.get("WORKER_PORT", "8000")))
+    log.info("listening on port %s, tools: %s", server.server_address[1], ",".join(sorted(TASKS)))
+    server.serve_forever()
+    return 0

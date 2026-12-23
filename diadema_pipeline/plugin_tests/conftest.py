@@ -1,4 +1,9 @@
+import os
+
 import pytest
+
+# niente thread dispatcher nei test: lo chiamano esplicitamente (`pull_jobs.dispatch()`)
+os.environ["DIADEMA_DISPATCHER"] = "0"
 
 
 @pytest.fixture(autouse=True)

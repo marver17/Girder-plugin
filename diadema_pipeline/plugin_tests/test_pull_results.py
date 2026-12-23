@@ -318,7 +318,7 @@ def test_derivative_name_boundary_is_accepted(server, owner, worker, session):
 
 @pytest.mark.parametrize("datatype", ["bogus", "", "ANAT", "../anat", "anat/x", "fmap"])
 def test_derivative_invalid_datatype_is_400(server, owner, worker, session, datatype):
-    """18: datatype fuori da {anat, func, dwi, perf} -> 400, nulla scritto."""
+    """18: datatype fuori da {anat, func, dwi, perf, logs} -> 400, nulla scritto."""
     folder, _ = session
     job, body = _running(server, owner, worker, folder)
     before = _state()
@@ -330,9 +330,9 @@ def test_derivative_invalid_datatype_is_400(server, owner, worker, session, data
     assert _state() == before
 
 
-@pytest.mark.parametrize("datatype", ["anat", "func", "dwi", "perf"])
+@pytest.mark.parametrize("datatype", ["anat", "func", "dwi", "perf", "logs"])
 def test_derivative_valid_datatypes(server, owner, worker, session, datatype):
-    """18: i quattro datatype ammessi creano la loro cartella sotto sub/ses."""
+    """18: i datatype ammessi (logs: output del tool, F1.g) creano la loro cartella sotto sub/ses."""
     folder, _ = session
     job, body = _running(server, owner, worker, folder)
 

@@ -1,6 +1,5 @@
 """
-Test F1.b: worker pull DIADEMA (`diadema_worker`), lato client dell'opzione B.
-Descrivono il comportamento CORRETTO: finche' il pacchetto non esiste falliscono tutti.
+Test F1.b/F1.g: worker DIADEMA (`diadema_worker`): esecuzione dei job consegnati da Girder.
 Il server e' simulato a livello HTTP con `responses` (vedi conftest.py): il worker usa il
 vero `girder_client.GirderClient`. Il contratto server e' in
 `diadema_pipeline/plugin_tests/test_pull_jobs.py` (F1.a).
@@ -15,28 +14,19 @@ Pacchetto e dipendenze
 API del modulo
     `diadema_worker.TASKS`        dict `tool_id -> run`; `@diadema_worker.register("tool")`
                                   inserisce la funzione `run(ctx, params)` nel dict.
-    `diadema_worker.main(argv=None, *, sleep=time.sleep, clock=time.monotonic) -> int`
-                                  entry point del loop (anche `python -m diadema_worker`);
-                                  `sleep` e `clock` sono iniettabili per i test. Ritorna 0 a
-                                  uscita regolare (max-tasks/max-idle), 2 se manca la
-                                  configurazione (nessuna richiesta di rete).
+    `diadema_worker.main() -> int`   avvia il server HTTP (anche `python -m diadema_worker`).
+    `diadema_worker.make_server(api_url, secret, port)`  server HTTP (vedi test_server.py).
 
 Configurazione
     GIRDER_API_URL  URL dell'API (es. https://host/api/v1), obbligatoria.
-    GIRDER_API_KEY  API key del worker; il login e' `authenticate(apiKey=...)`; i claim
-                    portano il token di sessione risultante.
-    WORKER_CAPS     capacita' separate da virgole (spazi ignorati, vuoto = lista vuota);
-                    il claim le invia come `caps` = lista JSON di stringhe.
-    --max-tasks N   esce (codice 0) dopo N job gestiti (anche finiti in ERROR o CANCELED).
-    --max-idle S    esce (codice 0) quando sono passati almeno S secondi (misurati con
-                    `clock`) dall'ultimo job gestito o dall'avvio, senza lavoro.
+    WORKER_SECRET   secret condiviso con Girder (setting `diadema.workers`), almeno 32 caratteri.
+    WORKER_PORT     porta HTTP (default 8000).
+    Senza configurazione `main()` ritorna 2 senza richieste di rete.
 
-Loop
-    claim (`POST diadema_pipeline/job/claim`) -> se `job` e' null: sleep con backoff e riprova.
-    Backoff con jitter: l'n-esimo sleep consecutivo (n da 0) e' in (0, min(60, 2 * 2**n)];
-    dopo un job gestito riparte da n = 0. Vale anche per errori di rete (ConnectionError)
-    e risposte 5xx al claim: il loop non crasha.
-    Il job ha `kwargs = {"tool_id": ..., "folder_id": ..., ...}`: il task e' `TASKS[tool_id]`
+Server HTTP (F1.g; contratto in `test_server.py`)
+    `POST /jobs` col payload della consegna `{"job", "jobToken", "dataToken", "leaseSeconds"}`
+    (stesso formato del vecchio claim): 202 e job eseguito in un thread; 409 se occupato.
+    Il job ha `kwargs = {"tool_id": ..., ...}`: il task e' `TASKS[tool_id]`
     e `params` e' l'intero dict `kwargs`.
 
 Esecuzione di un job
@@ -52,9 +42,11 @@ Esecuzione di un job
                       (successo, eccezione, cancellazione).
     `ctx.progress` non solleva mai per CANCELED o 401: imposta solo lo stato "cancelled".
     Se `run` ritorna senza cancellazione: `PUT status=3` (SUCCESS) col job token.
-    Se `run` solleva: `PUT status=4` (ERROR) con `log` generico, senza testo dell'eccezione,
-    percorsi, nomi di file o etichette sub-/ses- (clinical-data-rules); il loop continua.
-    Tool sconosciuto: ERROR, il loop continua.
+    Se `run` solleva: `PUT status=4` (ERROR) con `log` "Error: <tipo>: <messaggio>".
+    Tool sconosciuto: ERROR.
+    Log del job: una riga per ogni nuovo messaggio di progresso, `ctx.log(text)`, l'output del
+    tool (`ctx.open_tool_log`/`flush_tool_log`), entro `JOB_LOG_LIMIT`; il file intero del tool
+    e' caricato come derivato `logs/<tool>-<job>.log` (anche su errore, non su cancellazione).
     Cancellato (CANCELED o 401 visti): nessun PUT di stato finale (ne' 3 ne' 4) per quel job.
 
 Solo dati sintetici: nessun dato clinico.
@@ -85,30 +77,16 @@ def test_registro_e_decoratore(registry):
     assert dw.TASKS["fake"] is run
 
 
-def test_senza_configurazione_esce_con_2_senza_rete(girder, clock, monkeypatch):
+@pytest.mark.parametrize("secret", [None, "corto"])
+def test_senza_configurazione_esce_con_2_senza_rete(girder, monkeypatch, secret):
     dw = _import()
-    monkeypatch.delenv("GIRDER_API_KEY", raising=False)
-    monkeypatch.delenv("GIRDER_API_URL", raising=False)
-    assert dw.main(["--max-tasks", "1"], sleep=clock.sleep, clock=clock.time) == 2
-    assert girder.claims == [] and girder.api_key_posts == []
-
-
-def test_login_con_api_key_e_caps_nel_claim(girder, run_worker, registry, env):
-    env.setenv("WORKER_CAPS", "mriqc, gpu ,")
-    girder.add_job("j1", "fake")
-    registry["fake"] = lambda ctx, params: None
-    assert run_worker("--max-tasks", "1") == 0
-    assert girder.api_key_posts == ["chiave-sintetica"]
-    assert girder.claims[0]["caps"] == ["mriqc", "gpu"]
-    assert girder.claims[0]["token"] == SESSION
-
-
-def test_caps_vuote(girder, run_worker, registry, env):
-    env.setenv("WORKER_CAPS", "")
-    girder.add_job("j1", "fake")
-    registry["fake"] = lambda ctx, params: None
-    run_worker("--max-tasks", "1")
-    assert girder.claims[0]["caps"] == []
+    monkeypatch.setenv("GIRDER_API_URL", "http://girder.test/api/v1")
+    if secret:
+        monkeypatch.setenv("WORKER_SECRET", secret)
+    else:
+        monkeypatch.delenv("WORKER_SECRET", raising=False)
+    assert dw.main() == 2
+    assert girder.urls() == []
 
 
 # ── caso nominale ────────────────────────────────────────────────────────────
@@ -154,7 +132,7 @@ def test_tmpdir_esiste_e_viene_rimossa(girder, run_worker, registry):
 # ── errori ───────────────────────────────────────────────────────────────────
 
 
-def test_eccezione_porta_a_error_generico_e_il_loop_continua(girder, run_worker, registry):
+def test_eccezione_porta_a_error_con_la_causa_nel_log(girder, run_worker, registry):
     girder.add_job("j1", "fake")
     girder.add_job("j2", "fake")
     dirs = []
@@ -168,9 +146,9 @@ def test_eccezione_porta_a_error_generico_e_il_loop_continua(girder, run_worker,
     assert run_worker("--max-tasks", "2") == 0
     assert girder.final_statuses("j1") == [ERROR]
     assert girder.final_statuses("j2") == [SUCCESS]
-    testo = girder.put_text()
-    for vietato in ("sub-", "ses-", "/data", ".nii", "non leggibile", "RuntimeError"):
-        assert vietato not in testo
+    # F1.g: la causa va nel log del job (visibile a proprietario e admin)
+    final = [p for p in girder.puts if p["id"] == "j1" and p["params"].get("status") == str(ERROR)][0]
+    assert final["params"]["log"].startswith("Error: RuntimeError: ")
     assert not any(os.path.exists(d) for d in dirs)
 
 
@@ -255,47 +233,6 @@ def test_401_sul_get_di_cancelled(girder, run_worker, registry):
     assert girder.final_statuses("j1") == []
 
 
-# ── loop: max-tasks, max-idle, backoff ──────────────────────────────────────
-
-
-def test_max_tasks_non_prende_altri_job(girder, run_worker, registry):
-    for i in range(3):
-        girder.add_job(f"j{i}", "fake")
-    registry["fake"] = lambda ctx, params: None
-    assert run_worker("--max-tasks", "2") == 0
-    assert len(girder.claims) == 2 and len(girder.queue) == 1
-
-
-def test_max_idle_backoff_con_jitter_e_uscita(girder, run_worker, clock):
-    assert run_worker("--max-idle", "600") == 0
-    assert len(clock.sleeps) >= 8
-    for n, s in enumerate(clock.sleeps):
-        assert 0 < s <= min(60, 2 * 2**n)
-    assert max(clock.sleeps) <= 60
-    assert 600 <= clock.now < 600 + 60
-
-
-def test_errori_di_rete_e_5xx_sul_claim_non_crashano(girder, run_worker, registry, clock):
-    girder.claim_errors = [ConnectionError("rete"), 502, 500]
-    girder.add_job("j1", "fake")
-    registry["fake"] = lambda ctx, params: None
-    assert run_worker("--max-tasks", "1") == 0
-    assert len(clock.sleeps) == 3
-    assert girder.final_statuses("j1") == [SUCCESS]
-
-
-def test_backoff_riparte_dopo_un_job(girder, run_worker, registry, clock):
-    girder.claim_errors = [ConnectionError("rete")] * 3
-    girder.add_job("j1", "fake")
-    registry["fake"] = lambda ctx, params: None
-    run_worker("--max-tasks", "1")
-    assert len(clock.sleeps) == 3
-    girder.claim_errors = [ConnectionError("rete")]
-    girder.add_job("j2", "fake")
-    run_worker("--max-tasks", "1")
-    assert 0 < clock.sleeps[3] <= 2
-
-
 # ── revisione ────────────────────────────────────────────────────────────────
 
 
@@ -338,37 +275,6 @@ def test_heartbeat_automatico_e_cancel(girder, run_worker, registry):
     assert seen["beats"] >= 2 and seen["renewals"] >= 2 and seen["notify"] == {"false"}
     assert seen["cancelled"] is True and girder.gets == []
     assert girder.final_statuses("j1") == []
-
-
-def test_claim_401_rifa_il_login(girder, run_worker, registry):
-    girder.claim_errors = [401]
-    girder.add_job("j1", "fake")
-    registry["fake"] = lambda ctx, params: None
-    assert run_worker("--max-tasks", "1") == 0
-    assert len(girder.api_key_posts) == 2
-    assert girder.final_statuses("j1") == [SUCCESS]
-
-
-def test_claim_403_esce_con_errore(girder, run_worker):
-    girder.claim_errors = [403]
-    assert run_worker("--max-tasks", "1") == 1
-
-
-def test_backoff_riparte_dopo_il_job_nella_stessa_esecuzione(girder, run_worker, registry, clock, monkeypatch):
-    import random
-
-    monkeypatch.setattr(random, "random", lambda: 0.0)  # sleep = tetto dell'intervallo
-    girder.claim_errors = [ConnectionError("x")]
-    girder.add_job("j1", "fake")
-    girder.add_job("j2", "fake")
-
-    def run(ctx, params):
-        if params["tool_id"] == "fake" and not clock.sleeps[1:]:
-            girder.claim_errors = [ConnectionError("x")]  # errore prima del secondo job
-
-    registry["fake"] = run
-    run_worker("--max-tasks", "2")
-    assert clock.sleeps == [2, 2]
 
 
 def test_finish_400_con_job_cancellato_e_silenzioso(girder, run_worker, registry, caplog):

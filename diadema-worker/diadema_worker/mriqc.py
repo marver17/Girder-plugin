@@ -1,7 +1,8 @@
 """Task MRIQC del worker pull: scarica gli input, esegue `mriqc`, carica i derivati, ritorna i risultati.
 
 Porting di `diadema_pipeline/tasks/mriqc.py` senza dipendenze dal server. Solo ID nei log e nei
-messaggi di progresso: mai percorsi, nomi file o etichette sub-/ses-; lo stderr di MRIQC non va a Girder.
+messaggi di progresso: mai percorsi, nomi file o etichette sub-/ses-. L'output di MRIQC va nel log del job
+(visibile a proprietario e admin) e intero tra i derivati della sessione (chi ha READ sul dataset).
 """
 
 import datetime
@@ -121,13 +122,15 @@ def run(ctx, params):
 
     cmd = ["mriqc", str(inp), str(out), "participant", "--participant-label", pl, "--no-sub",
            "-w", str(work), "--verbose-reports"]
-    # DEVNULL: niente pipe da svuotare (rischio di stallo) e lo stderr non lascia il worker
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    # su file, non pipe (niente stallo): il log va nel job a blocchi e intero tra i derivati
+    with ctx.open_tool_log() as out_log:
+        proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         ctx.progress(20, 100, "MRIQC running")
         start, n = time.monotonic(), 0
         while proc.poll() is None:
             time.sleep(POLL_SECONDS)
+            ctx.flush_tool_log()
             if time.monotonic() - start >= timeout:
                 raise TimeoutError("MRIQC timeout")
             if ctx.cancelled():
@@ -138,6 +141,8 @@ def run(ctx, params):
     finally:
         if proc.poll() is None:  # timeout, cancellazione o errore nel poll: niente MRIQC orfano
             kill_proc(proc)
+    ctx.flush_tool_log()
+    ctx.log(f"MRIQC finished in {int(time.monotonic() - start)} s (exit {proc.returncode})\n")
     if proc.returncode != 0:
         raise RuntimeError(f"MRIQC failed (exit {proc.returncode})")
 
@@ -154,6 +159,7 @@ def run(ctx, params):
         modalities[mod] = metrics
         items[it["item_id"]] = {"metrics": metrics, "modality": mod, "timestamp": now_iso(),
                                 "mriqc_version": version, "derivative_item_ids": ids}
+    ctx.log(f"{len(all_ids)} derivatives uploaded\n")
     ctx.progress(95, 100, "Results uploaded")
     return {"results": {"modalities": modalities, "timestamp": now_iso(), "mriqc_version": version,
                         "files_count": len(inputs), "derivative_item_ids": all_ids},

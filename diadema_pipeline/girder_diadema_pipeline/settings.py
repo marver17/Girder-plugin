@@ -45,6 +45,10 @@ class PluginSettings:
     # Lista di id utente; vuota = chiunque abbia WRITE sulla sessione. Gli admin sempre.
     LAUNCH_USERS = "diadema.launch_users"
 
+    # ── Worker di calcolo (F1.g): Girder consegna i job a questi URL ──────────
+    # Lista di {"name", "url", "tools": [...], "enabled": bool, "secret"}; secret generato se assente
+    WORKERS = "diadema.workers"
+
 
 # ── Default ──────────────────────────────────────────────────────────────────
 
@@ -124,6 +128,11 @@ def _default_panel_modes():
 
 @setting_utilities.default(PluginSettings.LAUNCH_USERS)
 def _default_launch_users():
+    return []
+
+
+@setting_utilities.default(PluginSettings.WORKERS)
+def _default_workers():
     return []
 
 
@@ -223,3 +232,61 @@ def _validate_launch_users(doc):
             "value",
         )
     doc["value"] = kept
+
+
+_WORKER_NAME_RE = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+_WORKER_TOOL_RE = r"^[a-z0-9][a-z0-9_-]{0,31}$"
+
+
+def _internal_host(host):
+    """Nome di servizio Docker (senza punti), Service Kubernetes (*.svc[.cluster.local]), IP privato."""
+    import ipaddress
+
+    if "." not in host or host.endswith((".svc", ".svc.cluster.local")):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
+
+
+@setting_utilities.validator(PluginSettings.WORKERS)
+def _validate_workers(doc):
+    import re
+    import secrets
+    from urllib.parse import urlparse
+
+    value = doc["value"]
+    if not isinstance(value, list) or not all(isinstance(w, dict) for w in value):
+        raise ValidationException("workers must be a list of objects", "value")
+    out, names = [], set()
+    for w in value:
+        name, url, tools = w.get("name"), w.get("url"), w.get("tools")
+        if not isinstance(name, str) or not re.match(_WORKER_NAME_RE, name):
+            raise ValidationException(f"Invalid worker name: {name!r}", "value")
+        if name in names:
+            raise ValidationException(f"Duplicate worker name: {name}", "value")
+        names.add(name)
+        parsed = urlparse(url) if isinstance(url, str) else None
+        if not parsed or parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValidationException(f"Worker {name}: the URL must be http(s)://host[:port]", "value")
+        if parsed.scheme == "http" and not _internal_host(parsed.hostname):
+            # job token e token dati del proprietario viaggerebbero in chiaro
+            raise ValidationException(
+                f"Worker {name}: plain http is allowed only inside a Docker/Kubernetes network or a "
+                "private network; use https", "value")
+        if not isinstance(tools, list) or not tools or not all(
+            isinstance(t, str) and re.match(_WORKER_TOOL_RE, t) for t in tools
+        ):
+            raise ValidationException(f"Worker {name}: tools must be a non-empty list of names", "value")
+        secret = w.get("secret")
+        if secret is not None and (not isinstance(secret, str) or len(secret) < 32):
+            raise ValidationException(f"Worker {name}: the secret must be at least 32 characters", "value")
+        out.append({
+            "name": name,
+            "url": url.rstrip("/"),
+            "tools": list(dict.fromkeys(tools)),
+            "enabled": w.get("enabled", True) is not False,
+            "secret": secret or secrets.token_urlsafe(32),
+        })
+    doc["value"] = out

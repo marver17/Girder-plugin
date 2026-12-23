@@ -56,6 +56,9 @@ class FakeProc:
                 env.layout[p.relative_to(inp).as_posix()] = p.read_bytes()
         if env.exit_code == 0 and not env.hang:
             self._write_output(Path(cmd[2]))
+        out = kw.get("stdout")
+        if hasattr(out, "write"):  # output del tool su file (F1.g)
+            out.write(f"mriqc sintetico avviato\x1b[0m\n{env.stderr}".encode())
 
     @staticmethod
     def _write_output(out):
@@ -195,7 +198,15 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     got = {(d["name"], d["datatype"]) for d in girder.derivatives}
     assert got == {("sub-001_ses-01_T1w.json", "anat"), ("sub-001_ses-01_T1w.html", "anat"),
                    ("sub-001_ses-01_task-rest_bold.json", "func"),
-                   ("sub-001_ses-01_task-rest_bold.html", "func")}
+                   ("sub-001_ses-01_task-rest_bold.html", "func"), ("mriqc-j1.log", "logs")}
+    (tool_log,) = [d for d in girder.derivatives if d["datatype"] == "logs"]
+    assert tool_log["body"].startswith(b"mriqc sintetico avviato")
+    # log del job: fasi e output del tool
+    log_text = "".join(p["params"].get("log", "") for p in girder.puts if p["id"] == "j1")
+    assert "\x1b" not in log_text  # codici ANSI tolti dal log del job
+    for atteso in ("Downloading the inputs", "MRIQC running", "mriqc sintetico avviato\n",
+                   "MRIQC finished in", "4 derivatives uploaded"):
+        assert atteso in log_text
     assert {d["token"] for d in girder.derivatives} == {f"{JOB_TOKEN}-j1"}
     assert all(d["content_type"] == "application/octet-stream" for d in girder.derivatives)
     # un solo POST dei risultati, item per item_id, NaN -> null
@@ -210,7 +221,7 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     assert _find(r["payload"]["items"][I_BOLD], "snr") == []
     # ordine: upload -> results -> PUT SUCCESS
     ev = [e for e in girder.events if e[0] in ("derivative", "results") or e == ("status", "j1", SUCCESS)]
-    assert [e[0] for e in ev] == ["derivative"] * 4 + ["results", "status"]
+    assert [e[0] for e in ev] == ["derivative"] * 4 + ["results", "derivative", "status"]  # poi il log del tool
     assert girder.final_statuses("j1") == [SUCCESS]
 
 
@@ -230,15 +241,18 @@ def test_04_input_non_compresso_viene_gzippato(girder, run_worker, mq):
 # ── 5-6 errori ───────────────────────────────────────────────────────────────
 
 
-def test_05_exit_diverso_da_zero_error_senza_upload_ne_stderr(girder, run_worker, mq):
+def test_05_exit_diverso_da_zero_error_con_stderr_nel_log(girder, run_worker, mq):
     env, _ = mq
     env.exit_code, env.stderr = 1, SECRET_STDERR
     _add(girder)
     run_worker("--max-tasks", "1")
     assert girder.final_statuses("j1") == [ERROR]
-    assert girder.derivatives == [] and girder.results_posts == []
-    assert SECRET_STDERR not in girder.put_text()
-    assert str(env.tmpdir) not in girder.put_text()
+    assert girder.results_posts == []
+    # F1.g: lo stderr va nel log del job e il log intero tra i derivati, anche su errore
+    assert [(d["name"], d["datatype"]) for d in girder.derivatives] == [("mriqc-j1.log", "logs")]
+    assert SECRET_STDERR.encode() in girder.derivatives[0]["body"]
+    assert SECRET_STDERR in girder.put_text()
+    assert "MRIQC failed (exit 1)" in girder.put_text()
 
 
 def test_06_download_fallito_error_e_mriqc_non_parte(girder, run_worker, mq):
@@ -262,7 +276,8 @@ def test_07_timeout_killpg_ed_error(girder, run_worker, mq, monkeypatch):
     run_worker("--max-tasks", "1")
     assert env.killpg_calls, "il processo MRIQC doveva essere terminato con killpg"
     assert girder.final_statuses("j1") == [ERROR]
-    assert girder.derivatives == [] and girder.results_posts == []
+    assert girder.results_posts == []
+    assert [d["datatype"] for d in girder.derivatives] == ["logs"]
 
 
 def test_08_cancel_durante_il_poll_termina_senza_upload_ne_put_finale(girder, run_worker, mq):

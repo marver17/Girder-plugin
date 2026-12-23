@@ -863,7 +863,7 @@ def _cancel_session_job(folder, tool_id):
 # 100 MiB: cherrypy limita comunque il corpo a server.max_request_body_size (default 100 MiB)
 _MAX_DERIVATIVE_BYTES = 100 * 1024 * 1024
 _DERIVATIVE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
-_DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf")
+_DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "logs")  # logs: output completo del tool (F1.g)
 
 
 def _registered_pull_job(job_id):
@@ -951,10 +951,10 @@ class DiademaResource(Resource):
         super().__init__()
         self.resourceName = "diadema_pipeline"
 
-        # Consegna job via HTTPS (opzione B), vedi pull_jobs.py
+        # Job DIADEMA consegnati ai worker registrati (F1.g), vedi pull_jobs.py
         pull = PullJobs()
-        self.route("POST", ("job", "claim"), pull.claim)
         self.route("GET", ("job", "stats"), pull.stats)
+        self.route("POST", ("workers", "test"), pull.testWorker)
         self.route("POST", ("job", ":jobId", "force_cancelled"), self.forceJobCancelled)
         self.route("POST", ("job", ":jobId", "derivative"), self.uploadDerivative)
         self.route("POST", ("job", ":jobId", "results"), self.postResults)
@@ -1629,8 +1629,11 @@ class DiademaResource(Resource):
                 {"$unset": {f"diadema.{toolId}.status": ""}},
                 multi=True,
             )
+            sl = task_kwargs.get("session_label")
             job = Job().createJob(
-                title=f"{cfg['title_prefix']} – session {folder_id}",
+                # etichette BIDS: il job lo vedono solo il proprietario e gli admin (READ sui dati)
+                title=f"{cfg['title_prefix']} – sub-{task_kwargs['participant_label']}"
+                + (f" / ses-{sl}" if sl else ""),
                 type=cfg["job_type"],
                 user=current_user,
                 handler=HANDLER,
@@ -1641,6 +1644,7 @@ class DiademaResource(Resource):
                     "tool": toolId,
                     "diademaCaps": [toolId],
                     "diademaDerivativesRootId": derivatives_root_id,
+                    "meta": {"session": f"#folder/{folder_id}"},
                 },
             )
             Folder().update(
@@ -2323,6 +2327,7 @@ class DiademaResource(Resource):
             PluginSettings.WIDGET_FIELDS_FREESURFER,
             PluginSettings.PANEL_MODES,
             PluginSettings.LAUNCH_USERS,
+            PluginSettings.WORKERS,
         ]
         return {key: Setting().get(key) for key in keys}
 
@@ -2349,6 +2354,7 @@ class DiademaResource(Resource):
             PluginSettings.WIDGET_FIELDS_FREESURFER,
             PluginSettings.PANEL_MODES,
             PluginSettings.LAUNCH_USERS,
+            PluginSettings.WORKERS,
         }
         unknown = set(settings.keys()) - allowed_keys
         if unknown:
@@ -2364,5 +2370,5 @@ class DiademaResource(Resource):
         for key, value in settings.items():
             Setting().set(key, value)
             updated[key] = Setting().get(key)  # valore dopo il validatore (es. duplicati rimossi)
-            logger.info("[diadema_pipeline] Settings updated: %s = %r", key, updated[key])
+            logger.info("[diadema_pipeline] Settings updated: %s", key)  # niente valori: workers contiene i secret
         return {"updated": updated}

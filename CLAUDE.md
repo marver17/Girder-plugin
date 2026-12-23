@@ -96,11 +96,17 @@ Sources: [Girder plugin development docs](https://girder.readthedocs.io/en/lates
   Girder (DB + assetstore access). Never serve `local` from a remote node, and never put heavy
   compute on it. The generic worker (`girder-worker` in dev, `celery-worker` in
   testing/full) consumes `celery,local` and mounts the assetstore.
-- **DIADEMA compute pipelines — target is "option B" of `.claude/skills/distributed-jobs`
-  (pull over HTTPS).** Jobs are ordinary `girder_jobs` documents with
-  `handler="diadema_pull"`; workers claim them via a REST endpoint and report progress and state
-  with `PUT /job/:id` using the job token. Only delivery and cancellation change compared with
-  Celery. No parallel queue model, no forced Mongo status writes: transitions go through
+- **DIADEMA compute pipelines — workers registered by URL, push delivery (decision of
+  2026-12-23, F1.g in `docs/piano-alfa.md`; supersedes the claim-based "option B").** The admin
+  registers each worker in the `diadema.workers` setting as `{name, url, tools, enabled, secret}`
+  (Docker network, Kubernetes Service, any host). Jobs are ordinary `girder_jobs` documents with
+  `handler="diadema_pull"`; a dispatcher thread in Girder (`pull_jobs.dispatch`) sends the oldest
+  compatible QUEUED job to a free worker with `POST {url}/jobs` (shared-secret header, one job at a
+  time per worker, 409 = busy), and the worker reports progress, logs and state with
+  `PUT /job/:id` using the job token (always in the request body, never the query string). Lease,
+  reaper and per-job tokens are unchanged. The dispatcher assumes **one** Girder process delivers:
+  set `DIADEMA_DISPATCHER=0` on any other process (the plugin tests do). Plain `http` worker URLs
+  are accepted only for internal hosts (Docker service name, `*.svc`, private IP). No parallel queue model, no forced Mongo status writes: transitions go through
   `Job().updateJob`/`cancelJob` and `jobs.status.validTransitions`.
   **Migration in progress:** until a tool is migrated, it still runs on its Celery queue
   (`diadema_mriqc`, `freesurfer`, `lstai`) and everything below about `worker_entry.py` applies.
@@ -167,6 +173,10 @@ relying on it blindly; this is a synthesis, not a guarantee every step is comple
    tests referenced under Commands.
 9. **Deployment**: decide, as a deploy-config change, which stack and which worker(s) pick up the
    new queue — `deploy/testing`, `deploy/full`, or `deploy/k8s-remote-worker`.
+
+For a tool on the push model (F1.g) steps 1, 5, 6, 7 and 9 become: `run(ctx, params)` registered
+with `@register("<tool>")` in `diadema-worker/` (tool output via `ctx.open_tool_log()`), `"pull": True`
+in `_TOOL_CONFIG`, and the worker's URL and tools registered in the admin page (Workers section).
 
 ### worker_entry.py is load-bearing
 

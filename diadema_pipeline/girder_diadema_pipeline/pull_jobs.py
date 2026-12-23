@@ -1,31 +1,40 @@
 """
-Consegna dei job DIADEMA via HTTPS ("opzione B"), costruita su `girder_jobs`.
+Consegna dei job DIADEMA ai worker registrati dall'admin (F1.g, push), costruita su `girder_jobs`.
 
-Un job con `handler="diadema_pull"` resta QUEUED nella collection `job` finche' un worker
-(utente del gruppo `remote-workers`) lo prende con `POST /diadema_pipeline/job/claim`.
-Stato, progresso e log passano da `PUT /job/:id` col job token; la lease
-(`diademaLeaseUntil`) e' rinnovata a ogni update e un reaper rimette in coda i job
-il cui worker e' sparito. Contratto completo: `plugin_tests/test_pull_jobs.py`.
+Un job con `handler="diadema_pull"` resta QUEUED nella collection `job` finche' il dispatcher
+(thread del processo Girder) non lo consegna con `POST {url}/jobs` a un worker libero di
+`diadema.workers` che ha i tool richiesti; un job alla volta per worker. Stato, progresso e log
+passano da `PUT /job/:id` col job token; la lease (`diademaLeaseUntil`) e' rinnovata a ogni
+update e un reaper rimette in coda i job il cui worker e' sparito.
+Contratto: `plugin_tests/test_pull_jobs.py` e `plugin_tests/test_pull_push.py`.
 """
 
 import datetime
 import json
+import logging
+import os
+import threading
+
+import requests
 
 from girder import events
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
 from girder.api.rest import Resource
 from girder.constants import TokenScope
-from girder.exceptions import AccessException, RestException, ValidationException
-from girder.models.group import Group
+from girder.exceptions import RestException, ValidationException
+from girder.models.setting import Setting
 from girder.models.token import Token
 from girder.models.user import User
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
+logger = logging.getLogger(__name__)
+
 HANDLER = "diadema_pull"
-WORKERS_GROUP = "remote-workers"
 LEASE_SECONDS = 300
+DISPATCH_SECONDS = 5  # giro a vuoto economico: /health solo se c'e' un job compatibile in coda
+SECRET_HEADER = "X-Diadema-Worker-Secret"
 MAX_ATTEMPTS = 3
 # Backstop di scadenza dei token: la revoca vera avviene a fine job o al requeue
 TOKEN_DAYS = 1
@@ -46,11 +55,6 @@ def _revoke_tokens(job, data_only=False):
         Token().removeWithQuery({"_id": {"$in": ids}})
 
 
-def _is_worker(user):
-    group = Group().findOne({"name": WORKERS_GROUP})
-    return bool(group) and group["_id"] in user.get("groups", [])
-
-
 # ── handler di eventi ────────────────────────────────────────────────────────
 
 
@@ -60,6 +64,7 @@ def _schedule(event):
     if job["handler"] == HANDLER:
         Job().updateJob(job, status=JobStatus.QUEUED)
         event.stopPropagation()
+        _wake.set()
 
 
 def _valid_transitions(event):
@@ -93,6 +98,8 @@ def _revoke_at_end(event):
         _revoke_tokens(job)
     elif job["status"] == JobStatus.CANCELED:
         _revoke_tokens(job, data_only=True)
+    if job["status"] in (JobStatus.SUCCESS, JobStatus.ERROR, JobStatus.CANCELED):
+        _wake.set()  # un worker si e' liberato
 
 
 def _attach_job_info_spec(event):
@@ -113,9 +120,10 @@ def bind(info):
     # L'handler del worker aggancerebbe jobInfoSpec (job token valido) a ogni job senza `module`
     events.unbind("model.job.save.after", "worker")
     events.bind("model.job.save.after", "diadema_pull", _attach_job_info_spec)
+    _start_dispatcher()
 
 
-# ── reaper e claim ───────────────────────────────────────────────────────────
+# ── reaper, claim e consegna ───────────────────────────────────────────────────────────
 
 
 def reap_expired():
@@ -138,90 +146,216 @@ def reap_expired():
             continue  # il job e' cambiato nel frattempo (fine job o cancel)
 
 
-class PullJobs(Resource):
-    """Endpoint dei worker pull; le rotte sono registrate da `DiademaResource`."""
+def claim_job(caps, worker=None):
+    """Prende il QUEUED piu' vecchio compatibile con `caps`: RUNNING, lease e token per job.
 
-    @access.user
-    @autoDescribeRoute(
-        Description("A remote worker claims the oldest compatible queued job.")
-        .param("caps", "JSON list of the worker capabilities.", required=True)
-        .errorResponse("Invalid capabilities.", 400)
-        .errorResponse("Not in the remote-workers group.", 403)
+    Ritorna il payload consegnato al worker ({"job": None} se non c'e' niente da fare).
+    """
+    candidates = Job().find(
+        {
+            "handler": HANDLER,
+            "status": JobStatus.QUEUED,
+            "diademaCaps": {"$not": {"$elemMatch": {"$nin": caps}}},
+        },
+        sort=[("created", 1)],
     )
-    def claim(self, caps):
-        user = self.getCurrentUser()
-        if not _is_worker(user):
-            raise AccessException("Requires the permissions of the remote-workers group.")
+    for job in candidates:
         try:
-            caps = json.loads(caps)
-        except ValueError:
-            caps = None
-        if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
-            raise RestException("The caps parameter must be a JSON list of strings.")
-
-        reap_expired()
-        candidates = Job().find(
-            {
-                "handler": HANDLER,
-                "status": JobStatus.QUEUED,
-                "diademaCaps": {"$not": {"$elemMatch": {"$nin": caps}}},
-            },
-            sort=[("created", 1)],
-        )
-        for job in candidates:
-            try:
-                # update condizionato sullo stato (validTransitions): chi perde passa al successivo
-                Job().updateJob(
-                    job,
-                    status=JobStatus.RUNNING,
-                    otherFields={
-                        "diademaAttempts": job.get("diademaAttempts", 0) + 1,
-                        "diademaLeaseUntil": _now() + datetime.timedelta(seconds=LEASE_SECONDS),
-                    },
-                )
-            except ValidationException:
-                continue
-            owner = User().load(job["userId"], force=True)  # token del proprietario
-            _revoke_tokens(job)  # difesa: token di un claim precedente (requeue via REST)
-            job_token = Job().createJobToken(job, days=TOKEN_DAYS)
-            # solo dati: con USER_AUTH un nodo compromesso potrebbe creare API key persistenti
-            data_token = Token().createToken(
-                user=owner,
-                days=TOKEN_DAYS,
-                scope=[TokenScope.DATA_READ, TokenScope.DATA_WRITE],
-            )
+            # update condizionato sullo stato (validTransitions): chi perde passa al successivo
             Job().updateJob(
-                job, otherFields={"diademaTokens": [job_token["_id"], data_token["_id"]]}
-            )
-            # Race: un cancel durante l'update a RUNNING ha girato prima che i token fossero
-            # registrati (non li ha revocati): se il job non e' piu' RUNNING li revoca il claim.
-            current = Job().load(job["_id"], force=True)
-            if current["status"] != JobStatus.RUNNING:
-                _revoke_tokens(current)
-                continue
-            return {
-                "job": {
-                    **{k: job.get(k) for k in ("_id", "status", "type", "diademaCaps", "diademaAttempts")},
-                    # nel documento grezzo `kwargs` e' una stringa JSON
-                    "kwargs": json.loads(job["kwargs"])
-                    if isinstance(job.get("kwargs"), str)
-                    else job.get("kwargs"),
+                job,
+                status=JobStatus.RUNNING,
+                otherFields={
+                    "diademaAttempts": job.get("diademaAttempts", 0) + 1,
+                    "diademaLeaseUntil": _now() + datetime.timedelta(seconds=LEASE_SECONDS),
+                    "diademaWorker": worker,
+                    "meta": {**(job.get("meta") or {}), "worker": worker},
                 },
-                "jobToken": job_token["_id"],
-                "dataToken": data_token["_id"],
-                "leaseSeconds": LEASE_SECONDS,
-            }
-        return {"job": None}
+            )
+        except ValidationException:
+            continue
+        owner = User().load(job["userId"], force=True)  # token del proprietario
+        _revoke_tokens(job)  # difesa: token di un claim precedente (requeue via REST)
+        job_token = Job().createJobToken(job, days=TOKEN_DAYS)
+        # solo dati: con USER_AUTH un nodo compromesso potrebbe creare API key persistenti
+        data_token = Token().createToken(
+            user=owner,
+            days=TOKEN_DAYS,
+            scope=[TokenScope.DATA_READ, TokenScope.DATA_WRITE],
+        )
+        Job().updateJob(
+            job, otherFields={"diademaTokens": [job_token["_id"], data_token["_id"]]}
+        )
+        # Race: un cancel durante l'update a RUNNING ha girato prima che i token fossero
+        # registrati (non li ha revocati): se il job non e' piu' RUNNING li revoca il claim.
+        current = Job().load(job["_id"], force=True)
+        if current["status"] != JobStatus.RUNNING:
+            _revoke_tokens(current)
+            continue
+        return {
+            "job": {
+                **{k: job.get(k) for k in ("_id", "status", "type", "diademaCaps", "diademaAttempts")},
+                # nel documento grezzo `kwargs` e' una stringa JSON
+                "kwargs": json.loads(job["kwargs"])
+                if isinstance(job.get("kwargs"), str)
+                else job.get("kwargs"),
+            },
+            "jobToken": job_token["_id"],
+            "dataToken": data_token["_id"],
+            "leaseSeconds": LEASE_SECONDS,
+        }
+    return {"job": None}
 
-    @access.user
+
+def _release(job_id, attempts):
+    """Consegna fallita: il job torna QUEUED senza consumare un tentativo; token revocati prima."""
+    job = Job().load(job_id, force=True)
+    if not job or job["status"] != JobStatus.RUNNING:
+        return
+    _revoke_tokens(job)
+    try:
+        Job().updateJob(
+            job,
+            status=JobStatus.QUEUED,
+            otherFields={
+                "diademaAttempts": attempts,
+                "diademaWorker": None,
+                "diademaTokens": [],
+                "meta": {k: v for k, v in (job.get("meta") or {}).items() if k != "worker"},
+            },
+        )
+    except ValidationException:
+        pass  # cancellato nel frattempo
+
+
+def _deliver(worker, payload):
+    """`POST {url}/jobs`; True solo con 202 (409 = occupato)."""
+    try:
+        resp = requests.post(
+            f"{worker['url']}/jobs",
+            data=json.dumps(payload, default=str),
+            headers={SECRET_HEADER: worker["secret"], "Content-Type": "application/json"},
+            timeout=(3, 10),
+            allow_redirects=False,  # un redirect rimanderebbe token e secret a un altro host
+        )
+    except requests.RequestException as e:
+        logger.warning("worker %s unreachable: %s", worker["name"], type(e).__name__)
+        return False
+    if resp.status_code != 202:
+        logger.warning("worker %s refused the job: HTTP %s", worker["name"], resp.status_code)
+    return resp.status_code == 202
+
+
+def _has_queued(caps):
+    return Job().findOne(
+        {"handler": HANDLER, "status": JobStatus.QUEUED,
+         "diademaCaps": {"$not": {"$elemMatch": {"$nin": caps}}}},
+        fields=["_id"],
+    ) is not None
+
+
+def _health(worker, timeout=(2, 3)):
+    """`GET {url}/health` col secret; {} se il worker non risponde come un worker DIADEMA."""
+    try:
+        resp = requests.get(
+            f"{worker['url']}/health",
+            headers={SECRET_HEADER: worker["secret"]},
+            timeout=timeout,
+            allow_redirects=False,
+        )
+    except requests.RequestException as e:
+        return {"error": f"Unreachable ({type(e).__name__})"}
+    if resp.status_code != 200:
+        return {"error": "The worker rejected the secret" if resp.status_code == 403
+                else f"HTTP {resp.status_code}"}
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    return body if isinstance(body, dict) else {"error": "Not a DIADEMA worker (invalid response)"}
+
+
+_dispatch_lock = threading.Lock()
+_wake = threading.Event()
+_dispatcher_started = False
+
+
+def dispatch():
+    """Reaper, poi un job a ogni worker abilitato e libero (nessun RUNNING assegnato)."""
+    from .settings import PluginSettings
+
+    with _dispatch_lock:
+        reap_expired()
+        busy = set(Job().collection.distinct(
+            "diademaWorker", {"handler": HANDLER, "status": JobStatus.RUNNING}
+        ))
+        for worker in Setting().get(PluginSettings.WORKERS) or []:
+            if not worker.get("enabled") or worker["name"] in busy:
+                continue
+            # prima di toccare il job: senza un job compatibile o con il worker giu'/occupato il
+            # job resta QUEUED (niente RUNNING->QUEUED a ogni giro, niente notifiche a vuoto)
+            if not _has_queued(worker["tools"]) or _health(worker).get("status") != "idle":
+                continue
+            payload = claim_job(worker["tools"], worker=worker["name"])
+            if not payload["job"]:
+                continue
+            if not _deliver(worker, payload):
+                _release(payload["job"]["_id"], payload["job"]["diademaAttempts"] - 1)
+
+
+def _dispatch_loop():
+    while True:
+        _wake.wait(DISPATCH_SECONDS)
+        _wake.clear()
+        try:
+            dispatch()
+        except Exception as e:  # il thread non deve morire; niente traceback (token nei payload)
+            logger.warning("dispatch failed: %s", type(e).__name__)
+
+
+def _start_dispatcher():
+    """Un solo processo Girder deve consegnare: gli altri (o i test) mettono DIADEMA_DISPATCHER=0."""
+    global _dispatcher_started
+    if os.environ.get("DIADEMA_DISPATCHER", "1") == "0":
+        return
+    if not _dispatcher_started:  # `load()` gira a ogni avvio del server nei test
+        _dispatcher_started = True
+        threading.Thread(target=_dispatch_loop, name="diadema-dispatch", daemon=True).start()
+
+
+class PullJobs(Resource):
+    """Endpoint dei job DIADEMA; le rotte sono registrate da `DiademaResource`."""
+
+    @access.admin
+    @autoDescribeRoute(
+        Description("Calls GET {url}/health of a registered worker (admin 'Test' button).")
+        .param("name", "Worker name in diadema.workers.")
+        .errorResponse("Unknown worker.", 400)
+    )
+    def testWorker(self, name):
+        from .settings import PluginSettings
+
+        worker = next((w for w in Setting().get(PluginSettings.WORKERS) or [] if w["name"] == name), None)
+        if not worker:
+            raise RestException("Unknown worker; save the configuration first.")
+        body = _health(worker, timeout=(3, 5))
+        if "error" in body:
+            return {"ok": False, "message": body["error"]}
+        tools = body.get("tools") or []
+        missing = [t for t in worker["tools"] if t not in tools]
+        return {
+            "ok": not missing,
+            "status": body.get("status"),
+            "tools": tools,
+            "message": f"Missing tools on the worker: {', '.join(missing)}" if missing else "OK",
+        }
+
+    # shortcut: solo admin; per KEDA (scaling F1.g livello 3) serve una credenziale dedicata
+    @access.admin
     @autoDescribeRoute(
         Description("Queued and running diadema_pull jobs per capability (KEDA).")
-        .errorResponse("Not in the remote-workers group.", 403)
     )
     def stats(self):
-        user = self.getCurrentUser()
-        if not (user["admin"] or _is_worker(user)):
-            raise AccessException("Requires the permissions of the remote-workers group.")
         rows = Job().collection.aggregate(
             [
                 {

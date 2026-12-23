@@ -13,20 +13,18 @@ QUEUED, RUNNING, SUCCESS, ERROR, CANCELED = 1, 2, 3, 4, 5
 
 
 class FakeGirder:
-    """Stato minimo: coda di risposte al claim e job con stato visto dai PUT/GET."""
+    """Stato minimo: job da consegnare (in coda) e job con stato visto dai PUT/GET."""
 
     def __init__(self, rsps):
-        self.claims = []  # richieste di claim ricevute: {"caps": [...], "token": ...}
         self.puts = []  # PUT /job/:id: {"id", "token", "params"}
+        self.put_queries = []  # query string dei PUT: deve restare vuota (log nel corpo)
         self.gets = []  # GET /job/:id: {"id", "token"}
         self.data_calls = []  # token usato su GET /item/...
         self.queue = []  # job da consegnare, in ordine
-        self.claim_errors = []  # eccezioni/stati da usare prima di rispondere ai claim
         self.status = {}  # job id -> stato lato server
         self.lease_renewals = []  # job id: PUT che in girder_jobs rinnovano la lease
         self.put_400 = set()  # job id per cui il PUT di stato risponde 400
         self.put_401 = set()  # job id per cui il job token e' stato revocato
-        self.api_key_posts = []
         self.rsps = rsps
         self.files = {}  # file id -> contenuto (bytes) servito da GET /file/:id/download
         self.download_status = {}  # file id -> codice HTTP di errore al download
@@ -37,8 +35,6 @@ class FakeGirder:
         self.results_status = {}  # job id -> codice HTTP di errore
         self.cancel_on_409 = set()  # job id: un 409 su derivative/results lo porta a CANCELED
         self.events = []  # sequenza ordinata: ("derivative", job), ("results", job), ("status", job, n)
-        rsps.add_callback(responses.POST, API + "/api_key/token", self._token)
-        rsps.add_callback(responses.POST, API + "/diadema_pipeline/job/claim", self._claim)
         rsps.add_callback(responses.PUT, re.compile(API + r"/job/[^/?]+"), self._put)
         rsps.add_callback(responses.GET, re.compile(API + r"/job/[^/?]+"), self._get)
         rsps.add_callback(responses.GET, re.compile(API + r"/item/[^/?]+"), self._item)
@@ -59,10 +55,6 @@ class FakeGirder:
             p.update({k: v[0] for k, v in parse_qs(body).items()})
         return p
 
-    def _token(self, request):
-        self.api_key_posts.append(self._params(request).get("key"))
-        return 200, {}, json.dumps({"user": {"_id": "u"}, "authToken": {"token": SESSION}})
-
     def add_job(self, job_id, tool_id, caps=(), **kwargs):
         job = {
             "_id": job_id, "status": RUNNING, "type": "diadema", "diademaCaps": list(caps),
@@ -72,23 +64,13 @@ class FakeGirder:
                            "dataToken": f"{DATA_TOKEN}-{job_id}", "leaseSeconds": 300})
         self.status[job_id] = RUNNING
 
-    def _claim(self, request):
-        self.claims.append({"caps": json.loads(self._params(request)["caps"]),
-                            "token": request.headers.get("Girder-Token")})
-        if self.claim_errors:
-            err = self.claim_errors.pop(0)
-            if isinstance(err, Exception):
-                raise err
-            return err, {}, json.dumps({"message": "errore"})
-        body = self.queue.pop(0) if self.queue else {"job": None}
-        return 200, {}, json.dumps(body)
-
     @staticmethod
     def _job_id(request):
         return urlparse(request.url).path.rsplit("/", 1)[1]
 
     def _put(self, request):
         jid, params = self._job_id(request), self._params(request)
+        self.put_queries.append(urlparse(request.url).query)
         self.puts.append({"id": jid, "token": request.headers.get("Girder-Token"), "params": params})
         if jid in self.put_401:
             return 401, {}, json.dumps({"message": "Invalid token"})
@@ -217,18 +199,19 @@ def clock():
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setenv("GIRDER_API_URL", API)
-    monkeypatch.setenv("GIRDER_API_KEY", "chiave-sintetica")
-    monkeypatch.setenv("WORKER_CAPS", "fake")
+    monkeypatch.setenv("WORKER_SECRET", "s" * 40)
     return monkeypatch
 
 
 @pytest.fixture
-def run_worker(girder, clock, env):
-    """Esegue `diadema_worker.main`; di default si ferma dopo i job in coda (`--max-tasks`)."""
+def run_worker(girder, env):
+    """Esegue in ordine i job in coda come li consegnerebbe Girder (`POST /jobs` -> `_handle`)."""
     import diadema_worker
 
     def _run(*argv):
-        return diadema_worker.main(list(argv), sleep=clock.sleep, clock=clock.time)
+        while girder.queue:
+            diadema_worker._handle(API, girder.queue.pop(0))
+        return 0
 
     return _run
 

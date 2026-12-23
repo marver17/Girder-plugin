@@ -2,13 +2,17 @@
 
 Schema chiuso: chiavi e valori sconosciuti sono rifiutati, niente regex libere, niente HTML. Il comando
 si valida solo per mostrarlo all'admin: Girder non lo esegue e non lo manda mai al worker.
-I parametri ammessi sono quelli che il server sa usare (`modality`, `timeout`).
+Parametri: `modality` e `timeout` (li interpreta il server) piu', per i soli tool di sessione, parametri
+generici a tipi chiusi: enum, integer, float (entrambi con min e max) e boolean, tutti con un default.
+Niente stringhe libere. Nel comando un parametro generico compare solo come argomento a se' stante,
+`{nome}` oppure `--opzione={nome}` (solo quest'ultimo se il minimo e' negativo).
 Due modi di input: `all_matching` (i NIfTI di una sessione, risultati per input) e `dataset` (I3: l'intera
 cartella bersaglio, per esempio uno staging da validare; un report per il dataset, niente etichette BIDS).
 """
 
 import hashlib
 import json
+import math
 import re
 import string
 
@@ -63,9 +67,79 @@ def _glob(g):
     return isinstance(g, str) and _GLOB_RE.match(g) and ".." not in g and not g.startswith("/")
 
 
+_SPECIAL_PARAMS = ("modality", "timeout")
+_PARAM_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+# nomi gia' presi dalle route di lancio e dai segnaposto del worker (le route camelCase sono escluse dalla regex)
+_RESERVED_PARAMS = {"force", "directive", "hemi", "mprage", "wsatlas", "deface", "threshold", "params", "token",
+                    "participant", "session", "input_dir", "output_dir", "work_dir"}
+# niente spazi ne' trattino iniziale: un valore enum non puo' diventare un'opzione del comando
+_ENUM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+def param_value(spec, raw):
+    """Valore di un parametro generico (query string o JSON) secondo `spec`; assente o "" = default.
+    ValueError con un messaggio leggibile se non valido."""
+    if raw is None or raw == "":
+        return spec["default"]
+    kind = spec["type"]
+    if kind == "enum":
+        if raw not in spec["values"]:
+            raise ValueError(f"must be one of {', '.join(spec['values'])}")
+        return raw
+    if kind == "boolean":
+        if str(raw).lower() not in ("true", "false"):
+            raise ValueError("must be true or false")
+        return str(raw).lower() == "true"
+    caster = int if kind == "integer" else float
+    try:
+        # bool e' un int, e int(2.5) troncherebbe in silenzio
+        if isinstance(raw, bool) or (kind == "integer" and isinstance(raw, float)):
+            raise ValueError
+        value = caster(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"must be {'an integer' if kind == 'integer' else 'a number'}") from None
+    if not spec["min"] <= value <= spec["max"]:  # falso anche per nan
+        raise ValueError(f"must be between {spec['min']} and {spec['max']}")
+    return value
+
+
+def _generic_param(tool, name, p):
+    where = f"params.{name}"
+    if not _PARAM_NAME_RE.match(name) or name in _RESERVED_PARAMS:
+        _fail(tool, f"{where}: reserved or invalid parameter name")
+    kind = p.get("type") if isinstance(p, dict) else None
+    if kind not in ("enum", "integer", "float", "boolean"):
+        _fail(tool, f"{where}: type must be enum, integer, float or boolean")
+    extra = {"enum": ("values",), "integer": ("min", "max"), "float": ("min", "max")}.get(kind, ())
+    _keys(tool, p, ("type", "default", "label", "hint", *extra), where)
+    spec = {"type": kind, "label": _text(tool, p.get("label"), "label", 64),
+            "hint": _text(tool, p.get("hint"), "hint", optional=True)}
+    if kind == "enum":
+        values = p.get("values")
+        if not isinstance(values, list) or not values or not all(
+                isinstance(v, str) and _ENUM_RE.match(v) for v in values):
+            _fail(tool, f"{where}: values must be a list of simple words")
+        spec["values"] = values
+    elif kind != "boolean":
+        for k in ("min", "max"):
+            v = _number(tool, p.get(k), f"{where}.{k}", False, kind == "integer")
+            if not math.isfinite(v):
+                _fail(tool, f"{where}.{k} must be finite")
+            spec[k] = v
+    default = p.get("default")
+    if default is None or default == "" or (kind != "enum" and isinstance(default, str)):
+        _fail(tool, f"{where}: a default of the right type is required")
+    try:
+        spec["default"] = param_value({**spec, "default": None}, default)
+    except ValueError as exc:
+        _fail(tool, f"{where}.default {exc}")
+    return spec
+
+
 def _params(tool, params, dataset=False):
-    _keys(tool, params, ("timeout",) if dataset else ("modality", "timeout"), "params")
-    out = {}
+    if dataset or not isinstance(params, dict):
+        _keys(tool, params, ("timeout",), "params")
+    out = {name: _generic_param(tool, name, p) for name, p in params.items() if name not in _SPECIAL_PARAMS}
     if "modality" in params:
         p = params["modality"]
         _keys(tool, p, ("type", "values", "optional", "label", "hint"), "params.modality")
@@ -164,6 +238,8 @@ def validate_manifest(m, tool=None):
             _fail(name, "inputs: mode all_matching or dataset, layout bids and a list of modalities")
         norm_inputs = {"mode": "all_matching", "modalities": mods, "layout": "bids"}
     allowed = _DATASET_PLACEHOLDERS if dataset else _PLACEHOLDERS
+    params = _params(name, m.get("params") or {}, dataset)
+    generic = set(params) - set(_SPECIAL_PARAMS)
 
     for field in ("command", "version_command"):
         cmd = m.get(field)
@@ -176,6 +252,13 @@ def validate_manifest(m, tool=None):
                 used = {f for _, f, _, _ in string.Formatter().parse(a) if f is not None}
             except ValueError:
                 _fail(name, f"{field}: unbalanced braces in {a!r}")
+            if used & generic and field == "command":
+                if not any(re.fullmatch(rf"(--?[A-Za-z0-9][A-Za-z0-9_-]*=)?\{{{p}\}}", a) for p in used):
+                    _fail(name, f"{field}: a parameter must be an argument of its own, not {a!r}")
+                # `-5` da solo sarebbe letto come un'opzione
+                if any(a == f"{{{p}}}" and params[p].get("min", 0) < 0 for p in used & generic):
+                    _fail(name, f"{field}: a parameter that can be negative needs the form --option={{name}}")
+                used -= generic
             if used - allowed:
                 _fail(name, f"{field}: unknown placeholders {sorted(used - allowed)}")
 
@@ -207,7 +290,7 @@ def validate_manifest(m, tool=None):
         "title": _text(name, m.get("title"), "title", 64),
         "description": _text(name, m.get("description"), "description", 300, True),
         "inputs": norm_inputs,
-        "params": _params(name, m.get("params") or {}, dataset),
+        "params": params,
         "command": m["command"], "version_command": m.get("version_command"), "exit_codes": exit_codes,
         "resources": resources, "results": out_results,
         "display": _display(name, m.get("display") or []),

@@ -24,6 +24,7 @@ from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 from .pull_jobs import HANDLER, PullJobs, reap_expired
+from .manifest import param_value
 from .models.batch import (
     DISPATCH_FAILED,
     DISPATCH_QUEUED,
@@ -61,6 +62,57 @@ _TOOL_CONFIG = {
         "result_field": "diadema_lstai",
     },
 }
+
+
+def _manifest(tool_id):
+    """Manifest approvato del tool, o None."""
+    from .settings import PluginSettings
+
+    return (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).get(tool_id)
+
+
+def _tool_config(tool_id):
+    """Configurazione di un tool di sessione: `_TOOL_CONFIG`, altrimenti derivata dal manifest approvato
+    con inputs.mode all_matching (sempre job pull). None se il tool non e' lanciabile per sessione."""
+    if tool_id in _TOOL_CONFIG:
+        return _TOOL_CONFIG[tool_id]
+    manifest = _manifest(tool_id)
+    if not manifest or manifest["inputs"]["mode"] != "all_matching":
+        return None
+    return {"job_type": f"bids_hive.{tool_id}", "title_prefix": manifest["title"], "pull": True}
+
+
+def _require_tool(tool_id):
+    cfg = _tool_config(tool_id)
+    if not cfg:
+        raise RestException(
+            f"Unsupported tool: '{tool_id}'. Allowed values: {list(_TOOL_CONFIG)} "
+            "and the tools with an approved session manifest", 400
+        )
+    return cfg
+
+
+def _generic_param_values(tool_id, p):
+    """Parametri generici del manifest, validati (400) e completati con i default. Solo tool pull."""
+    if tool_id in _TOOL_CONFIG and not _TOOL_CONFIG[tool_id].get("pull"):
+        return {}  # i task Celery non li ricevono: non devono poter bloccare il lancio
+    out = {}
+    for name, spec in ((_manifest(tool_id) or {}).get("params") or {}).items():
+        if name in ("modality", "timeout"):
+            continue
+        try:
+            out[name] = param_value(spec, p.get(name))
+        except ValueError as exc:
+            raise RestException(f"{name} {exc}", 400)
+    return out
+
+
+def _require_tool_or_state(folder, tool_id):
+    """Cancel e reset: vale anche uno stato gia' registrato sulla sessione, cosi' un manifest revocato
+    non lascia il job bloccato. Solo ses-XX: lo stato dei bersagli dataset si gestisce dalle loro route."""
+    if not (_SESSION_FOLDER_NAME_RE.match(folder.get("name") or "")
+            and (folder.get("diadema") or {}).get(tool_id)):
+        _require_tool(tool_id)
 
 
 # ── Validazione input (protezione da injection / path traversal) ─────────────
@@ -316,7 +368,8 @@ def sync_diadema_from_job(event):
     """
     job = event.info["job"]
     folder_id, tool = job.get("sessionFolderId"), job.get("tool")
-    if job.get("handler") != HANDLER or not folder_id or tool not in _TOOL_CONFIG:
+    # solo il server crea job pull con sessionFolderId: vale anche se il manifest non e' piu' approvato
+    if job.get("handler") != HANDLER or not folder_id or not tool:
         return
     res = update_folder_from_job(job, folder_id, tool)
     if res is not None and res.matched_count == 1:
@@ -522,14 +575,19 @@ def _require_processing_writer(user, doc, tool_id):
     _require_launcher(user)
 
 
-def _validate_run_params(user, p):
+def _validate_run_params(user, tool_id, p):
     """Valida i parametri di run comuni a sessione singola e batch.
 
     `p` è il dict dei parametri grezzi; solleva RestException(400/403).
     """
     _require_launcher(user)
     _validate_participant_label(p.get("participantLabel"))
-    _validate_choice(p.get("modality"), _ALLOWED_MODALITIES, "modality")
+    if tool_id in _TOOL_CONFIG:  # per i tool da manifest le modalita' ammesse le dice il manifest
+        _validate_choice(p.get("modality"), _ALLOWED_MODALITIES, "modality")
+    elif p.get("modality"):
+        spec = _manifest(tool_id)["params"].get("modality")
+        _validate_choice(p["modality"], spec["values"] if spec else (), "modality")
+    _generic_param_values(tool_id, p)
     _validate_choice(p.get("directive"), _ALLOWED_DIRECTIVES, "directive")
     _validate_choice(p.get("hemi"), _ALLOWED_HEMI, "hemi")
     _validate_output_dir(p.get("outputBaseDir"), "outputBaseDir")
@@ -588,18 +646,20 @@ def _validate_override_files(user, folder, p, max_levels=16):
 _MRIQC_MODALITIES = {"t1w": "T1w", "t2w": "T2w", "bold": "bold", "dwi": "dwi"}
 
 
-def _build_mriqc_pull_kwargs(folder, p):
-    """kwargs del job pull MRIQC: input risolti dal server (mai percorsi scelti dal client)."""
+def _build_pull_kwargs(folder, tool_id, p):
+    """kwargs del job pull di un tool di sessione: input risolti dal server (mai percorsi scelti dal client)."""
     from .pull_jobs import TOKEN_DAYS
     from .settings import PluginSettings
     from .tasks._helpers import bids_detect_modality
 
-    # manifest approvato (F1.h): restringe modalita' e timeout; senza, valgono le regole fisse
-    manifest = (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).get("mriqc")
+    # manifest approvato (F1.h): restringe modalita' e timeout; senza (solo MRIQC), valgono le regole fisse
+    manifest = _manifest(tool_id)
+    name = manifest["name"] if manifest else "MRIQC"
     handled = set(manifest["inputs"]["modalities"]) if manifest else None
     mparams = manifest["params"] if manifest else {}
     if p.get("modality") and "modality" in mparams and p["modality"] not in mparams["modality"]["values"]:
-        raise RestException("modality not allowed by the MRIQC manifest", 400)
+        raise RestException(f"modality not allowed by the {name} manifest", 400)
+    canonical = _MRIQC_MODALITIES if tool_id == "mriqc" else {m.lower(): m for m in handled}
     selected = {f.strip() for f in (p.get("selectedFileIds") or "").split(",") if f.strip()}
     inputs = []
     for item in _list_session_nifti_items(folder):
@@ -611,7 +671,7 @@ def _build_mriqc_pull_kwargs(folder, p):
         modality, datatype = bids_detect_modality(item.get("name", ""))
         if not modality:
             modality, datatype = bids_detect_modality(nifti.get("name", ""))
-        modality = _MRIQC_MODALITIES.get((modality or "").lower())
+        modality = canonical.get((modality or "").lower())
         if not modality or (p.get("modality") and modality != p["modality"]):
             continue
         if handled is not None and modality not in handled:
@@ -628,7 +688,7 @@ def _build_mriqc_pull_kwargs(folder, p):
             }
         )
     if not inputs:
-        raise RestException("No NIfTI file usable by MRIQC in the session", 400)
+        raise RestException(f"No NIfTI file usable by {name} in the session", 400)
     inputs.sort(key=lambda i: i["item_id"])
 
     label = (p.get("participantLabel") or "").strip()
@@ -663,14 +723,18 @@ def _build_mriqc_pull_kwargs(folder, p):
         stem = _bids_stem(it.pop("_name"), pl, sl, it["modality"])
         if stem:
             it["stem"] = stem
-    return {
-        "tool_id": "mriqc",
+    kwargs = {
+        "tool_id": tool_id,
         "participant_label": pl,
         "session_label": sl,
         "inputs": inputs,
         "timeout": timeout,
         "embed_report_figures": embed,
     }
+    generic = _generic_param_values(tool_id, p)
+    if generic:
+        kwargs["params"] = generic
+    return kwargs
 
 
 def _is_ancestor(root, folder):
@@ -703,7 +767,7 @@ def _check_pull_root(user, folder, tool_id, p):
     """Tool pull: la radice effettiva dei derivati (esplicita o implicita) deve esistere e
     essere scrivibile dall'utente, cosi' l'errore emerge al lancio e non dopo l'esecuzione.
     Ritorna un avviso (o None) se la radice e' la collection: nessun dataset BIDS trovato."""
-    if not _TOOL_CONFIG[tool_id].get("pull"):
+    if not _tool_config(tool_id).get("pull"):
         return
     model, root, root_type = _derivatives_root(
         {"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder
@@ -722,7 +786,7 @@ def _processing_forbidden(folder, tool_id):
 
     Un job Celery ancora in volo (job_id di un job non `diadema_pull`) continua a poter scrivere.
     """
-    if not _TOOL_CONFIG[tool_id].get("pull"):
+    if not _tool_config(tool_id).get("pull"):
         return False
     job_id = (((folder or {}).get("diadema") or {}).get(tool_id) or {}).get("job_id")
     job = Job().load(job_id, force=True, exc=False) if job_id and ObjectId.is_valid(job_id) else None
@@ -732,7 +796,7 @@ def _processing_forbidden(folder, tool_id):
 def _build_session_task_kwargs(folder, tool_id, p):
     """Costruisce (celery_task, task_kwargs) per una run di sessione.
 
-    `folder` e' il documento della sessione. Per i tool `pull` (MRIQC) non c'e' task Celery:
+    `folder` e' il documento della sessione. Per i tool `pull` (MRIQC, tool da manifest) non c'e' task Celery:
     ritorna (None, kwargs del job).
 
     Estratto da runSessionTool per essere riusato identico dal batch: i default
@@ -742,8 +806,8 @@ def _build_session_task_kwargs(folder, tool_id, p):
     from .settings import PluginSettings
 
     folder_id = str(folder["_id"])
-    if _TOOL_CONFIG[tool_id].get("pull"):
-        return None, _build_mriqc_pull_kwargs(folder, p)
+    if _tool_config(tool_id).get("pull"):
+        return None, _build_pull_kwargs(folder, tool_id, p)
     if tool_id == "mriqc":
         from .tasks import run_mriqc_task as celery_task
 
@@ -1516,8 +1580,7 @@ class DiademaResource(Resource):
         .errorResponse("Unsupported tool", 400)
     )
     def updateProcessing(self, item, toolId, data, params):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(f"Unsupported tool: {toolId}", 400)
+        _require_tool(toolId)
         session = _find_ancestor_session_folder(item.get("folderId"))
         if _processing_forbidden(session, toolId):
             raise RestException("The status of this tool is written only by the server", 403)
@@ -1622,7 +1685,8 @@ class DiademaResource(Resource):
             required=False,
             default="",
         )
-        .param("timeout", "Timeout in seconds", required=False, dataType="integer", default=1800)
+        .param("timeout", "Timeout in seconds. Empty: 1800, or the manifest default", required=False,
+               dataType="integer")
         .param("outputBaseDir", "MRIQC persistent output directory", required=False, default="")
         .param("keepWorkDir", "Keep the MRIQC work dir", required=False, dataType="boolean", default=False)
         .param("directive", "recon-all directive", required=False, default="-all")
@@ -1685,10 +1749,7 @@ class DiademaResource(Resource):
         selectedFileIds,
         params,
     ):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(
-                f"Unsupported tool: '{toolId}'. Allowed values: {list(_TOOL_CONFIG)}", 400
-            )
+        _require_tool(toolId)
 
         run_params = dict(
             participantLabel=participantLabel,
@@ -1716,11 +1777,16 @@ class DiademaResource(Resource):
             selectedFileIds=selectedFileIds,
         )
 
+        # i parametri generici dei manifest non sono dichiarati nella route: arrivano in `params`
+        run_params = {**params, **run_params}
+        if timeout is None and toolId in _TOOL_CONFIG:  # per i tool da manifest vale il default del manifest
+            run_params["timeout"] = 1800
+
         if not _SESSION_FOLDER_NAME_RE.match(folder.get("name") or ""):
             raise RestException("The folder is not a BIDS session (ses-XX)", 400)
 
         current_user = self.getCurrentUser()
-        _validate_run_params(current_user, run_params)
+        _validate_run_params(current_user, toolId, run_params)
         _validate_override_files(current_user, folder, run_params)
 
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
@@ -1737,7 +1803,7 @@ class DiademaResource(Resource):
             )
         # ─────────────────────────────────────────────────────────────────────
 
-        cfg = _TOOL_CONFIG[toolId]
+        cfg = _tool_config(toolId)
         soft_limit = _tool_soft_time_limit(toolId, task_kwargs)
         try:
             out = self._dispatchSessionTool(
@@ -1891,8 +1957,7 @@ class DiademaResource(Resource):
         .jsonParam("data", "Fields to update", requireObject=True, paramType="body")
     )
     def updateSessionProcessing(self, folder, toolId, data, params):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(f"Unsupported tool: {toolId}", 400)
+        _require_tool(toolId)
         if _processing_forbidden(folder, toolId):
             raise RestException("The status of this tool is written only by the server", 403)
         _require_processing_writer(self.getCurrentUser(), folder, toolId)
@@ -2023,8 +2088,7 @@ class DiademaResource(Resource):
     )
     def cancelSessionJob(self, folder, toolId, params):
         _require_launcher(self.getCurrentUser())
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(f"Unsupported tool: {toolId}", 400)
+        _require_tool_or_state(folder, toolId)
 
         cancelled, detail, code = _cancel_session_job(folder, toolId)
         if not cancelled:
@@ -2039,8 +2103,7 @@ class DiademaResource(Resource):
     )
     def resetSessionJob(self, folder, toolId, params):
         _require_launcher(self.getCurrentUser())
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(f"Unsupported tool: {toolId}", 400)
+        _require_tool_or_state(folder, toolId)
 
         diadema = folder.get("diadema") or {}
         tool_data = diadema.get(toolId) or {}
@@ -2103,8 +2166,7 @@ class DiademaResource(Resource):
         .errorResponse("Unsupported tool", 400)
     )
     def listBatchTargets(self, folder, toolId, params):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(f"Unsupported tool: {toolId}", 400)
+        _require_tool(toolId)
 
         user = self.getCurrentUser()
         targets = _list_batch_targets(folder, user)
@@ -2146,10 +2208,7 @@ class DiademaResource(Resource):
         .errorResponse("Root folder not found", 404)
     )
     def runBatch(self, toolId, body, params):
-        if toolId not in _TOOL_CONFIG:
-            raise RestException(
-                f"Unsupported tool: '{toolId}'. Allowed values: {list(_TOOL_CONFIG)}", 400
-            )
+        cfg = _require_tool(toolId)
 
         raw_targets = body.get("targets") or []
         if not isinstance(raw_targets, list) or not raw_targets:
@@ -2170,7 +2229,7 @@ class DiademaResource(Resource):
         # volta sola, prima di mettere qualsiasi cosa in coda (nessun batch
         # parzialmente lanciato per un valore non valido).
         run_params = _coerce_run_params(run_params)
-        _validate_run_params(user, run_params)
+        _validate_run_params(user, toolId, run_params)
         _validate_override_file_format(run_params)
 
         root_folder = Folder().load(
@@ -2179,7 +2238,6 @@ class DiademaResource(Resource):
 
         force = bool(body.get("force"))
         skip_completed = bool(body.get("skipCompleted", True))
-        cfg = _TOOL_CONFIG[toolId]
 
         results, warnings = [], []
         for raw in raw_targets:
@@ -2446,7 +2504,8 @@ class DiademaResource(Resource):
         from .manifest import public_view
         from .settings import PluginSettings
 
-        return {t: public_view(m) for t, m in (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).items()}
+        return {t: {**public_view(m), "level": "session" if m["inputs"]["mode"] == "all_matching" else "dataset"}
+                for t, m in (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).items()}
 
     @access.user
     @autoDescribeRoute(

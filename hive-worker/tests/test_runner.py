@@ -73,3 +73,57 @@ def test_worker_tools_limita_i_tool_offerti():
     env = dict(os.environ, PYTHONPATH=str(ROOT), WORKER_TOOLS="bids-validator")
     r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-500:]
+
+
+_TOY = {
+    "tool": "toy", "title": "Toy", "inputs": {"mode": "all_matching", "modalities": ["T1w"], "layout": "bids"},
+    "params": {"level": {"type": "enum", "values": ["low", "high"], "default": "low"},
+               "n_iter": {"type": "integer", "default": 3, "min": 1, "max": 10},
+               "verbose": {"type": "boolean", "default": False}},
+    "command": [sys.executable, "-c", "import sys; print(sys.argv[1:])", "{level}", "--n={n_iter}", "{verbose}"],
+    "results": {"per_input": {"derivatives": ["*.none"]}},
+}
+
+
+@pytest.mark.parametrize("sent,argv", [
+    ({"level": "high", "verbose": True}, "['high', '--n=3', 'true']"),
+    ({"level": "high; rm -rf /"}, None),
+    ({"n_iter": "1; ls"}, None),
+])
+def test_parametri_generici_come_argomenti_singoli(girder, run_worker, registry, monkeypatch, sent, argv):
+    monkeypatch.setattr(runner, "POLL_SECONDS", 0.05)
+    registry["toy"] = functools.partial(runner.run_manifest, manifest=_TOY)
+    girder.files["b" * 24] = b"\x1f\x8b"  # contenuto finto, gia` gzip
+    girder.add_job("j1", "toy", participant_label="001", timeout=60, params=sent,
+                   manifest_digest=runner.digest(_TOY),
+                   inputs=[{"item_id": "a" * 24, "file_id": "b" * 24, "modality": "T1w", "datatype": "anat"}])
+    run_worker()
+    log = "".join(p["params"].get("log", "") for p in girder.puts)
+    if argv:
+        assert argv in log and girder.final_statuses("j1") == [dw.SUCCESS], log
+    else:
+        assert "toy finished" not in log and girder.final_statuses("j1") == [dw.ERROR]
+
+
+def test_load_manifests_accetta_i_parametri_del_manifest(tmp_path):
+    import yaml
+
+    (tmp_path / "toy.yaml").write_text(yaml.safe_dump(_TOY))
+    assert set(runner.load_manifests(tmp_path)) == {"toy"}
+
+
+_NUM = {"params": {"n_iter": {"type": "integer", "default": 3, "min": 1, "max": 10},
+                   "ratio": {"type": "float", "default": 0.5, "min": 0, "max": 1}}}
+
+
+@pytest.mark.parametrize("sent", [{"n_iter": 0}, {"n_iter": 11}, {"ratio": 1.5}, {"ratio": float("nan")},
+                                  {"n_iter": True}])
+def test_parametri_numerici_fuori_limite_rifiutati(sent):
+    """Job accodato col manifest vecchio e consegnato dopo una riapprovazione piu' stretta."""
+    with pytest.raises(ValueError, match="invalid parameter"):
+        runner._param_args(_NUM, sent)
+
+
+@pytest.mark.parametrize("value,text", [(1e-7, "0.0000001"), (0.25, "0.25"), (1, "1"), (0.0, "0"), (1.0, "1")])
+def test_float_senza_notazione_scientifica(value, text):
+    assert runner._param_args(_NUM, {"ratio": value})["ratio"] == text

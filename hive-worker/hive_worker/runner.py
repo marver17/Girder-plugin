@@ -18,6 +18,7 @@ import shutil
 import string
 import subprocess
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import yaml
@@ -80,6 +81,30 @@ def summarize_bids_validator(report, version):
 SUMMARIES = {"bids_validator": summarize_bids_validator}
 
 
+def _generic_params(manifest):
+    """Parametri del manifest usabili come segnaposto nel comando (`modality` e `timeout` li usa il server)."""
+    return {k: v for k, v in (manifest.get("params") or {}).items() if k not in ("modality", "timeout")}
+
+
+def _param_args(manifest, sent):
+    """{nome: testo} dei parametri generici: valori gia' validati da Girder, qui si ricontrollano tipo e limiti
+    (un job accodato col manifest vecchio puo' arrivare dopo una riapprovazione piu' stretta)."""
+    out = {}
+    for name, spec in _generic_params(manifest).items():
+        value = sent.get(name, spec["default"])
+        kind = {"enum": str, "boolean": bool, "integer": int, "float": (int, float)}[spec["type"]]
+        if (not isinstance(value, kind) or (kind is not bool and isinstance(value, bool))
+                or (spec["type"] == "enum" and value not in spec["values"])
+                or ("min" in spec and not spec["min"] <= value <= spec["max"])):  # falso anche per nan
+            raise ValueError(f"invalid parameter {name}")
+        if spec["type"] == "float":  # mai notazione scientifica; + 0.0 toglie il segno a -0.0
+            text = format(Decimal(repr(float(value) + 0.0)), "f")
+            out[name] = text.rstrip("0").rstrip(".") if "." in text else text
+        else:
+            out[name] = str(value).lower() if isinstance(value, bool) else str(value)
+    return out
+
+
 def load_manifests(directory=MANIFEST_DIR):
     """{tool: manifest} dai file YAML. Segnaposto sconosciuti nel comando o glob dei risultati non
     relative (o con segnaposto diversi da {modality} e {stem}) bloccano l'avvio, non un job dopo ore di calcolo."""
@@ -87,7 +112,7 @@ def load_manifests(directory=MANIFEST_DIR):
     for path in sorted(Path(directory).glob("*.yaml")):
         m = yaml.safe_load(path.read_text())
         dataset = (m.get("inputs") or {}).get("mode") == "dataset"
-        allowed = DATASET_PLACEHOLDERS if dataset else PLACEHOLDERS
+        allowed = DATASET_PLACEHOLDERS if dataset else PLACEHOLDERS | set(_generic_params(m))
         for arg in m["command"]:
             if _fields(arg) - allowed:
                 raise ValueError(f"{path.name}: unknown placeholders {sorted(_fields(arg) - allowed)}")
@@ -293,6 +318,7 @@ def run_manifest(ctx, params, manifest, fallback=None):
         raise ValueError("invalid label")
     if any(it["datatype"] not in DATATYPES for it in inputs):
         raise ValueError("invalid input")
+    param_args = _param_args(manifest, params.get("params") or {})
     modalities = set(manifest["inputs"]["modalities"])
     for it in inputs:
         if it["modality"] not in modalities:
@@ -312,7 +338,8 @@ def run_manifest(ctx, params, manifest, fallback=None):
     ctx.progress(5, 100, "Downloading the inputs")
     inputs = _download_bids(ctx, inputs, dirs["input_dir"], pl, sl)
 
-    values = {**{k: str(v) for k, v in dirs.items()}, "participant": str(pl), "session": str(sl or "")}
+    values = {**{k: str(v) for k, v in dirs.items()}, "participant": str(pl), "session": str(sl or ""),
+              **param_args}
     if not _run_command(ctx, manifest, values, timeout):
         return None
 

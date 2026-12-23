@@ -369,6 +369,17 @@ problemi, versione); un report oltre il limite di upload non perde il riassunto 
 anche: un manifest già normalizzato ora si rivalida (approvare un secondo tool falliva). Limiti: tetto fisso di
 200 GiB e controllo del disco contati anche sui derivati; un `dataset_description.json` già presente nel derivato
 non viene aggiornato con la versione nuova.
+**Tool di sessione solo da manifest (2026-12-23):** un manifest approvato con `inputs.mode: all_matching` si
+lancia da sessione e batch anche fuori da `_TOOL_CONFIG` (configurazione derivata: `job_type bids_hive.<tool>`,
+titolo del manifest, pull, caps = tool id; `_TOOL_CONFIG` ha la precedenza, FreeSurfer e LST-AI restano su Celery).
+Parametri generici nel manifest: `enum` (parole senza `-` iniziale), `integer`/`float` (min e max obbligatori),
+`boolean`; `default` obbligatorio, niente stringhe libere; nel comando solo `{nome}` o `--opt={nome}` (numeri con
+`min < 0` solo nella seconda forma), mai in `version_command` o nei glob; nomi riservati per route e segnaposto.
+Valori in `kwargs.params`, ricontrollati dal worker (tipo, enum, limiti; float senza notazione scientifica).
+`GET /tools` riporta `level: session|dataset`. Cancel e reset accettano anche un tool con stato registrato su una
+cartella `ses-XX` (manifest revocato con job in coda). Client Python `girder-bids-client/` (`girder_bids`) sopra
+girder_client. Da fare: il web client non mostra ancora i tool nuovi (lista dei tool statica, boolean come campo
+numerico, `ResultsWidget` solo per i tre tool storici).
 
 **I1 fatto (2026-12-23):** plugin `bids_import/` (entry point `bids_import`, solo server).
 - `POST /bids_import/staging` (`name`, `destinationType`, `destinationId`): cartella privata in

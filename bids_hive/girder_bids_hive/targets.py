@@ -14,13 +14,14 @@ dataset intero supererebbe il limite del corpo del worker; il worker la percorre
 
 import json
 import logging
+import re
 
 from bson import ObjectId
 from girder import events
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
 from girder.api.rest import Resource
-from girder.constants import AccessType
+from girder.constants import AccessType, TokenScope
 from girder.exceptions import RestException, ValidationException
 from girder.models.folder import Folder
 from girder.models.item import Item
@@ -32,10 +33,15 @@ from .pull_jobs import HANDLER
 from .rest import _ACTIVE_STATUSES as _ACTIVE
 from .rest import (
     _DERIVATIVE_NAME_RE,
+    _RUN_CONFIG_RE,
     _body_size,
     _ensure_derivative_dataset,
     _has_unsafe_keys,
+    _is_dataset_root,
+    _mark_superseded,
     _pipeline_folder,
+    _record_version,
+    _require_launcher,
     _running_pull_job,
     _store_body,
     update_folder_from_job,
@@ -46,6 +52,9 @@ _TARGETS = {}
 # il riassunto sta nel documento della cartella (limite Mongo 16 MB): il report completo va come file
 MAX_SUMMARY_BYTES = 256 * 1024
 _FILE_DIRS = ("reports", "logs")
+_DERIVATIVE_DIRS = ("root", "logs")  # job di gruppo: dentro derivatives/<pipeline> letta
+# nella radice della pipeline il gruppo scrive solo le sue tabelle e i suoi report: nient'altro si sovrascrive
+_GROUP_NAME_RE = re.compile(r"group_[A-Za-z0-9]+\.(tsv|html)")
 _BIDSIGNORE = "logs/\nreports/\n"  # report e log dei tool sul dataset: non sono file BIDS
 
 
@@ -119,7 +128,9 @@ def launch(kind, folder, tool, user, *, timeout=None, force=False):
     target = _target(kind, folder, tool, user)
     manifest = _manifest(tool)
     timeout = _timeout(manifest, timeout)
-    size = subtree_size(folder)
+    # l'analisi di gruppo scarica solo gli IQM: la dimensione del dataset non conta
+    derivative = manifest["inputs"].get("derivative")
+    size = 0 if derivative else subtree_size(folder)
     if target["max_bytes"] is not None and size > target["max_bytes"]:
         raise RestException(
             f"The dataset is too large for '{tool}' ({size} bytes, limit {target['max_bytes']}).", 413)
@@ -128,10 +139,22 @@ def launch(kind, folder, tool, user, *, timeout=None, force=False):
     query = {"_id": folder["_id"]}
     if not force:
         query[f"diadema.{tool}.status"] = {"$nin": list(_ACTIVE)}
-    if Folder().update(query, {"$set": {f"diadema.{tool}.status": "queued"}}, multi=False).matched_count == 0:
-        raise RestException(f"A '{tool}' job is already active on this folder. Use force to relaunch.", 409)
     folder_id = str(folder["_id"])
-    previous = ((folder.get("diadema") or {}).get(tool) or {}).get("job_id")  # None vale anche "assente"
+    state = (folder.get("diadema") or {}).get(tool) or {}
+    previous = state.get("job_id")  # None vale anche "assente"
+    if Folder().update(query, {"$set": {f"diadema.{tool}.status": "queued"}}, multi=False).matched_count == 0:
+        active = (((Folder().load(folder["_id"], force=True).get("diadema") or {}).get(tool)) or {}).get("job_id")
+        raise RestException(f"A '{tool}' job is already active on this folder (job {active}). Use force to relaunch.",
+                            409, extra={"job_id": active})
+    if force and state.get("status") in _ACTIVE and previous and ObjectId.is_valid(previous):
+        old = Job().load(previous, force=True, exc=False)
+        if old and (old.get("diademaTarget") or {}).get("folderId") == folder_id \
+                and old["status"] not in (JobStatus.SUCCESS, JobStatus.ERROR, JobStatus.CANCELED):
+            try:
+                Job().cancelJob(old)
+                Job().update({"_id": old["_id"]}, {"$set": {"diademaSupersededBy": ""}}, multi=False)
+            except ValidationException:
+                pass  # finito nel frattempo
     job = None
     try:
         job = Job().createJob(
@@ -141,7 +164,8 @@ def launch(kind, folder, tool, user, *, timeout=None, force=False):
             handler=HANDLER,
             public=False,
             kwargs={"tool_id": tool, "timeout": timeout,
-                    "target": {"kind": kind, "folder_id": folder_id, "size": size}},
+                    "target": {"kind": kind, "folder_id": folder_id, "size": size},
+                    **({"derivative": derivative} if derivative else {})},
             otherFields={
                 "tool": tool,
                 "diademaCaps": [tool],
@@ -156,6 +180,8 @@ def launch(kind, folder, tool, user, *, timeout=None, force=False):
         Folder().update({"_id": folder["_id"]}, {"$set": {
             f"diadema.{tool}.status": "queued", f"diadema.{tool}.job_id": str(job["_id"])}}, multi=False)
         Job().scheduleJob(job)
+        if force:
+            _mark_superseded(previous, str(job["_id"]))
     except Exception:
         # solo il proprio claim: un lancio forzato concorrente ha gia' scritto il suo job_id
         owned = str(job["_id"]) if job else previous
@@ -164,6 +190,14 @@ def launch(kind, folder, tool, user, *, timeout=None, force=False):
             {"$set": {f"diadema.{tool}.status": "error"}}, multi=False)
         raise
     return {"job_id": str(job["_id"]), "status": "queued"}
+
+
+DATASET_KIND = "bids_hive.dataset"  # radice di un dataset BIDS: analisi di gruppo
+
+
+def _check_dataset(folder, user):
+    if not _is_dataset_root(folder):
+        raise RestException("The folder is not the root of a BIDS dataset (no dataset_description.json).", 400)
 
 
 def cancel(kind, folder, tool, user):
@@ -200,6 +234,7 @@ def _sync(event):
 
 def bind():
     events.bind("jobs.job.update.after", "bids_hive_target", _sync)
+    register_target(DATASET_KIND, tools=("mriqc-group",), check=_check_dataset)
 
 
 # ── risultati dal worker (I3c) ───────────────────────────────────────────────
@@ -216,6 +251,11 @@ def _target_job(job_id):
     if state.get("job_id") != str(job["_id"]) or state.get("status") not in (*_ACTIVE, "completed"):
         raise RestException("Target relaunched or not active", 409)
     return job, folder, tool
+
+
+def _kwargs(job):
+    kwargs = job.get("kwargs") or {}
+    return json.loads(kwargs) if isinstance(kwargs, str) else kwargs
 
 
 def _owner_with_write(job, folder):
@@ -237,7 +277,7 @@ class TargetResults(Resource):
         Description("Uploads a file (raw body) of a target job under derivatives/<tool>/<dir>/ of the target.")
         .param("jobId", "Job ID", paramType="path")
         .param("name", "File name", required=True)
-        .param("dir", "reports | logs", required=True)
+        .param("dir", "reports | logs (group analysis: root | logs)", required=True)
         .errorResponse("Invalid name or dir", 400)
         .errorResponse("Invalid token or permissions lost", 403)
         .errorResponse("Job not active", 409)
@@ -245,12 +285,17 @@ class TargetResults(Resource):
     )
     def uploadFile(self, jobId, name, dir):
         job, folder, tool = _target_job(jobId)
-        if not _DERIVATIVE_NAME_RE.fullmatch(name) or dir not in _FILE_DIRS:
+        derivative = _kwargs(job).get("derivative")  # scritto dal server al lancio, mai dal worker
+        dirs = _DERIVATIVE_DIRS if derivative else _FILE_DIRS
+        valid = _GROUP_NAME_RE.fullmatch(name) if dir == "root" \
+            else _DERIVATIVE_NAME_RE.fullmatch(name) or _RUN_CONFIG_RE.fullmatch(name)
+        if dir not in dirs or not valid:
             raise RestException("Invalid name or dir", 400)
         size = _body_size()
         owner = _owner_with_write(job, folder)
-        parent = _pipeline_folder(folder, "folder", tool, owner)
-        parent = Folder().createFolder(parent, dir, parentType="folder", creator=owner, reuseExisting=True)
+        parent = _pipeline_folder(folder, "folder", derivative or tool, owner)
+        if dir != "root":
+            parent = Folder().createFolder(parent, dir, parentType="folder", creator=owner, reuseExisting=True)
         item = _store_body(parent, name, size, owner, job)
         return {"item_id": str(item["_id"])}
 
@@ -284,6 +329,9 @@ class TargetResults(Resource):
         )
         if res.matched_count == 0:
             raise RestException("Target no longer active", 409)
+        _record_version(str(job["_id"]), tool, results)
+        if _kwargs(job).get("derivative"):  # la pipeline letta ha gia' il suo dataset_description
+            return {"completed": True}
         try:
             _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE)
         except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
@@ -291,7 +339,38 @@ class TargetResults(Resource):
         return {"completed": True}
 
 
+class DatasetTools(Resource):
+    """Lancio dei tool sull'intero dataset di bids_hive; registrate da `DiademaResource`."""
+
+    @access.user(scope=TokenScope.DATA_WRITE)
+    @autoDescribeRoute(
+        Description("Runs a dataset level tool (mriqc-group) on the root of a BIDS dataset.")
+        .modelParam("folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path")
+        .param("toolId", "Tool: mriqc-group", paramType="path")
+        .param("timeout", "Timeout in seconds. Empty: the manifest default", required=False, dataType="integer")
+        .param("force", "Cancel the active job and run again", required=False, dataType="boolean", default=False)
+        .errorResponse("Not a dataset root, or tool not available", 400)
+        .errorResponse("Job already active", 409)
+    )
+    def run(self, folder, toolId, timeout, force):
+        _require_launcher(self.getCurrentUser())
+        return launch(DATASET_KIND, folder, toolId, self.getCurrentUser(), timeout=timeout, force=force)
+
+    @access.user(scope=TokenScope.DATA_WRITE)
+    @autoDescribeRoute(
+        Description("Cancels the active dataset level job.")
+        .modelParam("folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path")
+        .param("toolId", "Tool: mriqc-group", paramType="path")
+    )
+    def cancelRun(self, folder, toolId):
+        _require_launcher(self.getCurrentUser())
+        return cancel(DATASET_KIND, folder, toolId, self.getCurrentUser())
+
+
 def bind_routes(resource):
+    dataset = DatasetTools()
+    resource.route("POST", ("dataset", ":folderId", "run", ":toolId"), dataset.run)
+    resource.route("POST", ("dataset", ":folderId", "cancel", ":toolId"), dataset.cancelRun)
     results = TargetResults()
     resource.route("POST", ("job", ":jobId", "target", "file"), results.uploadFile)
     resource.route("POST", ("job", ":jobId", "target", "results"), results.postResults)

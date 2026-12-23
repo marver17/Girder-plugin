@@ -2,7 +2,7 @@
 # l'approvazione dell'admin (vale per questo contenuto: ogni modifica va riapprovata); finche'
 # non e' approvato il worker esegue mriqc.py. Il comando resta qui, nell'immagine del worker.
 tool: mriqc
-version: 2
+version: 3
 runner: generic          # "python" = torna a hive_worker/mriqc.py
 cli: mriqc               # nome del comando per il ricercatore (client Python)
 name: MRIQC              # nei messaggi di progresso e di errore
@@ -19,8 +19,9 @@ params:
     type: enum
     values: [T1w, T2w, bold, dwi]
     optional: true
+    multiple: true
     label: MRI modality
-    hint: "Filter on the session files. Empty: all modalities, detected from the file name."
+    hint: "Filter on the session files. Empty: all, detected from the file name."
   timeout:
     type: integer
     default: 1800
@@ -28,18 +29,43 @@ params:
     max: 82800
     label: Timeout (seconds)
     hint: "MRIQC typically takes 5-30 min. Default: 30 min."
+  # opzioni di `mriqc participant` (nomi verificati con `mriqc --help` di 26.1.1): assenti = default di
+  # MRIQC. --no-sub e' nel comando e non si puo' togliere.
+  nprocs: {type: integer, min: 1, max: 128, optional: true, flag: "--nprocs", label: CPUs,
+           hint: "Parallel processes. Empty: all CPUs of the worker."}
+  omp_nthreads: {type: integer, min: 1, max: 128, optional: true, flag: "--omp-nthreads", label: Threads per process}
+  mem_gb: {type: float, min: 1, max: 1024, optional: true, flag: "--mem-gb", label: Memory limit (GB)}
+  random_seed: {type: integer, min: 0, max: 2147483647, optional: true, flag: "--random-seed", label: Random seed,
+                hint: "Fix it to get repeatable results across runs."}
+  species: {type: enum, values: [human, rat], optional: true, flag: "--species", label: Species}
+  fd_thres: {type: float, min: 0, max: 100, optional: true, flag: "--fd_thres", label: FD threshold (mm),
+             hint: "BOLD outlier threshold. Empty: 0.2."}
+  despike: {type: boolean, default: false, flag: "--despike", label: Despike (BOLD)}
+  deoblique: {type: boolean, default: false, flag: "--deoblique", label: Deoblique (BOLD)}
+  fft_spikes_detector: {type: boolean, default: false, flag: "--fft-spikes-detector", label: FFT spike detector (slow)}
+  ants_float: {type: boolean, default: false, flag: "--ants-float", label: ANTs float precision}
+  verbose_reports: {type: boolean, default: true, flag: "--verbose-reports", label: Verbose reports}
+  start_idx: {type: integer, min: 0, max: 100000, optional: true, flag: "--start-idx", label: First volume (BOLD),
+              hint: "Deprecated in MRIQC."}
+  stop_idx: {type: integer, min: 0, max: 100000, optional: true, flag: "--stop-idx", label: Last volume (BOLD),
+             hint: "Deprecated in MRIQC."}
+  min_dwi_length: {type: integer, min: 1, max: 100000, optional: true, flag: "--min-dwi-length",
+                   label: Minimum DWI orientations}
+  min_bold_length: {type: integer, min: 1, max: 100000, optional: true, flag: "--min-bold-length",
+                    label: Minimum BOLD time points}
 
 command: ["mriqc", "{input_dir}", "{output_dir}", "participant",
           "--participant-label", "{participant}", "--no-sub",
-          "-w", "{work_dir}", "--verbose-reports"]
+          "-w", "{work_dir}"]
 version_command: ["mriqc", "--version"]
 
 resources: {cpu: 4, memory_gb: 8, gpu: false}
 
 results:
   per_input:             # per ogni input: derivati e metriche ({stem} = nome BIDS dell'input, {modality})
-    derivatives: ["**/{stem}.html", "**/{stem}.json"]   # .html -> radice della pipeline (report)
-    metrics: "**/{stem}.json"
+    # MRIQC 26: gli IQM sono {stem}+iqms.json e .parquet (il gruppo legge il parquet); .html -> radice (report)
+    derivatives: ["**/{stem}.html", "**/{stem}*.json", "**/{stem}*.parquet"]
+    metrics: "**/{stem}*.json"
 
 display:
   - widget: metrics

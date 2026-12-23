@@ -21,6 +21,23 @@ _MIME = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".j
 _REF = re.compile(r'\b(src|data)="(\./[^"#?]+|[A-Za-z0-9_][^":#?]*)"')
 
 
+_LINK = re.compile(r'\b(?:src|data|href)="([^":#?]+)"')
+
+
+def linked_images(html_paths, root):
+    """Figure richiamate dai report con percorsi relativi (`src`, `data`, `href`) che esistono sotto `root`.
+    Da leggere prima di `inline_assets`."""
+    root, out = Path(root).resolve(), {}
+    for html in map(Path, html_paths):
+        if html.suffix.lower() != ".html":
+            continue
+        for ref in _LINK.findall(html.read_text(encoding="utf-8", errors="replace")):
+            target = (html.parent / ref).resolve()
+            if target.suffix.lower() in _MIME and target.is_relative_to(root) and target.is_file():
+                out[target] = None
+    return list(out)
+
+
 def inline_assets(html_path, root):
     """Riscrive `html_path` sul posto; ritorna il numero di figure incorporate (le mancanti restano link)."""
     html_path, root = Path(html_path), Path(root).resolve()

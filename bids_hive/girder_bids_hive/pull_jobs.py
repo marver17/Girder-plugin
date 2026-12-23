@@ -116,6 +116,8 @@ def _attach_job_info_spec(event):
 def bind(info):
     """Collega indice ed eventi; da chiamare in `load()` dopo i plugin `jobs` e `worker`."""
     Job().ensureIndex(((("handler", 1), ("status", 1), ("created", 1)), {}))
+    Job().ensureIndex(((("sessionFolderId", 1), ("created", -1)), {}))  # storico per cartella
+    Job().ensureIndex(((("diademaTarget.folderId", 1), ("created", -1)), {}))  # storico: job sui dataset
     events.bind("jobs.schedule", "diadema_pull", _schedule)
     events.bind("jobs.status.validTransitions", "diadema_pull", _valid_transitions)
     events.bind("jobs.job.update.after", "diadema_pull_lease", _renew_lease)

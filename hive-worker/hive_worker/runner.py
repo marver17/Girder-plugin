@@ -24,7 +24,16 @@ from pathlib import Path
 import yaml
 
 from hive_worker import TASKS, clean_env, freesurfer_stats
-from hive_worker.mriqc import _sanitize_floats, input_stem, kill_proc, now_iso
+from hive_worker.mriqc import (
+    download_metadata,
+    input_stem,
+    kill_proc,
+    now_iso,
+    pick_metrics,
+    read_metrics,
+    report_figures,
+    upload_run_config,
+)
 from hive_worker.report import inline_html_reports
 
 log = logging.getLogger("hive_worker")
@@ -287,10 +296,11 @@ def _excluded(rel, exclude):
     return any(fnmatch.fnmatchcase(rel, pattern) for pattern in exclude)
 
 
-def _download_dataset(ctx, folder_id, dest, exclude):
+def _download_dataset(ctx, folder_id, dest, exclude, include=None):
     """Il sottoalbero della cartella in `dest`, con i nomi dei file (dopo la promozione un item contiene
     .nii.gz e .json). Salta i percorsi in `exclude` (glob sul percorso relativo), i nomi non sicuri, i
-    duplicati e i file link (nessun byte da scaricare). Ritorna il numero di file scaricati."""
+    duplicati e i file link (nessun byte da scaricare); con `include` scarica solo i percorsi che vi corrispondono.
+    Ritorna il numero di file scaricati."""
     done, todo = 0, [(folder_id, Path(dest), "")]
     while todo:
         fid, path, rel = todo.pop()
@@ -305,7 +315,8 @@ def _download_dataset(ctx, folder_id, dest, exclude):
         for item in ctx.gc.listItem(fid):
             for f in ctx.gc.listFile(item["_id"]):
                 target = path / f["name"]
-                if not _safe_name(f["name"]) or _excluded(f"{rel}{f['name']}", exclude):
+                if not _safe_name(f["name"]) or _excluded(f"{rel}{f['name']}", exclude) \
+                        or (include and not _excluded(f"{rel}{f['name']}", include)):
                     continue
                 if f.get("linkUrl") or target.exists() or any(t[1] == target for t in todo):
                     log.warning("file %s is a link, a duplicate or clashes with a folder, skipped", f["_id"])
@@ -318,6 +329,34 @@ def _download_dataset(ctx, folder_id, dest, exclude):
                 if done % 50 == 0:
                     ctx.progress(10, 100, f"Downloading the dataset ({done} files)")
     return done
+
+
+def _download_derivative(ctx, folder_id, pipeline, inp, out):
+    """Analisi di gruppo (`inputs.derivative`): in `out` solo gli IQM parquet (quelli che legge MRIQC 26) di
+    derivatives/<pipeline> nella radice del dataset: derivati scritti altrove (radice esplicita) non entrano;
+    in `inp` il dataset_description.json e, per ogni IQM, un NIfTI vuoto con lo stesso nome (MRIQC indicizza il
+    dataset anche per il gruppo, ma legge solo gli IQM: le immagini non servono)."""
+    fid = folder_id
+    for name in ("derivatives", pipeline):
+        fid = next((f["_id"] for f in ctx.gc.listFolder(fid, parentFolderType="folder") if f["name"] == name), None)
+        if not fid:
+            raise RuntimeError(f"No {pipeline} results in this dataset: rerun the sessions with MRIQC 26")
+    _download_dataset(ctx, fid, out, [], include=["sub-*+iqms.parquet"])
+    for item in ctx.gc.listItem(folder_id):
+        for f in ctx.gc.listFile(item["_id"]):
+            if f["name"] == "dataset_description.json":
+                with open(inp / f["name"], "wb") as fh:
+                    for chunk in ctx.gc.downloadFileAsIterator(f["_id"]):
+                        fh.write(chunk)
+    found = [p for p in out.glob("sub-*/**/sub-*+iqms.parquet") if p.parent.name in DATATYPES]
+    for p in found:
+        stub = inp / p.relative_to(out).parent / f"{p.stem.removesuffix('+iqms')}.nii.gz"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.touch()
+    if not found:
+        raise RuntimeError(f"No {pipeline} metrics (*+iqms.parquet) in this dataset: "
+                           "rerun the sessions with MRIQC 26")
+    return len(found)
 
 
 def _run_dataset(ctx, params, manifest):
@@ -337,7 +376,11 @@ def _run_dataset(ctx, params, manifest):
     for d in dirs.values():
         d.mkdir()
     ctx.progress(5, 100, "Downloading the dataset")
-    n = _download_dataset(ctx, target["folder_id"], dirs["input_dir"], manifest["inputs"].get("exclude") or [])
+    derivative = manifest["inputs"].get("derivative")
+    if derivative:
+        n = _download_derivative(ctx, target["folder_id"], derivative, dirs["input_dir"], dirs["output_dir"])
+    else:
+        n = _download_dataset(ctx, target["folder_id"], dirs["input_dir"], manifest["inputs"].get("exclude") or [])
     if ctx.cancelled():
         return None
     ctx.log(f"{n} files downloaded\n")
@@ -355,10 +398,12 @@ def _run_dataset(ctx, params, manifest):
     results["report_uploaded"] = True
     for report in reports:
         try:  # un report oltre il limite di Girder (413) non deve buttare il riassunto gia' calcolato
-            ctx.upload_target_file(str(report), "reports")
+            # risultati di gruppo: nella radice di derivatives/<pipeline>, come li scrive il tool
+            ctx.upload_target_file(str(report), "root" if derivative else "reports")
         except Exception as exc:  # noqa: BLE001
             log.warning("report upload failed: %s", type(exc).__name__)
             results["report_uploaded"] = False
+    upload_run_config(ctx, dirs["output_dir"])
     ctx.progress(95, 100, "Results uploaded")
     return {"results": results}
 
@@ -564,6 +609,7 @@ def run_manifest(ctx, params, manifest, fallback=None):
         json.dumps({"Name": manifest["title"], "BIDSVersion": "1.6.0", "DatasetType": "raw"}))
     ctx.progress(5, 100, "Downloading the inputs")
     inputs = _download_bids(ctx, inputs, dirs["input_dir"], pl, sl)
+    download_metadata(ctx, params.get("aux"), inputs, dirs["input_dir"], pl, sl)
 
     values = {**{k: str(v) for k, v in dirs.items()}, "participant": str(pl), "session": str(sl or ""),
               **param_args}
@@ -580,15 +626,20 @@ def run_manifest(ctx, params, manifest, fallback=None):
         names = {"modality": mod, "stem": input_stem(it, pl, sl)}
         files = dict.fromkeys(p for g in spec["derivatives"] for p in sorted(out.glob(g.format(**names))))
         jsons = sorted(out.glob(spec["metrics"].format(**names))) if spec.get("metrics") else []
-        metrics = _sanitize_floats(json.loads(jsons[0].read_text())) if jsons else {}
+        best = pick_metrics(jsons, names["stem"])
+        metrics = read_metrics(best) if best else {}
+        figures = []
         if params.get("embed_report_figures"):  # figure dentro l'HTML: il report scaricato da Girder e' completo
+            figures = report_figures(files, out, pl, sl)  # e in figures/, per i link relativi
             inline_html_reports(files, out)
         # report HTML nella radice della pipeline (layout di MRIQC, escluso da .bidsignore)
         ids = [ctx.upload_derivative(str(p), "report" if p.suffix == ".html" else it["datatype"]) for p in files]
+        ids += [ctx.upload_derivative(str(p), "figures") for p in figures]
         all_ids += ids
         modalities[mod] = metrics
         items[it["item_id"]] = {"metrics": metrics, "modality": mod, "timestamp": now_iso(),
                                 vkey: version, "derivative_item_ids": ids}
+    upload_run_config(ctx, out)
     ctx.log(f"{len(all_ids)} derivatives uploaded\n")
     ctx.progress(95, 100, "Results uploaded")
     return {"results": {"modalities": modalities, "timestamp": now_iso(), vkey: version,

@@ -124,7 +124,7 @@ def test_manifest_only_registered_tools_and_secret(server, registry):
     assert _req(base, "/manifest") == (200, {})  # "fake" non ha manifest
     registry["mriqc"] = lambda ctx, params: None
     code, body = _req(base, "/manifest")
-    assert code == 200 and list(body) == ["mriqc"] and body["mriqc"]["version"] == 2
+    assert code == 200 and list(body) == ["mriqc"] and body["mriqc"]["version"] == 3
     from hive_worker.runner import digest
 
     assert _req(base, "/health")[1]["manifests"] == {"mriqc": digest(body["mriqc"])}  # dopo il giro JSON

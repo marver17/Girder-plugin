@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from hive_worker import clean_env, register
-from hive_worker.report import inline_html_reports
+from hive_worker.report import inline_html_reports, linked_images
 
 log = logging.getLogger("hive_worker")
 
@@ -68,6 +68,27 @@ def _sanitize_floats(obj):
     return obj
 
 
+def read_metrics(path):
+    """Gli IQM di un run: da MRIQC 26 i valori sono nel parquet accanto al `+iqms.json` (che ha i soli
+    metadati), prima erano nel JSON. NaN/Inf -> null."""
+    parquet = path.with_suffix(".parquet")
+    if parquet.is_file():
+        import pandas  # c'e' nell'ambiente di MRIQC, non fra le dipendenze del worker
+
+        records = json.loads(pandas.read_parquet(parquet).to_json(orient="records"))
+        if not records:
+            raise RuntimeError("MRIQC wrote an empty IQM file")
+        return records[0]
+    return _sanitize_floats(json.loads(path.read_text()))
+
+
+def pick_metrics(paths, stem):
+    """Il file delle metriche tra quelli del glob: `{stem}+iqms.json` (MRIQC 26), poi `{stem}.json`,
+    altrimenti il primo (glob di un altro tool)."""
+    names = {p.name: p for p in reversed(paths)}
+    return names.get(f"{stem}+iqms.json") or names.get(f"{stem}.json") or (paths[0] if paths else None)
+
+
 def input_stem(it, pl, sl):
     """Nome BIDS dell'input: quello originale mandato dal server (entita' acq-/run-/task-...) se coerente
     con sub/ses/modalita', altrimenti ricostruito dalla sola modalita'."""
@@ -77,6 +98,57 @@ def input_stem(it, pl, sl):
             and (mod != "bold" or "_task-" in stem):  # BIDS: il bold vuole l'entita' task
         return stem
     return f"{prefix}_task-rest_{mod}" if mod == "bold" else f"{prefix}_{mod}"
+
+
+_SIDECAR_EXT = {".json", ".bval", ".bvec", "_events.tsv", "_events.json"}
+_AUX_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
+
+
+def _fetch(ctx, file_id, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        for chunk in ctx.gc.downloadFileAsIterator(file_id):
+            f.write(chunk)
+
+
+def download_metadata(ctx, aux, inputs, inp, pl, sl):
+    """Metadati BIDS accanto agli input: i sidecar di ogni input (col nome con cui e' scritto il NIfTI) e i
+    file ereditati (`aux`, percorsi relativi alla radice). Li sceglie il server; qui si ricontrollano i nomi."""
+    for it in inputs:
+        stem = input_stem(it, pl, sl)
+        dest = inp / f"sub-{pl}" / (f"ses-{sl}" if sl else "") / it["datatype"]
+        for side in it.get("sidecars") or []:
+            ext = side.get("ext")
+            if ext not in _SIDECAR_EXT:
+                log.warning("input %s has an unexpected sidecar, skipped", it["item_id"])
+                continue
+            base = stem.rsplit("_", 1)[0] if ext.startswith("_events") else stem
+            _fetch(ctx, side["file_id"], dest / f"{base}{ext}")
+    for entry in aux or []:
+        parts = str(entry.get("path", "")).split("/")
+        path = inp.joinpath(*parts)
+        # il dataset_description vero sostituisce quello generato; il resto non sovrascrive mai
+        if len(parts) > 4 or not all(_AUX_PART.fullmatch(p) for p in parts) \
+                or (path.exists() and parts != ["dataset_description.json"]):
+            log.warning("metadata file %s skipped", entry.get("file_id"))
+            continue
+        _fetch(ctx, entry["file_id"], path)
+
+
+def report_figures(htmls, out, pl, sl):
+    """Figure dei report in `sub-<pl>/figures/` (layout di MRIQC), da caricare come derivati."""
+    folder = (Path(out) / f"sub-{pl}" / "figures").resolve()
+    prefix = f"sub-{pl}_" + (f"ses-{sl}_" if sl else "")
+    return [p for p in linked_images(htmls, out) if p.parent == folder and p.name.startswith(prefix)]
+
+
+def upload_run_config(ctx, out):
+    """config-<run>.toml di MRIQC in logs/, come in locale: i parametri effettivi del run."""
+    for path in sorted(Path(out).glob("logs/config-*.toml")):
+        if ctx.target:
+            ctx.upload_target_file(str(path), "logs")
+        else:
+            ctx.upload_derivative(str(path), "logs")
 
 
 @register("mriqc")
@@ -129,6 +201,7 @@ def run(ctx, params):
         done.append(it)
         ctx.progress(5 + 15 * len(done) // len(inputs), 100, "Downloading the inputs")
     inputs = done
+    download_metadata(ctx, params.get("aux"), inputs, inp, pl, sl)
 
     cmd = ["mriqc", str(inp), str(out), "participant", "--participant-label", pl, "--no-sub",
            "-w", str(work), "--verbose-reports"]
@@ -163,18 +236,24 @@ def run(ctx, params):
     for it in inputs:
         mod = it["modality"]
         stem = input_stem(it, pl, sl)
-        jsons = sorted(out.glob(f"**/{stem}.json"))
+        jsons = sorted(out.glob(f"**/{stem}*.json"))  # MRIQC 26: {stem}+iqms.json
         htmls = sorted(out.glob(f"**/{stem}.html"))
-        metrics = _sanitize_floats(json.loads(jsons[0].read_text())) if jsons else {}
+        best = pick_metrics(jsons, stem)
+        metrics = read_metrics(best) if best else {}
+        figures = []
         if params.get("embed_report_figures"):  # figure dentro l'HTML: il report scaricato da Girder e' completo
+            figures = report_figures(htmls, out, pl, sl)  # e in figures/, per i link relativi
             inline_html_reports(htmls, out)
         # report nella radice della pipeline (layout di MRIQC), metriche in sub-/ses-/<datatype>/
         ids = ([ctx.upload_derivative(str(p), "report") for p in htmls]
-               + [ctx.upload_derivative(str(p), it["datatype"]) for p in jsons])
+               + [ctx.upload_derivative(str(p), it["datatype"])
+                  for p in (*jsons, *sorted(out.glob(f"**/{stem}*.parquet")))]
+               + [ctx.upload_derivative(str(p), "figures") for p in figures])
         all_ids += ids
         modalities[mod] = metrics
         items[it["item_id"]] = {"metrics": metrics, "modality": mod, "timestamp": now_iso(),
                                 "mriqc_version": version, "derivative_item_ids": ids}
+    upload_run_config(ctx, out)
     ctx.log(f"{len(all_ids)} derivatives uploaded\n")
     ctx.progress(95, 100, "Results uploaded")
     return {"results": {"modalities": modalities, "timestamp": now_iso(), "mriqc_version": version,

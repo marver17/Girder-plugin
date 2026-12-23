@@ -217,7 +217,10 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     # layout BIDS-Derivatives: metriche in sub-/ses-/<dt>/, report alla radice, log in logs/ (.bidsignore)
     assert got == {("sub-001_ses-01_T1w.json", "anat"), ("sub-001_ses-01_T1w.html", "report"),
                    ("sub-001_ses-01_task-rest_bold.json", "func"),
-                   ("sub-001_ses-01_task-rest_bold.html", "report"), ("sub-001_ses-01_mriqc-j1.log", "logs")}
+                   ("sub-001_ses-01_task-rest_bold.html", "report"), ("sub-001_ses-01_mriqc-j1.log", "logs"),
+                   # le figure richiamate dai report, per i link relativi
+                   ("sub-001_ses-01_T1w_desc-zoomed.svg", "figures"),
+                   ("sub-001_ses-01_task-rest_bold_desc-zoomed.svg", "figures")}
     # report autosufficiente: figure incorporate, fuori-cartella e mancanti restano come erano
     (report,) = [d["body"].decode() for d in girder.derivatives if d["name"] == "sub-001_ses-01_T1w.html"]
     assert report.count('src="data:image/svg+xml;base64,') == 1 and 'src="./sub-001/figures/sub-001' not in report
@@ -230,7 +233,7 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     log_text = "".join(p["params"].get("log", "") for p in girder.puts if p["id"] == "j1")
     assert "\x1b" not in log_text  # codici ANSI tolti dal log del job
     for atteso in ("Downloading the inputs", "MRIQC running", "mriqc sintetico avviato\n",
-                   "MRIQC finished in", "4 derivatives uploaded"):
+                   "MRIQC finished in", "6 derivatives uploaded"):
         assert atteso in log_text
     assert {d["token"] for d in girder.derivatives} == {f"{JOB_TOKEN}-j1"}
     assert all(d["content_type"] == "application/octet-stream" for d in girder.derivatives)
@@ -246,7 +249,7 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     assert _find(r["payload"]["items"][I_BOLD], "snr") == []
     # ordine: upload -> results -> PUT SUCCESS
     ev = [e for e in girder.events if e[0] in ("derivative", "results") or e == ("status", "j1", SUCCESS)]
-    assert [e[0] for e in ev] == ["derivative"] * 4 + ["results", "derivative", "status"]  # poi il log del tool
+    assert [e[0] for e in ev] == ["derivative"] * 6 + ["results", "derivative", "status"]  # poi il log del tool
     assert girder.final_statuses("j1") == [SUCCESS]
 
 

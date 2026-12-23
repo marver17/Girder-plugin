@@ -5,7 +5,7 @@
 #      `as_flag` (il valore e' il flag, da solo) e i `flags` (un sottoinsieme di `allowed`), nell'ordine di
 #      `params`. Assenti = omessi; un flag gia' presente non si ripete.
 # Niente testo libero in argv: un'opzione nuova di recon-all va aggiunta qui e il manifest riapprovato.
-# NB: i flag non sono ancora verificati con `recon-all --help` dell'immagine freesurfer/freesurfer:8.1.0.
+# Flag verificati sul sorgente di recon-all dell'immagine freesurfer/freesurfer:8.1.0 (build 20250718-f30dfed).
 tool: freesurfer
 version: 1
 runner: generic
@@ -26,14 +26,14 @@ inputs:
   # fasi successive alla prima: riusano la cartella del soggetto tenuta sul worker (keep_subject_dir) e
   # non ripassano i T1w con -i (recon-all li rifiuta su un soggetto esistente)
   resume:
-    flags: [-autorecon2, -autorecon2-cp, -autorecon2-wm, -autorecon2-pial, -autorecon3, -autorecon-pial]
+    flags: [-autorecon2, -autorecon2-cp, -autorecon2-wm, -autorecon3, -autorecon-pial]
     skip_roles: [t1w]
 
 params:
   directive:
     type: enum
     as_flag: true
-    values: [-all, -autorecon1, -autorecon2, -autorecon2-cp, -autorecon2-wm, -autorecon2-pial,
+    values: [-all, -autorecon1, -autorecon2, -autorecon2-cp, -autorecon2-wm,
              -autorecon3, -autorecon-pial]
     default: -all
     label: recon-all directive
@@ -56,8 +56,8 @@ params:
   flags:
     type: flags
     allowed: [-parallel, -qcache, -bigventricles, -notal-check, -wsless, -wsmore, -no-wsatlas,
-              -no-wsgcaatlas, -gcut, -clean-bm, -cm, -noskullstrip, -nowmparc, -noappend, -use-xopts,
-              -noxopts, -debug]
+              -no-wsgcaatlas, -gcut, -clean-bm, -cm, -noskullstrip, -nowmparc, -noappend, -xopts-use,
+              -debug]
     default: []
     label: Advanced recon-all flags
   timeout:

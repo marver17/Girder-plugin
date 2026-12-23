@@ -128,3 +128,11 @@ test('metrics: il messaggio dei risultati e\' mostrato, escapato', () => {
     assert.match(html, /alert-warning/);
     assert.ok(!html.includes('<img'));
 });
+
+test('modality multiple: select multiplo sui soli valori del manifest, vuoto = tutte', () => {
+    const t = toolFromManifest(
+        { tool: 'mriqc', params: { modality: { type: 'enum', values: ['T1w', 'bold'], optional: true, multiple: true, label: 'M' } } },
+        {},
+    );
+    assert.deepEqual([t.params[0].type, t.params[0].options, t.params[0].default], ['flags', ['T1w', 'bold'], '']);
+});

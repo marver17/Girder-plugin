@@ -17,13 +17,17 @@ function _param(name, spec, baseParam) {
             default: (spec.default || []).length ? JSON.stringify(spec.default) : '',
         };
     }
+    if (spec.type === 'enum' && spec.multiple) {
+        // piu' valori insieme: stesso controllo dei flag (select multiplo, lista in JSON); vuoto = tutti
+        return { name, label: spec.label, type: 'flags', hint: spec.hint || '', options: spec.values, default: '' };
+    }
     if (spec.type === 'enum') {
         const known = Object.fromEntries(((baseParam && baseParam.options) || []).map(o => [o.value, o.label]));
         const options = spec.values.map(v => ({ value: v, label: known[v] || v }));
         return {
             name, label: spec.label, type: 'select', hint: spec.hint || '',
             default: spec.optional ? '' : (spec.default ?? spec.values[0]),
-            options: spec.optional ? [{ value: '', label: known[''] || 'All' }, ...options] : options,
+            options: spec.optional ? [{ value: '', label: known[''] || (name === 'modality' ? 'All' : 'Default') }, ...options] : options,
         };
     }
     if (spec.type === 'boolean') {

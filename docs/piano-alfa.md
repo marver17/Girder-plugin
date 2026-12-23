@@ -293,6 +293,19 @@ plugin o `_TOOL_CONFIG`.
   sul manifest, revoca di un'approvazione dalla pagina admin, rimozione del codice statico dopo la
   validazione.
 
+**Fedeltà MRIQC al comando locale (2026-12-23):**
+- Il worker push MRIQC di sviluppo è su 26.1.1 (`hive-worker/mriqc.Dockerfile`, utente non root `mriqc`); gli
+  stack `deploy/testing` e `deploy/full` restano sull'immagine 25.1.0.dev45 (dove `random_seed` non esiste).
+- Risultati identici al locale solo con la stessa versione e `--random-seed` fissato: senza, MRIQC non è
+  deterministico.
+- `mriqc-group` legge solo `derivatives/mriqc` nella radice del dataset e solo gli IQM della 26.
+- **Storico** (`GET bids_hive/folder/:folderId/jobs`): chi ha READ sulla cartella vede login e parametri dei job
+  lanciati da altri sulle cartelle che può leggere (mai token, log o percorsi del server).
+- **Non fatto:** versione minima dello strumento nel manifest (es. `min_version: 26.1.0`). Il worker al Test
+  riporta impronta e versione del manifest, non quella di MRIQC: servirebbero la versione in `/health`, la
+  chiave nello schema e il confronto in `testWorker`/`approveManifest`. Oggi un manifest v3 su un'immagine
+  25.1 si approva, e il run fallisce solo se si usa `random_seed`.
+
 **FreeSurfer sul manifest (2026-12-23):** `hive_worker/manifests/freesurfer.yaml` (`cli: recon-all`), immagine
 `freesurfer-worker/Dockerfile.push`, servizio `freesurfer-hive-worker` (profilo compose `freesurfer`). Passa al
 push solo col manifest approvato, altrimenti resta su Celery.

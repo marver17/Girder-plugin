@@ -12,7 +12,7 @@ import shlex
 from bson import ObjectId
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
-from girder.api.rest import Resource, getApiUrl, getCurrentToken
+from girder.api.rest import Resource, getApiUrl, getCurrentToken, getCurrentUser
 from girder.constants import AccessType, TokenScope
 from girder.exceptions import AccessException, RestException, ValidationException
 from girder.models.file import File
@@ -161,6 +161,20 @@ def _validate_choice(value, allowed, name):
         raise RestException(
             f"Invalid value for {name}: '{value}'. Allowed: {list(allowed)}", 400
         )
+
+
+def _modalities(value):
+    """Le modalita' chieste: una, o piu' d'una come lista (batch), lista JSON o CSV (query string)."""
+    if isinstance(value, str) and value.startswith("["):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise RestException(f"Invalid value for modality: '{value}'", 400)
+    if isinstance(value, str):
+        value = _csv(value)
+    if value and not all(isinstance(v, str) for v in value):
+        raise RestException("Invalid value for modality", 400)
+    return list(value or [])
 
 
 def _validate_participant_label(label):
@@ -609,10 +623,15 @@ def _validate_run_params(user, tool_id, p):
     _require_launcher(user)
     _validate_participant_label(p.get("participantLabel"))
     if tool_id in _TOOL_CONFIG:  # per i tool da manifest le modalita' ammesse le dice il manifest
-        _validate_choice(p.get("modality"), _ALLOWED_MODALITIES, "modality")
+        values = _modalities(p.get("modality"))
+        for value in values:
+            _validate_choice(value, _ALLOWED_MODALITIES, "modality")
+        if len(values) > 1 and not _tool_config(tool_id).get("pull"):
+            raise RestException(f"The {tool_id} worker handles one modality at a time: pass a single value", 400)
     elif p.get("modality"):
         spec = _manifest(tool_id)["params"].get("modality")
-        _validate_choice(p["modality"], spec["values"] if spec else (), "modality")
+        for value in _modalities(p["modality"]):
+            _validate_choice(value, spec["values"] if spec else (), "modality")
     _generic_param_values(tool_id, p)
     push = tool_id == "freesurfer" and _tool_config(tool_id).get("pull")
     if push and str(p.get("extraFlags") or "").strip():
@@ -757,7 +776,7 @@ def _role_inputs(folder, manifest, p, selected):
     return inputs
 
 
-def _build_pull_kwargs(folder, tool_id, p):
+def _build_pull_kwargs(folder, tool_id, p, user=None):
     """kwargs del job pull di un tool di sessione: input risolti dal server (mai percorsi scelti dal client)."""
     from .pull_jobs import TOKEN_DAYS
     from .settings import PluginSettings
@@ -767,7 +786,8 @@ def _build_pull_kwargs(folder, tool_id, p):
     handled = set(manifest["inputs"].get("modalities") or ()) if manifest else None
     mparams = manifest["params"] if manifest else {}
     p = _push_params(tool_id, p)
-    if p.get("modality") and "modality" in mparams and p["modality"] not in mparams["modality"]["values"]:
+    wanted = _modalities(p.get("modality"))
+    if "modality" in mparams and not set(wanted) <= set(mparams["modality"]["values"]):
         raise RestException(f"modality not allowed by the {name} manifest", 400)
     selected = {f.strip() for f in (p.get("selectedFileIds") or "").split(",") if f.strip()}
     roles = bool(manifest) and manifest["inputs"]["mode"] == "roles"
@@ -778,7 +798,7 @@ def _build_pull_kwargs(folder, tool_id, p):
         inputs = []
         for item_id, nifti, modality, datatype in _session_candidates(folder):
             modality = canonical.get((modality or "").lower())
-            if not modality or (p.get("modality") and modality != p["modality"]):
+            if not modality or (wanted and modality not in wanted):
                 continue
             if handled is not None and modality not in handled:
                 continue
@@ -818,6 +838,7 @@ def _build_pull_kwargs(folder, tool_id, p):
     # chi li legge vede gia' le immagini sorgente; altrove (radice esplicita o collection) no
     _, root, root_type = _derivatives_root({"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder)
     embed = root_type == "folder" and _is_dataset_root(root) and _is_ancestor(root, folder)
+    aux = [] if roles else _bids_metadata(user or getCurrentUser(), folder, inputs, pl, sl)
     for it in inputs:  # nome BIDS originale (entita' acq-/run-/task-...) se coerente con sub/ses/modalita'
         stem = None if roles else _bids_stem(it.pop("_name"), pl, sl, it["modality"])
         if stem:
@@ -830,6 +851,8 @@ def _build_pull_kwargs(folder, tool_id, p):
         "timeout": timeout,
         "embed_report_figures": embed,
     }
+    if aux:
+        kwargs["aux"] = aux
     generic = _generic_param_values(tool_id, p)
     if generic:
         kwargs["params"] = generic
@@ -854,6 +877,85 @@ def _is_ancestor(root, folder):
 
 
 _BIDS_ENTITY = r"_[a-z]+-[A-Za-z0-9]+"
+# metadati BIDS che accompagnano le immagini: `<entita'>_<suffisso><estensione>`
+_METADATA_RE = re.compile(
+    r"((?:[a-z]+-[A-Za-z0-9]+_)*)([A-Za-z0-9]+)(\.json|\.bval|\.bvec|\.tsv)")
+
+
+def _entities(stem):
+    return dict(part.split("-", 1) for part in stem.split("_") if "-" in part)
+
+
+def _bids_metadata(user, folder, inputs, pl, sl):
+    """Sidecar e file ereditati (principio di ereditarieta' BIDS) degli `inputs`, che devono avere `_name`.
+
+    Scrive su ogni input `sidecars` (i file con lo stesso nome dell'immagine, nella sua cartella) e ritorna i
+    file ereditati con il percorso relativo alla radice: cartella dei dati, sessione, soggetto, radice del
+    dataset (con il suo dataset_description.json). Solo cartelle che l'utente puo' leggere.
+    """
+    subject = Folder().load(folder["parentId"], force=True, exc=False) \
+        if folder.get("parentCollection") == "folder" else None
+    if subject and not _SUBJECT_FOLDER_NAME_RE.match(subject.get("name") or ""):
+        subject = None
+    root, cur = None, folder
+    for _ in range(5):
+        if _is_dataset_root(cur):
+            root = cur
+            break
+        if cur.get("parentCollection") != "folder":
+            break
+        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        if not cur:
+            break
+    base = f"sub-{pl}" + (f"/ses-{sl}" if sl else "")
+    levels = [(folder, base)] + ([(subject, f"sub-{pl}")] if subject else []) + ([(root, "")] if root else [])
+
+    cache = {}
+
+    def files_of(where):
+        if where["_id"] not in cache:
+            if not Folder().hasAccess(where, user=user, level=AccessType.READ):
+                cache[where["_id"]] = []
+            else:
+                ids = [i["_id"] for i in Folder().childItems(where, fields=["_id"])]
+                cache[where["_id"]] = list(File().find({"itemId": {"$in": ids}}, sort=[("name", 1)]))
+        return cache[where["_id"]]
+
+    aux = {}
+    for it in inputs:
+        image = re.sub(r"\.nii(\.gz)?$", "", it["_name"], flags=re.IGNORECASE)
+        entities = {"sub": pl, **({"ses": sl} if sl else {}),
+                    **_entities(_bids_stem(it["_name"], pl, sl, it["modality"]) or "")}
+        if it["modality"] == "bold":
+            entities.setdefault("task", "rest")  # come il nome ricostruito dal worker
+        item = Item().load(ObjectId(it["item_id"]), force=True)
+        data = Folder().load(item["folderId"], force=True)
+        places = levels if data["_id"] == folder["_id"] else [(data, f"{base}/{it['datatype']}"), *levels]
+        sidecars = {}
+        for where, path in places:
+            for f in files_of(where):
+                name = f.get("name") or ""
+                if path == "" and name == "dataset_description.json":
+                    aux[name] = str(f["_id"])
+                    continue
+                m = _METADATA_RE.fullmatch(name)
+                if not m:
+                    continue
+                prefix, suffix, ext = m.groups()
+                stem = prefix + suffix
+                if suffix == it["modality"] and ext != ".tsv":
+                    kind, own = ext, stem == image
+                elif suffix == "events" and it["modality"] == "bold" and ext in (".tsv", ".json"):
+                    kind, own = f"_events{ext}", prefix == image.rsplit("_", 1)[0] + "_"
+                else:
+                    continue
+                if own and where["_id"] == data["_id"]:
+                    sidecars.setdefault(kind, str(f["_id"]))
+                elif _entities(stem).items() <= entities.items():
+                    aux.setdefault(f"{path}/{name}" if path else name, str(f["_id"]))
+        if sidecars:
+            it["sidecars"] = [{"file_id": fid, "ext": ext} for ext, fid in sorted(sidecars.items())]
+    return [{"file_id": fid, "path": path} for path, fid in sorted(aux.items())]
 
 
 def _bids_stem(name, pl, sl, modality):
@@ -896,7 +998,7 @@ def _processing_forbidden(folder, tool_id):
     return not job or job.get("handler") == HANDLER
 
 
-def _build_session_task_kwargs(folder, tool_id, p):
+def _build_session_task_kwargs(folder, tool_id, p, user=None):
     """Costruisce (celery_task, task_kwargs) per una run di sessione.
 
     `folder` e' il documento della sessione. Per i tool `pull` (MRIQC, tool da manifest) non c'e' task Celery:
@@ -910,7 +1012,7 @@ def _build_session_task_kwargs(folder, tool_id, p):
 
     folder_id = str(folder["_id"])
     if _tool_config(tool_id).get("pull"):
-        return None, _build_pull_kwargs(folder, tool_id, p)
+        return None, _build_pull_kwargs(folder, tool_id, p, user)
     for name in ("t1wFileId", "t2wFileId", "flairFileId"):
         if "," in str(p.get(name) or ""):
             raise RestException(f"{name} takes a single file with this worker", 400)
@@ -924,7 +1026,7 @@ def _build_session_task_kwargs(folder, tool_id, p):
         task_kwargs = dict(
             session_folder_id=folder_id,
             participant_label=p.get("participantLabel") or "",
-            modality_filter=p.get("modality") or "",
+            modality_filter="".join(_modalities(p.get("modality"))),  # al piu' una (_validate_run_params)
             selected_file_ids=selected_ids or None,
             timeout=p.get("timeout"),
             output_base_dir=(
@@ -984,6 +1086,7 @@ def _claim_session(folder, tool_id, force):
     chiamante decide se è un errore (run singola) o uno skip (batch).
     """
     if force:
+        _cancel_superseded(folder, tool_id)
         Folder().update(
             {"_id": folder["_id"]},
             {"$set": {f"diadema.{tool_id}.status": "queued"}},
@@ -1007,6 +1110,106 @@ def _claim_session(folder, tool_id, force):
         )
         return False, current_status
     return True, None
+
+
+def _active_job_id(folder_id, tool_id):
+    doc = Folder().load(folder_id, force=True) or {}
+    return ((doc.get("diadema") or {}).get(tool_id) or {}).get("job_id")
+
+
+def _cancel_superseded(folder, tool_id):
+    """Rilancio forzato: il job attivo si annulla (non deve girare fino in fondo per poi fallire) e si marca
+    subito come superato, cosi' un task Celery in chiusura non scrive piu' sulla sessione."""
+    state = (folder.get("diadema") or {}).get(tool_id) or {}
+    if state.get("status") not in _ACTIVE_STATUSES or not state.get("job_id"):
+        return
+    cancelled, detail, _ = _cancel_session_job(folder, tool_id)
+    job = Job().load(state["job_id"], force=True) if cancelled else None
+    # 'uploading' (FreeSurfer Celery): il job e' gia' SUCCESS ma il sotto-task di upload scrivera' ancora
+    if job and not _is_foreign_job(job, folder) \
+            and (job["status"] in (JobStatus.CANCELED, 824) or state["status"] == "uploading"):
+        Job().update({"_id": job["_id"]}, {"$set": {"diademaSupersededBy": ""}}, multi=False)
+
+
+def _mark_superseded(old_id, new_id):
+    """Scrive sul job annullato da un rilancio forzato quale job l'ha sostituito."""
+    job = Job().load(old_id, force=True, exc=False) if old_id and ObjectId.is_valid(old_id) else None
+    if job and job.get("diademaSupersededBy") == "":
+        message = f"Superseded by job {new_id}"
+        Job().updateJob(job, log=message + "\n", progressMessage=message,
+                        otherFields={"diademaSupersededBy": new_id})
+
+
+def _superseded_caller():
+    """True se il token della richiesta e' quello di un job superato da un rilancio forzato."""
+    for scope in (getCurrentToken() or {}).get("scope") or []:
+        if scope.startswith("jobs.job_") and ObjectId.is_valid(scope[9:]):
+            job = Job().load(scope[9:], force=True, exc=False)
+            if job and "diademaSupersededBy" in job:
+                return True
+    return False
+
+
+def _record_version(job_id, tool, results):
+    """Versione dello strumento anche sul job (lo storico non dipende dai risultati correnti della cartella)."""
+    version = (results or {}).get(f"{tool}_version")
+    if version and job_id and ObjectId.is_valid(job_id):
+        Job().update({"_id": ObjectId(job_id)}, {"$set": {"diademaToolVersion": str(version)[:200]}}, multi=False)
+
+
+_JOB_STATUS = {JobStatus.INACTIVE: "inactive", JobStatus.QUEUED: "queued", JobStatus.RUNNING: "running",
+               JobStatus.SUCCESS: "completed", JobStatus.ERROR: "error", JobStatus.CANCELED: "cancelled",
+               824: "cancelling"}
+_HISTORY_DEPTH = 4
+
+
+def _readable_folder_ids(folder, user):
+    """La cartella e le sottocartelle leggibili dall'utente (dataset -> sub -> ses)."""
+    ids, frontier = [str(folder["_id"])], [folder["_id"]]
+    for _ in range(_HISTORY_DEPTH):
+        children = [f for f in Folder().find({"parentId": {"$in": frontier}, "parentCollection": "folder"})
+                    if Folder().hasAccess(f, user=user, level=AccessType.READ)]
+        frontier = [f["_id"] for f in children]
+        ids += map(str, frontier)
+    return ids
+
+
+def _job_entry(job, users):
+    """Voce dello storico: solo campi scelti, mai il documento (token, log, percorsi restano fuori)."""
+    from girder.models.user import User
+
+    kwargs = job.get("kwargs") or {}
+    if isinstance(kwargs, str):
+        kwargs = json.loads(kwargs)
+    if job.get("handler") == HANDLER:
+        inputs = kwargs.get("inputs") or []
+        params = {k: kwargs[k] for k in ("timeout", "params") if kwargs.get(k) is not None}
+        if inputs:
+            params["modalities"] = sorted({i["modality"] for i in inputs if i.get("modality")})
+            params["file_ids"] = [i["file_id"] for i in inputs]
+        if job.get("diademaDerivativesRootId") and job.get("sessionFolderId"):
+            params["derivativesRootId"] = str(job["diademaDerivativesRootId"])
+    else:
+        params = job.get("diademaParams") or {}
+    uid = job.get("userId")
+    if uid not in users:
+        user = User().load(uid, force=True, exc=False) if uid else None
+        users[uid] = {"id": str(uid), "login": (user or {}).get("login")}
+    return {
+        "job_id": str(job["_id"]),
+        "tool": job.get("tool"),
+        "session_folder_id": job.get("sessionFolderId"),
+        "target_folder_id": (job.get("diademaTarget") or {}).get("folderId"),
+        "user": users[uid],
+        "params": params,
+        "status": _JOB_STATUS.get(job["status"], str(job["status"])),
+        "job_status": job["status"],
+        "tool_version": job.get("diademaToolVersion"),
+        "superseded_by": job.get("diademaSupersededBy") or None,
+        "batch_id": job.get("diademaBatchId"),
+        "created": job.get("created"),
+        "updated": job.get("updated"),
+    }
 
 
 def _release_session_claim(folder_id, tool_id):
@@ -1095,10 +1298,13 @@ def _cancel_session_job(folder, tool_id):
 
 # 100 MiB: cherrypy limita comunque il corpo a server.max_request_body_size (default 100 MiB)
 _MAX_DERIVATIVE_BYTES = 100 * 1024 * 1024
-_DERIVATIVE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
+_DERIVATIVE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # MRIQC 26: <nome>+iqms.json
 # report: HTML nella radice della pipeline (come MRIQC); logs: derivatives/<tool>/logs/, escluso da .bidsignore
-_DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "report", "logs")
-_BIDSIGNORE = "logs/\n*.html\n"
+# figures: sub-<pl>/figures/ (figure dei report, layout di MRIQC)
+_DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "report", "logs", "figures")
+# config del run di MRIQC: tiene il suo nome (unico per run) in logs/
+_RUN_CONFIG_RE = re.compile(r"config-[0-9]{8}-[0-9]{6}_[0-9a-f-]{36}\.toml")
+_BIDSIGNORE = "logs/\n*.html\nfigures\n*+iqms.json\n*+iqms.parquet\ngroup_*.tsv\n"  # come MRIQC 26
 # albero di un tool (es. subjects dir di FreeSurfer): nomi non BIDS, ignorati per intero
 _TREE_BIDSIGNORE = "logs/\nsub-*/\n"
 _TREE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # aparc+aseg.mgz
@@ -1114,18 +1320,58 @@ def _pipeline_folder(root, root_type, tool, owner):
     return parent
 
 
-def _ensure_text_item(folder, name, text, owner):
-    """Crea `name` nella cartella se non c'e' (un file gia' presente, magari dell'utente, non si tocca)."""
+def _ensure_text_item(folder, name, text, owner, update=None):
+    """Crea `name` nella cartella se non c'e'. Un file gia' presente, magari dell'utente, si tocca solo se
+    `update(contenuto)` ritorna il nuovo contenuto (None: resta com'e')."""
     import io
 
     from girder.models.upload import Upload
 
     # reuseExisting: due risultati concorrenti non creano "dataset_description.json (1)"
     item = Item().createItem(name, owner, folder, reuseExisting=True)
-    if next(Item().childFiles(item, limit=1), None) is not None:
-        return
+    old = next(Item().childFiles(item, limit=1), None)
+    if old is not None:
+        if update is None:
+            return
+        try:
+            with File().open(old) as f:
+                text = update(f.read().decode())
+        except UnicodeDecodeError:  # non e' un file nostro: riscriverlo lo rovinerebbe
+            return
+        if text is None:
+            return
     data = text.encode()
-    Upload().uploadFromFile(io.BytesIO(data), len(data), name, "item", item, owner)
+    new = Upload().uploadFromFile(io.BytesIO(data), len(data), name, "item", item, owner)
+    if old is not None:
+        # tutti tranne il nuovo, non solo `old`: due job concorrenti lascerebbero due file nell'item
+        for f in list(Item().childFiles(item)):
+            if f["_id"] != new["_id"]:
+                File().remove(f)
+
+
+def _add_missing_lines(current, wanted):
+    """`current` piu' le righe di `wanted` che mancano (mai righe tolte); None se ci sono gia' tutte."""
+    have = {line.strip() for line in current.splitlines()}
+    missing = [line for line in wanted.splitlines() if line not in have]
+    if not missing:
+        return None
+    return "".join(f"{line}\n" for line in (*current.splitlines(), *missing))
+
+
+def _update_generator_version(current, generator):
+    """Il dataset_description con la nuova `GeneratedBy.Version`, solo se lo stesso generatore (Name) l'ha
+    scritto con un'altra versione; None altrimenti."""
+    try:
+        doc = json.loads(current)
+        entry = doc["GeneratedBy"][0]
+        if generator["Version"] == "unknown" or entry["Name"] != generator["Name"] \
+                or entry.get("Version") == generator["Version"]:
+            return None
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+    entry["Version"] = generator["Version"]
+    entry.pop("CodeURL", None)  # indicherebbe la versione vecchia
+    return json.dumps(doc, indent=2) + "\n"
 
 
 def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE):
@@ -1149,8 +1395,25 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
         "GeneratedBy": [{"Name": manifest.get("name") or tool,
                          "Version": found.group(0) if found else (raw or "unknown")}],
     }
-    _ensure_text_item(pipeline, "dataset_description.json", json.dumps(description, indent=2) + "\n", owner)
-    _ensure_text_item(pipeline, ".bidsignore", bidsignore, owner)
+    _ensure_text_item(pipeline, "dataset_description.json", json.dumps(description, indent=2) + "\n", owner,
+                      lambda current: _update_generator_version(current, description["GeneratedBy"][0]))
+    _ensure_text_item(pipeline, ".bidsignore", bidsignore, owner,
+                      lambda current: _add_missing_lines(current, bidsignore))
+
+
+def _remove_legacy_iqm(job, folder, tool, parent, name):
+    """`<nome>.json` di MRIQC 25.1 accanto al nuovo `<nome>+iqms.json`: si toglie solo se e' un item fra i
+    derivati registrati dal run precedente dello stesso tool sulla stessa sessione, con quel solo file."""
+    legacy = Item().findOne({"folderId": parent["_id"], "name": name.replace("+iqms", "")})
+    if not legacy:
+        return
+    results = ((folder.get("diadema") or {}).get(tool) or {}).get("results") or {}
+    if str(legacy["_id"]) in (results.get("derivative_item_ids") or []) \
+            and [f["name"] for f in Item().childFiles(legacy)] == [legacy["name"]]:
+        Item().remove(legacy)
+    else:  # nel log del job (proprietario e admin), dove le etichette sub-/ses- sono ammesse
+        Job().updateJob(job, log=f"Warning: {legacy['name']} from an earlier run was left next to {name}: "
+                                 "it was not recognised as an upload of this session.\n")
 
 
 def _running_pull_job(job_id):
@@ -1346,6 +1609,7 @@ class DiademaResource(Resource):
         self.route("POST", ("workers", "test"), pull.testWorker)
         self.route("POST", ("workers", "manifest", "approve"), pull.approveManifest)
         self.route("GET", ("tools",), self.getTools)
+        self.route("GET", ("folder", ":folderId", "jobs"), self.getJobHistory)
         self.route("POST", ("job", ":jobId", "force_cancelled"), self.forceJobCancelled)
         self.route("POST", ("job", ":jobId", "derivative"), self.uploadDerivative)
         self.route("POST", ("job", ":jobId", "results"), self.postResults)
@@ -1588,7 +1852,8 @@ class DiademaResource(Resource):
         if not kwargs.get("participant_label") or not kwargs.get("session_label"):
             raise RestException("sub/ses labels missing from the job", 409)
         prefix = f"sub-{kwargs['participant_label']}_ses-{kwargs['session_label']}_"
-        if not tree and not name.startswith(prefix):  # nomi BIDS: entita' sub/ses del job in testa
+        if not tree and not name.startswith(prefix) \
+                and not (datatype == "logs" and _RUN_CONFIG_RE.fullmatch(name)):  # nomi BIDS: entita' sub/ses del job in testa
             raise RestException(f"The derivative name must start with {prefix}", 400)
         size = _body_size()
         owner = User().load(job["userId"], force=True)
@@ -1601,11 +1866,14 @@ class DiademaResource(Resource):
         if tree:  # convenzione SUBJECTS_DIR: derivatives/<tool>/sub-<pl>_ses-<sl>/<albero del soggetto>
             parts = (prefix[:-1], *subdirs)
         else:
-            parts = {"report": (), "logs": ("logs",)}.get(
+            parts = {"report": (), "logs": ("logs",),
+                     "figures": (f"sub-{kwargs['participant_label']}", "figures")}.get(
                 datatype, (f"sub-{kwargs['participant_label']}", f"ses-{kwargs['session_label']}", datatype))
         for part in parts:
             parent = Folder().createFolder(parent, part, parentType="folder", creator=owner, reuseExisting=True)
         item = _store_body(parent, name, size, owner, job)
+        if not tree and name.endswith("+iqms.json"):
+            _remove_legacy_iqm(job, folder, tool, parent, name)
         if tree:  # provenienza e cosa ha caricato questo tentativo: vedi _prune_tree
             mark = {"tool": tool, "sessionId": str(folder["_id"]), "jobId": str(job["_id"])}
             Item().update({"_id": item["_id"]}, {"$set": {"diademaTree": mark}}, multi=False)
@@ -1670,6 +1938,7 @@ class DiademaResource(Resource):
                 {"$set": {f"{key}.results": per_item[doc["_id"]], f"{key}.status": "completed"}},
                 multi=False,
             )
+        _record_version(str(job["_id"]), tool, results)
         # Gli item saltati dal worker (ancora attivi) tornano senza stato
         _propagate_session_status_to_items(folder["_id"], tool, {"status": "completed"})
         try:
@@ -1762,6 +2031,8 @@ class DiademaResource(Resource):
         session = _find_ancestor_session_folder(item.get("folderId"))
         if _processing_forbidden(session, toolId):
             raise RestException("The status of this tool is written only by the server", 403)
+        if _superseded_caller():
+            return {"updated": False, "superseded": True}
         _require_processing_writer(self.getCurrentUser(), session or item, toolId)
         Item().update(
             {"_id": item["_id"]},
@@ -1975,15 +2246,17 @@ class DiademaResource(Resource):
 
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
         warning = _check_pull_root(current_user, folder, toolId, run_params)
-        celery_task, task_kwargs = _build_session_task_kwargs(folder, toolId, run_params)
+        celery_task, task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, current_user)
 
         # ── Controllo double-run: claim atomico dello stato 'queued' ──────────
         claimed, current_status = _claim_session(folder, toolId, force)
         if not claimed:
+            job_id = _active_job_id(folder["_id"], toolId)
             raise RestException(
                 f"A '{toolId}' job is already running on this session "
-                f"(status: {current_status}). Use force=true to force it.",
+                f"(status: {current_status}, job {job_id}). Use force=true to force it.",
                 409,
+                extra={"job_id": job_id, "status": current_status},
             )
         # ─────────────────────────────────────────────────────────────────────
 
@@ -1995,6 +2268,8 @@ class DiademaResource(Resource):
                 soft_time_limit=soft_limit,
                 derivatives_root_id=derivativesRootId or None,
             )
+            if force:
+                _mark_superseded(((folder.get("diadema") or {}).get(toolId) or {}).get("job_id"), out["job_id"])
             if warning:
                 out["warnings"] = [warning]
             return out
@@ -2071,6 +2346,10 @@ class DiademaResource(Resource):
             otherFields={
                 "sessionFolderId": folder_id,
                 "tool": toolId,
+                "meta": {"session": f"#folder/{folder_id}"},
+                # per lo storico: i parametri, senza cartelle del server
+                "diademaParams": {k: v for k, v in task_kwargs.items()
+                                  if v not in (None, "") and not k.endswith("_dir") and k != "session_folder_id"},
             },
         )
         job_id = str(job["_id"])
@@ -2144,8 +2423,12 @@ class DiademaResource(Resource):
         _require_tool(toolId)
         if _processing_forbidden(folder, toolId):
             raise RestException("The status of this tool is written only by the server", 403)
+        if _superseded_caller():
+            return {"updated": False, "superseded": True}
         _require_processing_writer(self.getCurrentUser(), folder, toolId)
         oid = folder["_id"]
+        if isinstance(data.get("results"), dict):
+            _record_version(((folder.get("diadema") or {}).get(toolId) or {}).get("job_id"), toolId, data["results"])
         Folder().update(
             {"_id": oid},
             {"$set": {f"diadema.{toolId}.{k}": v for k, v in data.items()}},
@@ -2471,7 +2754,7 @@ class DiademaResource(Resource):
                 warning = _check_pull_root(user, folder, toolId, run_params)
                 if warning and warning not in warnings:
                     warnings.append(warning)
-                celery_task, task_kwargs = _build_session_task_kwargs(folder, toolId, run_params)
+                celery_task, task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, user)
             except RestException as exc:
                 entry["message"] = exc.message
                 continue
@@ -2485,7 +2768,8 @@ class DiademaResource(Resource):
 
             claimed, current_status = _claim_session(folder, toolId, force)
             if not claimed:
-                entry["message"] = f"job already running (status: {current_status})"
+                entry["activeJobId"] = _active_job_id(folder["_id"], toolId)
+                entry["message"] = f"job already running (status: {current_status}, job {entry['activeJobId']})"
                 continue
 
             try:
@@ -2505,6 +2789,9 @@ class DiademaResource(Resource):
                 entry["message"] = str(exc)
                 continue
 
+            if force:
+                _mark_superseded(((folder.get("diadema") or {}).get(toolId) or {}).get("job_id"),
+                                 dispatched["job_id"])
             entry["dispatch"] = DISPATCH_QUEUED
             entry["jobId"] = dispatched["job_id"]
             entry["celeryTaskId"] = dispatched.get("celery_task_id")
@@ -2679,6 +2966,23 @@ class DiademaResource(Resource):
         ]
 
     # ── Settings endpoints ────────────────────────────────────────────────────
+
+    @access.user(scope=TokenScope.DATA_READ)
+    @autoDescribeRoute(
+        Description("History of the tool jobs on a folder and its subfolders (dataset, subject, session): tool, "
+                    "who launched it, parameters, status, version. Needs READ on the folder.")
+        .modelParam("folderId", model=Folder, level=AccessType.READ, destName="folder", paramType="path")
+        .param("toolId", "Only this tool", required=False, default="")
+        .param("limit", "Maximum number of jobs (newest first)", required=False, dataType="integer", default=50)
+    )
+    def getJobHistory(self, folder, toolId, limit, params):
+        ids = _readable_folder_ids(folder, self.getCurrentUser())
+        query = {"$or": [{"sessionFolderId": {"$in": ids}}, {"diademaTarget.folderId": {"$in": ids}}]}
+        if toolId:
+            query["tool"] = toolId
+        users = {}
+        return [_job_entry(j, users)
+                for j in Job().find(query, limit=max(1, min(limit, 500)), sort=[("created", -1)])]
 
     @access.user
     @autoDescribeRoute(

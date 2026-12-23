@@ -206,7 +206,7 @@ def _params(tool, params, dataset=False):
     out = {name: _generic_param(tool, name, p) for name, p in params.items() if name not in _SPECIAL_PARAMS}
     if "modality" in params:
         p = params["modality"]
-        _keys(tool, p, ("type", "values", "optional", "label", "hint"), "params.modality")
+        _keys(tool, p, ("type", "values", "optional", "multiple", "label", "hint"), "params.modality")
         values = p.get("values")
         if p.get("type") != "enum" or not isinstance(values, list) or not values or not all(
             isinstance(v, str) and _MOD_RE.match(v) for v in values
@@ -214,7 +214,9 @@ def _params(tool, params, dataset=False):
             _fail(tool, "params.modality must be an enum with a list of modalities")
         out["modality"] = {"type": "enum", "values": values, "optional": p.get("optional") is True,
                            "label": _text(tool, p.get("label"), "label", 64),
-                           "hint": _text(tool, p.get("hint"), "hint", optional=True)}
+                           "hint": _text(tool, p.get("hint"), "hint", optional=True),
+                           # piu' modalita' insieme (lista JSON o CSV); la chiave assente resta assente
+                           **({"multiple": True} if p.get("multiple") is True else {})}
     if "timeout" in params:
         p = params["timeout"]
         _keys(tool, p, ("type", "default", "min", "max", "label", "hint"), "params.timeout")
@@ -295,11 +297,16 @@ def validate_manifest(m, tool=None):
     if roles:
         norm_inputs = _roles(name, inputs)
     elif dataset:
-        _keys(name, inputs, ("mode", "layout", "exclude"), "inputs")
+        _keys(name, inputs, ("mode", "layout", "exclude", "derivative"), "inputs")
         exclude = inputs.get("exclude", [])
         if inputs.get("layout") != "bids" or not isinstance(exclude, list) or not all(map(_glob, exclude)):
             _fail(name, "inputs: mode dataset, layout bids and exclude as a list of relative globs")
         norm_inputs = {"mode": "dataset", "layout": "bids", "exclude": exclude}
+        derivative = inputs.get("derivative")  # pipeline letta e scritta (analisi di gruppo)
+        if derivative is not None:
+            if not isinstance(derivative, str) or not _TOOL_RE.match(derivative):
+                _fail(name, "inputs.derivative must be a pipeline name")
+            norm_inputs["derivative"] = derivative
     else:
         _keys(name, inputs, ("mode", "modalities", "layout"), "inputs")
         mods = inputs.get("modalities")

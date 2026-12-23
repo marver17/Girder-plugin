@@ -218,6 +218,11 @@ I risultati vengono caricati nella struttura:
 
 La radice derivatives viene determinata risalendo la gerarchia delle cartelle finché non si trova un item `dataset_description.json`, poi cercando la sotto-cartella `derivatives`. Se non trovata, viene creata nella cartella padre dell'item.
 
+MRIQC (worker push) segue il layout del comando locale: report HTML nella radice della pipeline, figure in
+`sub-<label>/figures/` (solo se i derivati stanno nel dataset della sessione), `config-*.toml` e log in `logs/`,
+tabelle di gruppo `group_*` nella radice (`POST /bids_hive/dataset/:folderId/run/mriqc-group`, worker con il
+tool `mriqc-group` e manifest approvato). Storico dei job: `GET /bids_hive/folder/:folderId/jobs` (serve READ).
+
 ---
 
 ## Frontend

@@ -175,11 +175,11 @@ services:
     restart: unless-stopped
 
   # DIADEMA – worker MRIQC (F1.g): Girder gli consegna i job con POST http://diadema-pull-worker:8000/jobs.
-  # Stessa immagine MRIQC; registrare l'URL nella pagina admin DIADEMA e copiare il secret in DIADEMA_WORKER_SECRET.
+  # MRIQC stabile (hive-worker/mriqc.Dockerfile); registrare l'URL nella pagina admin DIADEMA e copiare il secret in DIADEMA_WORKER_SECRET.
   diadema-pull-worker:
     build:
       context: .
-      dockerfile: diadema-mriqc-worker/Dockerfile
+      dockerfile: hive-worker/mriqc.Dockerfile
     container_name: girder-diadema-pull-worker
     networks:
       - girder-dev-net
@@ -194,10 +194,8 @@ services:
       - WORKER_PORT=8000
     volumes:
       - ./hive-worker:/opt/hive-worker
-    # Dev: installa il worker dal sorgente montato (live-edit); niente Celery, niente RabbitMQ.
-    command: >
-      sh -c "pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/hive-worker &&
-             python -m hive_worker"
+    # Dev: esegue il sorgente montato (WORKDIR, live-edit), senza reinstallare: l'utente non e' root.
+    command: ["python", "-m", "hive_worker"]
     # on-failure limitato: senza DIADEMA_WORKER_SECRET il worker esce con 2, niente riavvii infiniti
     restart: on-failure:5
 

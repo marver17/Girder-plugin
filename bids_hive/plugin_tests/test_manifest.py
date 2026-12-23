@@ -96,7 +96,7 @@ def _approve(server, user, tool="mriqc", name="w1", seen=None):
 
 def test_mriqc_manifest_is_valid_and_public_view_hides_the_command():
     m = validate_manifest(MANIFEST, "mriqc")
-    assert m["version"] == 2 and m["inputs"]["modalities"] == ["T1w", "T2w", "bold", "dwi"]
+    assert m["version"] == 3 and m["inputs"]["modalities"] == ["T1w", "T2w", "bold", "dwi"]
     assert [w["widget"] for w in m["display"]] == ["metrics", "files"]
     pub = public_view(m)
     assert "command" not in pub and "results" not in pub and "runner" not in pub
@@ -142,10 +142,10 @@ def test_test_button_reports_offered_and_approved_versions(server, owner, worker
                               params={"name": "w1"}, exception=True).json["manifests"]
 
     seen = digest(MANIFEST)
-    common = {"version": 2, "digest": seen, "command": MANIFEST["command"]}
+    common = {"version": 3, "digest": seen, "command": MANIFEST["command"]}
     assert test() == {"mriqc": {**common, "approved": None, "current": False}}
-    assert _approve(server, owner, seen=seen).json == {"tool": "mriqc", "version": 2}
-    assert test() == {"mriqc": {**common, "approved": 2, "current": True}}
+    assert _approve(server, owner, seen=seen).json == {"tool": "mriqc", "version": 3}
+    assert test() == {"mriqc": {**common, "approved": 3, "current": True}}
     # stesso numero di versione, comando cambiato: non e' piu' quello approvato
     worker_offers.manifests["mriqc"]["command"].append("--no-datalad-get")
     assert test()["mriqc"]["current"] is False

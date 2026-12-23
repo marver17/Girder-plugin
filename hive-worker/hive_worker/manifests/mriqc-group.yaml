@@ -1,0 +1,32 @@
+# Analisi di gruppo di MRIQC (`mriqc <bids> <out> group`): legge gli IQM (*+iqms.parquet, MRIQC 26) solo da
+# derivatives/mriqc nella radice del dataset e vi scrive group_*.tsv/html; le sessioni elaborate con la 25.1
+# vanno rilanciate. Tool a parte e non un parametro di
+# mriqc: lavora sul dataset (mode dataset), non sulla sessione. Va su un worker con l'immagine di MRIQC.
+tool: mriqc-group
+version: 1
+runner: generic
+name: MRIQC
+title: MRIQC group report
+description: MRIQC group level – tables and reports from the metrics of all processed sessions
+
+inputs:
+  mode: dataset
+  layout: bids
+  derivative: mriqc        # scarica solo gli IQM di derivatives/mriqc; i risultati tornano li'
+
+params:
+  timeout:
+    type: integer
+    default: 1800
+    min: 60
+    max: 21600
+    label: Timeout (seconds)
+
+command: ["mriqc", "{input_dir}", "{output_dir}", "group", "--no-sub", "-w", "{work_dir}"]
+version_command: ["mriqc", "--version"]
+
+resources: {cpu: 2, memory_gb: 4, gpu: false}
+
+results:
+  dataset:
+    report: "group_*"      # -> derivatives/mriqc/group_*.tsv|html

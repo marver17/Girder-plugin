@@ -14,4 +14,5 @@ for _tool in [t for t in TASKS if _only and t not in _only]:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    runner.purge_subjects()
     sys.exit(main())

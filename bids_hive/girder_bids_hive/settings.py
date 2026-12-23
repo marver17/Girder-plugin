@@ -301,7 +301,7 @@ def _validate_workers(doc):
 
 @setting_utilities.validator(PluginSettings.TOOL_MANIFESTS)
 def _validate_tool_manifests(doc):
-    from .manifest import validate_manifest
+    from .manifest import SESSION_MODES, validate_manifest
 
     value = doc["value"]
     if not isinstance(value, dict):
@@ -311,5 +311,6 @@ def _validate_tool_manifests(doc):
 
     # i tool di sessione leggono inputs.modalities (lancio, client, worker): un manifest dataset li romperebbe
     for tool, m in doc["value"].items():
-        if tool in _TOOL_CONFIG and m["inputs"]["mode"] != "all_matching":
-            raise ValidationException(f"Manifest {tool}: a session tool needs inputs.mode all_matching", "value")
+        if tool in _TOOL_CONFIG and m["inputs"]["mode"] not in SESSION_MODES:
+            raise ValidationException(f"Manifest {tool}: a session tool needs inputs.mode all_matching or roles",
+                                      "value")

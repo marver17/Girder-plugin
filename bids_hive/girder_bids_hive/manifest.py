@@ -6,8 +6,13 @@ Parametri: `modality` e `timeout` (li interpreta il server) piu', per i soli too
 generici a tipi chiusi: enum, integer, float (entrambi con min e max) e boolean, tutti con un default.
 Niente stringhe libere. Nel comando un parametro generico compare solo come argomento a se' stante,
 `{nome}` oppure `--opzione={nome}` (solo quest'ultimo se il minimo e' negativo).
-Due modi di input: `all_matching` (i NIfTI di una sessione, risultati per input) e `dataset` (I3: l'intera
-cartella bersaglio, per esempio uno staging da validare; un report per il dataset, niente etichette BIDS).
+Argomenti a flag, appesi in coda al comando dal worker (mai nel comando): chiave `flag` (boolean: il flag se
+true; enum e numeri: flag e valore; `optional` = omesso se assente), enum con `as_flag` (i valori sono flag) e
+tipo `flags` (un sottoinsieme di `allowed`). Flag solo nella forma `_FLAG_RE`: nessun testo libero in argv.
+Tre modi di input: `all_matching` (i NIfTI di una sessione, risultati per input), `roles` (i file di una sessione
+assegnati per ruolo, ognuno col suo flag; risultato: la cartella del soggetto, `results.tree`) e `dataset`
+(I3: l'intera cartella bersaglio, per esempio uno staging da validare; un report, niente etichette BIDS).
+`cli`: nome del comando come lo conosce il ricercatore (serve al client Python).
 """
 
 import hashlib
@@ -25,7 +30,15 @@ _GLOB_RE = re.compile(r"^[A-Za-z0-9_.*{}/-]{1,128}$")
 _PLACEHOLDERS = {"input_dir", "output_dir", "work_dir", "participant", "session"}
 _DATASET_PLACEHOLDERS = {"input_dir", "output_dir", "work_dir"}
 _FORMATS = ("0", "0.0", "0.00", "0.000", "0.0000")
-_PUBLIC = ("tool", "version", "name", "title", "description", "inputs", "params", "resources", "display")
+_PUBLIC = ("tool", "version", "cli", "name", "title", "description", "inputs", "params", "resources", "display")
+SESSION_MODES = ("all_matching", "roles")
+_CLI_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+_FLAG_RE = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
+_ROLE_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+# nomi delle route di lancio che il server sa ricondurre al manifest di freesurfer (vedi rest._push_params);
+# per gli altri tool restano riservati: il default della route coprirebbe quello del manifest
+_FREESURFER_ROUTE_PARAMS = {"directive", "hemi", "mprage", "wsatlas", "deface"}
+_MAX_TREE_MB = 10240
 
 
 def digest(manifest):
@@ -76,12 +89,34 @@ _RESERVED_PARAMS = {"force", "directive", "hemi", "mprage", "wsatlas", "deface",
 _ENUM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
+def _is_flag(value):
+    return isinstance(value, str) and bool(_FLAG_RE.fullmatch(value))
+
+
+def _flag_list(value):
+    return isinstance(value, list) and bool(value) and all(map(_is_flag, value)) and len(set(value)) == len(value)
+
+
+def _flags_value(spec, raw):
+    """Lista nativa (batch) o stringa JSON (query string); ordine di `allowed`, senza doppioni."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    if not isinstance(raw, list) or not all(isinstance(v, str) and v in spec["allowed"] for v in raw):
+        raise ValueError(f"must be a JSON list with values among {', '.join(spec['allowed'])}")
+    return [f for f in spec["allowed"] if f in raw]
+
+
 def param_value(spec, raw):
     """Valore di un parametro generico (query string o JSON) secondo `spec`; assente o "" = default.
     ValueError con un messaggio leggibile se non valido."""
     if raw is None or raw == "":
-        return spec["default"]
+        return spec.get("default")  # None: parametro optional assente
     kind = spec["type"]
+    if kind == "flags":
+        return _flags_value(spec, raw)
     if kind == "enum":
         if raw not in spec["values"]:
             raise ValueError(f"must be one of {', '.join(spec['values'])}")
@@ -105,18 +140,44 @@ def param_value(spec, raw):
 
 def _generic_param(tool, name, p):
     where = f"params.{name}"
-    if not _PARAM_NAME_RE.match(name) or name in _RESERVED_PARAMS:
+    reserved = _RESERVED_PARAMS - (_FREESURFER_ROUTE_PARAMS if tool == "freesurfer" else set())
+    if not _PARAM_NAME_RE.match(name) or name in reserved:
         _fail(tool, f"{where}: reserved or invalid parameter name")
     kind = p.get("type") if isinstance(p, dict) else None
-    if kind not in ("enum", "integer", "float", "boolean"):
-        _fail(tool, f"{where}: type must be enum, integer, float or boolean")
-    extra = {"enum": ("values",), "integer": ("min", "max"), "float": ("min", "max")}.get(kind, ())
+    if kind not in ("enum", "integer", "float", "boolean", "flags"):
+        _fail(tool, f"{where}: type must be enum, integer, float, boolean or flags")
+    extra = {"enum": ("values", "flag", "as_flag", "optional"), "integer": ("min", "max", "flag", "optional"),
+             "float": ("min", "max", "flag", "optional"), "boolean": ("flag",), "flags": ("allowed",)}[kind]
     _keys(tool, p, ("type", "default", "label", "hint", *extra), where)
     spec = {"type": kind, "label": _text(tool, p.get("label"), "label", 64),
             "hint": _text(tool, p.get("hint"), "hint", optional=True)}
-    if kind == "enum":
+    # le chiavi assenti non entrano nella forma normalizzata: il client e la rivalidazione si basano su questo
+    if "flag" in p:
+        if not _is_flag(p["flag"]):
+            _fail(tool, f"{where}.flag must look like -x or --name")
+        spec["flag"] = p["flag"]
+    for key in ("as_flag", "optional"):
+        if key in p:
+            if p[key] is not True:
+                _fail(tool, f"{where}.{key} must be true or absent")
+            spec[key] = True
+    if spec.get("as_flag") and "flag" in spec:
+        _fail(tool, f"{where}: flag and as_flag are exclusive")
+    if spec.get("optional") and not ("flag" in spec or spec.get("as_flag")):
+        _fail(tool, f"{where}: only a flag parameter can be optional")
+    if kind == "flags":
+        if not _flag_list(p.get("allowed")):
+            _fail(tool, f"{where}: allowed must be a list of distinct flags")
+        spec["allowed"] = p["allowed"]
+        default = p.get("default", [])
+        if not isinstance(default, list):
+            _fail(tool, f"{where}.default must be a list")
+    elif kind == "enum":
         values = p.get("values")
-        if not isinstance(values, list) or not values or not all(
+        if spec.get("as_flag"):
+            if not _flag_list(values):
+                _fail(tool, f"{where}: with as_flag the values must be distinct flags")
+        elif not isinstance(values, list) or not values or not all(
                 isinstance(v, str) and _ENUM_RE.match(v) for v in values):
             _fail(tool, f"{where}: values must be a list of simple words")
         spec["values"] = values
@@ -126,9 +187,12 @@ def _generic_param(tool, name, p):
             if not math.isfinite(v):
                 _fail(tool, f"{where}.{k} must be finite")
             spec[k] = v
-    default = p.get("default")
-    if default is None or default == "" or (kind != "enum" and isinstance(default, str)):
-        _fail(tool, f"{where}: a default of the right type is required")
+    if kind != "flags":
+        default = p.get("default")
+        if default is None and spec.get("optional"):
+            return spec
+        if default is None or default == "" or (kind != "enum" and isinstance(default, str)):
+            _fail(tool, f"{where}: a default of the right type is required")
     try:
         spec["default"] = param_value({**spec, "default": None}, default)
     except ValueError as exc:
@@ -210,6 +274,9 @@ def validate_manifest(m, tool=None):
         raise ValidationException(f"Manifest {tool or '?'}: tool must be {tool or 'a valid tool name'}", "value")
     _keys(name, m, (*_PUBLIC, "runner", "command", "version_command", "exit_codes", "results", "digest"),
           "the manifest")
+    cli = m.get("cli")
+    if cli is not None and not (isinstance(cli, str) and _CLI_RE.fullmatch(cli)):
+        _fail(name, "cli must be a command name such as recon-all")
     exit_codes = m.get("exit_codes", [0])
     if not isinstance(exit_codes, list) or not exit_codes or not all(
             isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in exit_codes):
@@ -224,7 +291,10 @@ def validate_manifest(m, tool=None):
 
     inputs = m.get("inputs")
     dataset = isinstance(inputs, dict) and inputs.get("mode") == "dataset"
-    if dataset:
+    roles = isinstance(inputs, dict) and inputs.get("mode") == "roles"
+    if roles:
+        norm_inputs = _roles(name, inputs)
+    elif dataset:
         _keys(name, inputs, ("mode", "layout", "exclude"), "inputs")
         exclude = inputs.get("exclude", [])
         if inputs.get("layout") != "bids" or not isinstance(exclude, list) or not all(map(_glob, exclude)):
@@ -235,11 +305,13 @@ def validate_manifest(m, tool=None):
         mods = inputs.get("modalities")
         if inputs.get("mode") != "all_matching" or inputs.get("layout") != "bids" or not isinstance(mods, list) \
                 or not mods or not all(isinstance(v, str) and _MOD_RE.match(v) for v in mods):
-            _fail(name, "inputs: mode all_matching or dataset, layout bids and a list of modalities")
+            _fail(name, "inputs: mode all_matching, roles or dataset, layout bids and a list of modalities")
         norm_inputs = {"mode": "all_matching", "modalities": mods, "layout": "bids"}
-    allowed = _DATASET_PLACEHOLDERS if dataset else _PLACEHOLDERS
+    allowed = _DATASET_PLACEHOLDERS if dataset else (_PLACEHOLDERS | {"subject"}) if roles else _PLACEHOLDERS
     params = _params(name, m.get("params") or {}, dataset)
     generic = set(params) - set(_SPECIAL_PARAMS)
+    # quelli a flag non sono segnaposto: nel comando sarebbero "unknown placeholders"
+    generic -= {n for n in generic if params[n]["type"] == "flags" or "flag" in params[n] or "as_flag" in params[n]}
 
     for field in ("command", "version_command"):
         cmd = m.get(field)
@@ -281,11 +353,14 @@ def validate_manifest(m, tool=None):
                 summary is not None and not (isinstance(summary, str) and _TOOL_RE.match(summary))):
             _fail(name, "results.dataset: report must be a relative glob, summary a parser name")
         out_results = {"dataset": {"report": out_results["report"], "summary": summary}}
+    elif roles:
+        out_results = {"tree": _tree(name, results)}
     else:
         out_results = {"per_input": _per_input(name, results)}
 
     return {
         "tool": name, "version": version, "runner": m.get("runner", "generic"),
+        **({"cli": cli} if cli else {}),
         "name": _text(name, m.get("name") or name, "name", 64),
         "title": _text(name, m.get("title"), "title", 64),
         "description": _text(name, m.get("description"), "description", 300, True),
@@ -296,6 +371,63 @@ def validate_manifest(m, tool=None):
         "display": _display(name, m.get("display") or []),
         "digest": m.get("digest"),  # impronta del manifest grezzo approvato (la mette approveManifest)
     }
+
+
+def _roles(name, inputs):
+    """inputs.mode roles: {ruolo: {modalities, min, max, auto?, flag, after?}} e, facoltativo, `resume`.
+    `auto`: file scelti senza indicazioni dell'utente (default `max`). Due ruoli con `after` si escludono
+    a vicenda: lo controllano il lancio e il worker."""
+    _keys(name, inputs, ("mode", "layout", "roles", "resume"), "inputs")
+    roles = inputs.get("roles")
+    if inputs.get("layout") != "bids" or not isinstance(roles, dict) or not roles:
+        _fail(name, "inputs: mode roles needs layout bids and at least a role")
+    out = {}
+    for role, r in roles.items():
+        where = f"inputs.roles.{role}"
+        if not _ROLE_RE.fullmatch(str(role)):
+            _fail(name, f"{where}: invalid role name")
+        _keys(name, r, ("modalities", "min", "max", "auto", "flag", "after"), where)
+        mods = r.get("modalities")
+        lo, hi = r.get("min", 0), r.get("max", 1)
+        if not isinstance(mods, list) or not mods or not all(isinstance(v, str) and _MOD_RE.match(v) for v in mods):
+            _fail(name, f"{where}: a list of modalities is required")
+        if not all(type(v) is int for v in (lo, hi)) or not 0 <= lo <= hi or not 1 <= hi <= 20:
+            _fail(name, f"{where}: 0 <= min <= max and 1 <= max <= 20")
+        auto = r.get("auto", hi)
+        if type(auto) is not int or not lo <= auto <= hi:
+            _fail(name, f"{where}: auto must be between min and max")
+        if not _is_flag(r.get("flag")) or (r.get("after") is not None and not _is_flag(r["after"])):
+            _fail(name, f"{where}: flag (and after) must be flags")
+        out[role] = {"modalities": mods, "min": lo, "max": hi, "auto": auto, "flag": r["flag"],
+                     **({"after": r["after"]} if r.get("after") else {})}
+    if not any(r["min"] for r in out.values()):
+        _fail(name, "inputs.roles: at least a role needs min >= 1")
+    norm = {"mode": "roles", "layout": "bids", "roles": out}
+    resume = inputs.get("resume")
+    if resume is not None:
+        _keys(name, resume, ("flags", "skip_roles"), "inputs.resume")
+        skip = resume.get("skip_roles", [])
+        if not _flag_list(resume.get("flags")) or not isinstance(skip, list) or not set(map(str, skip)) <= set(out):
+            _fail(name, "inputs.resume: a list of flags and skip_roles among the roles")
+        norm["resume"] = {"flags": resume["flags"], "skip_roles": skip}
+    return norm
+
+
+def _tree(name, results):
+    """results.tree: la cartella del soggetto, con esclusioni, tetto in MB e riassunto registrato nel worker."""
+    _keys(name, results, ("tree",), "results")
+    tree = results.get("tree")
+    _keys(name, tree, ("exclude", "max_mb", "summary", "require_summary"), "results.tree")
+    exclude, max_mb, summary = tree.get("exclude", []), tree.get("max_mb"), tree.get("summary")
+    if not isinstance(exclude, list) or not all(map(_glob, exclude)) or type(max_mb) is not int \
+            or not 0 < max_mb <= _MAX_TREE_MB \
+            or (summary is not None and not (isinstance(summary, str) and _TOOL_RE.match(summary))):
+        _fail(name, f"results.tree: exclude as relative globs, max_mb up to {_MAX_TREE_MB}, summary a parser name")
+    required = tree.get("require_summary")
+    if required is not None and not (summary and _flag_list(required)):
+        _fail(name, "results.tree.require_summary: a list of flags, with a summary")
+    return {"exclude": exclude, "max_mb": max_mb, "summary": summary,
+            **({"require_summary": required} if required else {})}
 
 
 def _per_input(name, results):

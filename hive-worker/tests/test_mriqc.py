@@ -46,9 +46,10 @@ ROOT = Path(__file__).resolve().parents[1]
 class FakeProc:
     """Finto `subprocess.Popen`: scrive l'output di MRIQC all'avvio e simula poll/terminazione."""
 
-    def __init__(self, env, cmd, **kw):
-        self.env, self.cmd, self.kw = env, list(cmd), kw
+    def __init__(self, world, cmd, **kw):
+        self.env, self.cmd, self.kw = world, list(cmd), kw
         self.pid, self.returncode, self.polls, self.killed = 4242, None, 0, False
+        env = world
         env.procs.append(self)
         inp = Path(cmd[1])
         for p in sorted(inp.rglob("*")):

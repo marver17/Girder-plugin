@@ -222,6 +222,31 @@ services:
       - ./hive-worker:/opt/hive-worker:ro
     restart: on-failure:5
 
+  # BIDS Hive – worker FreeSurfer push (recon-all dal manifest). Nel profilo "freesurfer" (immagine di decine di
+  # GB e licenza necessaria): docker compose --profile freesurfer up -d --build freesurfer-hive-worker
+  # Licenza in freesurfer-worker/license.txt (o FS_LICENSE_FILE), leggibile dall'utente del container.
+  # Registrarlo nella pagina admin con URL http://freesurfer-hive-worker:8000 e tool freesurfer, copiare il
+  # secret in FREESURFER_WORKER_SECRET, poi Test e Approve: da quel momento freesurfer non usa piu' Celery.
+  freesurfer-hive-worker:
+    profiles: [freesurfer]
+    build:
+      context: .
+      dockerfile: freesurfer-worker/Dockerfile.push
+    container_name: girder-freesurfer-hive-worker
+    networks:
+      - girder-dev-net
+    depends_on:
+      - girder
+    environment:
+      - GIRDER_API_URL=http://girder:8080/api/v1
+      - WORKER_SECRET=${FREESURFER_WORKER_SECRET:-}
+      # giorni per cui si tengono le cartelle dei soggetti (keep_subject_dir)
+      - FREESURFER_KEEP_DAYS=${FREESURFER_KEEP_DAYS:-2}
+    volumes:
+      - ${FS_LICENSE_FILE:-./freesurfer-worker/license.txt}:/license/license.txt:ro
+      - freesurfer_hive_subjects:/data/subjects
+    restart: on-failure:5
+
   # DIADEMA – FreeSurfer worker (freesurfer/freesurfer:8.1.0, coda freesurfer)
   diadema-freesurfer-worker:
     build:
@@ -319,3 +344,5 @@ volumes:
     name: girder-diadema-subjects
   diadema_lstai_data:
     name: girder-diadema-lstai-output
+  freesurfer_hive_subjects:
+    name: girder-freesurfer-hive-subjects

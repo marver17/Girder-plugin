@@ -1,7 +1,7 @@
 // Test (node --test) di views/manifest.js: form e widget generati dal manifest approvato (F1.h).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toolFromManifest, metricsWidgetHtml, filesWidgetHtml, formatValue } from '../views/manifest.js';
+import { toolFromManifest, metricsWidgetHtml, filesWidgetHtml, formatValue, flagsFieldHtml, fieldValue } from '../views/manifest.js';
 
 const XSS = '<img src=x onerror=alert(1)>';
 
@@ -84,4 +84,47 @@ test('tool solo da manifest: boolean come checkbox, default dell\'enum, testi gr
     assert.equal(t.description, 'a & b');
     assert.equal(t.params.find((p) => p.name === 'mode').default, 'slow');
     assert.deepEqual(t.params.find((p) => p.name === 'deep'), { name: 'deep', label: 'Deep', type: 'checkbox', hint: '', default: true });
+});
+
+const FS = {
+    tool: 'freesurfer', version: 1, cli: 'recon-all', name: 'FreeSurfer',
+    params: {
+        directive: { type: 'enum', as_flag: true, values: ['-all', '-autorecon1'], default: '-all', label: 'Directive' },
+        hemi: { type: 'enum', values: ['lh', 'rh'], optional: true, flag: '-hemi', label: 'Hemisphere' },
+        openmp: { type: 'integer', default: 4, min: 1, max: 32, flag: '-openmp', label: 'Threads' },
+        parallel: { type: 'boolean', default: false, flag: '-parallel', label: 'Parallel' },
+        flags: { type: 'flags', allowed: ['-qcache', '-cm'], default: [], label: 'Advanced flags' },
+    },
+};
+const FS_BASE = {
+    id: 'freesurfer', label: 'FreeSurfer',
+    params: [{ name: 'participantLabel', type: 'text' }, { name: 'directive', type: 'select', options: [] },
+        { name: 'openmpThreads', type: 'number' }, { name: 'extraFlags', type: 'text' }],
+};
+
+test('freesurfer: parametri a flag dal manifest, via il testo libero extraFlags', () => {
+    const t = toolFromManifest(FS, FS_BASE);
+    assert.deepEqual(t.params.map(p => [p.name, p.type]), [['participantLabel', 'text'], ['directive', 'select'],
+        ['hemi', 'select'], ['openmp', 'number'], ['parallel', 'checkbox'], ['flags', 'flags']]);
+    assert.equal(t.params[1].default, '-all');
+    assert.equal(t.params[2].default, '');
+    assert.equal(t.params[5].default, '');
+});
+
+test('flags: select multiplo escapato, valore raccolto come stringa JSON', () => {
+    const html = flagsFieldHtml('g-x-flags', { name: 'flags', options: ['-qcache', '-cm', XSS] }, '["-cm"]');
+    assert.match(html, /<select multiple[^>]*data-param="flags"/);
+    assert.match(html, /<option value="-cm" selected>/);
+    assert.ok(!html.includes('<img') && !/value="-qcache" selected/.test(html));
+    const el = (type, val) => ({ attr: () => type, val: () => val, is: () => true, prop: () => type === undefined });
+    assert.equal(fieldValue(el('checkbox', 'on')), true);
+    assert.equal(fieldValue(el('number', '4')), '4');
+    assert.equal(fieldValue(el(undefined, ['-cm', '-qcache'])), '["-cm","-qcache"]');
+    assert.equal(fieldValue(el(undefined, [])), '');
+});
+
+test('metrics: il messaggio dei risultati e\' mostrato, escapato', () => {
+    const html = metricsWidgetHtml({ widget: 'metrics', title: 'T', fields: [] }, { metrics: {}, message: XSS }, 'completed');
+    assert.match(html, /alert-warning/);
+    assert.ok(!html.includes('<img'));
 });

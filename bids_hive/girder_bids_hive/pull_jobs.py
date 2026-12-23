@@ -172,6 +172,7 @@ def claim_job(caps, worker=None):
                     "diademaAttempts": job.get("diademaAttempts", 0) + 1,
                     "diademaLeaseUntil": _now() + datetime.timedelta(seconds=LEASE_SECONDS),
                     "diademaWorker": worker,
+                    "diademaTreeItems": [],  # un tentativo nuovo riparte da zero (rest._prune_tree)
                     "meta": {**(job.get("meta") or {}), "worker": worker},
                 },
             )

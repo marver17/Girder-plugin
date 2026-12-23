@@ -7,9 +7,16 @@
 import { esc, statusBadgeHtml } from './html.js';
 
 // Parametri che il manifest governa: assenti dal manifest => tolti dal form
-const MANIFEST_PARAMS = ['modality', 'timeout'];
+// (extraFlags: testo libero, il worker a manifest non lo accetta)
+const MANIFEST_PARAMS = ['modality', 'timeout', 'openmpThreads', 'extraFlags'];
 
 function _param(name, spec, baseParam) {
+    if (spec.type === 'flags') {
+        return {
+            name, label: spec.label, type: 'flags', hint: spec.hint || '', options: spec.allowed,
+            default: (spec.default || []).length ? JSON.stringify(spec.default) : '',
+        };
+    }
     if (spec.type === 'enum') {
         const known = Object.fromEntries(((baseParam && baseParam.options) || []).map(o => [o.value, o.label]));
         const options = spec.values.map(v => ({ value: v, label: known[v] || v }));
@@ -24,7 +31,7 @@ function _param(name, spec, baseParam) {
     }
     return {
         name, label: spec.label, type: 'number', hint: spec.hint || '',
-        default: spec.default, min: spec.min, max: spec.max,
+        default: spec.default ?? '', min: spec.min, max: spec.max,
     };
 }
 
@@ -46,6 +53,22 @@ export function toolFromManifest(m, base = {}) {
         params: [...baseParams, ...added],
         manifest: m,
     };
+}
+
+/** Controllo del tipo `flags`: select multiplo sulle sole voci ammesse; `value` e' la lista in JSON. */
+export function flagsFieldHtml(id, param, value) {
+    const selected = value ? JSON.parse(value) : [];
+    const options = param.options.map(f =>
+        `<option value="${esc(f)}"${selected.includes(f) ? ' selected' : ''}>${esc(f)}</option>`).join('');
+    return `<select multiple class="form-control input-sm" id="${esc(id)}" data-param="${esc(param.name)}" size="6">${options}</select>`;
+}
+
+/** Valore di un controllo `[data-param]` (elemento jQuery); le liste viaggiano come stringa JSON. */
+export function fieldValue($el) {
+    if ($el.attr('type') === 'checkbox') return $el.is(':checked');
+    const value = $el.val();
+    if (Array.isArray(value)) return value.length ? JSON.stringify(value) : '';
+    return value;
 }
 
 export function formatValue(value, field = {}) {
@@ -83,6 +106,7 @@ export function metricsWidgetHtml(w, results, status) {
             <strong><i class="icon-chart-bar"></i> ${esc(w.title)}</strong>${statusBadgeHtml(status)}
         </div>
         ${results && results.modality ? `<p style="margin: 0 0 6px; font-size: 12px; color: #666;">Modality: <strong>${esc(results.modality)}</strong></p>` : ''}
+        ${results && results.message ? `<div class="alert alert-warning" style="font-size: 12px;">${esc(results.message)}</div>` : ''}
         ${rows ? table(rows) : ''}
         ${rest.length ? `<details style="margin-top: 4px;">
             <summary style="cursor: pointer; font-size: 12px; color: #555;">All metrics (${rest.length})</summary>

@@ -310,8 +310,8 @@ def test_generic_params_are_not_checked_for_celery_tools(server, owner, mri_sess
     """Un manifest approvato per un tool Celery non tocca il suo lancio."""
     ses, _ = mri_session
     Setting().set(PluginSettings.TOOL_MANIFESTS,
-                  {"freesurfer": {**copy.deepcopy(TOY), "tool": "freesurfer"}})
-    resp = _run(server, owner, ses, tool="freesurfer", n_iter="99")
+                  {"lstai": {**copy.deepcopy(TOY), "tool": "lstai"}})
+    resp = _run(server, owner, ses, tool="lstai", n_iter="99")
     assert resp.status == "200 OK", resp.json
 
 

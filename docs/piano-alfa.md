@@ -293,6 +293,46 @@ plugin o `_TOOL_CONFIG`.
   sul manifest, revoca di un'approvazione dalla pagina admin, rimozione del codice statico dopo la
   validazione.
 
+**FreeSurfer sul manifest (2026-12-23):** `hive_worker/manifests/freesurfer.yaml` (`cli: recon-all`), immagine
+`freesurfer-worker/Dockerfile.push`, servizio `freesurfer-hive-worker` (profilo compose `freesurfer`). Passa al
+push solo col manifest approvato, altrimenti resta su Celery.
+- Argomenti a flag appesi al comando: chiave `flag` (boolean, enum, numeri; `optional` = omesso), enum `as_flag`
+  (es. `directive: -all`), tipo `flags` (lista da `allowed`; lista JSON o stringa JSON). `extraFlags` libero non
+  esiste sul push (400). I parametri storici della route (`openmpThreads`, `noIsrunning`, `keepSubjectsDir`,
+  `fsTimeout`, `hemi=both`) sono ricondotti a quelli del manifest.
+- Input `mode: roles`. Senza indicazioni: un solo T1w (il primo per nome, mai con entita' `ce-`), il T2w se
+  c'e' (`-T2 -T2pial`), FLAIR mai. Con `t1wFileId`/`t2wFileId`/`flairFileId` (liste separate da virgole, fino a
+  `max`: `t1wFileId` accetta piu' T1w, un `-i` ciascuno) o `selectedFileIds` decide l'utente; un FLAIR esplicito
+  sostituisce il T2 automatico, T2 e FLAIR insieme danno 400, un file indicato e non usabile da' 400.
+- Risultati `results.tree`: la cartella del soggetto in `derivatives/freesurfer/sub-<pl>_ses-<sl>/` (albero
+  SUBJECTS_DIR, `.bidsignore` con `sub-*/`), tetto `max_mb` (oltre: solo stats e log, la cartella resta sul
+  worker solo con `keep_subject_dir`), riassunto `freesurfer_stats` (stats come il task, piu' `metrics` per il
+  widget). Dopo `-all`/`-autorecon3` senza statistiche il job va in errore (`require_summary`).
+- Un run completo (non di ripresa) riuscito toglie dalla cartella del soggetto i soli file caricati da run
+  precedenti dello stesso tool e della stessa sessione (marcati `diademaTree`) e non ricaricati, dove il
+  proprietario ha ancora WRITE. I file aggiunti a mano (es. `brainmask.edit`, label) restano; il log del job
+  ne riporta il numero. Se il run fallisce, o se l'albero supera il tetto, i file vecchi restano.
+  Limite: un file a mano con lo stesso nome e percorso di un file di FreeSurfer viene sovrascritto e marcato
+  (poi un run che non lo produce lo toglie); le modifiche manuali vanno salvate con nomi propri. Due sessioni
+  con le stesse etichette sotto la stessa radice dei derivati si sovrascrivono i file omonimi.
+- Segreti: ogni sottoprocesso del worker parte senza `WORKER_SECRET`, `GIRDER_*` e variabili con
+  SECRET/TOKEN/KEY/PASSWORD nel nome; `scripts/*.env` non si carica.
+- Sul push `extraFlags`, `subjectsDir` e `outputBaseDir` non vuoti danno 400; `keepSubjectsDir` diventa
+  `keep_subject_dir` (cartella tenuta sul worker, non piu' un percorso condiviso).
+- Fasi successive: `keep_subject_dir` tiene la cartella nel volume del worker (per sessione Girder); le
+  direttive in `inputs.resume` la riusano senza `-i`. Vale solo sullo stesso worker. Scadenza:
+  `FREESURFER_KEEP_DAYS` (default 2, sotto 1 vale 1) dall'ultimo uso, controllata all'avvio e prima di ogni job
+  (mai la sessione del job che parte).
+
+**Nota di rilascio (chiave `cli` e FreeSurfer):** nell'ordine (1) aggiornare Girder (`bids_hive`) e riavviarlo;
+(2) aggiornare e riavviare i worker; (3) nella pagina admin, Workers: Test e Approve di ogni manifest
+(MRIQC compreso: `cli` ne cambia l'impronta). Girder vecchio rifiuta le chiavi nuove, per questo va per primo.
+Fra il passo 2 e il 3 i job MRIQC in coda restano in coda (il dispatcher non consegna a un worker con
+un'impronta diversa dall'approvata) e partono dopo l'approvazione. Un job gia' consegnato e in esecuzione al
+riavvio del worker si interrompe: alla scadenza della lease torna in coda (fino a 3 tentativi). Far finire i job
+in corso prima del passo 2.
+- Da fare: E2E con l'immagine vera; verifica dei flag con `recon-all --help`.
+
 #### Nome: BIDS Hive (2026-12-23)
 
 `diadema_pipeline` si chiama **BIDS Hive** (`bids_hive`, worker `hive-worker`); DIADEMA ne è una

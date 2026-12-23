@@ -4,6 +4,7 @@
 tool: mriqc
 version: 2
 runner: generic          # "python" = torna a hive_worker/mriqc.py
+cli: mriqc               # nome del comando per il ricercatore (client Python)
 name: MRIQC              # nei messaggi di progresso e di errore
 title: DIADEMA MRI QC    # titolo dei job e del dataset BIDS temporaneo
 description: MRIQC – Image Quality Metrics for structural and functional MRI

@@ -1,0 +1,103 @@
+# Manifest del tool FreeSurfer recon-all (F1.h). Girder lo usa solo dopo l'approvazione dell'admin; senza,
+# freesurfer resta sul task Celery. Il comando finale e' `command` seguito da:
+#   1. per ogni ruolo di `inputs.roles`, nell'ordine scritto qui: `<flag> <file>` per ciascun file, poi `after`;
+#   2. i parametri con `flag` (boolean: il flag solo se true; enum/numeri: flag e valore), gli enum
+#      `as_flag` (il valore e' il flag, da solo) e i `flags` (un sottoinsieme di `allowed`), nell'ordine di
+#      `params`. Assenti = omessi; un flag gia' presente non si ripete.
+# Niente testo libero in argv: un'opzione nuova di recon-all va aggiunta qui e il manifest riapprovato.
+# NB: i flag non sono ancora verificati con `recon-all --help` dell'immagine freesurfer/freesurfer:8.1.0.
+tool: freesurfer
+version: 1
+runner: generic
+cli: recon-all
+name: FreeSurfer
+title: DIADEMA FreeSurfer
+description: recon-all – cortical and subcortical reconstruction
+
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    # `auto`: quanti file si scelgono da soli (mai acquisizioni `ce-`); di piu' solo con override o
+    # selectedFileIds. Due ruoli con `after` non si usano insieme (una sola superficie piale).
+    t1w: {modalities: [T1w], min: 1, max: 10, auto: 1, flag: "-i"}
+    t2w: {modalities: [T2w], max: 1, flag: "-T2", after: "-T2pial"}
+    flair: {modalities: [FLAIR], max: 1, auto: 0, flag: "-FLAIR", after: "-FLAIRpial"}
+  # fasi successive alla prima: riusano la cartella del soggetto tenuta sul worker (keep_subject_dir) e
+  # non ripassano i T1w con -i (recon-all li rifiuta su un soggetto esistente)
+  resume:
+    flags: [-autorecon2, -autorecon2-cp, -autorecon2-wm, -autorecon2-pial, -autorecon3, -autorecon-pial]
+    skip_roles: [t1w]
+
+params:
+  directive:
+    type: enum
+    as_flag: true
+    values: [-all, -autorecon1, -autorecon2, -autorecon2-cp, -autorecon2-wm, -autorecon2-pial,
+             -autorecon3, -autorecon-pial]
+    default: -all
+    label: recon-all directive
+    hint: "Stages after -autorecon1 need the subject kept on the worker (Keep subject folder)."
+  hemi: {type: enum, values: [lh, rh], optional: true, flag: "-hemi", label: Hemisphere, hint: "Empty: both."}
+  openmp: {type: integer, default: 4, min: 1, max: 32, flag: "-openmp", label: OpenMP threads}
+  parallel: {type: boolean, default: false, flag: "-parallel", label: Process hemispheres in parallel}
+  three_t: {type: boolean, default: false, flag: "-3T", label: 3T data}
+  mprage: {type: boolean, default: false, flag: "-mprage", label: MP-RAGE protocol}
+  cw256: {type: boolean, default: false, flag: "-cw256", label: Conform to 256 mm FOV}
+  hires: {type: boolean, default: false, flag: "-hires", label: Native high resolution}
+  wsatlas: {type: boolean, default: false, flag: "-wsatlas", label: Skull stripping with atlas}
+  deface: {type: boolean, default: false, flag: "-deface", label: Deface the volumes}
+  no_isrunning: {type: boolean, default: true, flag: "-no-isrunning", label: Skip the already-running check}
+  keep_subject_dir:
+    type: boolean
+    default: false
+    label: Keep subject folder on the worker
+    hint: "Not a recon-all option. Needed to run later stages."
+  flags:
+    type: flags
+    allowed: [-parallel, -qcache, -bigventricles, -notal-check, -wsless, -wsmore, -no-wsatlas,
+              -no-wsgcaatlas, -gcut, -clean-bm, -cm, -noskullstrip, -nowmparc, -noappend, -use-xopts,
+              -noxopts, -debug]
+    default: []
+    label: Advanced recon-all flags
+  timeout:
+    type: integer
+    default: 36000
+    min: 600
+    max: 82800
+    label: Timeout (seconds)
+    hint: "A full -all run takes hours. Default: 10 h."
+
+command: ["recon-all", "-s", "{subject}", "-sd", "{work_dir}"]
+version_command: ["recon-all", "--version"]
+
+resources: {cpu: 4, memory_gb: 8, gpu: false}
+
+results:
+  tree:                  # la cartella del soggetto in derivatives/freesurfer/sub-<pl>_ses-<sl>/
+    exclude: ["tmp/*", "trash/*", "touch/*", "*/tmp.*", "*.lock", "scripts/IsRunning*", "scripts/*.env"]
+    max_mb: 2048         # oltre: solo stats e log; la cartella resta sul worker solo con keep_subject_dir
+    require_summary: [-all, -autorecon3]   # senza statistiche dopo queste direttive il job va in errore
+    summary: freesurfer_stats
+
+display:
+  - widget: metrics
+    title: FreeSurfer
+    fields:
+      - {key: EstimatedTotalIntraCranialVol, label: eTIV, format: "0", unit: "mm³"}
+      - {key: BrainSeg, label: Brain segmentation volume, format: "0", unit: "mm³"}
+      - {key: TotalGray, label: Total gray matter, format: "0", unit: "mm³"}
+      - {key: CerebralWhiteMatter, label: Cerebral white matter, format: "0", unit: "mm³"}
+      - {key: Left-Hippocampus, label: Left hippocampus, format: "0", unit: "mm³"}
+      - {key: Right-Hippocampus, label: Right hippocampus, format: "0", unit: "mm³"}
+      - {key: Left-Amygdala, label: Left amygdala, format: "0", unit: "mm³"}
+      - {key: Right-Amygdala, label: Right amygdala, format: "0", unit: "mm³"}
+      - {key: Left-Thalamus, label: Left thalamus, format: "0", unit: "mm³"}
+      - {key: Right-Thalamus, label: Right thalamus, format: "0", unit: "mm³"}
+    others: true
+  - widget: files
+    label: Statistics files
+    suffix: .stats
+  - widget: files
+    label: recon-all log
+    suffix: .log

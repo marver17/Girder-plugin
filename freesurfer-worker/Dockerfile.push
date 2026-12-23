@@ -1,0 +1,23 @@
+# Worker BIDS Hive per FreeSurfer recon-all (F1.g/F1.h): FreeSurfer 8.1.0 + hive_worker. Girder gli consegna i
+# job con POST {url}/jobs; il manifest e' hive_worker/manifests/freesurfer.yaml, da approvare nella pagina
+# admin (Workers, Test). La licenza FreeSurfer NON sta nell'immagine: si monta a runtime in FS_LICENSE.
+# Build dalla root del repo: docker build -f freesurfer-worker/Dockerfile.push .
+
+# Python indipendente dalla distribuzione della base (build conda-forge, glibc vecchia): niente yum/apt
+FROM condaforge/miniforge3:25.3.1-0 AS python
+
+FROM freesurfer/freesurfer:8.1.0
+COPY --from=python /opt/conda /opt/conda
+COPY hive-worker /opt/hive-worker
+# fuori dal PATH: gli script di FreeSurfer devono continuare a trovare i propri interpreti
+RUN /opt/conda/bin/pip install --no-cache-dir /opt/hive-worker
+
+# utente non root; /data/subjects: cartelle dei soggetti tenute fra una fase e l'altra (volume)
+RUN useradd --system --create-home --home-dir /home/worker worker \
+    && mkdir -p /data/subjects && chown worker /data/subjects
+USER worker
+ENV HOME=/home/worker PYTHONUNBUFFERED=1 WORKER_PORT=8000 WORKER_TOOLS=freesurfer \
+    FS_LICENSE=/license/license.txt DIADEMA_SUBJECTS_DIR=/data/subjects FREESURFER_KEEP_DAYS=2
+EXPOSE 8000
+ENTRYPOINT []
+CMD ["/opt/conda/bin/python", "-m", "hive_worker"]

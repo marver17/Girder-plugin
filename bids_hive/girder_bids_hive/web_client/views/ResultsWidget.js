@@ -85,6 +85,7 @@ const DiademaResultsWidget = View.extend({
                 mriqcRaw:      enabled.mriqc !== false ? mriqcData.results : null,
                 fsResults:     enabled.freesurfer  !== false ? fsResults      : null,
                 fsStatus:      fsData.status,
+                fsRaw:         enabled.freesurfer  !== false ? fsData.results : null,
                 lstaiResults:  enabled.lstai       ? lstaiData.results        : null,
                 lstaiStatus:   lstaiData.status,
             };
@@ -96,6 +97,7 @@ const DiademaResultsWidget = View.extend({
                 mriqcRaw:      mriqcData.results,
                 fsResults:     fsData.results,
                 fsStatus:      fsData.status,
+                fsRaw:         fsData.results,
                 lstaiResults:  lstaiData.results,
                 lstaiStatus:   lstaiData.status,
             };
@@ -127,7 +129,12 @@ const DiademaResultsWidget = View.extend({
         } else if (data.mriqcResults) {
             html += this._renderMriqcSection(data.mriqcResults, data.mriqcStatus);
         }
-        if (data.fsResults) {
+        // i risultati del task Celery non hanno `metrics`: restano nella vista scritta a mano
+        const fsDisplay = (manifests.freesurfer || {}).display || [];
+        if (data.fsRaw && data.fsRaw.metrics && fsDisplay.length) {
+            html += widgets('freesurfer', fsDisplay, data.fsRaw, data.fsStatus);
+            filled.push(['freesurfer', fsDisplay, data.fsRaw]);
+        } else if (data.fsResults) {
             html += freesurferSectionHtml(data.fsResults, data.fsStatus);
         }
         if (data.lstaiResults) {

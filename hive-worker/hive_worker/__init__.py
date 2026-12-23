@@ -33,6 +33,15 @@ TRUNCATED = "\n[job log truncated: the full log is saved with the derivatives]\n
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # colori del terminale: illeggibili nella pagina del job
 
 
+_SECRET_NAME = re.compile(r"SECRET|TOKEN|KEY|PASSWORD|^GIRDER_", re.IGNORECASE)
+
+
+def clean_env():
+    """Ambiente dei sottoprocessi: senza segreti del worker ne' GIRDER_*. I tool lo scrivono nei loro
+    file (es. scripts/recon-all.env di recon-all), che finiscono tra i derivati leggibili da chi ha READ."""
+    return {k: v for k, v in os.environ.items() if not _SECRET_NAME.search(k)}
+
+
 def register(tool_id):
     """Decoratore: registra `run(ctx, params)` come task di `tool_id`."""
 
@@ -175,12 +184,16 @@ class Context:
                 raise self.Cancelled() from None
             raise
 
-    def upload_derivative(self, path, datatype):
-        """Carica un file come derivato (corpo grezzo, job token); ritorna l'item_id creato."""
-        with open(path, "rb") as f:
-            res = self._post("derivative", parameters={"name": os.path.basename(path), "datatype": datatype},
-                             data=f, headers={"Content-Type": "application/octet-stream",
-                                              "Content-Length": str(os.path.getsize(path))})
+    def upload_derivative(self, file_path, datatype, path=None):
+        """Carica un file come derivato (corpo grezzo, job token); ritorna l'item_id creato.
+        `path` (solo datatype "tree"): sottocartella dentro la cartella del soggetto."""
+        params = {"name": os.path.basename(file_path), "datatype": datatype}
+        if path:
+            params["path"] = path
+        with open(file_path, "rb") as f:
+            res = self._post("derivative", parameters=params, data=f,
+                             headers={"Content-Type": "application/octet-stream",
+                                      "Content-Length": str(os.path.getsize(file_path))})
         return res["item_id"]
 
     def upload_target_file(self, path, dir):

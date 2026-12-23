@@ -19,6 +19,7 @@ import { TOOLS } from './tools/index';
 
 import { esc, sessionFileRowHtml, fileOptionHtml, statusFallbackBadgeHtml } from './html';
 import { renderParamForm, buildParamFieldHTML } from './paramForm';
+import { fieldValue } from './manifest';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
 import { makeCollapsible, refreshSummary } from './panelMode';
 
@@ -393,7 +394,9 @@ const DiademaPanel = {
             : [{ key: 't1wFileId', label: 'T1w', required: true }, { key: 'flairFileId', label: 'FLAIR', required: false }];
 
         return modalities.map(({ key, label, required }) => {
-            const matching = files.filter(f => f.modality && f.modality.toLowerCase() === label.toLowerCase());
+            // preselezione come il server: mai un'acquisizione col mezzo di contrasto (ce-)
+            const matching = files.filter(f => f.modality && f.modality.toLowerCase() === label.toLowerCase()
+                && !/(^|_)ce-/i.test(f.name));
             const options = [
                 required ? '' : '<option value="">— none —</option>',
                 ...files.map(f => {
@@ -500,13 +503,7 @@ const DiademaPanel = {
 
         if ($adv.is(':visible')) {
             $adv.find('[data-param]').each(function () {
-                const name = $(this).data('param');
-                const type = $(this).attr('type');
-                if (type === 'checkbox') {
-                    params[name] = $(this).is(':checked');
-                } else {
-                    params[name] = $(this).val();
-                }
+                params[$(this).data('param')] = fieldValue($(this));
             });
             Object.assign(params, DiademaPanel._collectSessionFileOverrides($panel));
         } else {

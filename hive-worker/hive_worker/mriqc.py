@@ -18,7 +18,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from hive_worker import register
+from hive_worker import clean_env, register
 from hive_worker.report import inline_html_reports
 
 log = logging.getLogger("hive_worker")
@@ -47,7 +47,7 @@ def kill_proc(proc):
 
 def tool_version(cmd_name):
     try:
-        r = subprocess.run([cmd_name, "--version"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run([cmd_name, "--version"], capture_output=True, text=True, timeout=10, env=clean_env())
         return r.stdout.strip() or r.stderr.strip()
     except Exception:
         return "unknown"
@@ -134,7 +134,8 @@ def run(ctx, params):
            "-w", str(work), "--verbose-reports"]
     # su file, non pipe (niente stallo): il log va nel job a blocchi e intero tra i derivati
     with ctx.open_tool_log() as out_log:
-        proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True,
+                                env=clean_env())
     try:
         ctx.progress(20, 100, "MRIQC running")
         start, n = time.monotonic(), 0

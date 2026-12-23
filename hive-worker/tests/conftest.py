@@ -129,7 +129,7 @@ class FakeGirder:
         self.events.append(("derivative", jid))
         self.derivatives.append({
             "job": jid, "token": request.headers.get("Girder-Token"), "name": q.get("name"),
-            "datatype": q.get("datatype"), "body": body,
+            "datatype": q.get("datatype"), "path": q.get("path"), "body": body,
             "content_length": request.headers.get("Content-Length"),
             "content_type": request.headers.get("Content-Type")})
         if jid in self.derivative_status:

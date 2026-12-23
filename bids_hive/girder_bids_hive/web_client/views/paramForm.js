@@ -13,6 +13,7 @@
 import $ from 'jquery';
 
 import { esc } from './html';
+import { fieldValue, flagsFieldHtml } from './manifest';
 
 // Parametri intrinsecamente per-sessione: identificano un singolo file e non
 // hanno significato applicati a N sessioni diverse. In batch la risoluzione
@@ -37,6 +38,9 @@ export function buildParamFieldHTML(param, currentValue, idPrefix = 'g-diadema-p
             `<option value="${esc(opt.value)}" ${opt.value === currentValue ? 'selected' : ''}>${esc(opt.label)}</option>`
         ).join('');
         inputHtml = `<select class="form-control input-sm" id="${id}" data-param="${param.name}">${opts}</select>`;
+
+    } else if (param.type === 'flags') {
+        inputHtml = flagsFieldHtml(id, param, currentValue);
 
     } else if (param.type === 'checkbox') {
         // I checkbox portano la label dentro al controllo: saltiamo il wrapper
@@ -108,8 +112,7 @@ export function collectParamValues($container) {
     const values = {};
     $container.find('[data-param]').each(function () {
         const $el = $(this);
-        const name = $el.data('param');
-        values[name] = $el.attr('type') === 'checkbox' ? $el.is(':checked') : $el.val();
+        values[$el.data('param')] = fieldValue($el);
     });
     return values;
 }

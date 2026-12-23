@@ -24,7 +24,7 @@ from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 from .pull_jobs import HANDLER, PullJobs, reap_expired
-from .manifest import param_value
+from .manifest import SESSION_MODES, param_value
 from .models.batch import (
     DISPATCH_FAILED,
     DISPATCH_QUEUED,
@@ -73,11 +73,14 @@ def _manifest(tool_id):
 
 def _tool_config(tool_id):
     """Configurazione di un tool di sessione: `_TOOL_CONFIG`, altrimenti derivata dal manifest approvato
-    con inputs.mode all_matching (sempre job pull). None se il tool non e' lanciabile per sessione."""
+    di sessione (sempre job pull). FreeSurfer passa dal task Celery al job pull solo col manifest approvato.
+    None se il tool non e' lanciabile per sessione."""
+    if tool_id == "freesurfer" and _manifest(tool_id):
+        return {**_TOOL_CONFIG[tool_id], "pull": True}
     if tool_id in _TOOL_CONFIG:
         return _TOOL_CONFIG[tool_id]
     manifest = _manifest(tool_id)
-    if not manifest or manifest["inputs"]["mode"] != "all_matching":
+    if not manifest or manifest["inputs"]["mode"] not in SESSION_MODES:
         return None
     return {"job_type": f"bids_hive.{tool_id}", "title_prefix": manifest["title"], "pull": True}
 
@@ -92,18 +95,41 @@ def _require_tool(tool_id):
     return cfg
 
 
+# parametri storici della route di lancio -> nomi del manifest di freesurfer
+_FREESURFER_LEGACY = {"openmp": "openmpThreads", "no_isrunning": "noIsrunning",
+                      "keep_subject_dir": "keepSubjectsDir"}
+
+
+def _push_params(tool_id, p):
+    """`p` con i parametri storici di freesurfer ricondotti al manifest (il nome del manifest vince)."""
+    if tool_id != "freesurfer":
+        return p
+    out = dict(p)
+    if out.get("hemi") == "both":  # entrambi gli emisferi: nessun flag
+        out["hemi"] = ""
+    if not out.get("keepSubjectsDir"):  # default False della route: non copre quello del manifest
+        out.pop("keepSubjectsDir", None)
+    for new, old in (*_FREESURFER_LEGACY.items(), ("timeout", "fsTimeout")):
+        if out.get(new) in (None, ""):
+            out[new] = out.get(old)
+    return out
+
+
 def _generic_param_values(tool_id, p):
     """Parametri generici del manifest, validati (400) e completati con i default. Solo tool pull."""
-    if tool_id in _TOOL_CONFIG and not _TOOL_CONFIG[tool_id].get("pull"):
+    if tool_id in _TOOL_CONFIG and not _tool_config(tool_id).get("pull"):
         return {}  # i task Celery non li ricevono: non devono poter bloccare il lancio
+    p = _push_params(tool_id, p)
     out = {}
     for name, spec in ((_manifest(tool_id) or {}).get("params") or {}).items():
         if name in ("modality", "timeout"):
             continue
         try:
-            out[name] = param_value(spec, p.get(name))
+            value = param_value(spec, p.get(name))
         except ValueError as exc:
             raise RestException(f"{name} {exc}", 400)
+        if value is not None:  # optional assente: il worker non mette il flag
+            out[name] = value
     return out
 
 
@@ -588,7 +614,15 @@ def _validate_run_params(user, tool_id, p):
         spec = _manifest(tool_id)["params"].get("modality")
         _validate_choice(p["modality"], spec["values"] if spec else (), "modality")
     _generic_param_values(tool_id, p)
-    _validate_choice(p.get("directive"), _ALLOWED_DIRECTIVES, "directive")
+    push = tool_id == "freesurfer" and _tool_config(tool_id).get("pull")
+    if push and str(p.get("extraFlags") or "").strip():
+        raise RestException("extraFlags is not supported by the FreeSurfer worker: use the parameter 'flags' "
+                            "(values allowed by the manifest)", 400)
+    for name in ("subjectsDir", "outputBaseDir"):
+        if push and p.get(name):
+            raise RestException(f"{name} is not supported by the FreeSurfer worker: it chooses its own folders", 400)
+    if not push:  # col manifest le direttive ammesse le dice il manifest
+        _validate_choice(p.get("directive"), _ALLOWED_DIRECTIVES, "directive")
     _validate_choice(p.get("hemi"), _ALLOWED_HEMI, "hemi")
     _validate_output_dir(p.get("outputBaseDir"), "outputBaseDir")
     _validate_output_dir(p.get("subjectsDir"), "subjectsDir")
@@ -603,11 +637,14 @@ def _validate_run_params(user, tool_id, p):
             raise RestException("derivativesRootId not found", 400)
 
 
+def _csv(value):
+    """Lista senza doppioni da una stringa separata da virgole, nell'ordine dato."""
+    return list(dict.fromkeys(v.strip() for v in str(value or "").split(",") if v.strip()))
+
+
 def _override_file_ids(p):
     """Id file di override presenti in `p` (CSV per selectedFileIds)."""
-    ids = [p.get("t1wFileId"), p.get("t2wFileId"), p.get("flairFileId")]
-    ids += (p.get("selectedFileIds") or "").split(",")
-    return [i.strip() for i in ids if i and i.strip()]
+    return [i for name in ("t1wFileId", "t2wFileId", "flairFileId", "selectedFileIds") for i in _csv(p.get(name))]
 
 
 def _validate_override_file_format(p):
@@ -646,22 +683,11 @@ def _validate_override_files(user, folder, p, max_levels=16):
 _MRIQC_MODALITIES = {"t1w": "T1w", "t2w": "T2w", "bold": "bold", "dwi": "dwi"}
 
 
-def _build_pull_kwargs(folder, tool_id, p):
-    """kwargs del job pull di un tool di sessione: input risolti dal server (mai percorsi scelti dal client)."""
-    from .pull_jobs import TOKEN_DAYS
-    from .settings import PluginSettings
+def _session_candidates(folder):
+    """(item_id, file, modalita' rilevata, datatype) dei NIfTI della sessione."""
     from .tasks._helpers import bids_detect_modality
 
-    # manifest approvato (F1.h): restringe modalita' e timeout; senza (solo MRIQC), valgono le regole fisse
-    manifest = _manifest(tool_id)
-    name = manifest["name"] if manifest else "MRIQC"
-    handled = set(manifest["inputs"]["modalities"]) if manifest else None
-    mparams = manifest["params"] if manifest else {}
-    if p.get("modality") and "modality" in mparams and p["modality"] not in mparams["modality"]["values"]:
-        raise RestException(f"modality not allowed by the {name} manifest", 400)
-    canonical = _MRIQC_MODALITIES if tool_id == "mriqc" else {m.lower(): m for m in handled}
-    selected = {f.strip() for f in (p.get("selectedFileIds") or "").split(",") if f.strip()}
-    inputs = []
+    out = []
     for item in _list_session_nifti_items(folder):
         nifti = File().findOne(
             {"itemId": item["_id"], "name": {"$regex": r"\.nii(\.gz)?$", "$options": "i"}}
@@ -671,25 +697,98 @@ def _build_pull_kwargs(folder, tool_id, p):
         modality, datatype = bids_detect_modality(item.get("name", ""))
         if not modality:
             modality, datatype = bids_detect_modality(nifti.get("name", ""))
-        modality = canonical.get((modality or "").lower())
-        if not modality or (p.get("modality") and modality != p["modality"]):
-            continue
-        if handled is not None and modality not in handled:
-            continue
-        if selected and str(nifti["_id"]) not in selected:
-            continue
-        inputs.append(
-            {
-                "item_id": str(item["_id"]),
-                "file_id": str(nifti["_id"]),
-                "modality": modality,
-                "datatype": datatype,
-                "_name": nifti.get("name", ""),
-            }
-        )
-    if not inputs:
-        raise RestException(f"No NIfTI file usable by {name} in the session", 400)
-    inputs.sort(key=lambda i: i["item_id"])
+        out.append((str(item["_id"]), nifti, modality, datatype))
+    return out
+
+
+_CONTRAST_RE = re.compile(r"(^|_)ce-", re.IGNORECASE)  # acquisizioni con mezzo di contrasto
+
+
+def _role_inputs(folder, manifest, p, selected):
+    """inputs.mode roles. Per ruolo: i file di `<ruolo>FileId`; altrimenti quelli di `selectedFileIds` con
+    le sue modalita'; altrimenti, fino a `auto`, i primi per nome (mai acquisizioni `ce-`). Due ruoli con
+    `after` (superficie piale da T2 o da FLAIR) si escludono. Un file indicato e non usato e' un 400."""
+    roles = manifest["inputs"]["roles"]
+    candidates = sorted(_session_candidates(folder), key=lambda c: (c[1].get("name", ""), c[0]))
+    by_file = {str(c[1]["_id"]): c for c in candidates}
+    overrides = {role: _csv(p.get(f"{role}FileId")) for role in roles}
+
+    def _fits(c, spec):
+        return (c[2] or "").lower() in {m.lower() for m in spec["modalities"]}
+
+    explicit = [role for role, spec in roles.items() if spec.get("after") and (
+        overrides[role] or any(f in by_file and _fits(by_file[f], spec) for f in selected))]
+    if len(explicit) > 1:
+        raise RestException(f"Only one of the {' and '.join(r.upper() for r in explicit)} files can be used "
+                            "to refine the pial surface", 400)
+    picked, used = {}, set()
+    # prima gli override: la scelta automatica di un altro ruolo non deve prendersi quei file
+    for role, spec in sorted(roles.items(), key=lambda kv: not overrides[kv[0]]):
+        if overrides[role]:
+            picks = [by_file[f] for f in overrides[role] if f in by_file and by_file[f][0] not in used]
+            if len(picks) != len(overrides[role]):
+                raise RestException(f"The {role} files must be NIfTI files of the session, used by one role only",
+                                    400)
+        elif selected:
+            picks = [c for c in candidates if str(c[1]["_id"]) in selected and c[0] not in used and _fits(c, spec)]
+        elif spec.get("after") and explicit:
+            picks = []
+        else:
+            picks = [c for c in candidates if c[0] not in used and _fits(c, spec)
+                     and not _CONTRAST_RE.search(c[1].get("name", ""))][:spec["auto"]]
+        if len(picks) > spec["max"]:
+            raise RestException(f"{manifest['name']} takes at most {spec['max']} {role} file(s)", 400)
+        if len(picks) < spec["min"]:
+            raise RestException(f"No {'/'.join(spec['modalities'])} NIfTI file usable by {manifest['name']} "
+                                "in the session", 400)
+        used.update(c[0] for c in picks)
+        picked[role] = picks
+    unused = selected - {str(c[1]["_id"]) for picks in picked.values() for c in picks}
+    if unused:
+        raise RestException(f"Selected files not usable by {manifest['name']}: {', '.join(sorted(unused))}", 400)
+
+    inputs = []
+    for role, spec in roles.items():
+        canonical = {m.lower(): m for m in spec["modalities"]}
+        inputs += [{"item_id": item_id, "file_id": str(nifti["_id"]), "role": role,
+                    "modality": canonical.get((modality or "").lower(), spec["modalities"][0]),
+                    "datatype": datatype or "anat"}
+                   for item_id, nifti, modality, datatype in picked[role]]
+    return inputs
+
+
+def _build_pull_kwargs(folder, tool_id, p):
+    """kwargs del job pull di un tool di sessione: input risolti dal server (mai percorsi scelti dal client)."""
+    from .pull_jobs import TOKEN_DAYS
+    from .settings import PluginSettings
+    # manifest approvato (F1.h): restringe modalita' e timeout; senza (solo MRIQC), valgono le regole fisse
+    manifest = _manifest(tool_id)
+    name = manifest["name"] if manifest else "MRIQC"
+    handled = set(manifest["inputs"].get("modalities") or ()) if manifest else None
+    mparams = manifest["params"] if manifest else {}
+    p = _push_params(tool_id, p)
+    if p.get("modality") and "modality" in mparams and p["modality"] not in mparams["modality"]["values"]:
+        raise RestException(f"modality not allowed by the {name} manifest", 400)
+    selected = {f.strip() for f in (p.get("selectedFileIds") or "").split(",") if f.strip()}
+    roles = bool(manifest) and manifest["inputs"]["mode"] == "roles"
+    if roles:
+        inputs = _role_inputs(folder, manifest, p, selected)
+    else:
+        canonical = _MRIQC_MODALITIES if tool_id == "mriqc" else {m.lower(): m for m in handled}
+        inputs = []
+        for item_id, nifti, modality, datatype in _session_candidates(folder):
+            modality = canonical.get((modality or "").lower())
+            if not modality or (p.get("modality") and modality != p["modality"]):
+                continue
+            if handled is not None and modality not in handled:
+                continue
+            if selected and str(nifti["_id"]) not in selected:
+                continue
+            inputs.append({"item_id": item_id, "file_id": str(nifti["_id"]), "modality": modality,
+                           "datatype": datatype, "_name": nifti.get("name", "")})
+        if not inputs:
+            raise RestException(f"No NIfTI file usable by {name} in the session", 400)
+        inputs.sort(key=lambda i: i["item_id"])
 
     label = (p.get("participantLabel") or "").strip()
     cur = folder
@@ -720,7 +819,7 @@ def _build_pull_kwargs(folder, tool_id, p):
     _, root, root_type = _derivatives_root({"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder)
     embed = root_type == "folder" and _is_dataset_root(root) and _is_ancestor(root, folder)
     for it in inputs:  # nome BIDS originale (entita' acq-/run-/task-...) se coerente con sub/ses/modalita'
-        stem = _bids_stem(it.pop("_name"), pl, sl, it["modality"])
+        stem = None if roles else _bids_stem(it.pop("_name"), pl, sl, it["modality"])
         if stem:
             it["stem"] = stem
     kwargs = {
@@ -734,6 +833,10 @@ def _build_pull_kwargs(folder, tool_id, p):
     generic = _generic_param_values(tool_id, p)
     if generic:
         kwargs["params"] = generic
+    if roles:  # la cartella del soggetto si carica come albero; il worker la tiene per sessione
+        chosen = {v for x in generic.values() for v in (x if isinstance(x, list) else [x]) if isinstance(v, str)}
+        resume = bool(chosen & set(manifest["inputs"].get("resume", {}).get("flags") or []))
+        kwargs.update(tree=True, session_id=str(folder["_id"]), resume=resume)
     return kwargs
 
 
@@ -808,6 +911,9 @@ def _build_session_task_kwargs(folder, tool_id, p):
     folder_id = str(folder["_id"])
     if _tool_config(tool_id).get("pull"):
         return None, _build_pull_kwargs(folder, tool_id, p)
+    for name in ("t1wFileId", "t2wFileId", "flairFileId"):
+        if "," in str(p.get(name) or ""):
+            raise RestException(f"{name} takes a single file with this worker", 400)
     if tool_id == "mriqc":
         from .tasks import run_mriqc_task as celery_task
 
@@ -837,21 +943,21 @@ def _build_session_task_kwargs(folder, tool_id, p):
             participant_label=p.get("participantLabel") or "",
             override_t1w_file_id=p.get("t1wFileId") or None,
             override_t2w_file_id=p.get("t2wFileId") or None,
-            directive=p.get("directive"),
-            hemi=p.get("hemi"),
-            openmp_threads=p.get("openmpThreads"),
-            mprage=p.get("mprage"),
-            wsatlas=p.get("wsatlas"),
-            deface=p.get("deface"),
-            no_isrunning=p.get("noIsrunning"),
-            extra_flags=p.get("extraFlags"),
+            directive=p.get("directive") or "-all",
+            hemi=p.get("hemi") or "both",
+            openmp_threads=p.get("openmpThreads") or 4,
+            mprage=bool(p.get("mprage")),
+            wsatlas=bool(p.get("wsatlas")),
+            deface=bool(p.get("deface")),
+            no_isrunning=p.get("noIsrunning") is not False,
+            extra_flags=p.get("extraFlags") or "",
             subjects_dir=(
                 p.get("subjectsDir")
                 or Setting().get(PluginSettings.SUBJECTS_DIR)
                 or None
             ),
             keep_subjects_dir=bool(p.get("keepSubjectsDir", False)),
-            timeout=p.get("fsTimeout"),
+            timeout=p.get("fsTimeout") or 14400,
             derivatives_root_id=p.get("derivativesRootId") or None,
         )
     else:  # lstai
@@ -993,6 +1099,10 @@ _DERIVATIVE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
 # report: HTML nella radice della pipeline (come MRIQC); logs: derivatives/<tool>/logs/, escluso da .bidsignore
 _DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "report", "logs")
 _BIDSIGNORE = "logs/\n*.html\n"
+# albero di un tool (es. subjects dir di FreeSurfer): nomi non BIDS, ignorati per intero
+_TREE_BIDSIGNORE = "logs/\nsub-*/\n"
+_TREE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # aparc+aseg.mgz
+_TREE_MAX_DEPTH = 6
 
 
 def _pipeline_folder(root, root_type, tool, owner):
@@ -1169,6 +1279,54 @@ def _derivatives_root(job, folder):
             if not cur:
                 break
     raise RestException("Cannot determine the derivatives root", 400)
+
+
+def _prune_tree(job, folder, tool):
+    """Dopo un run completo riuscito: toglie dalla cartella del soggetto i resti di un run precedente, cioe'
+    gli item marcati `diademaTree` da questo tool per la stessa sessione e non ricaricati dal job. Il resto
+    (file aggiunti a mano, di altre sessioni, in cartelle senza WRITE del proprietario) resta. Solo a
+    risultati registrati: un job fallito non perde nulla."""
+    from girder.models.user import User
+
+    owner = User().load(job["userId"], force=True)
+    model, root, root_type = _derivatives_root(job, folder)
+    if not model.hasAccess(root, user=owner, level=AccessType.WRITE):
+        return
+    kwargs = json.loads(job["kwargs"]) if isinstance(job.get("kwargs"), str) else job["kwargs"]
+    parent, parent_type = root, root_type
+    for name in ("derivatives", tool, f"sub-{kwargs['participant_label']}_ses-{kwargs['session_label']}"):
+        parent = Folder().findOne({"parentId": parent["_id"], "parentCollection": parent_type, "name": name})
+        if not parent:
+            return
+        parent_type = "folder"
+    keep = set(job.get("diademaTreeItems") or [])
+    if not keep:  # niente di caricato: non si tocca niente
+        return
+    session_id = job.get("sessionFolderId")
+    others = locked = 0
+    folders, todo = [], [parent]
+    while todo:
+        current = todo.pop()
+        folders.append(current)
+        todo += list(Folder().find({"parentId": current["_id"], "parentCollection": "folder"}))
+    for current in reversed(folders):  # dalle foglie
+        writable = Folder().hasAccess(current, user=owner, level=AccessType.WRITE)
+        for item in list(Folder().childItems(current)):
+            if item["_id"] in keep:
+                continue
+            mark = item.get("diademaTree") or {}
+            if mark.get("tool") != tool or mark.get("sessionId") != session_id:
+                others += 1
+            elif not writable:
+                locked += 1
+            else:
+                Item().remove(item)
+        if writable and current["_id"] != parent["_id"] and not Folder().findOne({"parentId": current["_id"]}) \
+                and not next(iter(Folder().childItems(current, limit=1)), None):
+            Folder().remove(current)
+    if others or locked:  # solo conteggi: i nomi possono contenere dati
+        Job().updateJob(job, log=f"Files left in the subject folder: {others} files not written by this "
+                                 f"session's runs, {locked} old files without write permission.\n")
 
 
 def _is_foreign_job(job, folder):
@@ -1406,25 +1564,31 @@ class DiademaResource(Resource):
         Description("Uploads a derivative (raw body) of the pull job, under derivatives/mriqc.")
         .param("jobId", "Job ID", paramType="path")
         .param("name", "Derivative file name", required=True)
+        .param("path", "Only with datatype 'tree': folder inside the subject folder.", required=False, default="")
         .param("datatype", "anat | func | dwi | perf", required=True)
         .errorResponse("Invalid name or datatype", 400)
         .errorResponse("Invalid token or permissions lost", 403)
         .errorResponse("Job not active", 409)
         .errorResponse("Derivative too large", 413)
     )
-    def uploadDerivative(self, jobId, name, datatype, params):
+    def uploadDerivative(self, jobId, name, datatype, path, params):
         from girder.models.user import User
 
         job, folder, tool = _registered_pull_job(jobId)
-        if not _DERIVATIVE_NAME_RE.fullmatch(name) or datatype not in _DERIVATIVE_DATATYPES:
-            raise RestException("Invalid name or datatype", 400)
         kwargs = job.get("kwargs") or {}
         if isinstance(kwargs, str):
             kwargs = json.loads(kwargs)
+        tree = datatype == "tree" and bool(kwargs.get("tree"))
+        subdirs = path.split("/") if path else []
+        if tree:
+            if len(subdirs) > _TREE_MAX_DEPTH or not all(_TREE_NAME_RE.fullmatch(p) for p in (*subdirs, name)):
+                raise RestException("Invalid name or path", 400)
+        elif path or not _DERIVATIVE_NAME_RE.fullmatch(name) or datatype not in _DERIVATIVE_DATATYPES:
+            raise RestException("Invalid name or datatype", 400)
         if not kwargs.get("participant_label") or not kwargs.get("session_label"):
             raise RestException("sub/ses labels missing from the job", 409)
         prefix = f"sub-{kwargs['participant_label']}_ses-{kwargs['session_label']}_"
-        if not name.startswith(prefix):  # nomi BIDS: entita' sub/ses del job in testa
+        if not tree and not name.startswith(prefix):  # nomi BIDS: entita' sub/ses del job in testa
             raise RestException(f"The derivative name must start with {prefix}", 400)
         size = _body_size()
         owner = User().load(job["userId"], force=True)
@@ -1434,11 +1598,18 @@ class DiademaResource(Resource):
             raise RestException("The owner no longer has WRITE on the derivatives root", 403)
 
         parent = _pipeline_folder(root, root_type, tool, owner)
-        parts = {"report": (), "logs": ("logs",)}.get(
-            datatype, (f"sub-{kwargs['participant_label']}", f"ses-{kwargs['session_label']}", datatype))
+        if tree:  # convenzione SUBJECTS_DIR: derivatives/<tool>/sub-<pl>_ses-<sl>/<albero del soggetto>
+            parts = (prefix[:-1], *subdirs)
+        else:
+            parts = {"report": (), "logs": ("logs",)}.get(
+                datatype, (f"sub-{kwargs['participant_label']}", f"ses-{kwargs['session_label']}", datatype))
         for part in parts:
             parent = Folder().createFolder(parent, part, parentType="folder", creator=owner, reuseExisting=True)
         item = _store_body(parent, name, size, owner, job)
+        if tree:  # provenienza e cosa ha caricato questo tentativo: vedi _prune_tree
+            mark = {"tool": tool, "sessionId": str(folder["_id"]), "jobId": str(job["_id"])}
+            Item().update({"_id": item["_id"]}, {"$set": {"diademaTree": mark}}, multi=False)
+            Job().update({"_id": job["_id"]}, {"$addToSet": {"diademaTreeItems": item["_id"]}}, multi=False)
         return {"item_id": str(item["_id"])}
 
     @access.token
@@ -1502,9 +1673,16 @@ class DiademaResource(Resource):
         # Gli item saltati dal worker (ancora attivi) tornano senza stato
         _propagate_session_status_to_items(folder["_id"], tool, {"status": "completed"})
         try:
-            _ensure_derivative_dataset(job, folder, tool, results)
+            _ensure_derivative_dataset(job, folder, tool, results,
+                                       _TREE_BIDSIGNORE if kwargs.get("tree") else _BIDSIGNORE)
         except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
             logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"], type(e).__name__)
+        # con l'albero non caricato per intero (tree_uploaded false) i file vecchi restano
+        if kwargs.get("tree") and not kwargs.get("resume") and results.get("tree_uploaded") is True:
+            try:
+                _prune_tree(job, folder, tool)
+            except Exception as e:  # i risultati restano validi
+                logger.warning("[diadema] old derivatives not removed (job=%s): %s", job["_id"], type(e).__name__)
         return {"completed": True, "items": len(docs)}
 
     @access.user(scope=TokenScope.DATA_WRITE)
@@ -1689,17 +1867,22 @@ class DiademaResource(Resource):
                dataType="integer")
         .param("outputBaseDir", "MRIQC persistent output directory", required=False, default="")
         .param("keepWorkDir", "Keep the MRIQC work dir", required=False, dataType="boolean", default=False)
-        .param("directive", "recon-all directive", required=False, default="-all")
-        .param("hemi", "Hemisphere: both | lh | rh", required=False, default="both")
-        .param("openmpThreads", "OpenMP threads", required=False, dataType="integer", default=4)
-        .param("mprage", "MGH MP-RAGE protocol", required=False, dataType="boolean", default=False)
-        .param("wsatlas", "Skull stripping with atlas", required=False, dataType="boolean", default=False)
-        .param("deface", "Volume defacing", required=False, dataType="boolean", default=False)
-        .param("noIsrunning", "Skip the already-running check", required=False, dataType="boolean", default=True)
-        .param("extraFlags", "Extra flags for recon-all", required=False, default="")
+        .param("directive", "recon-all directive. Empty: -all, or the manifest default", required=False)
+        .param("hemi", "Hemisphere: both | lh | rh. Empty: both", required=False)
+        .param("openmpThreads", "OpenMP threads. Empty: 4, or the manifest default", required=False,
+               dataType="integer")
+        .param("mprage", "MGH MP-RAGE protocol", required=False, dataType="boolean")
+        .param("wsatlas", "Skull stripping with atlas", required=False, dataType="boolean")
+        .param("deface", "Volume defacing", required=False, dataType="boolean")
+        .param("noIsrunning", "Skip the already-running check. Empty: true", required=False, dataType="boolean")
+        .param("extraFlags", "Extra flags for recon-all (Celery worker only; otherwise use 'flags')",
+               required=False, default="")
         .param("subjectsDir", "Directory SUBJECTS_DIR FreeSurfer", required=False, default="")
-        .param("keepSubjectsDir", "Keep the subject folder", required=False, dataType="boolean", default=False)
-        .param("fsTimeout", "FreeSurfer timeout in seconds", required=False, dataType="integer", default=14400)
+        .param("keepSubjectsDir", "Keep the subject folder (FreeSurfer worker: on the worker, for "
+                                  "FREESURFER_KEEP_DAYS, to run later stages)", required=False, dataType="boolean",
+               default=False)
+        .param("fsTimeout", "FreeSurfer timeout in seconds. Empty: 14400, or the manifest default",
+               required=False, dataType="integer")
         .param("threshold", "LST-AI lesion threshold (0.0-1.0)", required=False, dataType="float", default=0.5)
         .param("useGpu", "Use GPU (LST-AI)", required=False, dataType="boolean", default=True)
         .param(
@@ -1710,7 +1893,8 @@ class DiademaResource(Resource):
         )
         .param("force", "Force a re-run", required=False, dataType="boolean", default=False)
         # Override file espliciti (opzionali — se vuoti usa auto-detect dalla sessione)
-        .param("t1wFileId", "T1w file ID (override auto-detect, FreeSurfer/LST-AI)", required=False, default="")
+        .param("t1wFileId", "T1w file ID (override auto-detect, FreeSurfer/LST-AI; comma separated list with the "
+                            "FreeSurfer worker)", required=False, default="")
         .param("t2wFileId", "T2w file ID (override auto-detect, FreeSurfer)", required=False, default="")
         .param("flairFileId", "FLAIR file ID (override auto-detect, LST-AI)", required=False, default="")
         .param("selectedFileIds", "Selected file IDs (CSV, override auto-detect, MRIQC)", required=False, default="")
@@ -1779,7 +1963,7 @@ class DiademaResource(Resource):
 
         # i parametri generici dei manifest non sono dichiarati nella route: arrivano in `params`
         run_params = {**params, **run_params}
-        if timeout is None and toolId in _TOOL_CONFIG:  # per i tool da manifest vale il default del manifest
+        if timeout is None and toolId == "mriqc":  # per gli altri tool pull vale il default del manifest
             run_params["timeout"] = 1800
 
         if not _SESSION_FOLDER_NAME_RE.match(folder.get("name") or ""):
@@ -2504,7 +2688,7 @@ class DiademaResource(Resource):
         from .manifest import public_view
         from .settings import PluginSettings
 
-        return {t: {**public_view(m), "level": "session" if m["inputs"]["mode"] == "all_matching" else "dataset"}
+        return {t: {**public_view(m), "level": "session" if m["inputs"]["mode"] in SESSION_MODES else "dataset"}
                 for t, m in (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).items()}
 
     @access.user

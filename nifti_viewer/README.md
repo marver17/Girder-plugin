@@ -145,15 +145,19 @@ If a file is not automatically processed:
 
 ### Layer viewer
 
-Use **Add layer** in the NIfTI viewer of an item (or **Open in layer viewer** for `.mgz` items), or open
-`#nifti/compare?items=<itemId>,<itemId>` (first item is the base, at most 8). Volumes offered are those of
-the same folder, BIDS session and `derivatives/*/` folders that the current user can read.
+Use **Open in viewer** on the page of an item (also for `.mgz` items), or open
+`#nifti/compare?items=<itemId>,<itemId>` (first item is the base, at most 8). In the layer viewer, **Open image** (key O)
+adds another volume: the images offered are those of the same folder, BIDS session and `derivatives/*/` folders that
+the current user can read, each with its type. P/N moves to the previous or next subject or session; it skips those
+that have none of the displayed volumes and says how many it skipped.
 
 ### Side-by-side view
 
 **Side by side** (in the layer viewer toolbar, enabled when every layer is an image) opens up to 4 panels, each with
-its own images, visibility, colormap, window/level and opacity. Every panel has a subject/session picker: it only
-chooses which volume to add from another subject, it never moves the layers already shown. The link is
+its own images, visibility, colormap, window/level and opacity. Images are added from **Open image** (O):
+**New panel** puts the image in a new panel, **Overlay on panel N** draws it over the active panel (the one you last
+clicked, highlighted and numbered). The dialog starts on the subject and session of that panel and never moves the
+layers already shown. Limits: 4 panels, 8 layers per panel, 16 in total. The link is
 `#nifti/compare?panels=<id,id:layers>|<id>:<layers>&view=<n>&at=<x,y,z>`, with panels separated by `|` and layers
 written as in `layers=`; `view` and `at` are global. A panel with no layer is not written in the link.
 
@@ -162,8 +166,8 @@ written as in `layers=`; `view` and `at` are global. A panel with no layer is no
   warning says so.
 - **Single view** returns to the layer viewer with the layers of the first panel.
 
-Not in the side-by-side view yet: surfaces, label maps, subject change of a whole layer set, remembered layers, zoom
-and the 3D render inside each panel.
+Not in the side-by-side view yet: surfaces (shown in the single view; a notice says so), subject change of a whole
+layer set, remembered layers, zoom and the 3D render inside each panel.
 Controls on the canvas:
 
 | Input | Action |

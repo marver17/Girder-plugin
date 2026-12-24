@@ -1,0 +1,18 @@
+//- Dialogo "Open image": il contenitore modale e' #g-dialog-container (come nel core)
+.modal-dialog
+  .modal-content
+    .modal-header
+      button.close(type="button", data-dismiss="modal", aria-label="Close") &times;
+      h4.modal-title Open image
+    .modal-body
+      .g-open-picker
+      .form-group
+        input.g-open-search.form-control.input-sm(type="search", placeholder="Filter by name or folder", aria-label="Filter images")
+      select.g-open-list.form-control(size="10", aria-label="Images")
+      p.g-open-count.text-muted(role="status")
+      p.g-open-status.text-muted(role="status")
+      p.text-muted Choose an image: "New panel" shows it side by side, "#{overlayLabel}" draws it over the active view.
+    .modal-footer
+      button.btn.btn-default(type="button", data-dismiss="modal") Cancel
+      button.g-open-overlay.btn.btn-default(type="button", disabled) #{overlayLabel}
+      button.g-open-new.btn.btn-primary(type="button", disabled) New panel

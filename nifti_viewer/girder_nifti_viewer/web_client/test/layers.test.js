@@ -5,7 +5,7 @@ import {
     boundingBox, boxesOverlap, buildLabelLut, bidsEntities, compareRoute, moveLayer,
     parseCompareItems, segmentationKind, sidecarTsvName,
     fileVoxel, voxelToMm, voxelValue, parseViewState, parseTriple, freesurferPreset, keyStep, round4, remapLayers, sharedSpace, findDataset, relPath, toLabel16, shortcutKey, decodedBytes, trimLru, switchLayers, addVolumes, MAX_LAYERS,
-    asLabel16, sharedCopy, layerParam, layerViewState, sidecarCandidates,
+    asLabel16, sharedCopy, layerParam, layerViewState, sidecarCandidates, firstAccepted, skippedNotice, loadFailedText,
 } from '../utils/layers.js';
 
 const A = 'a'.repeat(24);
@@ -360,4 +360,76 @@ test('URL: LUT scelta per strato, frame 0 se manca, id validi soltanto', () => {
     assert.equal(layerParam({ ...layer, lutItemId: undefined, frame: 2 }), 'gray,1,2,0.5,labels,0,1,2');
     assert.equal(parseViewState({ layers: `gray,1,2,0.5,labels,0,1,0,${lut}` }).layers[0].lutItemId, lut);
     assert.equal(parseViewState({ layers: 'gray,1,2,0.5,labels,0,1,0,nope' }).layers[0].lutItemId, undefined);
+});
+
+// P/N: si salta il soggetto senza i volumi mostrati e si dice quanti ne sono stati saltati
+const iter = (items) => (async function* () { yield* items; }());
+
+test('primo bersaglio accettato: si salta quello rifiutato e si conta', async () => {
+    const targets = ['sub-01', 'sub-02', 'sub-03', 'sub-04'].map((sub) => ({ sub }));
+    const withVolumes = new Set(['sub-03']);
+    const seen = [];
+    const take = async (t, skipped) => {
+        seen.push([t.sub, skipped]);
+        return withVolumes.has(t.sub);
+    };
+    const r = await firstAccepted(iter(targets), take, 50);
+    assert.deepEqual(r.target, { sub: 'sub-03' });
+    assert.equal(r.skipped, 2);
+    assert.equal(r.capped, false);
+    // ogni bersaglio e' chiesto una sola volta, con il conteggio dei saltati fino a lui
+    assert.deepEqual(seen, [['sub-01', 0], ['sub-02', 1], ['sub-03', 2]]);
+});
+
+test('primo bersaglio accettato: nessuno, limite raggiunto, o una scelta non rifiutata', async () => {
+    const targets = [{ sub: 'sub-01' }, { sub: 'sub-02' }, { sub: 'sub-03' }];
+    const none = await firstAccepted(iter(targets), async () => false, 50);
+    assert.deepEqual(none, { target: null, skipped: 3, capped: false, cancelled: false });
+    const capped = await firstAccepted(iter(targets), async () => false, 2);
+    assert.deepEqual(capped, { target: null, skipped: 2, capped: true, cancelled: false });
+    // una scelta che non ritorna niente (undefined) e' accettata: solo false rifiuta
+    const taken = await firstAccepted(iter(targets), () => undefined, 50);
+    assert.deepEqual(taken.target, { sub: 'sub-01' });
+    assert.equal(taken.skipped, 0);
+});
+
+test('primo bersaglio accettato: nessun candidato', async () => {
+    const r = await firstAccepted(iter([]), async () => true, 50);
+    assert.deepEqual(r, { target: null, skipped: 0, capped: false, cancelled: false });
+});
+
+test('scansione riprendibile: dopo il limite si riparte dal candidato successivo, senza perderne', async () => {
+    const subs = ['sub-01', 'sub-02', 'sub-03', 'sub-04', 'sub-05'].map((sub) => ({ sub }));
+    const targets = iter(subs);
+    const take = async (t) => t.sub === 'sub-04';
+    const first = await firstAccepted(targets, take, 2);
+    assert.equal(first.capped, true);
+    assert.equal(first.skipped, 2);
+    const second = await firstAccepted(targets, take, 2);
+    assert.deepEqual(second.target, { sub: 'sub-04' });
+    assert.equal(second.skipped, 1); // sub-03 saltato in questa chiamata
+});
+
+test('scansione annullata: si ferma al bersaglio successivo senza navigare', async () => {
+    const targets = iter([{ sub: 'sub-01' }, { sub: 'sub-02' }, { sub: 'sub-03' }]);
+    const progress = { skipped: 0, cancelled: false };
+    const take = async () => {
+        progress.cancelled = true; // un secondo tasto durante la ricerca
+        return false;
+    };
+    const r = await firstAccepted(targets, take, 50, progress);
+    assert.deepEqual(r, { target: null, skipped: 1, capped: false, cancelled: true });
+});
+
+test('avviso dei saltati: singolare e plurale', () => {
+    assert.equal(skippedNotice(1), 'Skipped 1 subject or session with none of the displayed volumes.');
+    assert.equal(skippedNotice(4), 'Skipped 4 subjects or sessions with none of the displayed volumes.');
+});
+
+test('messaggio di uno strato non caricato: niente punteggiatura doppia', () => {
+    assert.equal(loadFailedText({ status: 400, responseJSON: { message: 'Invalid item id (0).' } }),
+        'Could not load a layer: Invalid item id (0).');
+    assert.equal(loadFailedText({ status: 403 }), 'Could not load a layer: access denied.');
+    assert.equal(loadFailedText({ message: 'Network down' }), 'Could not load a layer: Network down.');
+    assert.equal(loadFailedText(undefined), 'Could not load a layer: request failed.');
 });

@@ -73,6 +73,7 @@
 
     > span
       flex 0 0 70px
+      white-space nowrap
 
     label
       display flex
@@ -80,6 +81,9 @@
       align-items center
       margin 0
       font-weight normal
+
+.g-nifti-layers-open
+  margin-bottom 6px
 
 .g-subject-picker
   .g-session
@@ -142,13 +146,25 @@
     th, td
       vertical-align middle !important
 
+    // numeri interi e mm³ su una riga: senza, si spezzano nelle colonne strette
     .num
       text-align right
+      white-space nowrap
+      min-width 3.5em
+
+    th
+      white-space nowrap
+
+    // nomi FreeSurfer (Left-Cerebral-White-Matter) interi: si spezzano solo ai trattini, non a meta' parola
+    th:nth-child(3), td:nth-child(3)
+      width 100%
 
     .g-legend-name
       padding 0
       text-align left
       white-space normal
+      word-break normal
+      overflow-wrap normal
 
     .g-legend-name[aria-pressed="true"]
       font-weight bold

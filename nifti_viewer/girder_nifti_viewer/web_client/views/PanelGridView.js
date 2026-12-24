@@ -1,5 +1,6 @@
 /**
- * Vista affiancata: da 2 a 4 pannelli (PanelView), ciascuno con i propri strati. Il cursore si condivide in mm quando
+ * Vista affiancata: da 1 a 4 pannelli (PanelView), ciascuno con i propri strati. Le immagini si aprono dal dialogo
+ * "Open image" (O): in un nuovo pannello, o sovrapposte al pannello attivo. Il cursore si condivide in mm quando
  * i pannelli sono dello stesso soggetto (o dello stesso `space-`), altrimenti per frazione del volume con un avviso.
  * `view=` e `at=` sono globali; i pannelli stanno nell'URL come `panels=` (vedi utils/panels.js).
  */
@@ -9,11 +10,15 @@ import router from '@girder/core/router';
 
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
 import { loadLayer } from '../models/layerSources';
-import { compareRoute } from '../utils/layers';
 import {
-    MAX_PANELS, cursorMode, cursorTargets, panelsRoute,
+    MAX_LAYERS, compareRoute, loadFailedText, shortcutKey,
+} from '../utils/layers';
+import {
+    MAX_PANELS, MAX_PANEL_LAYERS, cursorMode, cursorTargets, panelsRoute,
 } from '../utils/panels';
+import { takeNotice } from '../utils/notice';
 import PanelView from './PanelView';
+import OpenImageDialog from './OpenImageDialog';
 import PanelGridTemplate from '../templates/panelGrid.pug';
 import '../stylesheets/panelGrid.styl';
 
@@ -34,8 +39,8 @@ const PanelGridView = View.extend({
                 p.nv?.drawScene();
             });
         },
-        'click .g-add-panel': function () {
-            this._addPanel();
+        'click .g-open-image': function () {
+            this._openImage();
         },
         'click .g-single': function () {
             this._single();
@@ -49,8 +54,15 @@ const PanelGridView = View.extend({
         this.view = view === undefined || view === null || view === 4 ? NIFTI_CONFIG.SLICE_TYPES.multiplanar : view;
         this.at = at;
         this.panels = [];
+        this.active = null; // pannello su cui agisce "Overlay": quello toccato per ultimo, altrimenti il primo caricato
         this._keepUrl = false; // un pannello non caricato: il link non si riscrive
         this._syncing = false; // il cursore di un pannello sposta gli altri: non si rimbalza
+        this._keys = (e) => {
+            if (shortcutKey(e) === 'o' && !$('.modal.in').length) {
+                this._openImage();
+            }
+        };
+        document.addEventListener('keydown', this._keys, true);
         this.render();
     },
 
@@ -61,11 +73,12 @@ const PanelGridView = View.extend({
         return this;
     },
 
-    /** Pannelli dal link, poi caricamento in parallelo; sempre almeno due pannelli (il secondo vuoto non va nell'URL). */
+    /** Pannelli dal link, poi caricamento in parallelo. Senza pannelli si apre dal viewer di un item. */
     _open: async function () {
+        const notice = takeNotice();
         if (!this.specs.length) {
             this._status('No item to display: open this page from an item viewer.');
-            this._newPanel();
+            this._changed();
             return;
         }
         const panels = this.specs.map(() => this._newPanel());
@@ -84,14 +97,9 @@ const PanelGridView = View.extend({
         if (this._destroyed) {
             return;
         }
-        while (this.panels.length < 2) {
-            this._newPanel();
-        }
-        const ref = this._reference();
-        if (ref) {
-            for (const p of this.panels.filter((q) => !q.layers.length)) {
-                p.adoptSession(ref.dataset, ref.session);
-            }
+        // un pannello senza immagini dice perche' (il messaggio di caricamento, se c'e'), non "loading ..."
+        for (const p of panels.filter((q) => !q.layers.length)) {
+            p.setEmptyText(this._failed || 'Empty panel');
         }
         const first = this.panels.find((p) => p.layers.length);
         if (first) {
@@ -103,9 +111,7 @@ const PanelGridView = View.extend({
         this._ready = true;
         this._changed();
         this._writeUrl();
-        if (this._failed) {
-            this._status(this._failed);
-        }
+        this._status([notice, this._failed].filter(Boolean).join(' '));
     },
 
     /** Riquadro nuovo nella griglia (il contenitore e' il `g-panel-slot`). */
@@ -120,19 +126,85 @@ const PanelGridView = View.extend({
         return panel;
     },
 
-    /** Un pannello vuoto dalla sessione di un pannello caricato (stesso dataset BIDS). */
-    _addPanel: function () {
-        const ref = this._reference();
-        if (!ref || this.panels.length >= MAX_PANELS) {
+    /** "New panel": un pannello nuovo con l'immagine, nella stessa sessione (dataset) del pannello `source`. */
+    _addNewPanel: async function (itemId, source) {
+        if (this.panels.length >= MAX_PANELS || this.layerCount() >= MAX_PANEL_LAYERS) {
             return;
         }
-        this._newPanel().adoptSession(ref.dataset, ref.session);
-        this._changed();
+        const panel = this._newPanel();
+        Object.assign(panel, { dataset: source.dataset, session: source.session, candidates: source.candidates });
+        const added = await panel.addItem(itemId);
+        if (this._destroyed) {
+            return;
+        }
+        if (added) {
+            this.setActive(panel);
+        } else {
+            this.closePanel(panel);
+        }
+    },
+
+    /** Il dialogo "Open image" sul pannello attivo: soggetto e sessione della sua immagine. */
+    _openImage: function () {
+        const source = this._active();
+        // prima che il contesto (dataset e volumi della sessione) sia pronto il dialogo mentirebbe: si attende
+        if (this._destroyed || !source || !this._ready) {
+            return;
+        }
+        const index = this.panels.indexOf(source) + 1;
+        const { sub, ses } = source.identity();
+        let overlayBlocked = null;
+        if (source.layers.length >= MAX_LAYERS) {
+            overlayBlocked = `Limit of ${MAX_LAYERS} layers in one panel reached.`;
+        } else if (this.layerCount() >= MAX_PANEL_LAYERS) {
+            overlayBlocked = `Limit of ${MAX_PANEL_LAYERS} layers in the side-by-side view reached.`;
+        }
+        new OpenImageDialog({
+            el: $('#g-dialog-container'),
+            parentView: this,
+            dataset: source.dataset || null,
+            current: { sub, ses },
+            candidates: source.candidates,
+            loaded: source.layers.map((l) => l.id),
+            overlayLabel: `Overlay on panel ${index}`,
+            overlayBlocked,
+            newBlocked: this._newBlocked(),
+            onOpen: (action, id) => (action === 'new' ? this._addNewPanel(id, source) : source.addItem(id)),
+        }).render();
+    },
+
+    /** Perche' "New panel" non si puo' fare (limite di pannelli o di strati), o null. */
+    _newBlocked: function () {
+        if (this.panels.length >= MAX_PANELS) {
+            return `Limit of ${MAX_PANELS} panels reached.`;
+        }
+        if (this.layerCount() >= MAX_PANEL_LAYERS) {
+            return `Limit of ${MAX_PANEL_LAYERS} layers in the side-by-side view reached.`;
+        }
+        return null;
+    },
+
+    /** Pannello toccato: diventa quello su cui agisce "Overlay". */
+    setActive: function (panel) {
+        this.active = panel;
+        this._layout();
+    },
+
+    /** Il pannello attivo se ha immagini, altrimenti il primo caricato; null se nessuno ne ha. */
+    _active: function () {
+        if (this.active && this.panels.includes(this.active) && this.active.layers.length) {
+            return this.active;
+        }
+        return this.panels.find((p) => p.layers.length) || null;
     },
 
     closePanel: function (panel) {
-        if (this.panels.length <= 1) {
+        // un pannello gia' chiuso (es. dalla X mentre caricava) non deve togliere quello di indice -1
+        if (this.panels.length <= 1 || !this.panels.includes(panel)) {
             return;
+        }
+        if (this.active === panel) {
+            this.active = null;
         }
         this.panels.splice(this.panels.indexOf(panel), 1);
         panel.destroy();
@@ -197,12 +269,6 @@ const PanelGridView = View.extend({
         this.syncUrl();
     },
 
-    /** Un pannello caricato dal quale si parte per il soggetto e la sessione dei pannelli vuoti. */
-    _reference: function () {
-        const p = this.panels.find((q) => q.layers.length && q.dataset?.root && q.session?.sub);
-        return p ? { dataset: p.dataset, session: p.session } : null;
-    },
-
     layerCount: function () {
         return this.panels.reduce((n, p) => n + p.layers.length, 0);
     },
@@ -221,17 +287,23 @@ const PanelGridView = View.extend({
                 .appendTo($warnings);
         }
         const filled = this.panels.some((p) => p.layers.length);
-        this.$('.g-add-panel').prop('disabled', !this._reference() || this.panels.length >= MAX_PANELS);
+        this.$('.g-open-image').prop('disabled', !this._active());
         this.$('.g-single').prop('disabled', !filled);
         this.syncUrl();
     },
 
-    /** Numero di pannelli nella griglia (per la larghezza) e pulsanti di chiusura solo se ce n'e' piu' di uno. */
+    /**
+     * Numero di pannelli nella griglia (per la larghezza), numero e pulsante di chiusura (solo se ce n'e' piu' di
+     * uno), pannello attivo evidenziato.
+     */
     _layout: function () {
         this.$('.g-panels-grid').attr('data-count', this.panels.length);
-        for (const p of this.panels) {
+        const active = this._active();
+        this.panels.forEach((p, i) => {
+            p.$('.g-panel-number').text(`Panel ${i + 1}`);
             p.$('.g-panel-close').toggle(this.panels.length > 1);
-        }
+            p.setActive(p === active);
+        });
     },
 
     /** URL condivisibile; ritardato, come in LayerView. */
@@ -289,9 +361,7 @@ const PanelGridView = View.extend({
 
     loadFailed: function (itemId, e) {
         console.debug(`[nifti_viewer] item ${itemId}: panel layer not loaded (${e.status || e.name})`);
-        const reason = [401, 403].includes(e.status) ? 'access denied'
-            : e.responseJSON?.message || e.message || 'request failed';
-        this._failed = `Could not load a layer (${reason}).`;
+        this._failed = loadFailedText(e);
         this._status(this._failed);
     },
 
@@ -302,6 +372,7 @@ const PanelGridView = View.extend({
     destroy: function () {
         this._destroyed = true;
         clearTimeout(this._urlTimer);
+        document.removeEventListener('keydown', this._keys, true);
         this.panels.forEach((p) => p.destroy());
         this.panels = [];
         View.prototype.destroy.apply(this, arguments);

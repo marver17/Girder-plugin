@@ -44,11 +44,12 @@ each layer, i in layers
             if layer.legendTooMany
               p.g-legend-toomany.alert.alert-warning(role="alert") Too many distinct values for a label legend (#{layer.legendTooMany})
             else
-              button.g-legend-toggle.btn.btn-link.btn-xs(type="button", aria-expanded=String(!!layer.legendOpen)) #{layer.legendOpen ? 'Hide labels' : 'Labels'} (#{layer.legendRows.length})
+              button.g-legend-toggle.btn.btn-link.btn-xs(type="button", aria-expanded=String(!!layer.legendOpen)) #{layer.legendOpen ? 'Collapse legend' : 'Show legend'} (#{layer.legendRows.length})
               if layer.legendOpen
                 .g-legend-tools
                   input.g-legend-search.form-control.input-sm(type="search", placeholder="Name or index", aria-label="Search labels", value=layer.legendQuery || '')
                   .btn-group.btn-group-xs
+                    button.g-legend-showall.btn.btn-default(type="button", title="Show every label again, search cleared") Show all
                     button.g-legend-all.btn.btn-default(type="button") Show matches
                     button.g-legend-none.btn.btn-default(type="button") Hide matches
                     button.g-legend-only.btn.btn-default(type="button") Show only matches
@@ -90,12 +91,11 @@ each layer, i in layers
               each name in colormaps
                 option(value=name, selected=name === layer.colormap) #{name}
           .g-row
-            label
-              | Window
-              input.g-window.form-control.input-sm(type="number", step="any", value=layer.window)
-            label
-              | Level
-              input.g-level.form-control.input-sm(type="number", step="any", value=layer.level)
+            span Window
+            input.g-window.form-control.input-sm(type="number", step="any", value=layer.window, aria-label="Window")
+          .g-row
+            span Level
+            input.g-level.form-control.input-sm(type="number", step="any", value=layer.level, aria-label="Level")
         if layer.volume.nFrame4D > 1
           label.g-row
             span Frame #{layer.frame + 1}/#{layer.volume.nFrame4D}

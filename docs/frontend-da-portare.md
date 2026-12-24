@@ -43,18 +43,22 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Funzione | Stato | Note per il porting |
 |---|---|---|
 | Selettore del soggetto con ricerca (anche oltre la prima pagina) e menu delle sessioni | in corso | Etichette `sub-*` pseudonime; cambio solo con Invio o scelta da elenco |
-| Precedente/successivo nell'ordine delle cartelle del dataset, tasti P/N | in corso | `e.key`, non `e.code` |
+| Precedente/successivo nell'ordine delle cartelle del dataset, tasti P/N | fatto | `e.key`, non `e.code`. Salta soggetti e sessioni senza i volumi mostrati (`firstAccepted`, riprendibile: max 50 per tasto, un secondo tasto annulla) e dice quanti ne ha saltati (`skippedNotice`, avviso passato alla vista successiva con `utils/notice.js`) |
 | Rimappatura degli strati sul nuovo soggetto (sub/ses, FreeSurfer piatto, varianti `<tool>-<variante>`) | in corso | Strati mancanti elencati in un avviso |
 | Indietro del browser riporta al soggetto precedente con i suoi strati | in corso | |
 | Strati richiesti ricordati: uno strato assente in una sessione non si perde, torna appena un soggetto successivo lo ha | pianificato | Decisione dell'utente 2026-12-24; serve alla rassegna QC |
 | Cursore relativo fra soggetti con avviso; in mm solo per lo stesso soggetto o uno `space-` comune | deciso | |
-| Vista affiancata (pannelli con immagini diverse e cursore comune) | primo giro fatto | Immagini nei pannelli (max 4), cursore in mm per lo stesso soggetto, relativo con avviso per soggetti diversi; escluse superfici, label, cambio soggetto, strati ricordati, 3D e zoom nei pannelli. Passi 4-7 di #41; un NVImage per pannello con `Object.create(vol)` + `hdr` proprio |
+| Vista affiancata (pannelli con immagini diverse e cursore comune) | primo giro fatto | Immagini nei pannelli (max 4) dal dialogo "Open image", cursore in mm per lo stesso soggetto, relativo con avviso per soggetti diversi; il pannello attivo (evidenziato e numerato) riceve "Overlay". Escluse superfici (avviso), cambio soggetto, strati ricordati, 3D e zoom nei pannelli. Passi 4-7 di #41; un NVImage per pannello con `Object.create(vol)` + `hdr` proprio |
+| Dialogo "Open image" (O): soggetto e sessione, filtro, elenco con il tipo di ogni immagine; "New panel" e "Overlay on panel N" (vista affiancata) o "Overlay on this view" (viewer singolo) | fatto | `views/OpenImageDialog.js` sul contenitore modale del core; sostituisce il menu "Add layer" e i selettori per pannello. Invio sull'elenco = azione predefinita; il doppio clic non è ancora collegato |
+| Testo del canvas senza immagini: "Open an image to start", "Loading…", motivo del mancato caricamento | fatto | `loadingText` di NiiVue (`opts`), al posto di "loading ..."; messaggio da `loadFailedText` in `utils/layers.js` |
 
 ## Superfici FreeSurfer
 
 | Funzione | Stato | Note per il porting |
 |---|---|---|
-| `lh/rh.white` gialle e `lh/rh.pial` rosse come contorno sulle fette | in corso | `NVMesh.readMesh` + shader `Crosscut` 0,5 mm; solo con base allineata agli assi (`T1.mgz`), solo stesso sub/ses; `c_ras` da `orig.mgz` se manca nel footer; controllo del magic del file |
+| `lh/rh.white` gialle e `lh/rh.pial` rosse come contorno sulle fette | fatto | `NVMesh.readMesh` + shader `Crosscut` 0,5 mm nelle fette, `Phong` pieno nel 3D (scelto a ogni `drawMesh3D` dal flag is2D, `meshXRay` 0,4 tranne durante il picking); solo base allineata agli assi, solo stesso sub/ses; controllo del magic del file |
+| Superfici come freeview: tutte quelle della sessione, su qualunque base | fatto | Col `cras` valido nel footer in coordinate scanner su ogni base allineata (anche il T1w grezzo), con nota; senza `cras` solo sulla base FreeSurfer della propria ricostruzione (`c_ras` della base); accese da sole solo sulla propria ricostruzione; niente su base obliqua (da provare `setSliceMM(true)`) |
+| Clic nel 3D sposta il mirino | fatto | Clic senza trascinare (< 4 px) nel riquadro 3D → `uiData.mouseDepthPicker`; NiiVue 0.65 lo fa solo col doppio tocco |
 
 ## QC e rassegna (#42, #43)
 
@@ -69,6 +73,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Funzione | Stato | Note per il porting |
 |---|---|---|
 | Legenda delle etichette presenti nello strato: colore, indice, nome, voxel e mm³; ricerca per nome o indice; Show/Hide dei filtrati e "Show only matches" (es. i due ippocampi); clic sul nome = centroide agganciato al voxel più vicino e isolamento (secondo clic ripristina); `unknown N` sempre visibili; export TSV lato client | fatto (viewer a strati) | `utils/labels.js` (`labelStats`, `legendEntries`, `hideInLut`, `maskLabels`); col contorno le nascoste passano da una copia mascherata (NiiVue disegna il bordo anche con alpha 0). Nascoste non nell'URL |
+| "Show all" (rende visibili tutte le etichette e pulisce la ricerca); "Show legend (N)" / "Collapse legend (N)" al posto di "Labels" / "Hide labels" | fatto | `_legendShowAll`; colonne voxel e mm³ senza a-capo (CSS `.num`) |
 | LUT personalizzata scelta da un item Girder: `*_dseg.tsv` BIDS, `FreeSurferColorLUT.txt`, descrizione etichette ITK-SNAP | fatto (viewer a strati) | Formato riconosciuto dal contenuto (`parseLut`); `lutItemId` nell'URL per strato; priorità: LUT scelta > `dseg.tsv` accanto o nelle cartelle superiori > FreeSurfer; caricamento dal viewer e editor dei colori non previsti |
 
 # nifti_viewer: pagina dell'item
@@ -79,8 +84,8 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Orientamento assiale/coronale/sagittale, contatore "Axial: n / N" | fatto | |
 | Zoom +/-, reset, auto-levels; pannello Window/Level richiudibile con slider | fatto | |
 | Tabella metadati: header NIfTI (dimensioni, voxel mm), metadati dell'item, sidecar JSON BIDS | fatto | Sidecar letto con `file/:id/download`; #30: `_loadJsonMetadata` chiamato due volte |
-| Pulsante "Add layer" verso `#nifti/compare?items=<id>` | fatto | |
-| "Open in layer viewer" per volumi senza metadati NIfTI (`.mgz`) | fatto | Riconoscimento con `VOLUME_RE` sul nome |
+| Pulsante "Open in viewer" verso `#nifti/compare?items=<id>` (sostituisce "Add layer") | fatto | |
+| "Open in viewer" per volumi senza metadati NIfTI (`.mgz`) | fatto | Riconoscimento con `VOLUME_RE` sul nome |
 | "Parse NIfTI" nel menu azioni dell'item (solo WRITE) | fatto | `POST item/:id/parseNifti`; errore = `message` del server |
 | Modalità di ricerca "NIfTI metadata search" nel campo di ricerca di Girder | fatto | `SearchFieldWidget.addMode('nifti', ['item'])` |
 | `NiftiWidgetRegistry`: slot per widget di altri plugin (id, title, component, priority, `shouldRender(item)`) | fatto | `window.GirderPlugins.NiftiWidgetRegistry` + evento `nifti_viewer:widgets:register` (plugin caricati prima o dopo); unico aggancio fra plugin, da conservare come API |

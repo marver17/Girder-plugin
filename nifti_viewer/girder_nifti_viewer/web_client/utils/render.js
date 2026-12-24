@@ -189,6 +189,9 @@ function planeUnder(nv, pointer) {
 export function bindCanvasInput(nv, stage, on) {
     let pointer = [-1, -1];
     const capture = (type, handler) => stage.addEventListener(type, handler, true);
+    // la rotella scorre le fette: NiiVue blocca lo scorrimento della pagina solo se l'evento e' nei bordi della scena
+    // (esce prima in miniatura, mosaico o fuori bordo), qui sempre
+    stage.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
     capture('mousemove', (e) => {
         pointer = [e.offsetX, e.offsetY];
     });
@@ -206,6 +209,21 @@ export function bindCanvasInput(nv, stage, on) {
         }
     });
     capture('keyup', (e) => e.stopPropagation());
+    // come freeview: un clic senza trascinare nel riquadro 3D porta il mirino sul punto (superficie o volume);
+    // NiiVue 0.65 lo fa solo col doppio tocco, e il doppio clic qui ingrandisce il riquadro. Trascinare ruota.
+    let down = null;
+    capture('mousedown', (e) => {
+        down = e.button === 0 && !e.shiftKey ? [e.clientX, e.clientY] : null;
+    });
+    capture('mouseup', (e) => {
+        const click = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4;
+        down = null;
+        if (click && nv.inRenderTile(e.offsetX * nv.uiData.dpr, e.offsetY * nv.uiData.dpr) >= 0) {
+            nv.uiData.mouseDepthPicker = true;
+            nv.drawScene(); // il primo disegno legge il colore di profondita' e sposta il mirino, il secondo lo mostra
+            nv.drawScene();
+        }
+    });
     capture('dblclick', (e) => {
         e.preventDefault();
         e.stopPropagation();

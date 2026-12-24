@@ -17,18 +17,20 @@ import {
 import {
     COLORMAPS, KINDS, MAX_LAYERS, bidsEntities, boundingBox, boxesOverlap, compareRoute,
     isSoftwareRenderer, moveLayer, parseTriple, relPath,
-    remapLayers, round4, sharedSpace, shortcutKey, surfacesForUrl, switchLayers,
+    loadFailedText, remapLayers, round4, sharedSpace, shortcutKey, skippedNotice, surfacesForUrl, switchLayers,
     addVolumes, layerViewState, voxelToMm,
 } from '../utils/layers';
+import { carryNotice, takeNotice } from '../utils/notice';
 import {
     applyStack, bindCanvasInput, cursorText, freesurferTable, labelInfo, newLayer, perLayerOutline,
 } from '../utils/render';
 import { panelsRoute } from '../utils/panels';
 import {
-    SURFACE_COLORS, assertSurfaceSize, canShowSurfaces, centerRas, hideFooterCras, readSurfaceHeader,
-    surfaceFolderOf, surfacesOfBase,
+    SURFACE_COLORS, assertSurfaceSize, canShowSurfaces, centerRas, hideFooterCras, isAxisAligned, readSurfaceHeader,
+    surfaceFolderOf, surfacePlan, surfacesOfBase,
 } from '../utils/surfaces';
 import SubjectPicker from './SubjectPicker';
+import OpenImageDialog from './OpenImageDialog';
 import LayerViewTemplate from '../templates/layerView.pug';
 import LayerListTemplate from '../templates/layerList.pug';
 import '../stylesheets/layerView.styl';
@@ -56,7 +58,6 @@ const LayerView = View.extend({
             this.$('.g-view').removeClass('active');
             e.currentTarget.classList.add('active');
             this.nv.setSliceType(Number(e.currentTarget.dataset.view));
-            this._setSurfaceShader();
             this._syncUrl();
         },
         'click .g-zoom': function (e) {
@@ -107,11 +108,8 @@ const LayerView = View.extend({
         'click .g-side': function () {
             this._openSideBySide();
         },
-        'click .g-add': function () {
-            const id = this.$('.g-candidates').val();
-            if (id) {
-                this._addLayer(id);
-            }
+        'click .g-open-image': function () {
+            this._openImage();
         },
         'change .g-surface': function (e) {
             const surface = (this.surfaces || []).find((s) => s.id === e.currentTarget.dataset.id);
@@ -188,6 +186,9 @@ const LayerView = View.extend({
         'click .g-legend-all': function (e) {
             this._legendBulk(this._layerOf(e), 'show');
         },
+        'click .g-legend-showall': function (e) {
+            this._legendShowAll(this._layerOf(e));
+        },
         'click .g-legend-none': function (e) {
             this._legendBulk(this._layerOf(e), 'hide');
         },
@@ -223,8 +224,17 @@ const LayerView = View.extend({
     render: function () {
         this.$el.html(LayerViewTemplate());
         this.memory = remembered.get(this.itemIds.join()) || { missing: [], label: '' };
+        // gli avvisi della navigazione (strati mancanti, soggetti saltati) stanno sulla stessa riga
+        const notices = [];
         if (this.memory.missing.length) {
-            this._notify(`Not available for ${this.memory.label}: ${this.memory.missing.map((m) => m.name).join(', ')}`);
+            notices.push(`Not available for ${this.memory.label}: ${this.memory.missing.map((m) => m.name).join(', ')}`);
+        }
+        const carried = takeNotice();
+        if (carried) {
+            notices.push(carried);
+        }
+        if (notices.length) {
+            this._notify(notices.join(' '));
         }
         this.nv = new Niivue({
             backColor: [0, 0, 0, 1],
@@ -234,6 +244,8 @@ const LayerView = View.extend({
             dragMode: 0,
             mouseEventConfig: { rightButton: 3 },
             logging: false,
+            // testo del canvas finche' non c'e' un volume (al posto di "loading ...")
+            loadingText: 'Open an image to start',
             sliceType: NIFTI_CONFIG.SLICE_TYPES.multiplanar,
             // griglia 2x2 come ITK-SNAP: tre piani col cursore condiviso + 3D (MULTIPLANAR_TYPE.GRID, SHOW_RENDER.ALWAYS)
             multiplanarLayout: 2,
@@ -246,6 +258,7 @@ const LayerView = View.extend({
         const canvas = this.$('canvas')[0];
         canvas.addEventListener('contextmenu', (e) => e.preventDefault());
         this.nv.attachToCanvas(canvas);
+        this._surfaceShaders();
         this._software = isSoftwareRenderer(rendererName(this.nv.gl));
         this.$('.g-nifti-layers-software').toggle(this._software);
         this._perLayerOutline();
@@ -263,6 +276,7 @@ const LayerView = View.extend({
         }
         const start = performance.now();
         this._status('Loading…');
+        this._setCanvasText('Loading…');
         // scaricati in parallelo; il primo item e' la base: gli altri vanno sopra, nell'ordine dell'URL
         const loaded = await Promise.all(this.itemIds.map((id) => this._fetch(id)));
         if (this._destroyed) {
@@ -274,13 +288,10 @@ const LayerView = View.extend({
         if (this._insert(entries) < entries.length) {
             this._keepUrl = true;
         }
-        this._renderCandidates();
         if (this.layers.length) {
             this._warnOverlap(); // ora si sa se l'URL va lasciato com'e'
-        }
-        if (!this.layers.length) {
-            this._searched = true;
-            this._renderCandidates();
+        } else {
+            this._setCanvasText(this._failed || 'Open an image to start');
             return;
         }
         this._restoreView();
@@ -304,11 +315,44 @@ const LayerView = View.extend({
         if (this._destroyed) {
             return;
         }
-        this._searched = true;
         this.candidates = dataset?.candidates || [];
         this._setSurfaces(dataset);
-        this._renderCandidates();
+        this.$('.g-open-image').prop('disabled', false); // le immagini da aprire si conoscono solo ora
         this._addPicker(dataset);
+    },
+
+    /** Testo del canvas finche' non c'e' un volume: al posto di "loading ..." di NiiVue. */
+    _setCanvasText: function (text) {
+        if (this.nv && !this._destroyed) {
+            this.nv.opts.loadingText = text;
+            this.nv.drawScene();
+        }
+    },
+
+    /**
+     * Finestra "Open image": si apre sul soggetto e la sessione dell'immagine, e offre "New panel" (vista affiancata
+     * con questa immagine e le attuali) e "Overlay" (sovrapposta qui).
+     */
+    _openImage: function () {
+        if (this._destroyed || !this.layers.length || this.$('.g-open-image').prop('disabled')) {
+            return;
+        }
+        const base = this.layers[this.layers.length - 1];
+        const newBlocked = this.layers.every((l) => l.kind === 'image') ? null
+            : 'Side by side shows images only: remove the label layers first.';
+        new OpenImageDialog({
+            el: $('#g-dialog-container'),
+            parentView: this,
+            dataset: this.dataset || null,
+            current: bidsEntities([base.name, ...base.context.chain.map((c) => c.name)]),
+            candidates: this.candidates,
+            loaded: this.layers.map((l) => l.id),
+            overlayLabel: 'Overlay on this view',
+            overlayBlocked: this.layers.length >= MAX_LAYERS ? `Limit of ${MAX_LAYERS} layers reached.` : null,
+            newBlocked,
+            newImagesOnly: true, // la vista affiancata non accetta label (vedi _openSideBySide)
+            onOpen: (action, id) => (action === 'new' ? this._openSideBySide(id) : this._addLayer(id)),
+        }).render();
     },
 
     /** Selettore soggetto/sessione: solo dentro un dataset BIDS. */
@@ -327,16 +371,17 @@ const LayerView = View.extend({
             parentView: this,
             root: dataset.root,
             current,
-            onSelect: (target) => this._switchTo(target),
+            onSelect: (target, opts) => this._switchTo(target, opts),
         });
     },
 
     /** Stessi strati nella sessione `target` ({sub, ses}): nuovo URL, "Indietro" torna a quella attuale. */
-    _switchTo: async function (target) {
+    /** Ritorna false, senza cambiare nulla, se la sessione non ha nessuno dei volumi mostrati (P/N passa oltre). */
+    _switchTo: async function (target, { skipped = 0 } = {}) {
         const bottomUp = [...this.layers].reverse();
         const { candidates, surfaces } = await sessionCandidates(this.dataset, target.sub, target.ses);
         if (this._destroyed) {
-            return;
+            return true; // fermo: il chiamante non deve cercare altro
         }
         const present = bottomUp.map((l) => ({
             id: l.id,
@@ -347,8 +392,7 @@ const LayerView = View.extend({
         const { kept, missing } = switchLayers(present, this.memory.missing, this.current, target, candidates);
         const label = [target.sub, target.ses].filter(Boolean).join(' ');
         if (!kept.length) {
-            this._notify(`${label} has none of the displayed volumes.`);
-            return;
+            return false;
         }
         const base = bottomUp[0];
         const newBase = candidates.find((c) => c.id === kept[0].id);
@@ -370,7 +414,9 @@ const LayerView = View.extend({
         remembered.set(itemsKey(kept), { missing, label });
         this._writeUrl(); // la voce di cronologia che si lascia deve avere lo stato attuale
         this._clearSurfaces();
+        carryNotice(skipped ? skippedNotice(skipped) : null);
         router.navigate(route, { trigger: true });
+        return true;
     },
 
     /** `surfaces=` dell'URL: le superfici viste dopo la ricerca, altrimenti quelle del link (vedi surfacesForUrl). */
@@ -392,6 +438,16 @@ const LayerView = View.extend({
     /** Superfici della cartella `<recon>/surf` della base: le sole che si possono mostrare su di essa. */
     _ownSurfaces: function () {
         return surfacesOfBase(this.surfaces || [], this._baseFolder());
+    },
+
+    /**
+     * Il contorno Crosscut confronta i vertici (mm mondo) col piano della fetta, che coincide col mondo solo se la
+     * base e' allineata agli assi: su una base obliqua le superfici sarebbero spostate, quindi non si disegnano.
+     * shortcut: niente superfici su basi oblique; se servono, provare nv.setSliceMM(true) (fette nel mondo).
+     */
+    _baseAligned: function () {
+        const base = this.layers[this.layers.length - 1];
+        return !!base && isAxisAligned(base.volume.hdr.affine);
     },
 
     /** Base utilizzabile: volume FreeSurfer allineato agli assi e nella sua cartella di soggetto. */
@@ -417,55 +473,67 @@ const LayerView = View.extend({
     },
 
     /**
-     * Gruppo "Surfaces": una casella colorata per superficie della cartella della base. Le caselle esistenti
-     * si aggiornano sul posto (niente ricreazione: il focus da tastiera resta).
+     * Gruppo "Surfaces": tutte le superfici della sessione, come in freeview (non solo quelle della base). Con piu'
+     * ricostruzioni il nome dice la cartella. Le caselle esistenti si aggiornano sul posto (il focus resta).
      */
     _renderSurfaces: function () {
-        const usable = this._surfacesUsable();
-        const own = this._ownSurfaces();
-        // con una base usabile senza `surf` proprio il gruppo vuoto non direbbe nulla: si nasconde
-        this.$('.g-nifti-surfaces').toggle((this.surfaces || []).length > 0 && (!usable || own.length > 0));
+        const all = this.surfaces || [];
+        const own = new Set(this._surfacesUsable() ? this._ownSurfaces().map((s) => s.id) : []);
+        const aligned = this._baseAligned();
+        this.$('.g-nifti-surfaces').toggle(all.length > 0);
+        const many = new Set(all.map((s) => s.path)).size > 1;
         const $list = this.$('.g-surface-list');
-        const ids = new Set(own.map((s) => s.id));
+        const ids = new Set(all.map((s) => s.id));
         $list.children('label').filter((_, el) => !ids.has($(el).find('input').attr('data-id'))).remove();
-        for (const s of own) {
+        for (const s of all) {
             let $input = $list.find('input.g-surface').filter((_, el) => el.dataset.id === s.id);
             if (!$input.length) {
                 const [r, g, b] = SURFACE_COLORS[s.name.split('.')[1]];
+                const recon = s.path.replace(/\/surf$/, '').split('/').slice(-2).join('/');
                 const $label = $('<label class="checkbox-inline">').attr('title', s.path)
                     .append($('<input class="g-surface" type="checkbox">').attr('data-id', s.id))
                     .append($('<span class="g-surface-swatch">').css('background', `rgb(${r}, ${g}, ${b})`))
-                    .append($('<span>').text(s.name))
+                    .append($('<span>').text(many ? `${s.name} (${recon})` : s.name))
                     .appendTo($list);
                 $input = $label.find('input');
             }
-            $input.prop({ checked: s.visible, disabled: !usable });
+            $input.prop({ checked: s.visible, disabled: !aligned });
         }
-        const errors = [...this._surfaceErrors].filter(([id]) => ids.has(id)).map(([, text]) => text).join(' ');
-        this.$('.g-surface-note').text(usable ? errors
-            : 'Surfaces need a FreeSurfer volume from the same subject folder as base layer');
+        const notes = [...this._surfaceErrors].filter(([id]) => ids.has(id)).map(([, text]) => text);
+        const away = all.filter((s) => s.visible && !own.has(s.id));
+        if (!aligned) {
+            notes.unshift('Surfaces are drawn only over an axis-aligned base: this base is oblique.');
+        } else if (away.some((s) => s.hasCras !== false)) {
+            notes.unshift('Positioned in scanner coordinates from the surface file, as in freeview: correct if the base '
+                + 'is the recon-all input or registered to it.');
+        }
+        for (const s of away.filter((x) => x.hasCras === false)) {
+            notes.push(`${s.name} has no scanner position (cras): open a FreeSurfer volume of its recon as base.`);
+        }
+        this.$('.g-surface-note').text(notes.join(' '));
     },
 
-    /** Accende, spegne e carica le superfici accese della cartella della base. Il mesh dipende dalla base (c_ras). */
+    /** Accende, spegne e carica le superfici accese. Senza cras il mesh dipende dalla base (c_ras): si ricarica. */
     _applySurfaces: function () {
         const base = this.layers[this.layers.length - 1];
         // prima della ricerca (this.surfaces null) non c'e' nulla da fare: e il volume di base puo' non essere ancora impostato
         if (!this.nv || !base || !this.surfaces) {
             return;
         }
-        const usable = this._surfacesUsable();
-        const own = new Set(this._ownSurfaces().map((s) => s.id));
-        for (const s of this.surfaces || []) {
+        const own = new Set(this._surfacesUsable() ? this._ownSurfaces().map((s) => s.id) : []);
+        const aligned = this._baseAligned();
+        for (const s of this.surfaces) {
             if (!this._surfacesChosen) {
-                // finche' nessuno sceglie, con la GPU si accendono quelle della base attuale (anche dopo un cambio di base)
-                s.visible = !this._software && usable && own.has(s.id);
+                // finche' nessuno sceglie, con la GPU si accendono quelle della ricostruzione della base; non quelle
+                // fallite, o il catch le spegne e qui si riaccendono in un ciclo senza fine
+                s.visible = !this._software && own.has(s.id) && !this._surfaceErrors.has(s.id);
             }
-            const show = usable && own.has(s.id) && s.visible;
-            if (show && s.baseId !== base.id && !s.loading) {
-                this._loadSurface(s, base);
+            const plan = surfacePlan(s, own.has(s.id), base.id, aligned);
+            if (plan.load) {
+                this._loadSurface(s, base, own.has(s.id));
             }
             if (s.mesh) {
-                s.mesh.visible = show && s.baseId === base.id;
+                s.mesh.visible = plan.visible;
             }
         }
         this._renderSurfaces();
@@ -475,7 +543,7 @@ const LayerView = View.extend({
     },
 
     /** Carica una superficie e la aggiunge alla vista; un errore la spegne e resta nell'elenco degli errori. */
-    _loadSurface: async function (s, base) {
+    _loadSurface: async function (s, base, own) {
         s.loading = true;
         try {
             const file = await surfaceFile(s.id, s.name);
@@ -485,6 +553,10 @@ const LayerView = View.extend({
             assertSurfaceSize(file.size); // prima del download
             const original = await loadSurfaceBytes(file);
             const { hasCras } = readSurfaceHeader(original); // lancia se il file non e' una superficie
+            s.hasCras = hasCras;
+            if (!hasCras && !own) {
+                throw new Error('no scanner position (cras) in the file: open a FreeSurfer volume of its recon as base');
+            }
             // NiiVue applica il cras del footer: se il footer non vale (assente o valid 0) lo si nasconde e si usa la base
             const buffer = hasCras ? original : hideFooterCras(original);
             const [r, g, b] = SURFACE_COLORS[s.name.split('.')[1]];
@@ -501,8 +573,6 @@ const LayerView = View.extend({
             }
             this._clearSurface(s);
             this.nv.addMesh(mesh);
-            this.nv.setMeshShader(mesh.id, this._surfaceShaderName());
-            this.nv.opts.meshXRay = this._surfaceShaderName() === 'Phong' ? 0.4 : 0;
             this.nv.setMeshThicknessOn2D(0.5); // fetta di 0,5 mm attorno al piano
             Object.assign(s, { mesh, baseId: base.id });
             this._surfaceErrors.delete(s.id);
@@ -520,24 +590,27 @@ const LayerView = View.extend({
     },
 
     /**
-     * Crosscut disegna solo l'intersezione con i piani delle fette: giusto in 2D, ma in 3D la superficie sparisce.
-     * Nella sola vista 3D si usa lo shader pieno di NiiVue. shortcut: nella griglia con il riquadro 3D resta
-     * Crosscut (lo shader e' per mesh, non per riquadro); se serve, un secondo mesh per il 3D.
+     * Crosscut disegna solo l'intersezione con il piano della fetta: giusto in 2D, ma in 3D la superficie sparirebbe.
+     * NiiVue passa a drawMesh3D se disegna una fetta (is2D, sesto argomento): lo shader si sceglie a ogni disegno,
+     * cosi' anche il riquadro 3D della griglia mostra la superficie piena. In 3D il volume coprirebbe le superfici,
+     * che stanno dentro: si vedono in trasparenza (meshXRay; in 2D il secondo passaggio e' solo estetico).
      */
-    _surfaceShaderName: function () {
-        return this.nv.opts.sliceType === NIFTI_CONFIG.SLICE_TYPES.render ? 'Phong' : 'Crosscut';
-    },
-
-    _setSurfaceShader: function () {
-        const name = this._surfaceShaderName();
-        // in 3D il volume coprirebbe le superfici, che stanno dentro: si vedono in trasparenza (x-ray di NiiVue)
-        this.nv.opts.meshXRay = name === 'Phong' ? 0.4 : 0;
-        for (const s of this.surfaces || []) {
-            if (s.mesh) {
-                this.nv.setMeshShader(s.mesh.id, name);
+    _surfaceShaders: function () {
+        const nv = this.nv;
+        const crosscut = nv.meshShaderNameToNumber('Crosscut');
+        const phong = nv.meshShaderNameToNumber('Phong');
+        const draw = nv.drawMesh3D.bind(nv);
+        nv.drawMesh3D = (...args) => {
+            // col picking di profondita' (clic nel 3D) il passaggio x-ray coprirebbe i colori di profondita'
+            nv.opts.meshXRay = nv.uiData.mouseDepthPicker ? 0 : 0.4;
+            const index = args[5] ? crosscut : phong;
+            for (const s of this.surfaces || []) {
+                if (s.mesh) {
+                    s.mesh.meshShaderIndex = index;
+                }
             }
-        }
-        this.nv.drawScene();
+            return draw(...args);
+        };
     },
 
     _clearSurface: function (s) {
@@ -577,7 +650,6 @@ const LayerView = View.extend({
         if (this._destroyed || this.layers.length >= MAX_LAYERS || this.layers.some((l) => l.id === itemId)) {
             return;
         }
-        this.$('.g-add').prop('disabled', true);
         this._status('Loading…');
         const data = await this._fetch(itemId);
         if (this._destroyed) {
@@ -587,7 +659,6 @@ const LayerView = View.extend({
             this._failed = null;
             this._insert([[data]]);
         }
-        this._renderCandidates();
     },
 
     /** Contesto, volume e tabella di un item; null (con avviso) se non si carica. */
@@ -619,16 +690,13 @@ const LayerView = View.extend({
 
     _loadFailed: function (itemId, e) {
         console.debug(`[nifti_viewer] item ${itemId}: layer not loaded (${e.status || e.name})`);
-        const reason = [401, 403].includes(e.status) ? 'access denied'
-            : e.responseJSON?.message || e.message || 'request failed';
-        this._failed = `Could not load a layer (${reason}).`;
+        this._failed = loadFailedText(e);
         this._status(this._failed);
     },
 
     /** Dopo ogni cambio dell'insieme o dell'ordine degli strati. */
     _update: function () {
         this._renderList();
-        this._renderCandidates();
         this._refresh();
         this._warnOverlap();
         this._applySurfaces(); // la base puo' essere cambiata
@@ -708,7 +776,7 @@ const LayerView = View.extend({
         });
     },
 
-    /** C mirino, I interpolazione, V strato in cima (confronto prima/dopo). */
+    /** C mirino, I interpolazione, V strato in cima (confronto prima/dopo), O apre un'immagine. */
     _shortcut: function (e) {
         const key = shortcutKey(e);
         if ($('.modal.in').length || !this.layers.length) {
@@ -718,6 +786,8 @@ const LayerView = View.extend({
             this.$('.g-crosshair').trigger('click');
         } else if (key === 'i') {
             this.$('.g-smooth').trigger('click');
+        } else if (key === 'o') {
+            this._openImage();
         } else if (key === 'v') {
             this.layers[0].visible = !this.layers[0].visible;
             this._renderList();
@@ -762,14 +832,24 @@ const LayerView = View.extend({
         this.nv.createOnLocationChange(); // aggiorna le letture e l'URL
     },
 
-    /** Vista affiancata con gli strati correnti nel pannello 1; "Indietro" torna a questa vista. */
-    _openSideBySide: function () {
+    /**
+     * Vista affiancata con gli strati correnti nel pannello 1; `extraId` (da "New panel") va in un pannello a parte.
+     * "Indietro" torna a questa vista. Le superfici non passano: se ce ne sono accese lo si dice nella vista nuova.
+     */
+    _openSideBySide: function (extraId) {
         if (!this.layers.length || this.layers.some((l) => l.kind !== 'image')) {
             return;
         }
         this._writeUrl(); // la voce di cronologia che si lascia deve avere lo stato attuale
         const bottomUp = [...this.layers].reverse();
-        router.navigate(panelsRoute([{ items: bottomUp.map((l) => l.id), layers: bottomUp }], {
+        const specs = [{ items: bottomUp.map((l) => l.id), layers: bottomUp }];
+        if (extraId) {
+            // senza stato salvato il nuovo strato prende i default (come in layerParam, i campi vuoti)
+            specs.push({ items: [extraId], layers: [{ outline: false, visible: true }] });
+        }
+        const surfacesOn = (this.surfaces || []).some((s) => s.visible);
+        carryNotice(surfacesOn ? 'Surfaces are not shown in side by side.' : null);
+        router.navigate(panelsRoute(specs, {
             view: this.nv.opts.sliceType,
             at: this._mm?.map((v) => Number(v.toFixed(2))),
         }), { trigger: true });
@@ -865,28 +945,6 @@ const LayerView = View.extend({
         $layer.find(`${row}.${cls}`).first().trigger('focus');
     },
 
-    _renderCandidates: function () {
-        const full = this.layers.length >= MAX_LAYERS;
-        if (!full && !this._searched) {
-            return; // ricerca in corso: resta "Searching volumes…"
-        }
-        const $select = this.$('.g-candidates').empty();
-        const loaded = new Set(this.layers.map((l) => l.id));
-        const groups = new Map();
-        for (const c of this.candidates.filter((x) => !loaded.has(x.id))) {
-            if (!groups.has(c.path)) {
-                groups.set(c.path, $('<optgroup>').attr('label', c.path).appendTo($select));
-            }
-            $('<option>').val(c.id).text(c.name).appendTo(groups.get(c.path));
-        }
-        const none = full || !groups.size;
-        if (none) {
-            $select.html($('<option value="">').text(
-                full ? `Limit of ${MAX_LAYERS} layers reached` : 'No other volume available'));
-        }
-        $select.add(this.$('.g-add')).prop('disabled', none);
-    },
-
     _status: function (text) {
         this.$('.g-nifti-layers-status').text(text);
     },
@@ -960,6 +1018,14 @@ const LayerView = View.extend({
         layer.isolated = null;
         this._refresh();
         this._syncLegend(layer);
+    },
+
+    /** Tutte le etichette tornano visibili, ricerca compresa (e si annulla l'isolamento). */
+    _legendShowAll: function (layer) {
+        layer.hidden = new Set();
+        layer.legendQuery = ''; // la ricerca si azzera anche nel campo, altrimenti le righe resterebbero filtrate
+        this._layerEl(layer).find('.g-legend-search').val('');
+        this._legendChanged(layer);
     },
 
     /** Show / hide / isolate sulle etichette che corrispondono alla ricerca (le sconosciute restano sempre visibili). */

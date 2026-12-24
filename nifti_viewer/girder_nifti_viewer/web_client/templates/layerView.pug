@@ -43,11 +43,8 @@
         canvas(aria-label="Volume viewer")
     .g-nifti-layers-panel
       .g-subject-picker
-      .g-nifti-layers-add.input-group.input-group-sm
-        select.g-candidates.form-control(aria-label="Add layer", disabled)
-          option(value="") Searching volumes…
-        span.input-group-btn
-          button.g-add.btn.btn-primary(type="button", disabled) Add layer
+      .g-nifti-layers-open
+        button.g-open-image.btn.btn-sm.btn-primary(type="button", disabled, title="Open another image: over this view, or in a new panel side by side (O)") Open image…
       p.g-nifti-layers-status(role="status")
       //- superfici FreeSurfer: fuori dalla lista degli strati e dal limite MAX_LAYERS
       .g-nifti-surfaces(style="display:none")

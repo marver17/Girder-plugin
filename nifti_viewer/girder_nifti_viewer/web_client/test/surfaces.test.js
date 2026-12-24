@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     MAX_SURFACE_BYTES, SURFACE_COLORS, assertSurfaceSize, canShowSurfaces, centerRas, hideFooterCras, inSession,
-    isAxisAligned, isSurface, readSurfaceHeader, surfaceFolderOf, surfacesOfBase,
+    isAxisAligned, isSurface, readSurfaceHeader, surfaceFolderOf, surfacePlan, surfacesOfBase,
 } from '../utils/surfaces.js';
 import {
     compareRoute, isSoftwareRenderer, parseViewState, surfacesForUrl,
@@ -164,4 +164,22 @@ test('URL: quali superfici scrivere, senza perdere il link se la ricerca non le 
     assert.equal(surfacesForUrl({ found: true, visible: [], fromLink: undefined, software: true }), undefined);
     assert.equal(surfacesForUrl({ found: false, visible: [], fromLink: [], software: true }), undefined);
     assert.deepEqual(surfacesForUrl({ found: true, visible: [B], fromLink: undefined, software: true }), [B]);
+});
+
+test('superfici come freeview: col cras su qualunque base, senza solo sulla propria ricostruzione', () => {
+    // non ancora letta: si carica anche su una base qualsiasi (il cras si scopre leggendo il file)
+    assert.deepEqual(surfacePlan({ visible: true }, false, 'b1'), { show: true, load: true, visible: false });
+    // col cras: non dipende dalla base, niente ricarica al cambio di base
+    const cras = { visible: true, hasCras: true, mesh: {}, baseId: 'b1' };
+    assert.deepEqual(surfacePlan(cras, false, 'b2'), { show: true, load: false, visible: true });
+    // senza cras: solo sulla propria base, e ricaricata se la base cambia
+    const plain = { visible: true, hasCras: false, mesh: {}, baseId: 'b1' };
+    assert.deepEqual(surfacePlan(plain, false, 'b2'), { show: false, load: false, visible: false });
+    assert.deepEqual(surfacePlan(plain, true, 'b2'), { show: true, load: true, visible: false });
+    assert.deepEqual(surfacePlan(plain, true, 'b1'), { show: true, load: false, visible: true });
+    // spenta o in caricamento: niente nuovo download
+    assert.equal(surfacePlan({ visible: false }, true, 'b1').load, false);
+    assert.equal(surfacePlan({ visible: true, loading: true }, true, 'b1').load, false);
+    // base obliqua: il contorno sarebbe spostato, niente superfici nemmeno col cras
+    assert.deepEqual(surfacePlan(cras, true, 'b1', false), { show: false, load: false, visible: false });
 });

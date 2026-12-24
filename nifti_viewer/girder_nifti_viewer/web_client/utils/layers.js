@@ -472,3 +472,46 @@ export function addVolumes(nv, entries, build, onError) {
     }
     return added;
 }
+
+/**
+ * Scansione dei bersagli: `targets` e' un iteratore asincrono (riprendibile). Ritorna il primo che
+ * `take(bersaglio, saltati)` accetta (false = non va bene, si passa al successivo). Dopo `limit` saltati si ferma
+ * senza consumare altro (`capped`): la chiamata successiva con lo stesso iteratore riprende dal candidato dopo.
+ * `progress` ({skipped, cancelled}): `skipped` conta i saltati di questa chiamata; con `cancelled` a true la scansione
+ * si ferma (`cancelled`). shortcut: `limit` limita le scansioni per chiamata; oltre serve una route che dica quali
+ * soggetti hanno i volumi.
+ */
+export async function firstAccepted(targets, take, limit, progress = { skipped: 0, cancelled: false }) {
+    progress.skipped = 0;
+    for (;;) {
+        if (progress.cancelled) {
+            return { target: null, skipped: progress.skipped, capped: false, cancelled: true };
+        }
+        if (progress.skipped >= limit) {
+            return { target: null, skipped: progress.skipped, capped: true, cancelled: false };
+        }
+        const { value, done } = await targets.next();
+        if (done) {
+            return { target: null, skipped: progress.skipped, capped: false, cancelled: false };
+        }
+        if (progress.cancelled) {
+            return { target: null, skipped: progress.skipped, capped: false, cancelled: true };
+        }
+        if ((await take(value, progress.skipped)) !== false) {
+            return { target: value, skipped: progress.skipped, capped: false, cancelled: false };
+        }
+        progress.skipped += 1;
+    }
+}
+
+/** Messaggio per uno strato che non si carica: il motivo del server, senza il punto finale che c'e' gia' in fondo. */
+export function loadFailedText(e) {
+    const reason = [401, 403].includes(e?.status) ? 'access denied'
+        : e?.responseJSON?.message || e?.message || 'request failed';
+    return `Could not load a layer: ${String(reason).trim().replace(/[.\s]+$/, '')}.`;
+}
+
+/** Avviso dopo P/N che ha saltato soggetti o sessioni senza i volumi mostrati. */
+export function skippedNotice(count) {
+    return `Skipped ${count} ${count === 1 ? 'subject or session' : 'subjects or sessions'} with none of the displayed volumes.`;
+}

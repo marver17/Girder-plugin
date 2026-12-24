@@ -1,6 +1,7 @@
 .g-panel
   .g-panel-head
     .g-panel-titles
+      small.g-panel-number
       strong.g-panel-title Empty panel
       small.g-panel-path
     button.g-panel-close.btn.btn-xs.btn-default(type="button", title="Close panel", aria-label="Close panel")
@@ -8,11 +9,5 @@
   .g-panel-cursor(aria-live="polite")
   .g-panel-canvas
     canvas(tabindex="0", aria-label="Panel viewer")
-  .g-panel-picker
-  .g-panel-add.input-group.input-group-sm
-    select.g-candidates.form-control(aria-label="Volume to add to this panel", disabled)
-      option(value="") No other volume available
-    span.input-group-btn
-      button.g-add.btn.btn-primary(type="button", disabled) Add layer
   p.g-panel-status(role="status")
   ul.g-panel-layers

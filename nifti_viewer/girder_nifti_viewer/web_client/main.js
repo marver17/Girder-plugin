@@ -45,9 +45,9 @@ wrap(ItemView, 'render', function (render) {
                 .$el.insertAfter(this.$('.g-item-info'));
         } else if (VOLUME_RE.test(this.model.get('name'))) {
             // volumi senza metadati NIfTI (es. .mgz di FreeSurfer): solo il viewer a strati
-            $('<a class="btn btn-sm btn-default g-nifti-open-layers">')
+            $('<a class="btn btn-sm btn-primary g-nifti-open-layers">')
                 .attr('href', `#${compareRoute([this.model.id])}`)
-                .text('Open in layer viewer')
+                .text('Open in viewer')
                 .insertAfter(this.$('.g-item-info'));
         }
     });

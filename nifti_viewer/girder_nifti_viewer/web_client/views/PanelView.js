@@ -1,13 +1,13 @@
 /**
  * Un pannello della vista affiancata: un canvas NiiVue con i suoi strati (visibili, colormap, window/level,
- * opacita'). Il cursore e la vista globale li coordina PanelGridView. Ogni pannello ha il proprio selettore di
- * soggetto/sessione, che serve solo a scegliere da dove aggiungere un volume: non sposta gli strati gia' presenti.
+ * opacita'). Cursore, vista e aggiunta di immagini le coordina PanelGridView (dialogo "Open image"): qui non c'e'
+ * nessun selettore. `dataset`, `session` e `candidates` servono solo al dialogo.
  */
 import $ from 'jquery';
 import View from '@girder/core/views/View';
 import { Niivue } from '@niivue/niivue';
 
-import { findCandidates, loadLayer, sessionCandidates } from '../models/layerSources';
+import { findCandidates, loadLayer } from '../models/layerSources';
 import {
     COLORMAPS, MAX_LAYERS, addVolumes, asLabel16, bidsEntities, segmentationKind, sharedCopy,
 } from '../utils/layers';
@@ -15,7 +15,6 @@ import {
     applyStack, bindCanvasInput, cursorText, newLayer, perLayerOutline,
 } from '../utils/render';
 import { MAX_PANEL_LAYERS } from '../utils/panels';
-import SubjectPicker from './SubjectPicker';
 import PanelViewTemplate from '../templates/panelView.pug';
 import PanelLayersTemplate from '../templates/panelLayers.pug';
 
@@ -23,12 +22,6 @@ const PanelView = View.extend({
     events: {
         'click .g-panel-close': function () {
             this.grid.closePanel(this);
-        },
-        'click .g-add': function () {
-            const id = this.$('.g-candidates').val();
-            if (id) {
-                this._add(id);
-            }
         },
         'change .g-visible': function (e) {
             this._layerOf(e).visible = e.currentTarget.checked;
@@ -63,10 +56,9 @@ const PanelView = View.extend({
     initialize: function ({ grid }) {
         this.grid = grid;
         this.layers = []; // dall'alto in basso, come LayerView: l'ultimo e' la base
-        this.dataset = null; // risultato di findCandidates / scelta del soggetto: root BIDS e derivatives
-        this.session = null; // {sub, ses} del selettore: da dove si elencano i volumi da aggiungere
-        this.candidates = [];
-        this.picker = null;
+        this.dataset = null; // root BIDS e derivatives, per il dialogo "Open image"
+        this.session = null; // {sub, ses} della base
+        this.candidates = []; // volumi della sessione della base (per il dialogo)
         this.render();
     },
 
@@ -82,6 +74,7 @@ const PanelView = View.extend({
             dragMode: 0,
             mouseEventConfig: { rightButton: 3 },
             logging: false,
+            loadingText: 'Empty panel', // al posto di "loading ..." quando il pannello e' vuoto
             sliceType: this.grid.view,
             multiplanarLayout: 2,
             // niente 3D nel riquadro di ogni pannello: con quattro pannelli il rendering costa troppo (vedi report)
@@ -91,6 +84,8 @@ const PanelView = View.extend({
             onLocationChange: ({ mm }) => this.grid.onCursor(this, mm),
         });
         this.nv.attachToCanvas(canvas);
+        // il pannello toccato diventa quello attivo (prima che NiiVue possa fermare il clic)
+        this.el.addEventListener('pointerdown', () => this.grid.setActive(this), true);
         bindCanvasInput(this.nv, canvas.parentElement, {
             step: (move) => {
                 this.nv.moveCrosshairInVox(...move);
@@ -112,6 +107,18 @@ const PanelView = View.extend({
         this.outlineOk = perLayerOutline(this.nv);
         this._renderLayers();
         return this;
+    },
+
+    /** Testo del canvas quando il pannello non ha immagini (vuoto o non caricato). */
+    setEmptyText: function (text) {
+        if (this.nv && !this._destroyed) {
+            this.nv.opts.loadingText = text;
+            this.nv.drawScene();
+        }
+    },
+
+    setActive: function (on) {
+        this.$('.g-panel').toggleClass('g-panel-active', on);
     },
 
     /** Geometria della base (per riportare il cursore), o null se il pannello e' vuoto. */
@@ -199,7 +206,7 @@ const PanelView = View.extend({
         });
     },
 
-    /** Soggetto e sessione iniziali: quelli della base, con i volumi della sua sessione. */
+    /** Dataset e sessione della base, con i suoi volumi (per il dialogo "Open image"). */
     initSession: async function () {
         try {
             const base = this.bottomUp().at(0);
@@ -208,7 +215,9 @@ const PanelView = View.extend({
                 return;
             }
             const { sub, ses } = bidsEntities([base.name, ...base.context.chain.map((c) => c.name)]);
-            this._useSession(dataset, { sub, ses }, dataset.candidates);
+            this.dataset = dataset;
+            this.session = { sub, ses };
+            this.candidates = dataset.candidates;
         } catch {
             if (!this._destroyed) {
                 this._status('Could not list the other volumes of this session.');
@@ -216,66 +225,32 @@ const PanelView = View.extend({
         }
     },
 
-    /** Pannello vuoto: si parte dalla sessione di un pannello gia' caricato (stesso dataset BIDS). */
-    adoptSession: async function (dataset, target) {
-        try {
-            const { candidates } = await sessionCandidates(dataset, target.sub, target.ses);
-            if (!this._destroyed) {
-                this._useSession(dataset, target, candidates);
-            }
-        } catch {
-            if (!this._destroyed) {
-                this._status('Could not list the volumes of this session.');
-            }
-        }
-    },
-
-    /** Imposta sessione e volumi scelti; con una root BIDS ricrea il selettore (il precedente ricorda il vecchio soggetto). */
-    _useSession: function (dataset, target, candidates) {
-        this.dataset = dataset;
-        this.session = target;
-        this.candidates = candidates;
-        this._renderCandidates();
-        this.picker?.destroy();
-        const $slot = this.$('.g-panel-picker').empty();
-        this.picker = null;
-        if (dataset?.root && target?.sub) {
-            this.picker = new SubjectPicker({
-                el: $('<div>').appendTo($slot),
-                root: dataset.root,
-                current: target,
-                keys: false, // P/N valgono solo per il viewer a pannello singolo: qui ci sono piu' selettori
-                parentView: this,
-                onSelect: (next) => this.adoptSession(dataset, next),
-            });
-        }
-    },
-
-    _add: async function (itemId) {
-        if (this.layers.length >= MAX_LAYERS || this.grid.layerCount() >= MAX_PANEL_LAYERS
+    /**
+     * Carica un item e lo aggiunge a questo pannello (dal dialogo). Ritorna false, con un avviso, se non si carica
+     * o il limite e' raggiunto.
+     */
+    addItem: async function (itemId) {
+        if (this._destroyed || this.layers.length >= MAX_LAYERS || this.grid.layerCount() >= MAX_PANEL_LAYERS
             || this.layers.some((l) => l.id === itemId)) {
-            return;
+            return false;
         }
         const wasEmpty = !this.layers.length;
-        this.$('.g-add').prop('disabled', true);
         this._status('Loading…');
         try {
             const data = await loadLayer(itemId);
             if (this._destroyed) {
-                return;
+                return false;
             }
             this.addLayers([[data, undefined]]);
             this._status('');
             this.grid.changed(this, wasEmpty);
+            return true;
         } catch (e) {
             if (!this._destroyed) {
                 this._status('');
                 this.grid.loadFailed(itemId, e);
             }
-        } finally {
-            if (!this._destroyed) {
-                this._renderCandidates();
-            }
+            return false;
         }
     },
 
@@ -295,31 +270,6 @@ const PanelView = View.extend({
         this.$('.g-panel-title').text(this.layers.length ? this.bottomUp().at(0).name : 'Empty panel');
         this.$('.g-panel-path').text(this.layers.length ? this.bottomUp().at(0).path : '');
         this.$('.g-panel-layers').html(PanelLayersTemplate({ layers: this.layers, colormaps: COLORMAPS }));
-        this._renderCandidates();
-    },
-
-    /** Volumi della sessione scelta che non sono gia' nel pannello, raggruppati per cartella. */
-    _renderCandidates: function () {
-        const $select = this.$('.g-candidates').empty();
-        const loaded = new Set(this.layers.map((l) => l.id));
-        // le label (segmentazioni) non sono nei pannelli in questo primo giro: si aggiungono dal viewer singolo
-        const list = this.candidates.filter((x) => !loaded.has(x.id) && segmentationKind(x.name) === 'image');
-        // percorso relativo alla radice del dataset: la lista e' piatta, con mri/T1.mgz non basta a distinguere
-        for (const c of list) {
-            $('<option>').val(c.id).text(`${c.path}/${c.name}`).appendTo($select);
-        }
-        const full = this.layers.length >= MAX_LAYERS || this.grid.layerCount() >= MAX_PANEL_LAYERS;
-        const none = full || !list.length;
-        if (none) {
-            let text = 'No other volume available';
-            if (full) {
-                text = 'Limit of layers reached';
-            } else if (!this.session) {
-                text = 'Choose a subject first';
-            }
-            $select.html($('<option value="">').text(text));
-        }
-        $select.add(this.$('.g-add')).prop('disabled', none);
     },
 
     _status: function (text) {
@@ -337,7 +287,6 @@ const PanelView = View.extend({
     destroy: function () {
         this._destroyed = true;
         cancelAnimationFrame(this._frame);
-        this.picker?.destroy();
         if (this.nv) {
             this.nv.cleanup();
             this.nv.gl?.getExtension('WEBGL_lose_context')?.loseContext();

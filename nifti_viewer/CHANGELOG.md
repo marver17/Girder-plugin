@@ -6,6 +6,34 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Layer viewer: one **Open image** dialog (key O, or the button in the layer panel or in the side-by-side toolbar)
+  replaces the subject pickers and the "Add layer" menus of the panels. In the side-by-side view it offers
+  **New panel** and **Overlay on panel N** (N is the active panel: the one you last clicked, highlighted and numbered);
+  in the single view, **New panel** and **Overlay on this view**. It lists every image with its type (image, labels,
+  FreeSurfer labels) and opens on the subject and session of the active panel.
+- Item page: **Open in viewer** replaces **Add layer**; `.mgz` items have the same button (it was "Open in layer viewer").
+- Layer viewer: the legend toggle reads "Show legend (N)" / "Collapse legend (N)" (it was "Labels" / "Hide labels");
+  **Show all** makes every label visible again and clears the search.
+- Layer viewer, surfaces as in freeview: the Surfaces group lists every FreeSurfer surface of the session, whatever the
+  base. A surface with a valid `cras` in its footer is drawn in scanner coordinates over any axis-aligned base (for
+  example the raw `T1w`), with a note on when that is correct; one without `cras` still needs a FreeSurfer volume of
+  its own recon as base. Surfaces start on only over a volume of their recon; none over an oblique base (note).
+- Layer viewer: a click without dragging in the 3D render moves the crosshair to the point (surface or volume), as in
+  freeview; dragging still rotates. The mouse wheel over the viewer no longer scrolls the page.
+
+### Fixed
+- Layer viewer: P/N skips the subjects and sessions that have none of the displayed volumes and says how many it
+  skipped (at most 50 per key press). It used to stop on the first one. A search that reaches the limit resumes from
+  the last subject checked on the next press; a second press during the search cancels it.
+- Open image dialog: the subject picker follows the subject and session chosen in it (the list reloads and the
+  previous one is no longer shown); "New panel" is refused, with the reason, for label images in the single view and
+  at the layer limit of the side-by-side view.
+- Layer viewer: the canvas shows "Open an image to start", "Loading…" or the reason a layer did not load, instead of
+  NiiVue's "loading ..." that stayed forever. Error messages no longer end with ".)." (double punctuation).
+- Side-by-side view: a notice says "Surfaces are not shown in side by side" when surfaces are on in the single view.
+- Layer viewer: "Window" and "Level" no longer wrap; the voxel and mm³ columns of the legend stay on one line.
+
 ### Added
 - Layer viewer: label legend for label layers (search by name or index, Show/Hide matches, "Show only matches",
   `unknown N` always shown, click a name to isolate the label and go to its nearest voxel, voxel and mm³ per label,
@@ -18,7 +46,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - Layer viewer: a dseg.tsv found in a parent folder is looked up by BIDS name (`desc-aseg_dseg.tsv`, `dseg.tsv`) up to the
   dataset root; a file that exists but cannot be read is reported as a warning, not skipped silently.
 - Layer viewer (`#nifti/compare?items=<id1>,<id2>,...`, first item is the base): NIfTI/MGZ overlays,
-  label maps (FreeSurfer LUT, generic, BIDS `*_dseg.tsv`), multiplanar/3D views, "Add layer" button.
+  label maps (FreeSurfer LUT, generic, BIDS `*_dseg.tsv`), multiplanar/3D views, "Open image" button.
 - Layer viewer: subject/session selector with search and previous/next (keys P/N); layers are matched by BIDS
   name in the new session; layers missing there are remembered and come back. The 4D frame is in the URL.
 - Layer viewer: double click to enlarge a view, optional 3D render, crosshair/interpolation/top-layer keys,
@@ -29,17 +57,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
   lists them; the URL keeps the visible ones in `surfaces=`. Only the surfaces of the base's own `<recon>/surf`
   folder; the base must be a FreeSurfer volume (`T1`, `brainmask`, `wm`, ...) aligned to the axes.
 - Layer viewer: warning and surfaces off by default when WebGL runs in software (SwiftShader, llvmpipe).
-- Side-by-side view (`#nifti/compare?panels=...`): up to 4 panels with their own images, each with a subject/session
-  picker to add volumes. The cursor is shared in mm for the same subject (with a warning if the sessions differ) or
+- Side-by-side view (`#nifti/compare?panels=...`): up to 4 panels with their own images, added from the Open image
+  dialog. The cursor is shared in mm for the same subject (with a warning if the sessions differ) or
   for the same template space (MNI, fsaverage, ...); otherwise it follows the relative position of each volume,
   with a warning that names the other subject. Candidates show their path in the dataset. "Side by side" in the
-  layer viewer, "Add panel", "Close panel" and "Single view". Surfaces, labels, remembered layers and the 3D render
+  layer viewer, "Close panel" and "Single view". Surfaces (a notice says so), remembered layers and the 3D render
   are not in the panels yet (the 3D button is disabled there; 3D stays in the single view).
 
 ### Fixed
 - Layer viewer: FreeSurfer surfaces in the 3D view are drawn whole and seen through the volume (they showed only
   the slice-plane outlines); 2D views keep the outlines. Label layers with non-integer scaling are coloured by their
-  rounded values, as in the legend. In the 4-views grid the 3D tile still shows the outlines.
+  rounded values, as in the legend. The 3D tile of the 4-views grid shows the whole surfaces too.
 - Layer viewer: labels with scale (slope/inter not 1/0) on uint8/int16/uint16 are read as scaled values, so the
   legend, the mask of hidden labels and the cursor agree; a float label rounds the same way everywhere.
 - Layer viewer: the LUT chosen from an item stays when switching subject or session.

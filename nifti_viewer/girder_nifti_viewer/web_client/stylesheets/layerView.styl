@@ -103,3 +103,68 @@
   height 10px
   margin 0 4px 0 2px
   border 1px solid #999
+
+// Legenda delle etichette: tabella densa, numeri allineati a destra, righe nascoste attenuate
+.g-lut
+  margin 4px 0
+  font-size 12px
+
+  .g-lut-error
+    margin 4px 0
+    padding 4px 8px
+
+.g-legend
+  margin-top 6px
+
+  .g-legend-tools
+    display flex
+    flex-wrap wrap
+    gap 6px
+    margin 4px 0
+
+  .g-legend-search
+    flex 1 1 120px
+
+  .g-legend-count
+    margin 2px 0
+    font-size 12px
+
+  .g-legend-scroll
+    max-height 260px
+    overflow-y auto
+    border 1px solid #ddd
+
+  .g-legend-table
+    margin 0
+    font-size 12px
+    font-variant-numeric tabular-nums
+
+    th, td
+      vertical-align middle !important
+
+    .num
+      text-align right
+
+    .g-legend-name
+      padding 0
+      text-align left
+      white-space normal
+
+    .g-legend-name[aria-pressed="true"]
+      font-weight bold
+
+  .g-legend-row.g-hidden
+    color #666
+
+  .g-legend-row.g-filtered-out
+    display none
+
+  .g-legend-swatch
+    display inline-block
+    width 12px
+    height 12px
+    border 1px solid #999
+
+  .g-legend-note
+    margin 4px 0 0
+    font-size 12px

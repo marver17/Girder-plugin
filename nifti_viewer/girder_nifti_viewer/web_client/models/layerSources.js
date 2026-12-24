@@ -1,7 +1,8 @@
 /** Ricerca dei volumi sovrapponibili a un item. I permessi li applica il core: si vede solo il leggibile. */
 import { restRequest } from '@girder/core/rest';
 
-import { VOLUME_RE, bidsEntities, findDataset, relPath, sidecarTsvName } from '../utils/layers';
+import { VOLUME_RE, bidsEntities, findDataset, relPath, sidecarCandidates, sidecarTsvName } from '../utils/layers';
+import { MAX_LUT_BYTES } from '../utils/labels.js';
 import { loadVolume } from './volumeCache';
 import { inSession, isSurface } from '../utils/surfaces';
 
@@ -203,21 +204,70 @@ export async function volumeFile(itemId) {
     return files.find((f) => VOLUME_RE.test(f.name)) || null;
 }
 
-/** Testo di un file accanto al volume (es. dseg.tsv), o null. */
-export async function sidecarText(folderId, name) {
+
+/** Testo del primo file di un item (una LUT scelta dall'utente); lancia se non si legge o e' troppo grande. */
+export async function itemText(itemId) {
+    const [file] = await get(`item/${itemId}/files`, { limit: 1 });
+    if (!file) {
+        throw new Error('no file in the item');
+    }
+    if (file.size > MAX_LUT_BYTES) {
+        throw new Error('file too large for a LUT (max 1 MB)');
+    }
+    return Promise.resolve(restRequest({ url: `file/${file._id}/download`, dataType: 'text', error: null }));
+}
+
+/** Testo del file `name` nella cartella: null se la cartella non ce l'ha; lancia se c'e' ma non si legge. */
+async function folderSidecar(folderId, name) {
     const [item] = await get('item', { folderId, name });
     if (!item) {
         return null;
     }
     const [file] = await get(`item/${item._id}/files`, { limit: 1 });
-    return file
-        ? Promise.resolve(restRequest({ url: `file/${file._id}/download`, dataType: 'text', error: null }))
-        : null;
+    if (!file) {
+        throw new Error('the item has no file');
+    }
+    return Promise.resolve(restRequest({ url: `file/${file._id}/download`, dataType: 'text', error: null }));
+}
+
+const isDatasetRoot = (folder) => get('item', { folderId: folder._id, name: 'dataset_description.json' })
+    // null in errore: ci si ferma (meglio perdere l'eredita' che prendere un tsv di fuori dal dataset) e lo si dice
+    .then((items) => items.length > 0, () => null);
+
+/**
+ * Il file accanto al volume, ereditato risalendo le cartelle (ereditarietà BIDS) fino alla radice del dataset
+ * (la cartella con dataset_description.json), mai alla collezione. Il file assente fa risalire; uno presente ma
+ * illeggibile si segnala e non si cerca piu' in alto. Ritorna {text, error}.
+ */
+async function inheritedSidecar(chain, tsvName) {
+    const names = sidecarCandidates(tsvName);
+    for (const folder of chain.filter((c) => c.type === 'folder')) {
+        for (const name of names) {
+            let text;
+            try {
+                text = await folderSidecar(folder._id, name);
+            } catch {
+                return { text: null, error: 'A label file (dseg.tsv) next to the volume could not be read: its names are not used.' };
+            }
+            if (text !== null) {
+                return { text, error: null };
+            }
+        }
+        const root = await isDatasetRoot(folder);
+        if (root === null) {
+            return { text: null, error: 'Could not check the dataset folders: inherited label names (dseg.tsv) are not used.' };
+        }
+        if (root) {
+            break;
+        }
+    }
+    return { text: null, error: null };
 }
 
 /**
  * Contesto, volume e tabella di un item, per uno strato. Lancia se non si carica (file mancante, permessi, rete).
  * Il tsv dei nomi si legge solo per le segmentazioni BIDS (`*_dseg`): una richiesta in meno per gli altri.
+ * `tsvError` dice perche' il tsv non si e' letto (file presente ma illeggibile), altrimenti null.
  */
 export async function loadLayer(itemId) {
     const context = await itemContext(itemId);
@@ -226,7 +276,7 @@ export async function loadLayer(itemId) {
         throw new Error('no NIfTI/MGZ file in the item');
     }
     const volume = await loadVolume(file);
-    const tsv = /_dseg\./.test(file.name)
-        ? await sidecarText(context.item.folderId, sidecarTsvName(file.name)).catch(() => null) : null;
-    return { id: itemId, context, file, volume, tsv };
+    const { text: tsv, error: tsvError } = /_dseg\./.test(file.name)
+        ? await inheritedSidecar(context.chain, sidecarTsvName(file.name)) : { text: null, error: null };
+    return { id: itemId, context, file, volume, tsv, tsvError };
 }

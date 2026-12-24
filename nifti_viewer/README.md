@@ -199,6 +199,13 @@ and outline are kept; window/level is recomputed; the cursor is kept only betwee
 
 "Go to" takes `x y z` in mm (RAS) or voxel indices of the base file. The address bar keeps view, cursor
 and per-layer display settings (item ids only, no patient data), so it can be shared.
+**Label layers** (kind `labels` or `freesurfer`) have a legend under the layer card: search by name or index, show or
+hide the matches, click a name to isolate it and go to its nearest voxel (click again to restore). Voxel and mm³
+counts come from the file as it is (`voxel count, not aseg.stats`). A label table can be chosen from a Girder item
+(a `dseg.tsv`, an ITK-SNAP label file or a FreeSurferColorLUT.txt; upload it to Girder first); it is stored as
+`lutItemId` in the URL. Without a table, labels are named `Label N`. Labels absent from a table show as `unknown N`
+and stay visible.
+
 `constants/FreeSurferColorLUT.json` is extracted from FreeSurfer's `FreeSurferColorLUT.txt`.
 
 **FreeSurfer surfaces.** The `lh.white`, `rh.white` (yellow) and `lh.pial`, `rh.pial` (red) files in a `surf/`

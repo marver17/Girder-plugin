@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     boundingBox, boxesOverlap, buildLabelLut, bidsEntities, compareRoute, moveLayer,
-    parseCompareItems, parseDsegTsv, segmentationKind, sidecarTsvName,
+    parseCompareItems, segmentationKind, sidecarTsvName,
     fileVoxel, voxelToMm, voxelValue, parseViewState, parseTriple, freesurferPreset, keyStep, round4, remapLayers, sharedSpace, findDataset, relPath, toLabel16, shortcutKey, decodedBytes, trimLru, switchLayers, addVolumes, MAX_LAYERS,
-    asLabel16, sharedCopy,
+    asLabel16, sharedCopy, layerParam, layerViewState, sidecarCandidates,
 } from '../utils/layers.js';
 
 const A = 'a'.repeat(24);
@@ -31,12 +31,7 @@ test('ordine degli strati', () => {
     assert.deepEqual(moveLayer([1, 2, 3], 2, 1), [1, 2, 3]);
 });
 
-test('dseg.tsv BIDS: nomi e colori', () => {
-    const table = parseDsegTsv('index\tname\tcolor\r\n0\tbackground\tn/a\r\n3\tLesion\t#ff0000\r\n\r\nx\tbad\t\n');
-    assert.deepEqual(table.get(3), { name: 'Lesion', rgb: [255, 0, 0] });
-    assert.equal(table.get(0).rgb, null);
-    assert.equal(table.size, 2);
-    assert.equal(parseDsegTsv('foo\tbar\n1\t2\n').size, 0);
+test('sidecarTsvName: il tsv accanto al volume', () => {
     assert.equal(sidecarTsvName('sub-01_dseg.nii.gz'), 'sub-01_dseg.tsv');
 });
 
@@ -324,4 +319,45 @@ test('etichette int32 convertite su una copia: cache e copie precedenti restano 
     assert.equal(cache.label16Done, undefined);
     assert.ok(imageCopy.img instanceof Int32Array);
     assert.equal(imageCopy.hdr.datatypeCode, 8);
+});
+
+test('asLabel16 con scala: uint8 e int16 convertiti, senza scala restano', () => {
+    const scaled = { img: Uint8Array.from([0, 1, 3]), hdr: { datatypeCode: 2, numBitsPerVoxel: 8, scl_slope: 2, scl_inter: 1 } };
+    asLabel16(scaled);
+    assert.ok(scaled.img instanceof Int16Array);
+    assert.deepEqual([...scaled.img], [1, 3, 7]); // i valori letti sono quelli scalati
+    assert.deepEqual([scaled.hdr.scl_slope, scaled.hdr.scl_inter], [1, 0]);
+
+    const plain = { img: Uint8Array.from([1]), hdr: { datatypeCode: 2, numBitsPerVoxel: 8, scl_slope: 1, scl_inter: 0 } };
+    asLabel16(plain);
+    assert.ok(plain.img instanceof Uint8Array);
+    // scala non intera: il volume in cache (condiviso) resta com'e'; arrotonda la copia di shownVolume
+    const frac = { img: Uint8Array.from([1]), hdr: { datatypeCode: 2, numBitsPerVoxel: 8, scl_slope: 0.5, scl_inter: 0 } };
+    asLabel16(frac);
+    assert.ok(frac.img instanceof Uint8Array);
+    assert.equal(frac.hdr.scl_slope, 0.5);
+});
+
+test('stato dello strato per il cambio soggetto: la LUT scelta resta nell URL', () => {
+    const lut = 'd'.repeat(24);
+    const state = layerViewState({ colormap: 'gray', window: 1, level: 2, opacity: 0.5, kind: 'labels', outline: true, visible: true, frame: 1, lutItemId: lut });
+    assert.equal(layerParam({ window: 1, level: 2, ...state }), `gray,1,2,0.5,labels,1,1,1,${lut}`);
+    assert.equal(layerViewState({ colormap: 'gray', kind: 'image', opacity: 1, visible: true, outline: false, frame: 0 }).lutItemId, undefined);
+});
+
+test('sidecarCandidates: dal nome completo al solo suffisso, sub/ses prima', () => {
+    assert.deepEqual(sidecarCandidates('sub-01_ses-02_space-MNI_desc-aseg_dseg.tsv'),
+        ['sub-01_ses-02_space-MNI_desc-aseg_dseg.tsv', 'space-MNI_desc-aseg_dseg.tsv', 'desc-aseg_dseg.tsv', 'dseg.tsv']);
+    assert.deepEqual(sidecarCandidates('sub-01_ses-02_desc-aseg_dseg.tsv'), ['sub-01_ses-02_desc-aseg_dseg.tsv', 'desc-aseg_dseg.tsv', 'dseg.tsv']);
+    assert.deepEqual(sidecarCandidates('sub-01_dseg.tsv'), ['sub-01_dseg.tsv', 'dseg.tsv']);
+    assert.deepEqual(sidecarCandidates('dseg.tsv'), ['dseg.tsv']);
+});
+
+test('URL: LUT scelta per strato, frame 0 se manca, id validi soltanto', () => {
+    const lut = 'c'.repeat(24);
+    const layer = { colormap: 'gray', window: 1, level: 2, opacity: 0.5, kind: 'labels', outline: false, visible: true, lutItemId: lut };
+    assert.equal(layerParam(layer), `gray,1,2,0.5,labels,0,1,0,${lut}`);
+    assert.equal(layerParam({ ...layer, lutItemId: undefined, frame: 2 }), 'gray,1,2,0.5,labels,0,1,2');
+    assert.equal(parseViewState({ layers: `gray,1,2,0.5,labels,0,1,0,${lut}` }).layers[0].lutItemId, lut);
+    assert.equal(parseViewState({ layers: 'gray,1,2,0.5,labels,0,1,0,nope' }).layers[0].lutItemId, undefined);
 });

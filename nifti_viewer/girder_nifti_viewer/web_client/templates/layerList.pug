@@ -1,5 +1,5 @@
 each layer, i in layers
-  li.g-layer(data-index=i)
+  li.g-layer(data-index=i, data-id=layer.id)
     .g-layer-title
       button.g-collapse.btn.btn-link.btn-xs.pull-right(type="button", aria-expanded=String(!layer.collapsed), aria-label="Collapse layer")
         i(class=layer.collapsed ? 'icon-down-open' : 'icon-up-open')
@@ -29,6 +29,60 @@ each layer, i in layers
           label.g-row
             span Outline
             input.g-outline(type="checkbox", checked=layer.outline)
+          .g-lut
+            span.g-lut-current #{layer.lutName ? 'LUT: ' + layer.lutName : layer.table ? 'LUT: dseg.tsv next to the volume' : layer.kind === 'freesurfer' ? 'LUT: FreeSurferColorLUT' : 'LUT: none, labels named "Label N"'}
+            .btn-group.btn-group-xs
+              button.g-lut-choose.btn.btn-default(type="button") Choose LUT item…
+              if layer.lutItemId
+                button.g-lut-reset.btn.btn-default(type="button") Use default
+            p.text-muted A LUT is a dseg.tsv, an ITK-SNAP label file or a FreeSurferColorLUT.txt stored as a Girder item. Upload it there first.
+            if layer.lutError
+              p.g-lut-error.alert.alert-warning(role="alert") #{layer.lutError}
+            if layer.lutNote
+              p.text-muted #{layer.lutNote}
+          .g-legend
+            if layer.legendTooMany
+              p.g-legend-toomany.alert.alert-warning(role="alert") Too many distinct values for a label legend (#{layer.legendTooMany})
+            else
+              button.g-legend-toggle.btn.btn-link.btn-xs(type="button", aria-expanded=String(!!layer.legendOpen)) #{layer.legendOpen ? 'Hide labels' : 'Labels'} (#{layer.legendRows.length})
+              if layer.legendOpen
+                .g-legend-tools
+                  input.g-legend-search.form-control.input-sm(type="search", placeholder="Name or index", aria-label="Search labels", value=layer.legendQuery || '')
+                  .btn-group.btn-group-xs
+                    button.g-legend-all.btn.btn-default(type="button") Show matches
+                    button.g-legend-none.btn.btn-default(type="button") Hide matches
+                    button.g-legend-only.btn.btn-default(type="button") Show only matches
+                p.g-legend-count(role="status", aria-live="polite")
+                if layer.legendUnknown
+                  p.g-legend-unknown.text-muted unknown #{layer.legendUnknown} (not in the LUT, always shown)
+                .g-legend-scroll
+                  table.table.table-condensed.g-legend-table
+                    thead
+                      tr
+                        th(scope="col") Colour
+                        th.num(scope="col") Index
+                        th(scope="col") Name
+                        th.num(scope="col") Voxels
+                        th.num(scope="col") mm³
+                        th(scope="col") Shown
+                    tbody
+                      each row in layer.legendRows
+                        - const hidden = layer.hidden.has(row.index)
+                        - const isolated = !!layer.isolated && layer.isolated.label === row.index
+                        - const name = row.name || 'Label ' + row.index
+                        tr.g-legend-row(data-label=row.index, class=hidden ? 'g-hidden' : null)
+                          td: span.g-legend-swatch(aria-hidden="true")
+                          td.num #{row.index}
+                          td: button.g-legend-name.btn.btn-link.btn-xs(type="button", aria-pressed=String(isolated), aria-label=('Isolate ' + name), title="Show only this label and go to it") #{name}
+                          td.num #{Math.round(row.voxels)}
+                          td.num #{row.mm3.toFixed(1)}
+                          td
+                            if row.unknown
+                              span.text-muted unknown
+                            else
+                              button.g-legend-vis.btn.btn-default.btn-xs(type="button", aria-pressed=String(hidden), aria-label=('Hide ' + name)) #{hidden ? 'Hidden' : 'Hide'}
+                p.g-legend-note.text-muted voxel count, not aseg.stats
+                button.g-legend-export.btn.btn-default.btn-xs(type="button") Export TSV
         else
           label.g-row
             span Colormap

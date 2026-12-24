@@ -12,7 +12,7 @@ import {
     COLORMAPS, MAX_LAYERS, addVolumes, asLabel16, bidsEntities, segmentationKind, sharedCopy,
 } from '../utils/layers';
 import {
-    applyStack, bindCanvasInput, cursorText, newLayer, perLayerOutline, presentLabels,
+    applyStack, bindCanvasInput, cursorText, newLayer, perLayerOutline,
 } from '../utils/render';
 import { MAX_PANEL_LAYERS } from '../utils/panels';
 import SubjectPicker from './SubjectPicker';
@@ -170,7 +170,6 @@ const PanelView = View.extend({
             const copy = sharedCopy(volume);
             if (kind !== 'image') {
                 asLabel16(copy);
-                presentLabels(copy);
             }
             return newLayer({ ...entry, volume: copy }, !this.nv.volumes.length, saved);
         };
@@ -286,7 +285,7 @@ const PanelView = View.extend({
             return;
         }
         const [layer] = this.layers.splice(index, 1);
-        this.nv.removeVolume(layer.volume);
+        this.nv.removeVolume(layer.shown);
         this._renderLayers();
         this.applyAll();
         this.grid.changed(this, false);

@@ -68,8 +68,8 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 
 | Funzione | Stato | Note per il porting |
 |---|---|---|
-| Legenda delle etichette presenti nello strato: colore, indice, nome, volume in mm³; ricerca per nome; clic sul nome = vai al centro e mostra solo quell'etichetta (secondo clic ripristina); "Show only matches" isola i risultati della ricerca (es. i due ippocampi); casella per nasconderla | pianificato | I dati ci sono già (`presentLabels`, `buildLabelLut`); visibilità per etichetta = alfa della LUT |
-| LUT personalizzata scelta da un item Girder: `*_dseg.tsv` BIDS, `FreeSurferColorLUT.txt`, descrizione etichette ITK-SNAP | pianificato | Riconoscimento del formato dal contenuto; id della LUT nell'URL (link condivisibile); priorità: LUT scelta > `dseg.tsv` accanto > FreeSurfer; editor dei colori nel viewer non previsto |
+| Legenda delle etichette presenti nello strato: colore, indice, nome, voxel e mm³; ricerca per nome o indice; Show/Hide dei filtrati e "Show only matches" (es. i due ippocampi); clic sul nome = centroide agganciato al voxel più vicino e isolamento (secondo clic ripristina); `unknown N` sempre visibili; export TSV lato client | fatto (viewer a strati) | `utils/labels.js` (`labelStats`, `legendEntries`, `hideInLut`, `maskLabels`); col contorno le nascoste passano da una copia mascherata (NiiVue disegna il bordo anche con alpha 0). Nascoste non nell'URL |
+| LUT personalizzata scelta da un item Girder: `*_dseg.tsv` BIDS, `FreeSurferColorLUT.txt`, descrizione etichette ITK-SNAP | fatto (viewer a strati) | Formato riconosciuto dal contenuto (`parseLut`); `lutItemId` nell'URL per strato; priorità: LUT scelta > `dseg.tsv` accanto o nelle cartelle superiori > FreeSurfer; caricamento dal viewer e editor dei colori non previsti |
 
 # nifti_viewer: pagina dell'item
 

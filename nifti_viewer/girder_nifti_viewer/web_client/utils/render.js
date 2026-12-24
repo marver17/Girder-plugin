@@ -4,39 +4,50 @@
  */
 import FreeSurferColorLUT from '../constants/FreeSurferColorLUT.json';
 import {
-    asLabel16, buildLabelLut, fileVoxel, freesurferPreset, keyStep, parseDsegTsv, round4, segmentationKind, voxelValue,
+    asLabel16, buildLabelLut, fileVoxel, freesurferPreset, keyStep, round4, segmentationKind, sharedCopy, toLabel16,
+    voxelValue,
 } from './layers';
+import { hideInLut, labelStats, maskLabels, parseLut } from './labels.js';
 
 export const freesurferTable = new Map(FreeSurferColorLUT.map(([id, name, r, g, b]) => [id, { name, rgb: [r, g, b] }]));
 
-/** Valori interi presenti in un volume di etichette (calcolati una volta per volume). */
-export function presentLabels(volume) {
-    if (!volume.presentLabels) {
-        const slope = volume.hdr.scl_slope || 1;
-        const inter = volume.hdr.scl_inter || 0;
-        const values = new Set();
-        let last;
-        for (const raw of volume.img) {
-            if (raw !== last) { // i voxel vicini sono quasi sempre uguali: molto meno lavoro per il Set
-                values.add(Math.round(raw * slope + inter));
-                last = raw;
-            }
+/**
+ * Voxel per etichetta, frame per frame, e l'unione dei valori presenti (una volta per volume). Chi la usa per la
+ * legenda legge il frame corrente; la LUT copre tutti i frame, cosi' cambiare frame non lascia etichette senza colore.
+ */
+export function labelInfo(volume) {
+    if (!volume.labelCache) {
+        const { hdr } = volume;
+        const dims = hdr.dims.slice(1, 4);
+        const slope = hdr.scl_slope || 1;
+        const inter = hdr.scl_inter || 0;
+        const frames = [];
+        for (let f = 0; f < (volume.nFrame4D || 1); f++) {
+            frames.push(labelStats(volume.img, dims, f, slope, inter).stats);
         }
-        volume.presentLabels = [...values];
+        volume.labelCache = { frames, values: [...new Set(frames.flatMap((st) => [...st.keys()]))] };
     }
-    return volume.presentLabels;
+    return volume.labelCache;
 }
 
 /** Strato nuovo da un item caricato (`entry`: {id, context, file, volume, tsv}) con le impostazioni salvate nell'URL. */
-export function newLayer({ id, context, file, volume, tsv }, isBase, saved) {
+export function newLayer({ id, context, file, volume, tsv, tsvError }, isBase, saved) {
     const kind = tsv !== null ? 'labels' : segmentationKind(file.name);
+    const parsed = tsv !== null ? parseLut(tsv) : null;
     const layer = {
         id,
         context,
         volume,
+        shown: volume, // il volume che sta in NiiVue (con contorno e nascoste: una copia, vedi applyStack)
         name: context.item.name,
         path: context.chain.slice(0, 3).map((c) => c.name).reverse().join('/'),
-        table: tsv ? parseDsegTsv(tsv) : null,
+        // una tabella vuota non deve coprire la LUT FreeSurfer; defaultTable torna se si toglie la LUT scelta
+        table: parsed?.table.size ? parsed.table : null,
+        defaultTable: parsed?.table.size ? parsed.table : null,
+        lutNote: parsed?.errors.length ? `${parsed.errors.length} line(s) of the LUT skipped` : null,
+        lutError: tsvError ?? null, // avviso: il tsv accanto al volume c'e' ma non si legge
+        hidden: new Set(), // etichette nascoste: stato del viewer, non va nell'URL
+        isolated: null, // {label, saved}: isolamento attivo e le nascoste da ripristinare
         kind,
         visible: true,
         opacity: isBase ? 1 : kind === 'image' ? 0.5 : 0.6,
@@ -71,25 +82,60 @@ export function perLayerOutline(nv) {
     return true;
 }
 
-/** Stile di uno strato sul suo volume: colormap e finestra per le immagini, LUT per le etichette. */
-function styleLayer(layer, outlineOk) {
-    const { volume } = layer;
+/** Stile di uno strato sul volume che NiiVue mostra (`shown`): colormap e finestra, o LUT per le etichette. */
+function styleLayer(layer, shown, outlineOk) {
     if (layer.kind === 'image') {
-        volume.colormapLabel = null;
-        volume.hdr.intent_code = 0;
-        volume._colormap = layer.colormap; // il setter ricalcolerebbe window/level
-        volume.cal_min = layer.level - layer.window / 2;
-        volume.cal_max = layer.level + layer.window / 2;
+        shown.colormapLabel = null;
+        shown.hdr.intent_code = 0;
+        shown._colormap = layer.colormap; // il setter ricalcolerebbe window/level
+        shown.cal_min = layer.level - layer.window / 2;
+        shown.cal_max = layer.level + layer.window / 2;
     } else {
         const table = layer.table || (layer.kind === 'freesurfer' ? freesurferTable : null);
-        layer.lut = buildLabelLut(presentLabels(volume), table);
+        layer.lut = hideInLut(buildLabelLut(labelInfo(layer.volume).values, table), layer.hidden);
         if (layer.outline && outlineOk) {
             layer.lut.A.fill(0); // niivue disegna comunque il bordo: resta il solo contorno
         }
-        volume.setColormapLabel(layer.lut);
-        volume.hdr.intent_code = 1002; // NIFTI_INTENT_LABEL: abilita il contorno
-        volume.outline = layer.outline;
+        shown.setColormapLabel(layer.lut);
+        shown.hdr.intent_code = 1002; // NIFTI_INTENT_LABEL: abilita il contorno
+        shown.outline = layer.outline;
     }
+}
+
+/**
+ * Volume da mostrare per lo strato. Le etichette nascoste restano disegnate con alpha 0 in due casi: col contorno
+ * (NiiVue disegna il bordo) e come base (verificato su NiiVue 0.65). Allora serve una copia con quei voxel a 0,
+ * rifatta solo quando cambia l'insieme nascosto. La copia serve anche quando la scala resta dopo asLabel16 (valori
+ * non interi): arrotondati come nella legenda, o NiiVue colorerebbe i valori grezzi; il volume in cache non si tocca.
+ */
+function shownVolume(layer, outlineOk, isBase) {
+    const { volume } = layer;
+    const scaled = (volume.hdr.scl_slope || 1) !== 1 || !!volume.hdr.scl_inter;
+    const needsCopy = scaled || (((layer.outline && outlineOk) || isBase) && layer.hidden.size);
+    if (layer.kind === 'image' || !needsCopy) {
+        layer.masked = null; // niente copia in memoria quando non serve
+        return volume;
+    }
+    const key = [...layer.hidden].sort((a, b) => a - b).join();
+    if (layer.masked?.key !== key) {
+        const copy = sharedCopy(volume);
+        const { scl_slope: slope, scl_inter: inter } = volume.hdr;
+        copy.img = maskLabels(volume.img, layer.hidden, slope, inter);
+        // la copia e' nella scala dei valori (vedi maskLabels): niente seconda scala in NiiVue
+        copy.hdr.scl_slope = 1;
+        copy.hdr.scl_inter = 0;
+        if (copy.img instanceof Float64Array) {
+            // il tipo dell'header deve seguire l'array (NiiVue sceglie la texture da datatypeCode); a 16 bit interi
+            // restano gli shader Atlas, cioe' il contorno: float solo se i valori scalati non sono interi
+            const small = toLabel16(copy.img);
+            copy.img = small || Float32Array.from(copy.img);
+            Object.assign(copy.hdr, small
+                ? { datatypeCode: small instanceof Int16Array ? 4 : 512, numBitsPerVoxel: 16 }
+                : { datatypeCode: 16, numBitsPerVoxel: 32 });
+        }
+        layer.masked = { key, copy };
+    }
+    return layer.masked.copy;
 }
 
 /**
@@ -103,11 +149,18 @@ export function applyStack(nv, bottomUp, outlineOk) {
         if (layer.kind !== 'image') {
             asLabel16(volume);
         }
-        styleLayer(layer, outlineOk);
-        volume.opacity = layer.visible ? layer.opacity : 0;
-        if (nv.volumes[index] !== volume) {
-            nv.volumes.splice(nv.volumes.indexOf(volume), 1);
-            nv.volumes.splice(index, 0, volume);
+        const shown = shownVolume(layer, outlineOk, index === 0);
+        if (layer.shown !== shown) {
+            // la copia prende il posto del volume nella lista di NiiVue, senza spostarlo
+            nv.volumes[nv.volumes.indexOf(layer.shown)] = shown;
+            layer.shown = shown;
+        }
+        shown.frame4D = layer.frame;
+        styleLayer(layer, shown, outlineOk);
+        shown.opacity = layer.visible ? layer.opacity : 0;
+        if (nv.volumes[index] !== shown) {
+            nv.volumes.splice(nv.volumes.indexOf(shown), 1);
+            nv.volumes.splice(index, 0, shown);
         }
     });
     nv.back = nv.volumes[0];

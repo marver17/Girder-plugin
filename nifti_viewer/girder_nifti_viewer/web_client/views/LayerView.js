@@ -3,20 +3,25 @@ import View from '@girder/core/views/View';
 import events from '@girder/core/events';
 import router from '@girder/core/router';
 import { Niivue, NVMesh } from '@niivue/niivue';
+import BrowserWidget from '@girder/core/views/widgets/BrowserWidget';
 
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
 import { loadSurfaceBytes } from '../models/volumeCache';
 import {
-    findCandidates, loadLayer, sessionCandidates, surfaceFile,
+    findCandidates, itemText, loadLayer, sessionCandidates, surfaceFile,
 } from '../models/layerSources';
+import {
+    MAX_LEGEND_LABELS, displayRgb, hiddenExcept, legendEntries, legendFileName, legendTsv, matchesQuery,
+    nearestLabelVoxel, parseLut, labelCentroidVoxel,
+} from '../utils/labels.js';
 import {
     COLORMAPS, KINDS, MAX_LAYERS, bidsEntities, boundingBox, boxesOverlap, compareRoute,
     isSoftwareRenderer, moveLayer, parseTriple, relPath,
     remapLayers, round4, sharedSpace, shortcutKey, surfacesForUrl, switchLayers,
-    addVolumes, voxelToMm,
+    addVolumes, layerViewState, voxelToMm,
 } from '../utils/layers';
 import {
-    applyStack, bindCanvasInput, cursorText, newLayer, perLayerOutline,
+    applyStack, bindCanvasInput, cursorText, freesurferTable, labelInfo, newLayer, perLayerOutline,
 } from '../utils/render';
 import { panelsRoute } from '../utils/panels';
 import {
@@ -51,6 +56,7 @@ const LayerView = View.extend({
             this.$('.g-view').removeClass('active');
             e.currentTarget.classList.add('active');
             this.nv.setSliceType(Number(e.currentTarget.dataset.view));
+            this._setSurfaceShader();
             this._syncUrl();
         },
         'click .g-zoom': function (e) {
@@ -81,6 +87,7 @@ const LayerView = View.extend({
             const layer = this._layerOf(e);
             const frame = Math.round(Number(e.currentTarget.value));
             layer.frame = Math.min(Math.max(frame || 1, 1), layer.volume.nFrame4D) - 1;
+            this._cancelIsolation(layer); // l'isolamento vale per le etichette del frame di prima
             this._renderList();
             this._refresh();
         },
@@ -124,7 +131,9 @@ const LayerView = View.extend({
             this._refresh();
         },
         'change .g-kind': function (e) {
-            this._layerOf(e).kind = e.currentTarget.value;
+            const layer = this._layerOf(e);
+            layer.kind = e.currentTarget.value;
+            this._resetLegend(layer);
             this._renderList();
             this._refresh();
         },
@@ -149,8 +158,54 @@ const LayerView = View.extend({
         },
         'click .g-remove': function (e) {
             const [layer] = this.layers.splice(this._indexOf(e), 1);
-            this.nv.removeVolume(layer.volume);
+            this.nv.removeVolume(layer.shown);
             this._update();
+        },
+        'click .g-legend-toggle': function (e) {
+            const layer = this._layerOf(e);
+            layer.legendOpen = !layer.legendOpen;
+            this._renderList();
+            this._layerEl(layer).find('.g-legend-toggle').trigger('focus'); // il ridisegno non fa perdere il focus
+        },
+        'input .g-legend-search': function (e) {
+            const layer = this._layerOf(e);
+            layer.legendQuery = e.currentTarget.value;
+            this._syncLegend(layer);
+        },
+        'click .g-legend-vis': function (e) {
+            const layer = this._layerOf(e);
+            const label = this._labelOf(e);
+            if (layer.hidden.has(label)) {
+                layer.hidden.delete(label);
+            } else {
+                layer.hidden.add(label);
+            }
+            this._legendChanged(layer);
+        },
+        'click .g-legend-name': function (e) {
+            this._isolate(this._layerOf(e), this._labelOf(e));
+        },
+        'click .g-legend-all': function (e) {
+            this._legendBulk(this._layerOf(e), 'show');
+        },
+        'click .g-legend-none': function (e) {
+            this._legendBulk(this._layerOf(e), 'hide');
+        },
+        'click .g-legend-only': function (e) {
+            this._legendBulk(this._layerOf(e), 'only');
+        },
+        'click .g-legend-export': function (e) {
+            this._exportLegend(this._layerOf(e));
+        },
+        'click .g-lut-choose': function (e) {
+            this._chooseLut(this._layerOf(e));
+        },
+        'click .g-lut-reset': function (e) {
+            const layer = this._layerOf(e);
+            Object.assign(layer, { table: layer.defaultTable, lutItemId: undefined, lutName: null, lutError: null, lutNote: null });
+            this._resetLegend(layer);
+            this._update();
+            this._syncUrl();
         },
     },
 
@@ -229,6 +284,11 @@ const LayerView = View.extend({
             return;
         }
         this._restoreView();
+        for (const layer of this.layers) {
+            if (layer.lutItemId) {
+                this._loadLut(layer, layer.lutItemId);
+            }
+        }
         if (this._failed) {
             this._status(this._failed);
         }
@@ -282,10 +342,7 @@ const LayerView = View.extend({
             id: l.id,
             name: l.name,
             path: relPath(l.context.chain, this.dataset),
-            state: {
-                colormap: l.colormap, kind: l.kind, opacity: l.opacity, visible: l.visible, outline: l.outline,
-                frame: l.frame,
-            },
+            state: layerViewState(l),
         }));
         const { kept, missing } = switchLayers(present, this.memory.missing, this.current, target, candidates);
         const label = [target.sub, target.ses].filter(Boolean).join(' ');
@@ -444,7 +501,8 @@ const LayerView = View.extend({
             }
             this._clearSurface(s);
             this.nv.addMesh(mesh);
-            this.nv.setMeshShader(mesh.id, 'Crosscut');
+            this.nv.setMeshShader(mesh.id, this._surfaceShaderName());
+            this.nv.opts.meshXRay = this._surfaceShaderName() === 'Phong' ? 0.4 : 0;
             this.nv.setMeshThicknessOn2D(0.5); // fetta di 0,5 mm attorno al piano
             Object.assign(s, { mesh, baseId: base.id });
             this._surfaceErrors.delete(s.id);
@@ -459,6 +517,27 @@ const LayerView = View.extend({
         if (!this._destroyed) {
             this._applySurfaces();
         }
+    },
+
+    /**
+     * Crosscut disegna solo l'intersezione con i piani delle fette: giusto in 2D, ma in 3D la superficie sparisce.
+     * Nella sola vista 3D si usa lo shader pieno di NiiVue. shortcut: nella griglia con il riquadro 3D resta
+     * Crosscut (lo shader e' per mesh, non per riquadro); se serve, un secondo mesh per il 3D.
+     */
+    _surfaceShaderName: function () {
+        return this.nv.opts.sliceType === NIFTI_CONFIG.SLICE_TYPES.render ? 'Phong' : 'Crosscut';
+    },
+
+    _setSurfaceShader: function () {
+        const name = this._surfaceShaderName();
+        // in 3D il volume coprirebbe le superfici, che stanno dentro: si vedono in trasparenza (x-ray di NiiVue)
+        this.nv.opts.meshXRay = name === 'Phong' ? 0.4 : 0;
+        for (const s of this.surfaces || []) {
+            if (s.mesh) {
+                this.nv.setMeshShader(s.mesh.id, name);
+            }
+        }
+        this.nv.drawScene();
     },
 
     _clearSurface: function (s) {
@@ -732,10 +811,58 @@ const LayerView = View.extend({
     _renderList: function () {
         // la vista affiancata per ora mostra solo immagini (niente label): il pulsante resta spento con altri strati
         this.$('.g-side').prop('disabled', !this.layers.length || this.layers.some((l) => l.kind !== 'image'));
+        for (const layer of this.layers.filter((l) => l.kind !== 'image')) {
+            this._prepareLegend(layer);
+        }
+        // il ridisegno ricrea la lista: si ricordano lo scroll di ogni legenda e l'elemento con il focus
+        const scrolls = new Map();
+        this.$('.g-layer').each((_, el) => {
+            const scroll = el.querySelector('.g-legend-scroll');
+            if (scroll) {
+                scrolls.set(el.dataset.id, scroll.scrollTop); // per id: dopo Move o Remove resta sul proprio strato
+            }
+        });
+        const list = this.$('.g-layer-list')[0];
+        const active = document.activeElement;
+        const focus = active && list.contains(active) ? this._focusKey(active) : null;
         this.$('.g-layer-list').html(LayerListTemplate({ layers: this.layers, kinds: KINDS, colormaps: COLORMAPS }));
+        this.layers.forEach((layer, i) => {
+            if (layer.kind !== 'image') {
+                this._paintLegend(layer, this.$('.g-layer').eq(i));
+            }
+        });
+        this.$('.g-layer').each((_, el) => {
+            const scroll = el.querySelector('.g-legend-scroll');
+            if (scroll && scrolls.has(el.dataset.id)) {
+                scroll.scrollTop = scrolls.get(el.dataset.id);
+            }
+        });
+        if (focus) {
+            this._restoreFocus(focus);
+        }
         this.$('.g-outline').prop('disabled', !!this._outlineUnsupported);
         // una riga per strato piu' le coordinate
         this.$('.g-nifti-layers-cursor').css('height', `${(this.layers.length + 1) * 1.5}em`);
+    },
+
+    /** Posto di un elemento con il focus nella lista: strato, classe `g-...` e, per una riga, l'etichetta. */
+    _focusKey: function (el) {
+        const $el = $(el);
+        return {
+            // per id e non per posizione: dopo Remove o Move il focus non deve finire su un altro strato
+            layer: String($el.closest('.g-layer').attr('data-id')),
+            cls: Array.from(el.classList).find((c) => c.startsWith('g-')) || null,
+            label: $el.closest('tr').data('label') ?? null,
+        };
+    },
+
+    _restoreFocus: function ({ layer, cls, label }) {
+        if (!cls) {
+            return;
+        }
+        const $layer = this.$('.g-layer').filter((_, el) => el.dataset.id === layer);
+        const row = label === null ? '' : `.g-legend-row[data-label="${label}"] `;
+        $layer.find(`${row}.${cls}`).first().trigger('focus');
     },
 
     _renderCandidates: function () {
@@ -762,6 +889,195 @@ const LayerView = View.extend({
 
     _status: function (text) {
         this.$('.g-nifti-layers-status').text(text);
+    },
+
+    /** Righe della legenda di uno strato, dal frame corrente; la LUT copre tutti i frame (vedi labelInfo). */
+    _prepareLegend: function (layer) {
+        const { frames, values } = labelInfo(layer.volume);
+        layer.legendTooMany = values.length > MAX_LEGEND_LABELS ? values.length : 0;
+        if (layer.legendTooMany) {
+            layer.legendRows = [];
+            layer.legendUnknown = 0;
+            return;
+        }
+        const stats = frames[Math.min(layer.frame, frames.length - 1)];
+        const table = layer.table || (layer.kind === 'freesurfer' ? freesurferTable : null);
+        layer.legendRows = legendEntries(stats, table, layer.volume.hdr.affine);
+        layer.legendUnknown = layer.legendRows.filter((r) => r.unknown).length;
+    },
+
+    /** Colore di ogni riga (un colore nero diventa visibile: vedi displayRgb). */
+    _paintLegend: function (layer, $layer) {
+        for (const row of layer.legendRows) {
+            const [r, g, b] = displayRgb(row, row.index);
+            $layer.find(`.g-legend-row[data-label="${row.index}"] .g-legend-swatch`).css('background', `rgb(${r}, ${g}, ${b})`);
+        }
+        this._syncLegend(layer, $layer);
+    },
+
+    _layerEl: function (layer) {
+        return this.$('.g-layer').eq(this.layers.indexOf(layer));
+    },
+
+    /** Stato della legenda sul posto (niente ricreazione: il focus da tastiera resta). */
+    _syncLegend: function (layer, $layer = this._layerEl(layer)) {
+        const query = layer.legendQuery || '';
+        const byLabel = new Map(layer.legendRows.map((r) => [r.index, r]));
+        $layer.find('.g-legend-row').each((_, tr) => {
+            const label = Number(tr.dataset.label);
+            const hidden = layer.hidden.has(label);
+            const $tr = $(tr);
+            $tr.toggleClass('g-hidden', hidden);
+            $tr.toggleClass('g-filtered-out', !matchesQuery(byLabel.get(label), query));
+            $tr.find('.g-legend-vis').attr('aria-pressed', String(hidden)).text(hidden ? 'Hidden' : 'Hide');
+            $tr.find('.g-legend-name').attr('aria-pressed', String(layer.isolated?.label === label));
+        });
+        const shown = layer.legendRows.filter((r) => r.unknown || !layer.hidden.has(r.index)).length;
+        const matches = layer.legendRows.filter((r) => matchesQuery(r, query)).length;
+        $layer.find('.g-legend-count').text(`${shown} of ${layer.legendRows.length} labels shown, ${matches} match the search`);
+    },
+
+    _labelOf: function (e) {
+        return Number($(e.currentTarget).closest('tr').data('label'));
+    },
+
+    /** Cambio di LUT o di tipo: nessuna etichetta nascosta, nessun isolamento. */
+    _resetLegend: function (layer) {
+        layer.hidden = new Set();
+        layer.isolated = null;
+    },
+
+    /** Annulla l'isolamento e ripristina le nascoste di prima. */
+    _cancelIsolation: function (layer) {
+        if (layer.isolated) {
+            layer.hidden = new Set(layer.isolated.saved);
+            layer.isolated = null;
+        }
+    },
+
+    /** Dopo un cambio di nascoste: l'isolamento non vale piu'. */
+    _legendChanged: function (layer) {
+        layer.isolated = null;
+        this._refresh();
+        this._syncLegend(layer);
+    },
+
+    /** Show / hide / isolate sulle etichette che corrispondono alla ricerca (le sconosciute restano sempre visibili). */
+    _legendBulk: function (layer, mode) {
+        const matched = new Set(layer.legendRows.filter((r) => matchesQuery(r, layer.legendQuery)).map((r) => r.index));
+        if (mode === 'only') {
+            layer.hidden = hiddenExcept(layer.legendRows, matched);
+        } else {
+            for (const row of layer.legendRows) {
+                if (!row.unknown && matched.has(row.index)) {
+                    if (mode === 'show') {
+                        layer.hidden.delete(row.index);
+                    } else {
+                        layer.hidden.add(row.index);
+                    }
+                }
+            }
+        }
+        this._legendChanged(layer);
+    },
+
+    /** Clic sul nome: isola l'etichetta e va al suo voxel piu' vicino al centroide; un secondo clic ripristina. */
+    _isolate: function (layer, label) {
+        if (layer.isolated?.label === label) {
+            layer.hidden = new Set(layer.isolated.saved);
+            layer.isolated = null;
+        } else {
+            const saved = layer.isolated ? layer.isolated.saved : new Set(layer.hidden);
+            layer.hidden = hiddenExcept(layer.legendRows, new Set([label]));
+            layer.isolated = { label, saved };
+            this._goToLabel(layer, label);
+        }
+        this._refresh();
+        this._syncLegend(layer);
+    },
+
+    _goToLabel: function (layer, label) {
+        const { volume, frame } = layer;
+        const { frames } = labelInfo(volume);
+        const stat = frames[Math.min(frame, frames.length - 1)].get(label);
+        if (!stat) {
+            return;
+        }
+        const { hdr } = volume;
+        const voxel = nearestLabelVoxel(volume.img, hdr.dims.slice(1, 4), frame, label, labelCentroidVoxel(stat),
+            hdr.scl_slope || 1, hdr.scl_inter || 0);
+        if (voxel) {
+            this._goTo(voxelToMm(hdr.affine, [voxel.i, voxel.j, voxel.k]), 'mm');
+        }
+    },
+
+    /** TSV della legenda (tutte le etichette, non solo le visibili): voxel e mm³ come sono nel file. */
+    _exportLegend: function (layer) {
+        const text = legendTsv(layer.legendRows.map((r) => ({
+            index: r.index,
+            name: r.name ?? `Label ${r.index}`,
+            voxels: r.voxels,
+            volume_mm3: r.mm3.toFixed(3),
+        })));
+        const entities = bidsEntities([layer.name, ...layer.context.chain.map((c) => c.name)]);
+        const desc = /desc-([A-Za-z0-9]+)/.exec(layer.name)?.[1];
+        const url = URL.createObjectURL(new Blob([text], { type: 'text/tab-separated-values' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = legendFileName(entities, desc);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+
+    /** Scelta di una LUT da un item Girder con il selettore del core. */
+    _chooseLut: function (layer) {
+        const widget = new BrowserWidget({
+            parentView: this,
+            titleText: 'Choose a label table (LUT)',
+            helpText: 'Pick the item that holds the LUT: a dseg.tsv, an ITK-SNAP label file or a FreeSurferColorLUT.txt.',
+            submitText: 'Use this LUT',
+            selectItem: true,
+            showItems: true,
+            validate: (model) => (model ? undefined : 'Select an item.'),
+        });
+        this.listenTo(widget, 'g:saved', (item) => this._loadLut(layer, item.id, item.get('name')));
+        widget.setElement($('#g-dialog-container')).render();
+    },
+
+    /** Legge la LUT di un item: se e' valida sostituisce la tabella dello strato, altrimenti dice perche'. */
+    _loadLut: async function (layer, itemId, name) {
+        let text;
+        try {
+            text = await itemText(itemId);
+        } catch (e) {
+            if (!this._destroyed) {
+                layer.lutError = `Could not read the LUT item (${[401, 403].includes(e.status) ? 'access denied' : e.message || 'request failed'}).`;
+                this._renderList();
+            }
+            return;
+        }
+        if (this._destroyed) {
+            return;
+        }
+        const parsed = parseLut(text);
+        if (!parsed.table.size) {
+            const first = parsed.errors[0];
+            layer.lutError = `Not a valid LUT: ${first?.reason || 'no entries'}${first?.line ? ` (line ${first.line})` : ''}.`;
+            this._renderList();
+            return;
+        }
+        Object.assign(layer, {
+            table: parsed.table,
+            lutItemId: itemId,
+            lutName: name || 'from item',
+            lutError: null,
+            lutNote: parsed.errors.length ? `${parsed.errors.length} line(s) of the LUT skipped` : null,
+        });
+        this._resetLegend(layer);
+        this._update();
+        this._syncUrl();
     },
 
     _indexOf: function (e) {

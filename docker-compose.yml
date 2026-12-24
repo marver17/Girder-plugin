@@ -1,3 +1,11 @@
+# Log dei container ruotati (10 MB x 3): senza limite il json-file cresce senza fine
+# (i plugin_tests creano e cancellano un DB per test: il log di mongod era arrivato a ~10 GB)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # MongoDB per Girder
   mongodb:
@@ -15,12 +23,7 @@ services:
       nofile:
         soft: 64000
         hard: 64000
-    # i plugin_tests creano e cancellano un DB per test: senza limite il log di mongod arrivava a ~10 GB
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
     restart: unless-stopped
     ports:
       - "127.0.0.1:27017:27017" # solo localhost in produzione
@@ -70,6 +73,7 @@ services:
 
   # Girder Development
   girder:
+    logging: *logging
     build:
       context: .
       dockerfile: Dockerfile
@@ -119,6 +123,7 @@ services:
   # Stessa immagine e stessi volumi di 'girder': i task 'local' hanno bisogno del
   # DB e dell'assetstore. Non va mai spostato su un nodo remoto.
   girder-worker:
+    logging: *logging
     image: girder-dev:latest
     container_name: girder-dev-worker
     networks:
@@ -146,6 +151,7 @@ services:
   # DIADEMA – worker MRIQC (F1.g): Girder gli consegna i job con POST http://diadema-pull-worker:8000/jobs.
   # MRIQC stabile (hive-worker/mriqc.Dockerfile); registrare l'URL nella pagina admin DIADEMA e copiare il secret in DIADEMA_WORKER_SECRET.
   diadema-pull-worker:
+    logging: *logging
     build:
       context: .
       dockerfile: hive-worker/mriqc.Dockerfile
@@ -172,6 +178,7 @@ services:
   # Registrarlo nella pagina admin con URL http://bids-validator-worker:8000 e tool bids-validator,
   # copiare il secret in BIDS_VALIDATOR_WORKER_SECRET, poi Test e Approve del manifest.
   bids-validator-worker:
+    logging: *logging
     build:
       context: .
       dockerfile: bids-validator-worker/Dockerfile
@@ -195,6 +202,7 @@ services:
   # Registrarlo nella pagina admin con URL http://freesurfer-hive-worker:8000 e tool freesurfer, copiare il
   # secret in FREESURFER_WORKER_SECRET, poi Test e Approve: senza Approve freesurfer non si lancia.
   freesurfer-hive-worker:
+    logging: *logging
     profiles: [freesurfer]
     build:
       context: .
@@ -219,6 +227,7 @@ services:
   # Registrarlo nella pagina admin con URL http://lstai-hive-worker:8000 e tool lstai, copiare il secret in
   # LSTAI_WORKER_SECRET, poi Test e Approve.
   lstai-hive-worker:
+    logging: *logging
     profiles: [lstai]
     build:
       context: .

@@ -1,4 +1,5 @@
 /** Logica pura del viewer a strati (nessun import girder/niivue): testabile con `node --test`. */
+import { displayRgb } from './labels.js';
 
 export const VOLUME_RE = /\.(nii|nii\.gz|mgz)$/i;
 export const MAX_LAYERS = 8;
@@ -30,32 +31,6 @@ export function sidecarTsvName(name) {
     return name.replace(VOLUME_RE, '.tsv');
 }
 
-/** dseg.tsv BIDS -> Map(indice -> {name, rgb|null}). */
-export function parseDsegTsv(text) {
-    const [header = [], ...rows] = String(text).split(/\r?\n/).map((l) => l.split('\t'));
-    const [iIndex, iName, iColor] = ['index', 'name', 'color'].map((k) => header.indexOf(k));
-    const table = new Map();
-    if (iIndex < 0 || iName < 0) {
-        return table;
-    }
-    for (const row of rows) {
-        const index = Number(row[iIndex]);
-        if (!row[iName] || row[iIndex] === '' || !Number.isInteger(index)) {
-            continue;
-        }
-        const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(row[iColor] || '');
-        table.set(index, { name: row[iName], rgb: hex ? hex.slice(1).map((h) => parseInt(h, 16)) : null });
-    }
-    return table;
-}
-
-/** Colore stabile e ben separato per un'etichetta senza colore proprio (angolo aureo). */
-function genericColor(label) {
-    const hue = ((label * 137.508) % 360) / 60;
-    const x = Math.round(255 * (1 - Math.abs((hue % 2) - 1)));
-    return [[255, x, 40], [x, 255, 40], [40, 255, x], [40, x, 255], [x, 40, 255], [255, 40, x]][Math.floor(hue)];
-}
-
 /**
  * LUT per le sole etichette presenti nel volume, nel formato di niivue ({R,G,B,A,I}) piu' `names`.
  * `table` e' una Map(indice -> {name, rgb}) (FreeSurfer o dseg.tsv), anche assente.
@@ -65,7 +40,7 @@ export function buildLabelLut(values, table) {
     const lut = { R: [], G: [], B: [], A: [], I, names: new Map() };
     for (const label of I) {
         const entry = table?.get(label);
-        const [r, g, b] = entry?.rgb || genericColor(label);
+        const [r, g, b] = displayRgb(entry, label);
         lut.R.push(r);
         lut.G.push(g);
         lut.B.push(b);
@@ -84,8 +59,9 @@ export function round4(value) {
 
 /** Uno strato nel formato di `layers=` dell'URL (campi in ordine fisso, vedi parseViewState). */
 export function layerParam(l) {
-    return [l.colormap, l.window, l.level, l.opacity, l.kind, Number(l.outline), Number(l.visible),
-        ...(l.frame ? [l.frame] : [])].join(',');
+    // con una LUT scelta il campo frame c'e' sempre (0 = primo frame), poi l'id della LUT
+    const tail = l.lutItemId ? [l.frame || 0, l.lutItemId] : l.frame ? [l.frame] : [];
+    return [l.colormap, l.window, l.level, l.opacity, l.kind, Number(l.outline), Number(l.visible), ...tail].join(',');
 }
 
 /**
@@ -127,7 +103,7 @@ export function parseTriple(text) {
 export function parseViewState(params) {
     const number = (v) => (v === undefined || v === '' ? NaN : Number(v));
     const layers = (params.layers ? String(params.layers).split('~') : []).slice(0, MAX_LAYERS).map((text) => {
-        const [colormap, window, level, opacity, kind, outline, visible, frame] = text.split(',');
+        const [colormap, window, level, opacity, kind, outline, visible, frame, lutItemId] = text.split(',');
         const layer = { outline: outline === '1', visible: visible !== '0' };
         if (COLORMAPS.includes(colormap)) {
             layer.colormap = colormap;
@@ -146,6 +122,9 @@ export function parseViewState(params) {
         }
         if (Number.isInteger(number(frame)) && number(frame) > 0) {
             layer.frame = number(frame); // il limite superiore dipende dal volume
+        }
+        if (/^[0-9a-f]{24}$/i.test(lutItemId ?? '')) {
+            layer.lutItemId = lutItemId; // LUT scelta da un item Girder: caricata dal viewer
         }
         return layer;
     });
@@ -328,7 +307,8 @@ export function relPath(chain, { root, base }) {
 
 /**
  * Valori di un volume di etichette come Int16/Uint16 (il contorno di NiiVue non funziona con int32 e float),
- * o null se non sono interi che stanno in 16 bit.
+ * o null se non sono interi che stanno in 16 bit. Senza perdita: si applica sul posto al volume in cache, condiviso
+ * con le altre viste (gli arrotondati per la legenda li fa la copia di shownVolume).
  */
 export function toLabel16(img, slope = 1, inter = 0) {
     let min = 0;
@@ -361,8 +341,10 @@ export function toLabel16(img, slope = 1, inter = 0) {
 /** Etichette int32/float a 16 bit, sul volume dato: conversione senza perdita (se possibile), una volta per volume. */
 export function asLabel16(volume) {
     const { hdr } = volume;
-    // 2 uint8, 4 int16, 512 uint16: gia' adatti
-    if (![2, 4, 512].includes(hdr.datatypeCode) && !volume.label16Done) {
+    // con scala i valori letti devono essere quelli scalati (la LUT e la legenda li usano): si converte anche uint8/int16
+    const scaled = (hdr.scl_slope || 1) !== 1 || !!hdr.scl_inter;
+    // 2 uint8, 4 int16, 512 uint16: gia' adatti senza scala
+    if ((scaled || ![2, 4, 512].includes(hdr.datatypeCode)) && !volume.label16Done) {
         volume.label16Done = true; // anche quando non si converte: niente nuova scansione a ogni ridisegno
         const img = toLabel16(volume.img, hdr.scl_slope, hdr.scl_inter);
         if (img) {
@@ -385,6 +367,33 @@ export function sharedCopy(volume) {
     const copy = Object.create(volume);
     copy.hdr = { ...volume.hdr };
     return copy;
+}
+
+/**
+ * Parametri di visualizzazione di uno strato che passano al soggetto successivo (cambio soggetto/sessione), LUT
+ * compresa: la LUT scelta da un item resta valida anche nella sessione nuova.
+ */
+export function layerViewState(l) {
+    return {
+        colormap: l.colormap, kind: l.kind, opacity: l.opacity, visible: l.visible, outline: l.outline,
+        frame: l.frame, lutItemId: l.lutItemId,
+    };
+}
+
+/**
+ * Nomi che un file sidecar (es. dseg.tsv) puo' avere nelle cartelle superiori, dal piu' specifico al piu' generico
+ * (ereditarieta' BIDS): prima via sub-/ses-, poi le altre entita' da sinistra, fino al solo suffisso.
+ */
+export function sidecarCandidates(tsvName) {
+    const parts = tsvName.replace(/\.tsv$/, '').split('_');
+    const suffix = parts.pop();
+    const noSubSes = parts.filter((p) => !/^(sub|ses)-/.test(p));
+    const lists = [parts, noSubSes];
+    for (let i = 1; i < noSubSes.length; i++) {
+        lists.push(noSubSes.slice(i));
+    }
+    lists.push([]);
+    return [...new Set(lists.map((l) => [...l, suffix].join('_') + '.tsv'))];
 }
 
 /** Lettera (minuscola) di una scorciatoia, o null se l'evento e' digitazione o una combinazione. */

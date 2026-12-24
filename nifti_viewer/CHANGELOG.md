@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Layer viewer: label legend for label layers (search by name or index, Show/Hide matches, "Show only matches",
+  `unknown N` always shown, click a name to isolate the label and go to its nearest voxel, voxel and mm³ per label,
+  export TSV with `voxel count, not aseg.stats`). Hidden labels stay out of the URL.
+- Layer viewer: a label table (LUT) can be chosen from a Girder item (`lutItemId` in the URL, per layer); dseg.tsv is
+  also looked up in parent folders (BIDS inheritance). Invalid tables show the reason and the skipped lines.
+- Layer viewer: with outline on, hidden labels use a masked copy of the volume (NiiVue draws the outline even at alpha 0).
+- Layer viewer: the label legend is not built above 2000 distinct values ("Too many distinct values for a label
+  legend (N)"); the buttons have fixed `Hide <name>` / `Isolate <name>` labels and report their state with `aria-pressed`.
+- Layer viewer: a dseg.tsv found in a parent folder is looked up by BIDS name (`desc-aseg_dseg.tsv`, `dseg.tsv`) up to the
+  dataset root; a file that exists but cannot be read is reported as a warning, not skipped silently.
 - Layer viewer (`#nifti/compare?items=<id1>,<id2>,...`, first item is the base): NIfTI/MGZ overlays,
   label maps (FreeSurfer LUT, generic, BIDS `*_dseg.tsv`), multiplanar/3D views, "Add layer" button.
 - Layer viewer: subject/session selector with search and previous/next (keys P/N); layers are matched by BIDS
@@ -27,6 +37,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
   are not in the panels yet (the 3D button is disabled there; 3D stays in the single view).
 
 ### Fixed
+- Layer viewer: FreeSurfer surfaces in the 3D view are drawn whole and seen through the volume (they showed only
+  the slice-plane outlines); 2D views keep the outlines. Label layers with non-integer scaling are coloured by their
+  rounded values, as in the legend. In the 4-views grid the 3D tile still shows the outlines.
+- Layer viewer: labels with scale (slope/inter not 1/0) on uint8/int16/uint16 are read as scaled values, so the
+  legend, the mask of hidden labels and the cursor agree; a float label rounds the same way everywhere.
+- Layer viewer: the LUT chosen from an item stays when switching subject or session.
+- Layer viewer: hidden labels and isolation reset when the LUT or the layer type changes, and isolation ends when the
+  4D frame changes (the hidden labels of before come back).
+- Layer viewer: redrawing the layer list keeps the legend scroll position and the keyboard focus.
+- Layer viewer: TSV export protects names that start with a quote followed by a formula (`"=...`).
 - Side by side: closing a panel while its volumes load no longer breaks it; the last filled panel closed leaves
   the link without the closed panel; the same item cannot be added twice to a panel; a failed load clears the
   panel status; the 4D arrows, M, V and double click work per panel as in the single viewer.

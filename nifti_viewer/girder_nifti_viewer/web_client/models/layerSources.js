@@ -1,7 +1,8 @@
 /** Ricerca dei volumi sovrapponibili a un item. I permessi li applica il core: si vede solo il leggibile. */
 import { restRequest } from '@girder/core/rest';
 
-import { VOLUME_RE, bidsEntities, findDataset, relPath } from '../utils/layers';
+import { VOLUME_RE, bidsEntities, findDataset, relPath, sidecarTsvName } from '../utils/layers';
+import { loadVolume } from './volumeCache';
 import { inSession, isSurface } from '../utils/surfaces';
 
 const MAX_DEPTH = 4;
@@ -212,4 +213,20 @@ export async function sidecarText(folderId, name) {
     return file
         ? Promise.resolve(restRequest({ url: `file/${file._id}/download`, dataType: 'text', error: null }))
         : null;
+}
+
+/**
+ * Contesto, volume e tabella di un item, per uno strato. Lancia se non si carica (file mancante, permessi, rete).
+ * Il tsv dei nomi si legge solo per le segmentazioni BIDS (`*_dseg`): una richiesta in meno per gli altri.
+ */
+export async function loadLayer(itemId) {
+    const context = await itemContext(itemId);
+    const file = await volumeFile(itemId);
+    if (!file) {
+        throw new Error('no NIfTI/MGZ file in the item');
+    }
+    const volume = await loadVolume(file);
+    const tsv = /_dseg\./.test(file.name)
+        ? await sidecarText(context.item.folderId, sidecarTsvName(file.name)).catch(() => null) : null;
+    return { id: itemId, context, file, volume, tsv };
 }

@@ -5,6 +5,7 @@ import {
     boundingBox, boxesOverlap, buildLabelLut, bidsEntities, compareRoute, moveLayer,
     parseCompareItems, parseDsegTsv, segmentationKind, sidecarTsvName,
     fileVoxel, voxelToMm, voxelValue, parseViewState, parseTriple, freesurferPreset, keyStep, round4, remapLayers, sharedSpace, findDataset, relPath, toLabel16, shortcutKey, decodedBytes, trimLru, switchLayers, addVolumes, MAX_LAYERS,
+    asLabel16, sharedCopy,
 } from '../utils/layers.js';
 
 const A = 'a'.repeat(24);
@@ -307,4 +308,20 @@ test('frame 4D nell\'URL: andata e ritorno', () => {
 
 test('float con sfondo NaN: non convertito', () => {
     assert.equal(toLabel16(Float32Array.from([NaN, 1, 2])), null);
+});
+
+test('etichette int32 convertite su una copia: cache e copie precedenti restano coerenti', () => {
+    const hdr = () => ({ datatypeCode: 8, numBitsPerVoxel: 32, scl_slope: 1, scl_inter: 0 });
+    const cache = { img: Int32Array.from([0, 17, 2035]), hdr: hdr() };
+    const imageCopy = sharedCopy(cache); // immagine di un altro pannello, fatta prima della conversione
+    const labelCopy = sharedCopy(cache);
+    asLabel16(labelCopy);
+    assert.ok(labelCopy.img instanceof Int16Array);
+    assert.equal(labelCopy.hdr.datatypeCode, 4);
+    // la cache e la copia precedente non cambiano: img e hdr restano int32
+    assert.ok(cache.img instanceof Int32Array);
+    assert.equal(cache.hdr.datatypeCode, 8);
+    assert.equal(cache.label16Done, undefined);
+    assert.ok(imageCopy.img instanceof Int32Array);
+    assert.equal(imageCopy.hdr.datatypeCode, 8);
 });

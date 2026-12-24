@@ -82,6 +82,12 @@ export function round4(value) {
     return Number(value.toPrecision(4));
 }
 
+/** Uno strato nel formato di `layers=` dell'URL (campi in ordine fisso, vedi parseViewState). */
+export function layerParam(l) {
+    return [l.colormap, l.window, l.level, l.opacity, l.kind, Number(l.outline), Number(l.visible),
+        ...(l.frame ? [l.frame] : [])].join(',');
+}
+
 /**
  * Route del confronto; `state` (solo parametri di visualizzazione) e' {view, at, layers[], surfaces?} nell'ordine
  * di itemIds. `surfaces` sono gli id delle superfici accese: anche `[]` (tutte spente) va scritto.
@@ -89,9 +95,7 @@ export function round4(value) {
 export function compareRoute(itemIds, state) {
     let route = `nifti/compare?items=${itemIds.join(',')}`;
     if (state) {
-        const layers = state.layers.map((l) => [l.colormap, l.window, l.level, l.opacity, l.kind,
-            Number(l.outline), Number(l.visible), ...(l.frame ? [l.frame] : [])].join(','));
-        route += `&view=${state.view}${state.at ? `&at=${state.at.join(',')}` : ''}&layers=${layers.join('~')}`;
+        route += `&view=${state.view}${state.at ? `&at=${state.at.join(',')}` : ''}&layers=${state.layers.map(layerParam).join('~')}`;
         if (state.surfaces) {
             route += `&surfaces=${state.surfaces.join(',')}`;
         }
@@ -159,8 +163,8 @@ export function voxelToMm(affine, ijk) {
     return [0, 1, 2].map((r) => affine[r][0] * ijk[0] + affine[r][1] * ijk[1] + affine[r][2] * ijk[2] + affine[r][3]);
 }
 
-/** Voxel del file (ordine dell'header, non la griglia RAS di NiiVue) che contiene il punto `mm`. */
-export function fileVoxel(affine, mm) {
+/** Voxel continuo (non arrotondato, ordine dell'header) del punto `mm`: inversa dell'affine 4x4. */
+export function mmToVoxel(affine, mm) {
     const [[a, b, c], [d, e, f], [g, h, i]] = affine;
     const inv = [
         [e * i - f * h, c * h - b * i, b * f - c * e],
@@ -169,7 +173,12 @@ export function fileVoxel(affine, mm) {
     ];
     const det = a * inv[0][0] + b * inv[1][0] + c * inv[2][0];
     const delta = [0, 1, 2].map((r) => mm[r] - affine[r][3]);
-    return inv.map((row) => Math.round((row[0] * delta[0] + row[1] * delta[1] + row[2] * delta[2]) / det));
+    return inv.map((row) => (row[0] * delta[0] + row[1] * delta[1] + row[2] * delta[2]) / det);
+}
+
+/** Voxel del file (ordine dell'header, non la griglia RAS di NiiVue) che contiene il punto `mm`. */
+export function fileVoxel(affine, mm) {
+    return mmToVoxel(affine, mm).map((v) => Math.round(v));
 }
 
 /** Valore (primo frame) al voxel del file, o null se fuori dal volume. */
@@ -270,9 +279,12 @@ export function remapLayers(layers, from, to, candidates) {
 }
 
 /** Vero solo se i due nomi dichiarano lo stesso `space-`: allora i mm sono confrontabili. */
+export function spaceOf(name) {
+    return /(?:^|_)space-([A-Za-z0-9]+)/.exec(name)?.[1] ?? null;
+}
+
 export function sharedSpace(a, b) {
-    const space = (name) => /(?:^|_)space-([A-Za-z0-9]+)/.exec(name)?.[1];
-    return !!space(a) && space(a) === space(b);
+    return !!spaceOf(a) && spaceOf(a) === spaceOf(b);
 }
 
 const SUBJECT_DIR = /^sub-[A-Za-z0-9]+$/;
@@ -344,6 +356,35 @@ export function toLabel16(img, slope = 1, inter = 0) {
         out[i] = img[i] * (slope || 1) + (inter || 0);
     }
     return out;
+}
+
+/** Etichette int32/float a 16 bit, sul volume dato: conversione senza perdita (se possibile), una volta per volume. */
+export function asLabel16(volume) {
+    const { hdr } = volume;
+    // 2 uint8, 4 int16, 512 uint16: gia' adatti
+    if (![2, 4, 512].includes(hdr.datatypeCode) && !volume.label16Done) {
+        volume.label16Done = true; // anche quando non si converte: niente nuova scansione a ogni ridisegno
+        const img = toLabel16(volume.img, hdr.scl_slope, hdr.scl_inter);
+        if (img) {
+            volume.img = img;
+            hdr.datatypeCode = img instanceof Int16Array ? 4 : 512;
+            hdr.numBitsPerVoxel = 16;
+            hdr.scl_slope = 1;
+            hdr.scl_inter = 0;
+        }
+    }
+}
+
+/**
+ * Copia di un volume per un altro viewer: condivide l'array dei voxel (niente memoria in piu'), ma colormap, cal_min
+ * e opacita' sono proprie. Le proprieta' non assegnate sulla copia (img, hdr) restano quelle del volume in cache:
+ * per convertire un'etichetta si assegna sulla copia (asLabel16 su copia), altrimenti le copie fatte prima
+ * leggerebbero un array di tipo diverso dal loro hdr.
+ */
+export function sharedCopy(volume) {
+    const copy = Object.create(volume);
+    copy.hdr = { ...volume.hdr };
+    return copy;
 }
 
 /** Lettera (minuscola) di una scorciatoia, o null se l'evento e' digitazione o una combinazione. */

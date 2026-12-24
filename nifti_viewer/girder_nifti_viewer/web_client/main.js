@@ -12,7 +12,9 @@ import router from '@girder/core/router';
 
 import NiftiView from './views/NiftiView';
 import LayerView from './views/LayerView';
+import PanelGridView from './views/PanelGridView';
 import { VOLUME_RE, compareRoute, parseCompareItems, parseViewState } from './utils/layers';
+import { panelsFromParams } from './utils/panels';
 import ParseNiftiItemTemplate from './templates/parseNiftiItem.pug';
 
 wrap(ItemView, 'render', function (render) {
@@ -54,6 +56,12 @@ wrap(ItemView, 'render', function (render) {
 
 // `#nifti/compare?items=id1,id2`: nell'URL solo id di item, i permessi li applica il server
 router.route('nifti/compare', 'niftiCompare', (params) => {
+    // `panels=` (vista affiancata) comanda sul confronto a pannello singolo, come nel link
+    if (params.panels !== undefined) {
+        const { view, at } = parseViewState(params);
+        events.trigger('g:navigateTo', PanelGridView, { specs: panelsFromParams(params), view, at });
+        return;
+    }
     events.trigger('g:navigateTo', LayerView, {
         itemIds: parseCompareItems(params.items),
         viewState: parseViewState(params),
@@ -66,7 +74,7 @@ ItemView.prototype.events['click .g-nifti-parse-item'] = function () {
         url: `item/${this.model.id}/parseNifti`,
         error: null
     })
-        .done((resp) => {
+        .done(() => {
             // Show success message
             events.trigger('g:alert', {
                 icon: 'ok',

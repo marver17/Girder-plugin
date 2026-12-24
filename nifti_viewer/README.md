@@ -148,6 +148,22 @@ If a file is not automatically processed:
 Use **Add layer** in the NIfTI viewer of an item (or **Open in layer viewer** for `.mgz` items), or open
 `#nifti/compare?items=<itemId>,<itemId>` (first item is the base, at most 8). Volumes offered are those of
 the same folder, BIDS session and `derivatives/*/` folders that the current user can read.
+
+### Side-by-side view
+
+**Side by side** (in the layer viewer toolbar, enabled when every layer is an image) opens up to 4 panels, each with
+its own images, visibility, colormap, window/level and opacity. Every panel has a subject/session picker: it only
+chooses which volume to add from another subject, it never moves the layers already shown. The link is
+`#nifti/compare?panels=<id,id:layers>|<id>:<layers>&view=<n>&at=<x,y,z>`, with panels separated by `|` and layers
+written as in `layers=`; `view` and `at` are global. A panel with no layer is not written in the link.
+
+- Same subject (or the same `space-`): the cursor is shared in mm.
+- Different subjects: the cursor follows the relative position of the volume (fraction of the base volume), and a
+  warning says so.
+- **Single view** returns to the layer viewer with the layers of the first panel.
+
+Not in the side-by-side view yet: surfaces, label maps, subject change of a whole layer set, remembered layers, zoom
+and the 3D render inside each panel.
 Controls on the canvas:
 
 | Input | Action |

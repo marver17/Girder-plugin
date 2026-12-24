@@ -41,20 +41,23 @@ const SubjectPicker = View.extend({
         },
     },
 
-    initialize: function ({ root, current, onSelect }) {
+    // keys: P/N per il soggetto precedente/successivo; i pannelli della vista affiancata ne hanno piu' d'uno, senza
+    initialize: function ({ root, current, onSelect, keys = true }) {
         this.root = root;
         this.current = current;
         this.onSelect = onSelect;
         this.search = subjectSearch(root);
         this.sessions = [];
-        this._keys = (e) => {
+        this._keys = keys ? (e) => {
             const delta = { p: -1, n: 1 }[shortcutKey(e)];
             if (delta && !$('.modal.in').length) {
                 this._step(delta);
             }
-        };
-        // in cattura: sul canvas il viewer ferma la propagazione dei tasti
-        document.addEventListener('keydown', this._keys, true);
+        } : null;
+        if (this._keys) {
+            // in cattura: sul canvas il viewer ferma la propagazione dei tasti
+            document.addEventListener('keydown', this._keys, true);
+        }
         this.render();
     },
 
@@ -174,7 +177,9 @@ const SubjectPicker = View.extend({
 
     destroy: function () {
         this._destroyed = true;
-        document.removeEventListener('keydown', this._keys, true);
+        if (this._keys) {
+            document.removeEventListener('keydown', this._keys, true);
+        }
         View.prototype.destroy.apply(this, arguments);
     },
 });

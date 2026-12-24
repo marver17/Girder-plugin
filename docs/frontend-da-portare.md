@@ -48,7 +48,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Indietro del browser riporta al soggetto precedente con i suoi strati | in corso | |
 | Strati richiesti ricordati: uno strato assente in una sessione non si perde, torna appena un soggetto successivo lo ha | pianificato | Decisione dell'utente 2026-12-24; serve alla rassegna QC |
 | Cursore relativo fra soggetti con avviso; in mm solo per lo stesso soggetto o uno `space-` comune | deciso | |
-| Vista affiancata (pannelli con immagini diverse e cursore comune) | pianificato | Passi 4-7 di #41; un NVImage per pannello con `Object.create(vol)` + `hdr` proprio |
+| Vista affiancata (pannelli con immagini diverse e cursore comune) | primo giro fatto | Immagini nei pannelli (max 4), cursore in mm per lo stesso soggetto, relativo con avviso per soggetti diversi; escluse superfici, label, cambio soggetto, strati ricordati, 3D e zoom nei pannelli. Passi 4-7 di #41; un NVImage per pannello con `Object.create(vol)` + `hdr` proprio |
 
 ## Superfici FreeSurfer
 

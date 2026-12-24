@@ -11,7 +11,6 @@ Solo dati sintetici.
 
 import io
 import json
-from pathlib import Path
 
 import pytest
 import yaml
@@ -19,7 +18,6 @@ from girder.constants import AccessType
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
-from girder.models.setting import Setting
 from girder.models.upload import Upload
 from girder.models.user import User
 from girder_jobs.models.job import Job
@@ -30,24 +28,15 @@ pytestmark = [
     pytest.mark.plugin("bids_hive"),
 ]
 
-from girder_bids_hive.manifest import digest, validate_manifest  # noqa: E402
-from girder_bids_hive.settings import PluginSettings  # noqa: E402
+from girder_bids_hive.manifest import validate_manifest  # noqa: E402
 
+from .test_batch import MANIFESTS, approve as _approve  # noqa: E402
 from .test_pull_results import OCTET, _derivative, _running  # noqa: E402,F401
 from .test_pull_dispatch import session  # noqa: E402,F401
 from .test_pull_jobs import CANCELED, _claim, _key_token, _make_worker, outsider, owner, worker  # noqa: E402,F401
-from .test_pull_switch import _assetstore, _decoded, _make_session, _only_job, _run, no_dispatch  # noqa: E402,F401
+from .test_pull_switch import _assetstore, _decoded, _make_session, _only_job, _run  # noqa: E402,F401
 
-MANIFESTS = Path(__file__).resolve().parents[2] / "hive-worker/hive_worker/manifests"
 CONFIG = "config-20261223-161920_f2e923e9-d8bc-42fd-ad51-9a21f7b131eb.toml"
-
-
-def _approve(*tools):
-    approved = {}
-    for tool in tools:
-        raw = yaml.safe_load((MANIFESTS / f"{tool}.yaml").read_text())
-        approved[tool] = {**raw, "digest": digest(raw)}
-    Setting().set(PluginSettings.TOOL_MANIFESTS, approved)
 
 
 def _file(owner, folder, name, data=b"{}", item=None):
@@ -140,25 +129,24 @@ def test_409_col_job_id_e_force_annulla_il_precedente(server, owner):
     assert {i["diadema"]["mriqc"]["status"] for i in Item().find({"diadema.mriqc": {"$exists": True}})} == {"queued"}
 
 
-def test_job_celery_superato_non_scrive_piu_sulla_sessione(server, owner, monkeypatch):
+def test_rilancio_forzato_su_job_celery_rimasto(server, owner):
+    """F1.f: il job Celery rimasto dall'upgrade si annulla e il suo token non scrive sulla run nuova."""
     from girder.models.token import Token
 
-    from girder_bids_hive import tasks
+    ses, _ = _make_session(owner, mods=("T1w",))
+    old = Job().createJob(title="t", type="diadema_mriqc", user=owner)
+    Job().update({"_id": old["_id"]}, {"$set": {"status": 2}})
+    Folder().update({"_id": ses["_id"]}, {"$set": {"diadema.mriqc": {"status": "running", "job_id": str(old["_id"])}}})
 
-    class Sent:
-        id = "celery-id"
+    second = _run(server, owner, ses, force=True).json["job_id"]
 
-    monkeypatch.setattr(tasks.run_lstai_task, "apply_async", lambda **kw: Sent())
-    ses, _ = _make_session(owner, mods=("T1w", "FLAIR"))
-    first = _run(server, owner, ses, tool="lstai").json["job_id"]
-    assert Job().load(first, force=True)["meta"]["session"] == f"#folder/{ses['_id']}"
-    second = _run(server, owner, ses, tool="lstai", force=True).json["job_id"]
-    assert Job().load(first, force=True)["diademaSupersededBy"] == second
-    token = Token().createToken(user=owner, days=1, scope=["core.data.read", "core.data.write", f"jobs.job_{first}"])
-    r = server.request(path=f"/bids_hive/session/{ses['_id']}/processing/lstai", method="PUT", token=token,
+    assert Job().load(old["_id"], force=True)["status"] == 5
+    assert Job().load(old["_id"], force=True)["diademaSupersededBy"] == second
+    token = Token().createToken(user=owner, days=1, scope=["core.data.read", "core.data.write", f"jobs.job_{old['_id']}"])
+    r = server.request(path=f"/bids_hive/session/{ses['_id']}/processing/mriqc", method="PUT", token=token,
                        body=json.dumps({"status": "error"}), type="application/json")
-    assert r.json["updated"] is False
-    assert Folder().load(ses["_id"], force=True)["diadema"]["lstai"]["status"] == "queued"
+    assert r.status == "403 Forbidden"
+    assert Folder().load(ses["_id"], force=True)["diadema"]["mriqc"]["status"] == "queued"
 
 
 def test_storico_con_read_senza_segreti_e_versione(server, admin, owner, outsider, worker):
@@ -241,24 +229,6 @@ def _content(folder, name):
         return fh.read().decode()
 
 
-def test_mriqc_celery_una_sola_modalita(server, owner, monkeypatch):
-    from girder_bids_hive import rest, tasks
-
-    sent = []
-
-    class Sent:
-        id = "celery-id"
-
-    monkeypatch.setitem(rest._TOOL_CONFIG["mriqc"], "pull", False)
-    monkeypatch.setattr(tasks.run_mriqc_task, "apply_async", lambda **kw: sent.append(kw["kwargs"]) or Sent())
-    ses, _ = _make_session(owner, mods=("T1w", "bold"))
-    r = _run(server, owner, ses, modality='["T1w","bold"]')
-    assert r.output_status.startswith(b"400"), r.json
-    assert not sent
-    assert _run(server, owner, ses, modality='["bold"]').output_status.startswith(b"200")
-    assert sent[0]["modality_filter"] == "bold"
-
-
 def _mriqc_dir(owner, ses, description, ignore):
     dataset = _dataset_of(ses)
     mriqc = _sub(owner, _sub(owner, dataset, "derivatives"), "mriqc")
@@ -327,28 +297,6 @@ def test_radice_del_gruppo_ammette_solo_le_tabelle(server, owner):
     bad = ("dataset_description.json", ".bidsignore", "group_T1w.json", "group_../x.tsv", "sub-01_T1w.html")
     assert [upload(n) for n in bad] == [400] * len(bad)
     assert upload("mriqc-group.log", "logs") == 200
-
-
-def test_upload_freesurfer_superato_non_chiude_la_run_nuova(server, owner, monkeypatch):
-    from girder.models.token import Token
-
-    from girder_bids_hive import tasks
-
-    class Sent:
-        id = "celery-id"
-
-    monkeypatch.setattr(tasks.run_freesurfer_task, "apply_async", lambda **kw: Sent())
-    ses, _ = _make_session(owner, mods=("T1w",))
-    first = _run(server, owner, ses, tool="freesurfer").json["job_id"]
-    Job().update({"_id": Job().load(first, force=True)["_id"]}, {"$set": {"status": 3}})
-    Folder().update({"_id": ses["_id"]}, {"$set": {"diadema.freesurfer.status": "uploading"}})
-    second = _run(server, owner, ses, tool="freesurfer", force=True).json["job_id"]
-    assert Job().load(first, force=True)["diademaSupersededBy"] == second
-    token = Token().createToken(user=owner, days=1, scope=["core.data.read", "core.data.write", f"jobs.job_{first}"])
-    r = server.request(path=f"/bids_hive/session/{ses['_id']}/processing/freesurfer", method="PUT", token=token,
-                       body=json.dumps({"status": "completed"}), type="application/json")
-    assert r.json["updated"] is False
-    assert Folder().load(ses["_id"], force=True)["diadema"]["freesurfer"]["status"] == "queued"
 
 
 def test_storico_e_sidecar_rispettano_le_cartelle_private(server, owner):

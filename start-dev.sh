@@ -12,7 +12,7 @@ export GIRDER_NOTIFICATION_REDIS_URL="${GIRDER_NOTIFICATION_REDIS_URL:-redis://r
 export CELERY_BROKER_URL="${CELERY_BROKER_URL:-amqp://girder:girder@rabbitmq:5672//}"
 export CELERY_RESULT_BACKEND="${CELERY_RESULT_BACKEND:-mongodb://mongodb:27017/girder}"
 export PYTHONUNBUFFERED=1
-# URL del server Girder raggiungibile dai container worker (usato da _patch_gw_task_prerun)
+# URL del server Girder raggiungibile dai container worker (diventa GIRDER_WORKER_API_URL del worker)
 export GIRDER_API_URL="${GIRDER_API_URL:-http://girder:8080/api/v1}"
 # ── Heartbeat / connection stability ────────────────────────────────────────
 # Con --pool=solo il thread principale è bloccato durante l'esecuzione del task:
@@ -32,7 +32,6 @@ case "${1:-all}" in
     # su DB/assetstore (cancellazione/copia cartelle, import da assetstore, girder/tasks.py).
     # Senza consumer su 'local' quelle operazioni restano in coda per sempre.
     # 'local' va servita solo qui, sul nodo Girder, mai da worker remoti.
-    # Le code dei tool DIADEMA (diadema_mriqc, freesurfer, lstai) sono dei worker dedicati.
     # --heartbeat-interval=0: con --pool=solo il thread principale è bloccato durante
     # l'esecuzione dei task → nessun heartbeat AMQP → RabbitMQ chiude la connessione
     # dopo 60 s → ack fallisce → re-delivery. 0 disabilita l'heartbeat lato client.
@@ -44,7 +43,7 @@ case "${1:-all}" in
     GIRDER_PID=$!
 
     echo "=== Avvio Celery worker in background ==="
-    # Code 'celery' e 'local' (vedi caso 'worker'). Le code dei tool DIADEMA sono dei worker dedicati.
+    # Code 'celery' e 'local' (vedi caso 'worker').
     celery -A girder_worker.app worker -l info --pool=solo --queues=celery,local --heartbeat-interval=0 &
     WORKER_PID=$!
 

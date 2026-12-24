@@ -6,13 +6,36 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+- **The compute tools no longer use Celery** (F1.f): the MRIQC, FreeSurfer and LST-AI tasks, their worker images,
+  compose services and queues, `deploy/k8s-remote-worker/` (replaced by `deploy/remote-worker/`), and in
+  `deploy/full` the remote RabbitMQ user, the AMQPS listener and the WireGuard gateway. Celery and RabbitMQ remain
+  only for Girder's own `celery` and `local` queues. The batch response no longer has `celeryTaskId`, and the run
+  response no longer has `celery_task_id`.
+
+### Upgrade notes
+- **Before upgrading** register the workers and **approve the manifests** of FreeSurfer and LST-AI: without an
+  approved manifest the launch is a 400. MRIQC still works without one.
+- Wait for the running Celery jobs to finish, or cancel them: the old worker containers are no longer defined
+  (`docker compose up -d --remove-orphans` stops them, together with their jobs). A Celery job left `queued` or
+  `running` is closed immediately by *Cancel* in the panel. The status and results written by old runs stay
+  readable.
+- A generic Girder worker outside the provided compose files still needs `GIRDER_API_URL` (or
+  `GIRDER_WORKER_API_URL`) set to an address it can reach.
+- `deploy/full`: the `remote-worker` RabbitMQ user survives in the broker volume, remove it
+  (`rabbitmqctl delete_user remote-worker`).
+- Remote Kubernetes workers of the old `deploy/k8s-remote-worker`: delete the applied resources (namespace,
+  ScaledJobs, Secret, `kubectl delete -f deploy/k8s-remote-worker/` from the previous release). Purge the
+  `diadema_mriqc`, `freesurfer` and `lstai` queues: their messages have no consumer any more.
+- A Celery job left `cancelling` is closed by *Cancel* too.
+
 ### Added
 - Manifest parameters can declare `limit: cpus` or `limit: memory_gb`: the worker reads the container limits
   (cgroup) and uses them as default and ceiling (MRIQC `nprocs`/`mem_gb` v5, FreeSurfer `openmp` v2, LST-AI
   `threads`); both manifests need a new approval. Pull workers write `WORKER_READY_FILE` at claim, used by the
   ScaledJob readiness probe with `pendingPodConditions: ["Ready"]` so KEDA does not start extra pods.
 - LST-AI on the push worker, described by a manifest (`results.files`, BIDS-Derivatives names under
-  `derivatives/lstai/`): active once its manifest is approved, the Celery task stays as fallback. Not yet verified
+  `derivatives/lstai/`): active once its manifest is approved. Not yet verified
   on the real image.
 - Remote pull workers (`mode: pull` in `diadema.workers`): outbound HTTPS only, `POST /bids_hive/workers/claim` and
   `GET /bids_hive/workers/queue` (KEDA), examples in `deploy/remote-worker/`.

@@ -88,9 +88,6 @@ services:
       - CELERY_BROKER_URL=amqp://${RABBITMQ_USER:-girder}:${RABBITMQ_PASS:-girder}@rabbitmq:5672//
       - CELERY_RESULT_BACKEND=mongodb://mongodb:27017/girder
       - PYTHONUNBUFFERED=1
-      # URL usato dal server Girder quando costruisce i messaggi Celery per i worker.
-      # Deve essere raggiungibile dagli altri container (usa hostname Docker, non localhost).
-      - GIRDER_WORKER_CALLBACK_URL=http://girder:8080/api/v1
     volumes:
       - .:/workspace
       - ./oauth2:/girder/oauth2
@@ -138,40 +135,6 @@ services:
     entrypoint: ["/sbin/tini", "--"]
     command: ["bash", "/workspace/start-dev.sh", "worker"]
     user: girder
-    restart: unless-stopped
-
-  # DIADEMA – MRI QC worker (nipreps/mriqc, coda diadema_mriqc)
-  diadema-mriqc-worker:
-    build:
-      context: .
-      dockerfile: diadema-mriqc-worker/Dockerfile
-    container_name: girder-diadema-mriqc-worker
-    networks:
-      - girder-dev-net
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      mongodb:
-        condition: service_healthy
-    environment:
-      - CELERY_BROKER_URL=amqp://${RABBITMQ_USER:-girder}:${RABBITMQ_PASS:-girder}@rabbitmq:5672//
-      - CELERY_RESULT_BACKEND=mongodb://mongodb:27017/girder
-      - PYTHONUNBUFFERED=1
-      - C_FORCE_ROOT=1
-      - GIRDER_API_URL=http://girder:8080/api/v1
-      - CELERY_BROKER_HEARTBEAT=0
-      - CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS=true
-      - DIADEMA_MRIQC_OUTPUT_DIR=${DIADEMA_MRIQC_OUTPUT_DIR:-/data/diadema/mriqc}
-    volumes:
-      - ./bids_hive:/opt/bids_hive
-      - diadema_mriqc_data:/data/diadema/mriqc # output persistente
-    # Dev: reinstalla in editable mode dal volume (live-edit di tasks.py).
-    # L'immagine contiene già il plugin baked per il deploy.
-    command: >
-      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
-             celery -A girder_worker.app worker --queues=diadema_mriqc --loglevel=info
-             --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_bids_hive.tasks"
     restart: unless-stopped
 
   # DIADEMA – worker MRIQC (F1.g): Girder gli consegna i job con POST http://diadema-pull-worker:8000/jobs.
@@ -224,7 +187,7 @@ services:
   # GB e licenza necessaria): docker compose --profile freesurfer up -d --build freesurfer-hive-worker
   # Licenza in freesurfer-worker/license.txt (o FS_LICENSE_FILE), leggibile dall'utente del container.
   # Registrarlo nella pagina admin con URL http://freesurfer-hive-worker:8000 e tool freesurfer, copiare il
-  # secret in FREESURFER_WORKER_SECRET, poi Test e Approve: da quel momento freesurfer non usa piu' Celery.
+  # secret in FREESURFER_WORKER_SECRET, poi Test e Approve: senza Approve freesurfer non si lancia.
   freesurfer-hive-worker:
     profiles: [freesurfer]
     build:
@@ -273,81 +236,6 @@ services:
     #           count: 1
     #           capabilities: [gpu]
 
-  # DIADEMA – FreeSurfer worker (freesurfer/freesurfer:8.1.0, coda freesurfer)
-  diadema-freesurfer-worker:
-    build:
-      context: .
-      dockerfile: freesurfer-worker/Dockerfile
-    container_name: girder-diadema-freesurfer-worker
-    networks:
-      - girder-dev-net
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      mongodb:
-        condition: service_healthy
-    environment:
-      - CELERY_BROKER_URL=amqp://${RABBITMQ_USER:-girder}:${RABBITMQ_PASS:-girder}@rabbitmq:5672//
-      - CELERY_RESULT_BACKEND=mongodb://mongodb:27017/girder
-      - PYTHONUNBUFFERED=1
-      - C_FORCE_ROOT=1
-      - GIRDER_API_URL=http://girder:8080/api/v1
-      - CELERY_BROKER_HEARTBEAT=0
-      - CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS=true
-      - FS_LICENSE=/usr/local/freesurfer/license.txt
-      - DIADEMA_SUBJECTS_DIR=${DIADEMA_SUBJECTS_DIR:-/data/diadema/subjects}
-    volumes:
-      - ./bids_hive:/opt/bids_hive
-      - diadema_subjects_data:/data/diadema/subjects # output persistente
-    # Dev: reinstalla in editable mode dal volume (live-edit di tasks.py).
-    command: >
-      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
-             celery -A girder_worker.app worker --queues=freesurfer --loglevel=info
-             --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_bids_hive.tasks"
-    restart: unless-stopped
-
-  # DIADEMA – LST-AI worker (jqmcginnis/lst-ai:v1.2.0, coda lstai)
-  diadema-lstai-worker:
-    build:
-      context: .
-      dockerfile: lst-worker/Dockerfile
-    container_name: girder-diadema-lstai-worker
-    networks:
-      - girder-dev-net
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      mongodb:
-        condition: service_healthy
-    environment:
-      - CELERY_BROKER_URL=amqp://${RABBITMQ_USER:-girder}:${RABBITMQ_PASS:-girder}@rabbitmq:5672//
-      - CELERY_RESULT_BACKEND=mongodb://mongodb:27017/girder
-      - PYTHONUNBUFFERED=1
-      - C_FORCE_ROOT=1
-      - GIRDER_API_URL=http://girder:8080/api/v1
-      - CELERY_BROKER_HEARTBEAT=0
-      - CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS=true
-      - DIADEMA_LSTAI_OUTPUT_DIR=${DIADEMA_LSTAI_OUTPUT_DIR:-/data/diadema/lstai}
-    volumes:
-      - ./bids_hive:/opt/bids_hive
-      - diadema_lstai_data:/data/diadema/lstai # output persistente
-    # Dev: reinstalla in editable mode dal volume (live-edit di tasks.py).
-    command: >
-      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
-             celery -A girder_worker.app worker --queues=lstai --loglevel=info
-             --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_bids_hive.tasks"
-    restart: unless-stopped
-    # Decommentare su host con GPU NVIDIA (richiesto se si lancia con useGpu=true):
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: 1
-    #           capabilities: [gpu]
-
 networks:
   girder-dev-net:
     driver: bridge
@@ -364,11 +252,5 @@ volumes:
     name: girder-dev-assetstore
   girder_node_modules:
     name: girder-dev-node-modules
-  diadema_mriqc_data:
-    name: girder-diadema-mriqc-output
-  diadema_subjects_data:
-    name: girder-diadema-subjects
-  diadema_lstai_data:
-    name: girder-diadema-lstai-output
   freesurfer_hive_subjects:
     name: girder-freesurfer-hive-subjects

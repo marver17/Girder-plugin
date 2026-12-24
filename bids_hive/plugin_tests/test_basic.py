@@ -8,7 +8,13 @@ Esecuzione:
 ──────────────────────────────────────────────────────────────────────────────
 """
 
+import json
+
 import pytest
+
+from girder_jobs.models.job import Job
+
+from .test_batch import approve
 
 pytestmark = pytest.mark.plugin("bids_hive")
 
@@ -242,211 +248,6 @@ def test_cleanup_dry_run(server, fsAssetstore, admin_user):
     assert "limit" in body
 
 
-# ── Test task (mock) ──────────────────────────────────────────────────────────
-
-
-def test_task_mriqc_skips_if_job_terminal(monkeypatch):
-    """
-    run_mriqc_task deve uscire subito se il job è già in stato terminale.
-    Usa monkeypatch per simulare GirderClient senza un server reale.
-    """
-    from girder_bids_hive.tasks import run_mriqc_task
-
-    class _FakeTask:
-        class request:
-            girder_client_token = "fake_token"
-            girder_api_url = "http://girder:8080/api/v1"
-
-    class _FakeGC:
-        def __init__(self, **kwargs):
-            pass
-
-        token = None
-
-        def get(self, path):
-            # Simula job già in SUCCESS (status=3)
-            return {"status": 3}
-
-    # idempotency_guard fa `from girder_client import GirderClient` localmente:
-    # va quindi patchato l'attributo sul modulo girder_client.
-    monkeypatch.setattr("girder_client.GirderClient", _FakeGC)
-
-    result = run_mriqc_task.run.__func__(
-        _FakeTask(),
-        item_id="fake_item",
-        file_id="fake_file",
-        file_name="test.nii",
-        job_id="fake_job",
-        job_token_id="fake_token",
-    )
-
-    assert result["status"] == "skipped"
-
-
-def test_task_freesurfer_skips_if_job_terminal(monkeypatch):
-    """
-    run_freesurfer_task deve uscire subito se il job è già in stato terminale.
-    """
-    from girder_bids_hive.tasks import run_freesurfer_task
-
-    class _FakeTask:
-        class request:
-            girder_client_token = "fake_token"
-            girder_api_url = "http://girder:8080/api/v1"
-
-    class _FakeGC:
-        def __init__(self, **kwargs):
-            pass
-
-        token = None
-
-        def get(self, path):
-            return {"status": 5}  # CANCELLED
-
-    monkeypatch.setattr("girder_client.GirderClient", _FakeGC)
-
-    result = run_freesurfer_task.run.__func__(
-        _FakeTask(),
-        item_id="fake_item",
-        file_id="fake_file",
-        file_name="test.nii",
-        job_id="fake_job",
-        job_token_id="fake_token",
-    )
-
-    assert result["status"] == "skipped"
-
-
-def test_task_lstai_skips_if_job_terminal(monkeypatch):
-    """
-    run_lstai_task (ora implementato) deve uscire subito con status 'skipped'
-    se il job è già in stato terminale, senza eseguire lst_ai.
-    """
-    from girder_bids_hive.tasks import run_lstai_task
-
-    class _FakeTask:
-        class request:
-            girder_client_token = "fake_token"
-            girder_api_url = "http://girder:8080/api/v1"
-
-    class _FakeGC:
-        def __init__(self, **kwargs):
-            pass
-
-        token = None
-
-        def get(self, path):
-            return {"status": 5}  # CANCELLED (terminale)
-
-    monkeypatch.setattr("girder_client.GirderClient", _FakeGC)
-
-    result = run_lstai_task.run.__func__(
-        _FakeTask(),
-        item_id="fake_item",
-        file_id="fake_file",
-        file_name="test.nii",
-        job_id="fake_job",
-        job_token_id="fake_token",
-    )
-
-    assert result["status"] == "skipped"
-
-
-# ── Test parser FreeSurfer ────────────────────────────────────────────────────
-
-
-def test_parse_aseg_stats_basic():
-    """Verifica che _parse_aseg_stats legga correttamente volumi subcorticali."""
-    import tempfile
-    from pathlib import Path
-
-    from girder_bids_hive.tasks.freesurfer import _parse_aseg_stats
-
-    # Formato reale aseg.stats (colonne: Index SegId NVoxels Volume_mm3 StructName ...)
-    fake_content = """\
-# Header
-# Measure BrainSeg, BrainSegVol, Brain Segmentation Volume, 1234567.0, mm^3
-  0  2  5000  4200.5  Left-Cerebral-White-Matter  80.0  10.0  5.0  200.0  195.0
-  1 17  3500  2900.0  Left-Hippocampus             70.0   9.5  4.5  180.0  175.5
-  2 53  3200  2600.0  Right-Hippocampus            68.0   8.5  3.5  170.0  166.5
-"""
-    with tempfile.NamedTemporaryFile(suffix=".stats", delete=False, mode="w") as f:
-        f.write(fake_content)
-        path = Path(f.name)
-    try:
-        result = _parse_aseg_stats(path)
-        assert "Left-Hippocampus" in result
-        assert abs(result["Left-Hippocampus"] - 2900.0) < 0.01
-        assert "Right-Hippocampus" in result
-        assert abs(result["Right-Hippocampus"] - 2600.0) < 0.01
-    finally:
-        path.unlink(missing_ok=True)
-
-
-def test_parse_global_measures_basic():
-    """Verifica che _parse_global_measures estragga le misure globali."""
-    import tempfile
-    from pathlib import Path
-
-    from girder_bids_hive.tasks.freesurfer import _parse_global_measures
-
-    fake_content = """\
-# Measure BrainSeg, BrainSegVol, Brain Segmentation Volume, 1234567.0, mm^3
-# Measure eTIV, EstimatedTotalIntraCranialVol, Estimated Total Intracranial Volume, 1500000.0, mm^3
-  0  2  5000  4200.5  Left-Cerebral-White-Matter  80.0  10.0  5.0  200.0  195.0
-"""
-    with tempfile.NamedTemporaryFile(suffix=".stats", delete=False, mode="w") as f:
-        f.write(fake_content)
-        path = Path(f.name)
-    try:
-        result = _parse_global_measures(path)
-        assert "BrainSeg" in result
-        assert abs(result["BrainSeg"] - 1234567.0) < 1.0
-        assert "eTIV" in result
-    finally:
-        path.unlink(missing_ok=True)
-
-
-def test_parse_aparc_stats_basic():
-    """Verifica che _parse_aparc_stats legga la parcellazione corticale."""
-    import tempfile
-    from pathlib import Path
-
-    from girder_bids_hive.tasks.freesurfer import _parse_aparc_stats
-
-    fake_content = """\
-# Header
-bankssts  1234  890  2340  2.67  0.45  0.12  0.09  12  2
-caudalanteriorcingulate  456  310  890  2.10  0.38  0.11  0.08  8  1
-"""
-    with tempfile.NamedTemporaryFile(suffix=".stats", delete=False, mode="w") as f:
-        f.write(fake_content)
-        path = Path(f.name)
-    try:
-        result = _parse_aparc_stats(path)
-        assert "bankssts" in result
-        assert result["bankssts"]["GrayVol"] == 2340
-        assert abs(result["bankssts"]["ThickAvg"] - 2.67) < 0.001
-    finally:
-        path.unlink(missing_ok=True)
-
-
-# ── Test backstop time-limit Celery ───────────────────────────────────────────
-
-
-def test_tool_soft_time_limit_helper():
-    """_tool_soft_time_limit ricava il soft limit dal timeout del tool."""
-    from girder_bids_hive.rest import _tool_soft_time_limit
-
-    assert _tool_soft_time_limit("mriqc", {"timeout": 1800}) == 1800
-    assert _tool_soft_time_limit("freesurfer", {"timeout": 14400}) == 14400
-    # LST-AI non passa un timeout esplicito → default del task
-    assert _tool_soft_time_limit("lstai", {}) == 3600
-    # Valori non numerici o non positivi → nessun limite imposto
-    assert _tool_soft_time_limit("mriqc", {"timeout": "abc"}) is None
-    assert _tool_soft_time_limit("mriqc", {"timeout": 0}) is None
-
-
 # ── Helper: crea un item scrivibile per un utente ─────────────────────────────
 
 
@@ -485,15 +286,11 @@ def test_session_run_validation_bad_participant_label(server, fsAssetstore, admi
 
 
 def test_session_run_validation_bad_directive(server, fsAssetstore, admin_user):
-    """directive FreeSurfer fuori whitelist → 400."""
+    """directive FreeSurfer fuori dai valori del manifest → 400."""
+    approve("freesurfer")
     resp = _session_run(server, admin_user, "freesurfer", {"directive": "-evil"})
     assert resp.status == "400 Bad Request"
-
-
-def test_session_extra_flags_requires_admin(server, fsAssetstore, user):
-    """extraFlags da utente non-admin → 403."""
-    resp = _session_run(server, user, "freesurfer", {"extraFlags": "-foo"})
-    assert resp.status == "403 Forbidden"
+    assert "directive" in resp.json["message"]
 
 
 def test_session_run_no_access_is_403(server, fsAssetstore, admin_user, user):
@@ -595,7 +392,7 @@ def _put_processing(server, item, user=None):
 
 
 def test_processing_anonymous_401(server, fsAssetstore, admin_user):
-    assert _put_processing(server, _make_item(admin_user)).status == "401 Unauthorized"
+    assert _put_processing(server, _leftover_item(admin_user)).status == "401 Unauthorized"
 
 
 def test_processing_read_only_403_unchanged(server, fsAssetstore, admin_user, user):
@@ -603,7 +400,7 @@ def test_processing_read_only_403_unchanged(server, fsAssetstore, admin_user, us
     from girder.models.folder import Folder
     from girder.models.item import Item
 
-    item = _make_item(admin_user)
+    item = _leftover_item(admin_user)
     # gli item ereditano l'ACL dalla folder
     Folder().setUserAccess(Folder().load(item["folderId"], force=True), user, AccessType.READ, save=True)
     resp = _put_processing(server, item, user)
@@ -614,10 +411,22 @@ def test_processing_read_only_403_unchanged(server, fsAssetstore, admin_user, us
 def test_processing_owner_write_200(server, fsAssetstore, admin_user):
     from girder.models.item import Item
 
-    item = _make_item(admin_user)
+    item = _leftover_item(admin_user)
     resp = _put_processing(server, item, admin_user)
     assert resp.status == "200 OK"
     assert Item().load(item["_id"], force=True)["diadema"]["freesurfer"]["status"] == "running"
+
+
+def _leftover_item(owner):
+    """PUT processing scrive solo su una sessione con un job Celery rimasto dall'upgrade."""
+    from girder.models.folder import Folder
+    from girder.models.item import Item
+
+    ses = Folder().createFolder(owner, "ses-01", parentType="user", creator=owner, reuseExisting=True)
+    job = Job().createJob(title="t", type="diadema_freesurfer", user=owner, handler="celery_handler")
+    Folder().update({"_id": ses["_id"]}, {"$set": {"diadema.freesurfer": {
+        "status": "running", "job_id": str(job["_id"])}}})
+    return Item().createItem("sub-001_T1w.nii.gz", owner, ses)
 
 
 # ── Override file id: devono stare nel sottoalbero della sessione ─────────────
@@ -626,21 +435,8 @@ _BAD_ID = "not-an-objectid"
 
 
 @pytest.fixture
-def _no_dispatch(monkeypatch):
-    calls = []
-
-    class _R:
-        id = "fake"
-
-    def _fake(*a, **kw):
-        calls.append(kw)
-        return _R()
-
-    from girder_bids_hive import tasks
-
-    for n in ("run_mriqc_task", "run_freesurfer_task", "run_lstai_task"):
-        monkeypatch.setattr(getattr(tasks, n), "apply_async", _fake)
-    return calls
+def _approved(server):
+    approve("freesurfer", "lstai")
 
 
 def _override_run(server, user, ses, tool, param, value):
@@ -656,39 +452,46 @@ def _override_run(server, user, ses, tool, param, value):
      ("lstai", "flairFileId"), ("lstai", "t1wFileId"), ("mriqc", "selectedFileIds")],
 )
 def test_override_file_from_other_session_rejected(
-    server, fsAssetstore, admin_user, _no_dispatch, tool, param
+    server, fsAssetstore, admin_user, _approved, tool, param
 ):
     ses, _ = _make_session(admin_user, "sub-001")
     _, other_file = _make_session(admin_user, "sub-002")  # leggibile, ma altro soggetto
     resp = _override_run(server, admin_user, ses, tool, param, str(other_file["_id"]))
     assert resp.status == "400 Bad Request"
-    assert _no_dispatch == []
+    assert Job().find({}).count() == 0
 
 
 @pytest.mark.parametrize("tool,param", [("freesurfer", "t1wFileId"), ("mriqc", "selectedFileIds")])
 def test_override_file_malformed_id_rejected(
-    server, fsAssetstore, admin_user, _no_dispatch, tool, param
+    server, fsAssetstore, admin_user, _approved, tool, param
 ):
     ses, _ = _make_session(admin_user, "sub-001")
     resp = _override_run(server, admin_user, ses, tool, param, _BAD_ID)
     assert resp.status == "400 Bad Request"
-    assert _no_dispatch == []
+    assert Job().find({}).count() == 0
 
 
 @pytest.mark.parametrize("tool,param", [("freesurfer", "t1wFileId"), ("mriqc", "selectedFileIds")])
 def test_override_file_in_session_accepted(
-    server, fsAssetstore, admin_user, _no_dispatch, tool, param
+    server, fsAssetstore, admin_user, _approved, tool, param
 ):
-    from girder_jobs.models.job import Job
-
     ses, f = _make_session(admin_user, "sub-001")
     resp = _override_run(server, admin_user, ses, tool, param, str(f["_id"]))
     assert resp.status == "200 OK", resp.json
-    if tool == "mriqc":
-        # MRIQC e' un job pull: niente Celery, il file selezionato diventa l'input
-        assert _no_dispatch == []
-        job = Job().load(resp.json["job_id"], force=True)
-        assert job["handler"] == "diadema_pull"
-        assert [i["file_id"] for i in job["kwargs"]["inputs"]] == [str(f["_id"])]
-    else:
-        assert len(_no_dispatch) == 1
+    job = Job().load(resp.json["job_id"], force=True)
+    assert job["handler"] == "diadema_pull"
+    kwargs = job["kwargs"] if isinstance(job["kwargs"], dict) else json.loads(job["kwargs"])
+    assert [i["file_id"] for i in kwargs["inputs"]] == [str(f["_id"])]
+
+
+def test_keep_subjects_dir_default_false(server):
+    resp = server.request(path="/describe", isJson=True)
+    params = [
+        p
+        for methods in resp.json["paths"].values()
+        for op in methods.values()
+        for p in op.get("parameters", [])
+        if p.get("name") == "keepSubjectsDir"
+    ]
+    assert params, "keepSubjectsDir non dichiarato"
+    assert all(p.get("default") is False for p in params)

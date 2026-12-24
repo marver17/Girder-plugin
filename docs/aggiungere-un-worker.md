@@ -119,7 +119,8 @@ Tre livelli, ognuno deciso in un posto solo.
    ```
 3. **Quante macchine: il cluster.** Cluster Autoscaler o Karpenter aggiungono nodi quando ci sono pod in attesa
    per mancanza di risorse e li tolgono a vuoto (un gruppo GPU puo' scendere a zero). Tetti: `maxReplicaCount`
-   per classe, una `ResourceQuota` sul namespace, una `PriorityClass` per non scalzare altri carichi:
+   per classe, una `ResourceQuota` sul namespace, una `PriorityClass` per non scalzare altri carichi
+   (`deploy/remote-worker/k8s/priorityclass.yaml`):
 
    ```yaml
    apiVersion: v1

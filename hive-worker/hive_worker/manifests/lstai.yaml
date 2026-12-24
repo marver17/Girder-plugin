@@ -1,5 +1,5 @@
 # Manifest del tool LST-AI (F1.d/F1.h). Girder lo usa solo dopo l'approvazione dell'admin; senza, lstai
-# resta sul task Celery. Comando finale: `command`, poi `--t1 <file> --flair <file>`, poi i parametri a flag.
+# non si lancia. Comando finale: `command`, poi `--t1 <file> --flair <file>`, poi i parametri a flag.
 # DA VERIFICARE con `lst --help` sull'immagine jqmcginnis/lst-ai:v1.2.0: flag, nomi dei file di output,
 # colonne dei CSV e numeri delle regioni vengono dalla documentazione di LST-AI, non dall'immagine.
 # Non esposti: --output/--temp (del worker), --existing_seg/--annotate_only (serve una maschera in ingresso,

@@ -243,3 +243,12 @@ def test_finish_error_senza_progresso_chiude_la_notifica_in_errore(girder, ctx):
     ctx.finish(ERROR)
     final = [p["params"] for p in girder.puts if int(p["params"].get("status", 0)) == ERROR][-1]
     assert float(final["progressTotal"]) == 0  # indeterminato: nessun 100% per un job fallito
+
+
+def test_why_gives_the_http_status_but_never_the_response_text():
+    import girder_client
+
+    dw = _dw()
+    e = girder_client.HttpError(400, "Assetstore sub-01_T1w.nii.gz", "http://x/derivative?name=sub-01", "POST")
+    assert dw._why(e) == "HttpError 400"
+    assert dw._why(OSError("sub-01")) == "OSError"

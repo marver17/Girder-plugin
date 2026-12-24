@@ -163,7 +163,7 @@ Su Windows fermare un mount in background non cancella la cache (lo fa il mount 
   equivale a `h.validate(ds)` (prima dava `ToolNotAvailable`). `run.download()` di mriqc-group scarica i
   `group_*` e il log del job; tutto `derivatives/mriqc/` con `ds.download_derivatives("mriqc", dest)`;
 - `modality` accetta una lista se il manifest ha `multiple: true` (`h.mriqc.run(ses, modality=["T1w", "T2w"])`);
-  i tool ancora su Celery ne accettano una sola (`ParameterError`);
+  senza `multiple` se ne accetta una sola (`ParameterError`);
 - derivati MRIQC 26: il download di una sessione prende anche `sub-X/figures/` e `logs/config-*.toml` (questi
   non dicono di che sessione sono: si scaricano tutti, anche quelli di altri soggetti, finche' il worker non li
   nomina con sessione o job). Il `+iqms.json` non contiene piu' i valori: leggerli da
@@ -271,7 +271,7 @@ Con un URL `http://` non locale l'API key e il token viaggiano in chiaro: fuori 
 
 Limiti:
 
-- i job dei tool non ancora migrati a manifest (coda Celery) che non registrano la sessione non si
+- i job di vecchie run Celery che non registrano la sessione non si
   riagganciano con `h.job` (usare `ses.run_of`);
 - il server esegue i tool solo su cartelle `ses-XX`: un dataset senza sessioni non e' lanciabile;
 - i tool di livello dataset accettano solo `timeout`; `h.validate` non accetta parametri (la route di

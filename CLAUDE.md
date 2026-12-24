@@ -4,13 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-Four Girder 5 plugins (`oauth2/`, `nifti_viewer/`, `bids_hive/`, `bids_import/`) plus the Docker
-worker images that execute their neuroimaging pipelines (`diadema-mriqc-worker/`,
-`freesurfer-worker/`, `lst-worker/`), and the deployment stacks under `deploy/`.
+Four Girder 5 plugins (`oauth2/`, `nifti_viewer/`, `bids_hive/`, `bids_import/`), the push worker
+`hive-worker/` and the tool images built on it (`hive-worker/mriqc.Dockerfile`,
+`freesurfer-worker/Dockerfile.push`, `lst-worker/Dockerfile.push`, `bids-validator-worker/`), the Python
+client `girder-bids-client/`, and the deployment stacks under `deploy/`.
 
 `ARCHITECTURE.md` is the authoritative description of how the pieces fit together
-(job lifecycle, TLS, remote Kubernetes workers) — read it before changing anything
-that crosses the Girder ↔ RabbitMQ ↔ worker boundary. `README.md` covers the stacks.
+(job lifecycle, TLS, remote workers) — read it before changing anything
+that crosses the Girder ↔ worker boundary. `README.md` covers the stacks.
 
 Code comments and docstrings are written in Italian; keep that language when editing them.
 
@@ -29,7 +30,7 @@ bash build-frontend.sh bids_hive # just one
 
 # Deployment stacks
 cd deploy/testing && docker compose up -d --build   # production-like, no LST-AI worker
-cd deploy/full    && docker compose up -d --build   # + nginx TLS, WireGuard gateway, remote workers
+cd deploy/full    && docker compose up -d --build   # + nginx TLS (remote workers: deploy/remote-worker/)
 ```
 
 Tests use `pytest-girder`, which spins up an in-process Girder server. Run them
@@ -109,15 +110,16 @@ Sources: [Girder plugin development docs](https://girder.readthedocs.io/en/lates
   set `DIADEMA_DISPATCHER=0` on any other process (the plugin tests do). Plain `http` worker URLs
   are accepted only for internal hosts (Docker service name, `*.svc`, private IP). No parallel queue model, no forced Mongo status writes: transitions go through
   `Job().updateJob`/`cancelJob` and `jobs.status.validTransitions`.
-  **Migration in progress:** until a tool is migrated, it still runs on its Celery queue
-  (`diadema_mriqc`, `freesurfer`, `lstai`) and everything below about `worker_entry.py` applies.
+  **Compute tools never use Celery (F1.f, 2026-12-24).** Do not add a tool as a Celery task. The only
+  Celery jobs left are those created before the upgrade: Cancel closes them, and a closed one can no longer
+  write `PUT processing`.
 
 ## Names: BIDS Hive (formerly `diadema_pipeline`)
 
 The pipeline plugin is **BIDS Hive** (`bids_hive/`, package `girder_bids_hive`, REST `/bids_hive`), its push
 worker is `hive-worker/` (`hive_worker`); DIADEMA is one configuration of it (tools, workers, titles). Renamed
-on 2026-12-23, visible layer only. **Deliberately kept with the old name, do not "fix":** the Celery task names
-`girder_diadema_pipeline.tasks.*` (queued messages, remote images), the queues, the `diadema` field on items
+on 2026-12-23, visible layer only. **Deliberately kept with the old name, do not "fix":** the job types
+(`diadema_mriqc`, `diadema_freesurfer`, …), the worker entry point `bids_hive_tasks`, the `diadema` field on items
 and folders, the `diadema.*` settings, the `diadema_pull` job handler, the `DIADEMA_*` env vars and the Docker
 service names (they appear in registered worker URLs). `/diadema_pipeline` is still mounted as an alias of
 `/bids_hive` for workers already deployed.
@@ -133,100 +135,65 @@ session); there are no item-level run/cancel/reset routes. Workers still write p
 mirror in the other.
 
 A third surface, **batch** (`/batch/run/:toolId`, `/batch/:batchId/status|cancel`), is a pure
-fan-out over session runs: one request dispatches N independent session runs (N Girder Jobs,
-N Celery tasks). There is no batch task on the worker side. The `DiademaBatch` document
+fan-out over session runs: one request dispatches N independent session runs (N Girder Jobs). There is no batch task on the worker side. The `DiademaBatch` document
 ([models/batch.py](bids_hive/girder_bids_hive/models/batch.py)) only records what was
 launched; progress is always read from `folder.diadema.<tool>.status`. Batch and single-session
 runs share `_validate_run_params`, `_build_session_task_kwargs`, `_claim_session` and
 `_cancel_session_job`, so that defaults and validation are applied in one place. Don't fork that
 logic into a batch-specific copy. Batches are capped at `_MAX_BATCH_TARGETS` per request because
-KEDA creates one pod per queued message.
+KEDA creates one pod per queued job.
 
 State lives on the Girder document under the `diadema` field (per-tool sub-documents), written by
 `update_diadema_tool` / `update_diadema_tool_on_folder`.
 
-Tasks live in [tasks/](bids_hive/girder_bids_hive/tasks/) — one module per tool plus
-`_helpers.py` (BIDS resolution, idempotency, progress, upload). They are Celery tasks loaded into
-the workers through the **second** entry point, `girder_worker_plugins` →
-`worker_entry:load_worker_plugin`. Routing is by queue name only (`diadema_mriqc`, `freesurfer`,
-`lstai`); which machine runs a pipeline is a deployment choice, never a code change.
+The tools run in `hive-worker/` (`run(ctx, params)` registered with `@register("<tool>")`, or a manifest
+`hive_worker/manifests/<tool>.yaml` run by `runner.py`). BIDS helpers on the server side are in
+[bids.py](bids_hive/girder_bids_hive/bids.py). FreeSurfer and LST-AI launch only with an approved manifest
+(400 otherwise); MRIQC also runs without one.
 
 Workers never touch MongoDB or the assetstore — all I/O goes through the Girder REST API with a
 job-scoped token.
 
 ### Adding a new pipeline tool — checklist
 
-Derived from the pattern the three existing tools follow. Verify against the actual code before
-relying on it blindly; this is a synthesis, not a guarantee every step is complete.
+1. **Manifest**: `hive-worker/hive_worker/manifests/<tool>.yaml` (params as on the CLI, command, results,
+   display widgets), validated by `girder_bids_hive/manifest.py`. Write a Python `run(ctx, params)` only
+   if the manifest cannot express the tool. Tool output goes through `ctx.open_tool_log()`.
+2. **Image**: a `Dockerfile.push` on top of `hive-worker`, following `freesurfer-worker/` or `lst-worker/`.
+3. **Server**: the entry in `_TOOL_CONFIG` in `rest.py`; the session route goes through the shared
+   helpers, so batch comes for free. If status writes change, update `_propagate_item_status_to_session`
+   and `_propagate_session_status_to_items` in *both* directions. State only via `update_diadema_tool` /
+   `update_diadema_tool_on_folder`.
+4. **Register** the worker's URL and tools in the admin page (Workers), then **Test** and **Approve** the
+   manifest: any manifest change needs Test + Approve again.
+5. **Tests**: `hive-worker/tests/` for the tool and a `plugin_tests/` module for the server side.
+6. **Docs**: `docs/aggiungere-un-worker.md`, and the lessons in `docs/lezioni-worker.md`.
 
-1. **Task module**: add `tasks/<tool>.py` following the shape of the existing modules, using
-   `_helpers.py` for BIDS resolution, idempotency checks, progress reporting, and upload — don't
-   reimplement these.
-2. **REST routes** in `rest.py`: add the session-level route for the tool.
-   Wire `_propagate_item_status_to_session` and `_propagate_session_status_to_items` in *both*
-   directions — this is the step most likely to be forgotten, since each mirror function alone
-   looks sufficient. Batch support comes for free if the session route goes through the shared
-   session helpers (see above).
-3. **State field**: use `update_diadema_tool` / `update_diadema_tool_on_folder` to write the
-   tool's sub-document under `diadema`; don't invent a parallel field.
-4. **Settings** (if the tool needs configurable paths/options): register via
-   `@setting_utilities.default(KEY)` / `@setting_utilities.validator(KEY)`, namespaced
-   `"diadema.<tool>_<setting>"`.
-5. **Queue routing**: pick or create a queue name for the tool and route the Celery task to it.
-   Remember this only decides *which worker* runs it — the assignment of queues to physical/K8s
-   workers happens at the deployment layer, not here.
-6. **Worker image**: if the tool needs a new runtime environment, mirror the Dockerfile/entrypoint
-   pattern of an existing worker (`diadema-mriqc-worker/`, `freesurfer-worker/`, or `lst-worker/`,
-   whichever is closest to the new tool's dependencies) rather than designing a new layout.
-7. **`worker_entry.py`**: touch it only if the new tool needs something the existing invariants
-   don't already cover (see below) — most new tools shouldn't need to.
-8. **Tests**: add a `plugin_tests/` module for the new tool following the pattern of the existing
-   tests referenced under Commands.
-9. **Deployment**: decide, as a deploy-config change, which stack and which worker(s) pick up the
-   new queue — `deploy/testing`, `deploy/full`, or `deploy/k8s-remote-worker`.
+### worker_entry.py
 
-For a tool on the push model (F1.g) steps 1, 5, 6, 7 and 9 become: `run(ctx, params)` registered
-with `@register("<tool>")` in `hive-worker/` (tool output via `ctx.open_tool_log()`), `"pull": True`
-in `_TOOL_CONFIG`, and the worker's URL and tools registered in the admin page (Workers section).
-With a manifest (F1.h, MRIQC first) the tool is described by `hive_worker/manifests/<tool>.yaml`
-(params, command, results, display widgets) run by `runner.py`, validated by
-`girder_bids_hive/manifest.py` and active only after the admin clicks Approve (Workers → Test).
+[worker_entry.py](bids_hive/girder_bids_hive/worker_entry.py) only configures Girder's own generic
+worker (queues `celery,local`); it has no tasks. Invariants:
 
-### worker_entry.py is load-bearing
-
-[worker_entry.py](bids_hive/girder_bids_hive/worker_entry.py) monkey-patches
-`girder_worker` and overrides Celery config. Each patch documents a real production failure in its
-comment; read them before touching anything there. The invariants that repeatedly broke:
-
-- Config overrides must be applied on `worker_init`, not at import time — `girder_worker` calls
+- Config overrides are applied on `worker_init`, not at import time — `girder_worker` calls
   `config_from_object(..., force=True)` after instantiating the plugin and would wipe them.
 - **Never set `task_ignore_result = True`** — `girder_worker` needs the Celery result state to send
   the final PUT that closes the Girder Job; without it, jobs hang in `RUNNING` forever.
-- `is_revoked` is wrapped to swallow failures: remote workers have RabbitMQ permissions restricted
-  to their own queue and cannot reach the pidbox exchange, and the raw exception prevented jobs
-  from reaching `SUCCESS`.
-- The `girder_api_url` embedded in a task by the producer is rewritten unconditionally to this
-  worker's own `GIRDER_API_URL` — the producer's hostname is meaningless to a remote worker.
-- Every worker command (compose stacks and the K8s `ScaledJob`s) runs with `--pool=solo
-  --heartbeat-interval=0`. With the solo pool, the main thread is blocked while a task runs, so it
-  sends no AMQP heartbeats. RabbitMQ then drops the connection after 60 s, the ack fails, and the
-  message is redelivered in an endless loop. Keep both flags on any new worker.
-- `DIADEMA_WORKER_MAX_TASKS` makes a worker self-terminate after N tasks. Set it only for
-  Kubernetes `Job`-based workers (KEDA `ScaledJob`); never for the long-running compose workers.
+- The worker runs with `--pool=solo --heartbeat-interval=0`, prefetch 1 and `acks_late`: with the solo
+  pool the main thread sends no AMQP heartbeats while a task runs, RabbitMQ drops the connection and the
+  message is redelivered in a loop.
+- `GIRDER_WORKER_API_URL` defaults to `GIRDER_API_URL`, so the worker calls Girder at an address it can
+  reach.
 
 ## Deployment specifics worth knowing
 
 - **`deploy/full`** terminates TLS at nginx with a self-signed internal CA generated by the
-  `init-certs` service. Clients trust it via `REQUESTS_CA_BUNDLE`. Celery/kombu ignore that
-  variable, so AMQPS is configured separately via `broker_use_ssl` in `worker_entry.py`.
+  `init-certs` service. Clients trust it via `REQUESTS_CA_BUNDLE`. RabbitMQ is internal only (Girder's own
+  queues).
 - Plugin REST handlers that need to call back into their own Girder instance use
   `_internal_api_url()` (plain HTTP loopback), deliberately bypassing the public HTTPS URL to
   avoid a hairpin through nginx.
-- **`deploy/k8s-remote-worker/`** offloads compute to an external cluster over WireGuard; its
-  `README.md` and `CONNECTING-GIRDER-TO-CLUSTER.md` are the operational reference. Remote workers
-  use `CELERY_RESULT_BACKEND=cache+memory://` since MongoDB is unreachable from there (not
-  `rpc://`: it needs write rights on `amq.default`, which the restricted RabbitMQ user lacks — see
-  `secret.example.yaml`).
+- **`deploy/remote-worker/`** runs a worker on another host: Compose push and pull, Kubernetes ScaledJob
+  (KEDA) and Deployment. Operational guide: `docs/aggiungere-un-worker.md`.
 - `.env` files, `freesurfer_license.txt` and the internal CA are git-ignored and per-environment.
   Cluster IPs and hostnames are redacted from commits.
 
@@ -237,7 +204,8 @@ relevant section above in full before editing, and prefer the smallest possible 
 
 | File / area | Why it's risky |
 |---|---|
-| `bids_hive/girder_bids_hive/worker_entry.py` | Each patch fixes a specific past production failure (see invariants above); reverting or "simplifying" any line likely reintroduces it. |
-| `deploy/full/` (nginx TLS, `init-certs`) | Certificate/trust chain wiring; Celery's AMQPS trust is configured separately from `REQUESTS_CA_BUNDLE` and easy to break silently. |
+| `bids_hive/girder_bids_hive/worker_entry.py` | Girder's generic worker (folder delete/copy, import): the invariants above each fix a past failure. |
+| `bids_hive/girder_bids_hive/pull_jobs.py`, worker routes in `rest.py` | Dispatcher, lease, reaper and job tokens: a mistake loses jobs or lets a worker write outside its job. |
+| `deploy/full/` (nginx TLS, `init-certs`) | Certificate/trust chain wiring, easy to break silently. |
 | `.env`, `freesurfer_license.txt`, internal CA files | Git-ignored, per-environment secrets — never commit, never hardcode a value from one environment as a "default". |
 | `rest.py` status-propagation functions | Item-level and session-level status are mirrored manually; a fix applied to only one side reintroduces drift. |

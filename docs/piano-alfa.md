@@ -81,14 +81,14 @@ Scelte già prese:
 | F1.g | Worker registrati per URL, consegna push | Committato |
 | F1.h | Tool descritti da manifest; MRIQC (26.1.1, risultati identici al locale, `--notrack`, `mriqc-group`), bids-validator, tool solo da manifest con interfaccia web | Committati (c33b0e0, 7c9fc55, 99e3976, a1d5519) |
 | F1.d FreeSurfer | recon-all sul worker a manifest | Committato (46678a6); manca la prova vera con l'immagine 8.1.0 |
-| F1.d LST-AI | Porting al worker a manifest | In corso (studio, poi porting) |
-| F1.i | Worker remoti e scalabili in modo pull (Docker su altra macchina, K8s ScaledJob KEDA), senza VPN | In corso: correzioni di sicurezza, poi prova con minikube |
-| F1.f | Uscita dei tool da Celery (`worker_entry.py`, code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS remoto) | Dopo LST-AI |
-| Client | `girder_bids` 0.2.0: tool con nome CLI, riaggancio, storico, download, upload | Committato (0ad283e, f489c5f); da allineare a storico/`mriqc-group`/`modality` multipla |
+| F1.d LST-AI | Porting al worker a manifest | Porting fatto (fecaeb6); manca la prova con l'immagine `jqmcginnis/lst-ai:v1.2.0` |
+| F1.i | Worker remoti e scalabili in modo pull (Docker su altra macchina, K8s ScaledJob KEDA), senza VPN | Fatto, provato su minikube |
+| F1.f | Uscita dei tool da Celery (task, immagini e servizi dei worker, code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS e WireGuard) | Fatto (2026-12-24, da committare). Celery resta solo per le code `celery`/`local` di Girder |
+| Client | `girder_bids` 0.4.0: comando `girder-bids`, tool con le opzioni del manifest, riaggancio, storico, download, upload, mount FUSE in sola lettura | Committato (0ad283e, f489c5f, f292357, 89bcfb4) |
 | I4 | Validazione dei dataset all'import (bids-validator) | Committato (0f74138) |
 | T0–T5 | App trame (shell + viewer trame-slicer) | **Sospesa** dal 2026-12-22 (T2a a metà nel working tree) |
 | F2 | Storage S3 (MinIO) | **Rinviato**: solo valutazione dei benefici e prova di compatibilità |
-| F3 ridotta | Catalogo e coorti su piccola scala, export, lancio sulla coorte col batch attuale, UI coorte | Da fare (dopo F4). F3.c su migliaia di sessioni rinviata |
+| F3 ridotta | Catalogo e coorti su piccola scala, export, lancio sulla coorte col batch attuale, UI coorte | Lato server fatto (aa4d207); UI (F3.d) da fare. F3.c su migliaia di sessioni rinviata |
 | F4 | Provenienza e osservabilità | Da fare (dopo F1); già presenti versione e parametri sul job, `GeneratedBy` |
 | Nomi | Testi visibili e documentazione sulla suite, DIADEMA come caso d'uso | Da fare |
 | Fine | Documentazione, end-to-end su `deploy/testing` con pochi dataset, test dell'alfa con utenti (prove di carico rinviate) | Da fare |
@@ -154,7 +154,7 @@ Scelte già prese:
   nel log del job.
 - `keepSubjectsDir=False` di default (route, dispatch e task).
 - **Rimandati:** cartella temporanea per job → F1.c/F1.d (`ctx.tmpdir`); niente sovrascritture → F4.
-- **Server:** `plugin_tests/test_task_hygiene.py`.
+- **Server:** `plugin_tests/test_task_hygiene.py` (rimosso con F1.f insieme ai task Celery).
 - **Front end:** §5.3.
 
 ### F0.c: `nifti_viewer`
@@ -323,6 +323,11 @@ plugin o `_TOOL_CONFIG`.
   sul manifest, revoca di un'approvazione dalla pagina admin, rimozione del codice statico dopo la
   validazione.
 
+**Aggiornamento F1.f (2026-12-24):** le note di questo documento che parlano di ripiego Celery (profilo
+`celery-mriqc`, `deploy/k8s-remote-worker`, tool che "restano su Celery") sono storiche: task, immagini e manifest K8s
+Celery sono stati tolti. FreeSurfer e LST-AI si lanciano solo col manifest approvato; `worker_entry.py` resta per il
+solo worker `celery,local` (heartbeat, prefetch, `acks_late`, `copy_events`).
+
 **Fedeltà MRIQC al comando locale (2026-12-23):**
 - Il worker push MRIQC di sviluppo è su 26.1.1 (`hive-worker/mriqc.Dockerfile`, utente non root `mriqc`), e dallo
   stesso worker anche `deploy/testing` e `deploy/full` (servizio `diadema-pull-worker`, da registrare nella pagina
@@ -395,7 +400,7 @@ push di F1.g, un worker con `mode: pull` chiama Girder in HTTPS e non apre porte
 - **Worker**: `WORKER_MODE=pull`, backoff 2-30 s con jitter, `WORKER_MAX_JOBS`, `WORKER_MAX_IDLE`; `http` solo
   verso host interni.
 - **Deploy**: `deploy/remote-worker/` (Compose push e pull, ScaledJob KEDA `metrics-api`, Deployment,
-  NetworkPolicy); guida `docs/aggiungere-un-worker.md`. `deploy/k8s-remote-worker` resta solo come ripiego Celery.
+  NetworkPolicy); guida `docs/aggiungere-un-worker.md`. `deploy/k8s-remote-worker` rimosso con F1.f.
 - **Solo job token** (push e pull, revisione di sicurezza): nessun token del proprietario esce da Girder. I file
   si leggono con `GET /bids_hive/job/:id/file/:fileId` (sessione: solo gli id scelti dal server nei kwargs;
   bersaglio: il sottoalbero) e `GET .../files?folderId=` (una cartella del bersaglio), solo a job RUNNING e con
@@ -697,6 +702,45 @@ di QC per derivato, che richiederebbero un endpoint nuovo in `diadema_pipeline`.
 Test lato server della traccia: layer dati con un Girder finto (ACL, 401, cache, ricerca, upload
 rifiutati) e motore del viewer con NIfTI sintetici dalla geometria non banale.
 
+#### F1.j PoC: Celery come regista sul nodo Girder (decisione del 2026-12-24, dopo l'alfa)
+
+Perche': Girder 5 (e girder_worker, ora dentro Girder) usa Celery con un broker raggiungibile dai worker; noi
+abbiamo tolto il broker dal percorso dei worker (F1.g/F1.i). Verifica delle fonti (2026-12-24): nessun precedente
+Kitware di worker solo HTTP; worker esterni riconosciuti (girder#3857, `GIRDER_WORKER_API_URL` da girder#3874) ma
+sempre sul broker; cumulus/HPCCloud (fermi dal 2020/2022) tenevano Celery solo lato Girder. La PoC prova a
+riprendere Celery dove porta benefici senza perdere i nostri.
+
+Da non perdere: B1 worker solo HTTPS in uscita (niente VPN ne' broker esposto); B2 solo token del job; B3 stato
+solo nel job Girder; B4 solo comandi da manifest approvato; B5 KEDA sulla coda HTTP e worker registrati per URL.
+
+Varianti: **A** (scelta) task Celery di consegna sul nodo Girder, worker invariati, pull fuori da Celery: tiene
+B1-B5. **B** girder_worker remoto col broker: perde B1 (AMQPS esposto), B2 (`girder_client_token` piu' ampio del
+job), B3 (stato del risultato Celery, toppe di `worker_entry.py`). **C** broker per sito federato con quello di
+Girder: il broker di Girder resta esposto, perde B1 in parte e B2.
+
+Variante A:
+1. Lancio come oggi (job QUEUED) piu' `dispatch_job.apply_async(job_id)` sulla coda `hive_dispatch`, consumata
+   solo sul nodo Girder (non `local`).
+2. `dispatch_job`: worker push libero e compatibile, `POST {url}/jobs`; 409 -> `self.retry` con backoff;
+   priorita' dai messaggi RabbitMQ (`x-max-priority`); `acks_late`.
+3. Presa del job atomica su Mongo (`find_one_and_update`) condivisa col claim pull: niente doppioni con messaggi
+   ripetuti, piu' dispatcher o un claim concorrente. Serve comunque, anche senza Celery.
+4. Reaper come task periodico (Celery beat) al posto del thread.
+5. Via il thread di consegna e `DIADEMA_DISPATCHER=0`: consegna ridondata. Flower sulle consegne; le ore di
+   calcolo restano nel job Girder.
+Non risolve l'equita' tra utenti: serve comunque un tetto di job in corso per utente.
+
+Passi (2-3 giorni): P1 presa atomica unica in `pull_jobs.py` con test di concorrenza; P2 `dispatch_job` e reaper
+periodico (entry point `girder_worker_plugins` minimo per due task, F1.f lo toglie per i tool); P3 interruttore
+thread/Celery in configurazione (rollback immediato); P4 servizio `hive-dispatch` nel compose di sviluppo, due
+repliche, coda con priorita'; P5 misure; P6 rapporto e decisione (adottare, tenere il thread, o solo P1).
+
+Criteri: (1) due dispatcher, uno ucciso a meta' di 100 job con worker finti: nessun job perso ne' consegnato due
+volte; (2) worker occupato (409) servito appena libero; (3) un job ad alta priorita' esce prima dei normali in coda;
+(4) suite di sicurezza dei worker invariata, nessun broker ne' token oltre a quello del job; (5) costo: righe
+aggiunte contro quelle tolte, latenza di consegna, un servizio in piu' in `deploy/testing` e `deploy/full`. Se vince
+solo (1), basta P1 con piu' thread di consegna senza Celery.
+
 ### F2: storage S3 (MinIO)
 
 - MinIO negli stack dev e testing; assetstore S3 nativo di Girder creato da
@@ -747,6 +791,41 @@ Lato server in `girder_bids_hive/cohort.py`; UI (F3.d) dopo.
 - Idempotenza per `job_id` nell'endpoint risultati.
 - `GET /diadema_pipeline/stats` per i conteggi.
 - Front end: §5.8.
+
+
+#### F4: decisioni (2026-12-24, con il parere dell'agente ricercatore)
+
+- **Provenienza** su ogni derivato, in un campo protetto dell'item (`diademaProvenance`, scritto solo dal server,
+  leggibile con READ) e in un file dentro `derivatives/` (sopravvive al download, in `.bidsignore`): utente che ha
+  lanciato (solo id, mai nome o email; negli export solo se richiesto), worker, inizio, fine e caricamento,
+  tool e versione reale, manifest (versione, digest), `job_id`, parametri chiesti ed effettivi, variante,
+  file sorgente con id e sha512, `replaces: <job_id>` se sostituisce.
+- **Varianti** come dataset derivati distinti `derivatives/<tool>-<variante>/` (convenzione BIDS
+  `<pipeline>-<variant>`), ognuno col suo `dataset_description.json` (GeneratedBy con versione e parametri che
+  definiscono la variante). Il confronto e' con la configurazione dichiarata dalla cartella, non con la sessione.
+  Identita' = comando effettivo senza i parametri `variant: false` + versione del tool (non il digest del
+  manifest: un `hint` corretto non crea varianti).
+- **Parametri `variant: false`** nel manifest: fasi e selezioni (`directive`, `modality`, `no_isrunning`,
+  `verbose_reports`, `-debug`) ed esecuzione (`timeout`, `nprocs`, `omp_nthreads`, `openmp`, `parallel`,
+  `threads`, `mem_gb`, `keep_subject_dir`), registrati nella provenienza. Contano tutti gli altri, compresi
+  `random_seed` e `device` di LST-AI.
+- **Nome della variante** scelto dall'utente (anche al primo run), alfanumerico; vuoto = impronta dei parametri.
+  Nome gia' usato con parametri diversi: 400 con i parametri che differiscono e chi ha creato la variante.
+  Versione del tool cambiata: rifiuto con richiesta di un nome nuovo (mai una variante silenziosa). Con il solo
+  nome si rilancia con i parametri della variante.
+- **Rilancio sulla stessa configurazione con risultati gia' presenti:** il server non sostituisce in silenzio:
+  risponde indicando che i risultati ci sono (sessioni, job, data) e chiede conferma esplicita (`replace`); con
+  conferma il file viene sostituito e la provenienza registra `replaces`. Avviso se nella sessione ci sono file
+  non caricati dall'ultimo job (es. edit manuali di FreeSurfer). Supera la riga di §5.8 "il derivato precedente
+  resta disponibile".
+- **Dry-run** del lancio: dove va (cartella, variante), quante sessioni sostituisce.
+- **Difetto da chiudere per primo:** `_update_generator_version` riscrive la versione nel
+  `dataset_description.json` esistente, cosi' i vecchi output risultano prodotti dalla versione nuova.
+- **Primo passo:** correzione di GeneratedBy, provenienza, varianti su disco, nome e rifiuto con spiegazione,
+  conferma della sostituzione, dry-run, variante nel client (`run`/`download_derivatives(..., variant=)`), in
+  `mriqc-group` e nell'export della coorte (colonna `variant`). **Secondo passo:** stato per variante nel pannello,
+  rinomina e cancellazione della variante (intera, con conferma), avviso su input diversi fra sessioni (es. T2 per
+  `-T2pial`) con colonna nell'export, idempotenza dei risultati per `job_id`, `GET /bids_hive/stats`.
 
 ### Fine
 
@@ -939,3 +1018,44 @@ motore del viewer.
 - S1 richiede che la CA di Keycloak sia nel bundle del container in `deploy/full`.
 - Fuori dall'alfa: submitter SLURM, scope token per sessione, libreria di import massivo,
   anonimizzazione e defacing in ingresso, accordi GDPR con gli enti esterni.
+
+## 7. Problemi e ridondanze aperti (registro del 2026-12-24)
+
+Priorita': **A** = correttezza o sicurezza, da chiudere nell'alfa; **B** = ridondanza o attrito, da pulire
+quando si tocca la zona (assegnato); **C** = dopo l'alfa. Colonna "chi": agente a cui va il lavoro.
+
+| # | Problema | Dove | Pr. | Chi / quando |
+|---|---|---|---|---|
+| 1 | `_update_generator_version` riscrive la versione nel `dataset_description.json` esistente: i vecchi output risultano prodotti dalla versione nuova | rest.py | A | F4 passo 1 |
+| 2 | Revisione di sicurezza di `bids_import` e `nifti_viewer` mai fatta | plugin | A | code-reviewer, prima di Fine |
+| 3 | Girder rifiuta gli upload sotto 10 GB liberi (`GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES`): non documentato nei deploy | deploy/*/README | A | girder-plugin-developer (ora) |
+| 4 | Licenza FreeSurfer controllata solo quando un binario la verifica (dopo un'ora): controllo all'avvio del worker | freesurfer-worker, hive-worker | A | girder-data-bridge (ora) |
+| 5 | Versione minima dello strumento nel manifest (`min_version`) | manifest.py, runner | B | girder-data-bridge (ora) |
+| 6 | Il worker conta i file non caricati ma non dice il motivo per categoria (link, nome, dimensione) | runner.py | B | girder-data-bridge (ora) |
+| 7 | `upload_derivative` e `upload_target_file` ripetono lo stesso blocco | hive_worker/__init__.py | B | girder-data-bridge (ora) |
+| 8 | Dopo F1.f servono solo ai job Celery residui: route PUT processing, propagazione item → sessione, `forceJobCancelled`, `cleanupStuckJobs`; `_superseded_caller` irraggiungibile | rest.py | B | girder-plugin-developer (ora; tenere finche' esistono job Celery aperti, poi rimuovere) |
+| 9 | Impostazioni `mriqc_output_dir`, `subjects_dir`, `lstai_output_dir` e sezione admin senza effetto; parametri di route `outputBaseDir`, `keepWorkDir`, `subjectsDir`, `useGpu` morti | settings.py, rest.py, ConfigView.js | B | girder-plugin-developer (ora) |
+| 10 | Moduli statici di FreeSurfer e LST-AI visibili senza manifest approvato (il lancio da' 400) | web_client tools/ | B | girder-plugin-developer (ora) |
+| 11 | Elenco fisso dei tool in `_tool_config` (`freesurfer`, `lstai`); `threshold` ammesso solo per lstai | rest.py, manifest.py | B | girder-plugin-developer (ora) |
+| 12 | Doppione `STATUS_LABELS` in `html.js` | web_client | B | girder-plugin-developer (ora) |
+| 13 | Route item-level `derivatives_root`/`participant_label` rimaste da P0 | rest.py | B | girder-plugin-developer (ora) |
+| 14 | `config-*.toml` di MRIQC non distinti per sessione; "una modalita' alla volta" riconosciuto dal testo del messaggio | runner/manifest mriqc | B | girder-data-bridge (ora) |
+| 15 | Nessun timeout sulla validazione del dataset; Cancel non per `job_id`; lo storico non mostra i job senza bersaglio | rest.py, targets.py, client | B | girder-plugin-developer (ora) / girder-bids-client (storico) |
+| 16 | Cache delle impostazioni per processo in `_pull_worker`; una `/tmp` per worker (pulizia all'avvio) | pull_jobs.py, hive_worker | C | shortcut documentati |
+| 17 | Un solo processo Girder consegna ai worker push; presa del job non atomica fra piu' dispatcher | pull_jobs.py | C | F1.j PoC (P1) |
+| 18 | Nessuna priorita' ne' equita' fra utenti nella coda; tetto di job in corso per utente | pull_jobs.py | C | dopo l'alfa |
+| 19 | Blocco `resources` nel manifest (classe di worker scelta per input) | manifest | C | dopo l'alfa |
+| 20 | CA interna per KEDA (`/custom/ca` o `authMode: tls`) non provata | deploy/remote-worker | C | prova su cluster |
+| 21 | `deploy/full`: l'utente RabbitMQ `remote-worker` resta nel volume dopo l'aggiornamento (da togliere a mano) | CHANGELOG | C | documentato |
+| 22 | Alias `/diadema_pipeline` | rest.py | C | voluto, fino ai nomi |
+| 23 | FreeSurfer: recon-all completo non provato (licenza); LST-AI non provato con l'immagine vera | worker | C | sospeso per decisione del 2026-12-24 |
+| 24 | Mount FUSE reale non provato (AppArmor dal terminale snap) | girder-bids-client | A | utente, da terminale normale |
+| 25 | Pannello coorte: il menu "Dataset" si ricava da `cohort?limit=0` (vuoto oltre 20.000 immagini); serve `GET cohort/datasets` | cohort.py | B | girder-plugin-developer |
+| 26 | Batch da coorte su un solo dataset (`rootFolderId` obbligatorio): batch su più dataset | rest.py | C | dopo F4 |
+| 27 | `MAX_BATCH`/`NUMERIC` nel client duplicano `_MAX_BATCH_TARGETS`/`_NUMERIC` del server | web client | C | pulizia |
+| 28 | `BatchPanel` chiama `batch/targets` per ogni tool, anche quelli rifiutati (400 LST-AI in console); `BatchLaunchDialog.maxTargets` inutilizzato | web client | B | girder-plugin-developer, con #10 |
+| 29 | Colonna `variant` nella tabella coorte | cohort.py | B | F4 |
+| 30 | Viewer: due cache (`NiftiFileModel` e `volumeCache`), la base si scarica due volte; zoom duplicato; `_loadJsonMetadata` chiamato due volte; `dragMode: 3` fa zoom con la rotella | nifti_viewer | C | pulizia |
+| 31 | LUT FreeSurfer copiata nel bundle: verificare la licenza prima di distribuire | nifti_viewer | A | prima del rilascio |
+| 32 | Dev: coda `local` con ~1750 messaggi (`nifti_ingest` su file non validi, origine da capire, forse test sul broker dev); code `diadema_mriqc`/`freesurfer`/`lstai` senza consumer | dev | B | da indagare |
+| 33 | bids_hive non apre ancora `#nifti/compare` dai risultati | web client | B | widget `viewer` dopo F4 |

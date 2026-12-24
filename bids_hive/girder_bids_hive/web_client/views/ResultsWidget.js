@@ -129,7 +129,7 @@ const DiademaResultsWidget = View.extend({
         } else if (data.mriqcResults) {
             html += this._renderMriqcSection(data.mriqcResults, data.mriqcStatus);
         }
-        // i risultati del task Celery non hanno `metrics`: restano nella vista scritta a mano
+        // i risultati delle vecchie run Celery non hanno `metrics`: restano nella vista scritta a mano
         const fsDisplay = (manifests.freesurfer || {}).display || [];
         if (data.fsRaw && data.fsRaw.metrics && fsDisplay.length) {
             html += widgets('freesurfer', fsDisplay, data.fsRaw, data.fsStatus);
@@ -137,7 +137,7 @@ const DiademaResultsWidget = View.extend({
         } else if (data.fsResults) {
             html += freesurferSectionHtml(data.fsResults, data.fsStatus);
         }
-        // come sopra: i risultati del task Celery non hanno `metrics`
+        // come sopra: le vecchie run Celery non hanno `metrics`
         const lstDisplay = (manifests.lstai || {}).display || [];
         if (data.lstaiResults && data.lstaiResults.metrics && lstDisplay.length) {
             html += widgets('lstai', lstDisplay, data.lstaiResults, data.lstaiStatus);

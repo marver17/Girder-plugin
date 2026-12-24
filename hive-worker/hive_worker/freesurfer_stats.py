@@ -1,5 +1,5 @@
-"""Riassunto dei file `stats/*.stats` di FreeSurfer: parser copiati da `bids_hive/tasks/freesurfer.py`
-(il worker non dipende dal plugin). Un file illeggibile si salta."""
+"""Riassunto dei file `stats/*.stats` di FreeSurfer: parser del worker
+(non dipende dal plugin). Un file illeggibile si salta."""
 
 import logging
 from pathlib import Path

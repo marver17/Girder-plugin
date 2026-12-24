@@ -10,14 +10,22 @@ Esecuzione:
 """
 
 import json
+from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.plugin("bids_hive")
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
+from girder.models.setting import Setting
 from girder_jobs.models.job import Job
+
+from girder_bids_hive.manifest import digest
+from girder_bids_hive.settings import PluginSettings
+
+MANIFESTS = Path(__file__).resolve().parents[2] / "hive-worker/hive_worker/manifests"
 
 
 @pytest.fixture
@@ -81,31 +89,13 @@ def _pull_jobs():
     return list(Job().find({"handler": "diadema_pull"}))
 
 
-@pytest.fixture
-def no_dispatch(monkeypatch):
-    """Intercetta apply_async: i test non hanno un broker Celery.
-
-    Registra le chiamate così si può asserire il fan-out (N target → N task,
-    ciascuno sulla coda del proprio tool).
-    """
-    calls = []
-
-    class _FakeAsyncResult:
-        def __init__(self, index):
-            self.id = f"fake-celery-{index}"
-
-    def _fake_apply_async(*args, **kwargs):
-        calls.append(kwargs)
-        return _FakeAsyncResult(len(calls))
-
-    # Si patcha l'istanza di ogni task, non celery.Task: girder_worker
-    # sovrascrive apply_async con una propria implementazione, quindi un patch
-    # sulla classe base non verrebbe mai raggiunto.
-    from girder_bids_hive import tasks
-
-    for name in ("run_mriqc_task", "run_freesurfer_task", "run_lstai_task"):
-        monkeypatch.setattr(getattr(tasks, name), "apply_async", _fake_apply_async)
-    return calls
+def approve(*tools):
+    """Approva i manifest veri del worker: senza, FreeSurfer e LST-AI non si lanciano."""
+    approved = {}
+    for tool in tools:
+        raw = yaml.safe_load((MANIFESTS / f"{tool}.yaml").read_text())
+        approved[tool] = {**raw, "digest": digest(raw)}
+    Setting().set(PluginSettings.TOOL_MANIFESTS, approved)
 
 
 # ── batch/targets ─────────────────────────────────────────────────────────────
@@ -220,8 +210,8 @@ def test_batch_run_too_many_targets(server, fsAssetstore, admin_user):
     assert resp.status == "400 Bad Request"
 
 
-def test_batch_run_fans_out(server, fsAssetstore, admin_user, no_dispatch):
-    """Una richiesta → N job pull (MRIQC non passa piu' da Celery), N folder in 'queued'."""
+def test_batch_run_fans_out(server, fsAssetstore, admin_user):
+    """Una richiesta → N job pull , N folder in 'queued'."""
     root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"), with_files=True)
     listing = server.request(
         path="/bids_hive/batch/targets", method="GET",
@@ -236,8 +226,7 @@ def test_batch_run_fans_out(server, fsAssetstore, admin_user, no_dispatch):
     assert resp.json["skipped"] == 0
     assert resp.json["failed"] == 0
 
-    # Un job pull per target, nessun task Celery
-    assert len(no_dispatch) == 0
+    # Un job pull per target
     job_ids = {str(j["_id"]) for j in _pull_jobs()}
     assert len(job_ids) == 2
 
@@ -247,26 +236,8 @@ def test_batch_run_fans_out(server, fsAssetstore, admin_user, no_dispatch):
         assert folder["diadema"]["mriqc"]["job_id"] in job_ids
 
 
-def test_batch_run_routes_freesurfer_to_its_queue(
-    server, fsAssetstore, admin_user, no_dispatch
-):
-    root = _make_dataset(admin_user, subjects=("sub-001",))
-    listing = server.request(
-        path="/bids_hive/batch/targets", method="GET",
-        user=admin_user,
-        params={"folderId": str(root["_id"]), "toolId": "freesurfer"},
-    ).json["targets"]
-
-    resp = _run_batch(
-        server, admin_user, "freesurfer", root,
-        [{"folderId": t["folder_id"]} for t in listing],
-    )
-    assert resp.status == "200 OK"
-    assert {c["queue"] for c in no_dispatch} == {"freesurfer"}
-
-
 def test_batch_run_skips_active_and_continues(
-    server, fsAssetstore, admin_user, no_dispatch
+    server, fsAssetstore, admin_user
 ):
     """Un target già in corso viene saltato senza abortire gli altri."""
     root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"), with_files=True)
@@ -286,8 +257,7 @@ def test_batch_run_skips_active_and_continues(
     assert resp.status == "200 OK"
     assert resp.json["queued"] == 1
     assert resp.json["skipped"] == 1
-    assert len(_pull_jobs()) == 1  # MRIQC: un job pull, non un task Celery
-    assert len(no_dispatch) == 0
+    assert len(_pull_jobs()) == 1
 
     skipped = [t for t in resp.json["targets"] if t["dispatch"] == "skipped"][0]
     assert skipped["folderId"] == busy["folder_id"]
@@ -296,7 +266,7 @@ def test_batch_run_skips_active_and_continues(
     assert Folder().load(busy["folder_id"], force=True)["diadema"]["mriqc"]["status"] == "running"
 
 
-def test_batch_run_skip_completed(server, fsAssetstore, admin_user, no_dispatch):
+def test_batch_run_skip_completed(server, fsAssetstore, admin_user):
     """skipCompleted salta i completati; force li rilancia comunque."""
     root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
     listing = server.request(
@@ -316,11 +286,10 @@ def test_batch_run_skip_completed(server, fsAssetstore, admin_user, no_dispatch)
                       skipCompleted=True, force=True)
     assert resp.json["queued"] == 1
     assert len(_pull_jobs()) == 1
-    assert len(no_dispatch) == 0  # MRIQC non usa piu' Celery
 
 
 def test_batch_run_skips_unauthorized_target(
-    server, fsAssetstore, admin_user, user, no_dispatch
+    server, fsAssetstore, admin_user, user
 ):
     """Un folderId fuori dal proprio perimetro viene saltato, non fa 403."""
     admin_root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
@@ -345,14 +314,14 @@ def test_batch_run_skips_unauthorized_target(
     assert resp.status == "200 OK"
     assert resp.json["queued"] == 1
     assert resp.json["skipped"] == 1
-    assert len(_pull_jobs()) == 1  # MRIQC: job pull, non task Celery
-    assert len(no_dispatch) == 0
+    assert len(_pull_jobs()) == 1
 
 
 def test_batch_run_validates_params_before_queueing(
-    server, fsAssetstore, admin_user, no_dispatch
+    server, fsAssetstore, admin_user
 ):
     """Un parametro non valido rifiuta tutto: nessun batch parzialmente lanciato."""
+    approve("freesurfer")
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
         path="/bids_hive/batch/targets", method="GET",
@@ -366,18 +335,22 @@ def test_batch_run_validates_params_before_queueing(
         params={"directive": "; rm -rf /"},
     )
     assert resp.status == "400 Bad Request"
-    assert len(no_dispatch) == 0
+    assert _pull_jobs() == []
 
 
 def test_batch_run_coerces_string_params(
-    server, fsAssetstore, admin_user, no_dispatch
+    server, fsAssetstore, admin_user
 ):
     """I valori JSON arrivano come stringhe dagli <input>: vanno coerciti.
 
     Senza coercizione _validate_threshold confronterebbe un float con una
-    stringa (TypeError) e i task riceverebbero un timeout non numerico.
+    stringa (TypeError) e il job riceverebbe parametri non numerici.
     """
-    root = _make_dataset(admin_user, subjects=("sub-001",))
+    approve("lstai")
+    root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
+    anat = Folder().findOne({"name": "anat"})
+    flair = Item().createItem("sub-001_ses-01_FLAIR.nii.gz", admin_user, anat)
+    File().createLinkFile(flair["name"], flair, "item", "http://example.invalid/x", admin_user)
     listing = server.request(
         path="/bids_hive/batch/targets", method="GET",
         user=admin_user,
@@ -387,17 +360,17 @@ def test_batch_run_coerces_string_params(
     resp = _run_batch(
         server, admin_user, "lstai", root,
         [{"folderId": t["folder_id"]} for t in listing],
-        params={"threshold": "0.4", "useGpu": "false"},
+        params={"threshold": "0.4", "timeout": "900"},
     )
     assert resp.status == "200 OK"
-    assert resp.json["queued"] == 1
-    kwargs = no_dispatch[0]["kwargs"]
-    assert kwargs["threshold"] == 0.4
-    assert kwargs["use_gpu"] is False
+    assert resp.json["queued"] == 1, resp.json
+    kwargs = json.loads(_pull_jobs()[0]["kwargs"])
+    assert kwargs["params"]["threshold"] == 0.4
+    assert kwargs["timeout"] == 900
 
 
 def test_batch_run_rejects_non_numeric_param(
-    server, fsAssetstore, admin_user, no_dispatch
+    server, fsAssetstore, admin_user
 ):
     root = _make_dataset(admin_user, subjects=("sub-001",))
     listing = server.request(
@@ -412,13 +385,12 @@ def test_batch_run_rejects_non_numeric_param(
         params={"timeout": "molto"},
     )
     assert resp.status == "400 Bad Request"
-    assert len(no_dispatch) == 0
 
 
 # ── batch/:id/status ──────────────────────────────────────────────────────────
 
 
-def test_batch_status_aggregates(server, fsAssetstore, admin_user, no_dispatch):
+def test_batch_status_aggregates(server, fsAssetstore, admin_user):
     """Il summary rispecchia gli stati correnti delle folder; done solo a fine corsa."""
     root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"), with_files=True)
     listing = server.request(
@@ -458,7 +430,7 @@ def test_batch_status_aggregates(server, fsAssetstore, admin_user, no_dispatch):
 
 
 def test_batch_status_denied_to_other_user(
-    server, fsAssetstore, admin_user, user, no_dispatch
+    server, fsAssetstore, admin_user, user
 ):
     root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
     listing = server.request(
@@ -482,7 +454,7 @@ def test_batch_status_denied_to_other_user(
 
 
 def test_session_run_still_returns_409_on_active_job(
-    server, fsAssetstore, admin_user, no_dispatch
+    server, fsAssetstore, admin_user
 ):
     """Il refactor degli helper non deve aver cambiato il claim della run singola.
 

@@ -37,7 +37,6 @@ from .test_pull_switch import (  # noqa: E402,F401
     _only_job,
     _run,
     mri_session,
-    no_dispatch,
     owner,
 )
 
@@ -211,13 +210,13 @@ def test_approve_unreachable_worker(server, owner, worker_offers, monkeypatch):
 # ── lancio ───────────────────────────────────────────────────────────────────
 
 
-def test_without_manifest_launch_is_unchanged(server, owner, mri_session, no_dispatch):
+def test_without_manifest_launch_is_unchanged(server, owner, mri_session):
     folder, _ = mri_session
     assert _run(server, owner, folder, timeout=100).status == "200 OK"
     assert "manifest_digest" not in _only_job()["kwargs"]
 
 
-def test_approved_manifest_drives_launch(server, owner, mri_session, no_dispatch):
+def test_approved_manifest_drives_launch(server, owner, mri_session):
     folder, _ = mri_session
     m = _broken(["inputs", "modalities"], ["T1w", "bold"])
     m["params"]["modality"]["values"] = ["T1w", "bold"]

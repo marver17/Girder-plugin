@@ -1,0 +1,11 @@
+# Opzionale, per un cluster condiviso con altri carichi: i job di BIDS Hive hanno priorita' bassa e cedono il
+# posto. `kubectl apply -f priorityclass.yaml` e `priorityClassName: hive-batch` nel pod di scaledjob.yaml o
+# deployment.yaml.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: hive-batch
+value: -100
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "Priorita' dei job batch di BIDS Hive: cedono ai carichi a priorita' piu' alta."

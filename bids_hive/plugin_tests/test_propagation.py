@@ -10,15 +10,14 @@ import json
 import pytest
 
 pytestmark = pytest.mark.plugin("bids_hive")
+from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
+from girder.models.user import User
 from girder_jobs.models.job import Job
 
-# La fixture no_dispatch e' definita in test_batch.py (nessun broker Celery).
-from .test_batch import no_dispatch  # noqa: F401
-
-TOOL = "freesurfer"
-NAMES = ("sub-01_ses-01_T1w", "sub-01_ses-01_T2w", "sub-01_ses-01_FLAIR")
+TOOL = "mriqc"  # non vuole un manifest approvato
+NAMES = ("sub-01_ses-01_T1w", "sub-01_ses-01_T2w", "sub-01_ses-01_run-2_T1w")
 
 
 @pytest.fixture
@@ -31,6 +30,7 @@ def _make_session(owner, names=NAMES, ext=".nii.gz", nifti=True, root_name="DS",
     """sub-01/ses-01/anat con item NIfTI (campo `nifti`); ritorna (ses, [item])."""
     root = Folder().createFolder(owner, root_name, parentType="user", creator=owner,
                                  reuseExisting=True)
+    Item().createItem("dataset_description.json", owner, root, reuseExisting=True)
     sub = Folder().createFolder(root, subject, parentType="folder", creator=owner)
     ses = Folder().createFolder(sub, "ses-01", parentType="folder", creator=owner)
     anat = Folder().createFolder(ses, "anat", parentType="folder", creator=owner)
@@ -40,6 +40,8 @@ def _make_session(owner, names=NAMES, ext=".nii.gz", nifti=True, root_name="DS",
         if nifti:
             it["nifti"] = {"meta": {}, "files": []}
             it = Item().save(it)
+        if nifti:  # il lancio costruisce gli input dai file
+            File().createLinkFile(n + ".nii.gz", it, "item", "http://example.invalid/x", owner)
         items.append(it)
     return ses, items
 
@@ -73,11 +75,23 @@ def _put(server, user, path, data):
                           type="application/json", body=json.dumps(data))
 
 
+def _leftover(ses):
+    """PUT processing scrive solo per un job Celery rimasto dall'upgrade: lo si registra sulla sessione."""
+    if not _session(ses).get("job_id"):
+        job = Job().createJob(title="t", type="diadema", user=User().load(ses["creatorId"], force=True))
+        Folder().update({"_id": ses["_id"]}, {"$set": {f"diadema.{TOOL}.job_id": str(job["_id"])}})
+
+
 def _put_item(server, user, item, data, tool=TOOL):
+    anat = Folder().load(item["folderId"], force=True)
+    ses = Folder().load(anat["parentId"], force=True)
+    if ses:
+        _leftover(ses)
     return _put(server, user, f"/bids_hive/{item['_id']}/processing/{tool}", data)
 
 
 def _put_session(server, user, ses, data):
+    _leftover(ses)
     return _put(server, user,
                 f"/bids_hive/session/{ses['_id']}/processing/{TOOL}", data)
 
@@ -139,7 +153,7 @@ def test_item_update_does_not_regress_terminal_session(
 
 
 def test_item_update_after_completed_session_does_not_block_next_run(
-        server, fsAssetstore, admin_user, no_dispatch):
+        server, fsAssetstore, admin_user):
     ses, (t1, t2, _) = _make_session(admin_user)
     _set_item(t2, "uploading")
     _set_session(ses, "completed")
@@ -179,7 +193,7 @@ def test_item_all_completed_while_session_active_completes_session(
 # ── C. reset e cancel a livello sessione ─────────────────────────────────────
 
 
-def test_session_run_while_cancelling_is_409(server, fsAssetstore, admin_user, no_dispatch):
+def test_session_run_while_cancelling_is_409(server, fsAssetstore, admin_user):
     ses, _ = _make_session(admin_user)
     _set_session(ses, "cancelling")
     assert _post(server, admin_user, ses, "run").status == "409 Conflict"
@@ -198,7 +212,7 @@ def test_session_reset_clears_status_on_items(server, fsAssetstore, admin_user):
     assert _item(items[0])["job_id"] == "j1"
 
 
-def test_session_cancel_sets_cancelling_on_active_items_only(
+def test_session_cancel_closes_active_items_only(
         server, fsAssetstore, admin_user):
     ses, (active, done, untouched) = _make_session(admin_user)
     job = Job().createJob(title="t", type="diadema", user=admin_user)
@@ -208,8 +222,8 @@ def test_session_cancel_sets_cancelling_on_active_items_only(
     _set_item(done, "completed")
     resp = _post(server, admin_user, ses, "cancel")
     assert resp.status == "200 OK", resp.json
-    assert _session(ses)["status"] == "cancelling"
-    assert _item(active)["status"] == "cancelling"
+    assert _session(ses)["status"] == "cancelled"
+    assert _item(active)["status"] == "cancelled"
     assert _item(done)["status"] == "completed"
     assert "status" not in _item(untouched)
 
@@ -299,7 +313,7 @@ def _copies_diadema(item_copy, folder_copy):
 
 
 def test_run_cancel_reset_on_original_do_not_touch_copies(
-        server, fsAssetstore, admin_user, user, no_dispatch):
+        server, fsAssetstore, admin_user, user):
     ses, items = _make_session(admin_user)
     _set_item(items[0], "completed", results={"cnr": 1})
     item_copy, folder_copy = _make_copies(admin_user, user, ses, items)
@@ -330,8 +344,13 @@ def test_copy_error_does_not_drive_original_session_to_error(
     item_copy, folder_copy = _make_copies(admin_user, user, ses, items)
     copy_in_folder = next(iter(_list_copy_items(folder_copy)))
 
-    assert _put_item(server, user, item_copy, {"status": "error"}).status == "200 OK"
-    assert _put_item(server, user, copy_in_folder, {"status": "error"}).status == "200 OK"
+    # una copia non ha il job Celery sulla sessione: il PUT e' rifiutato, e la propagazione da sola
+    # non risale comunque alla sessione originale
+    from girder_bids_hive.rest import _propagate_item_status_to_session
+
+    for copy in (item_copy, copy_in_folder):
+        assert _put(server, user, f"/bids_hive/{copy['_id']}/processing/{TOOL}", {"status": "error"}).status == "403 Forbidden"
+        _propagate_item_status_to_session(copy, TOOL, {"status": "error"})
     assert _session(ses)["status"] == "running"
     assert [_item(i)["status"] for i in items] == ["running"] * 3
 
@@ -345,7 +364,7 @@ def _list_copy_items(folder_copy):
 
 
 def test_forced_run_requeues_completed_items_and_item_completed_keeps_session_open(
-        server, fsAssetstore, admin_user, no_dispatch):
+        server, fsAssetstore, admin_user):
     ses, items = _make_session(admin_user)
     for i in items:
         _set_item(i, "completed", results={"old": 1})
@@ -355,9 +374,8 @@ def test_forced_run_requeues_completed_items_and_item_completed_keeps_session_op
     assert resp.status == "200 OK", resp.json
     assert [_item(i)["status"] for i in items] == ["queued"] * 3
 
-    # un item che torna 'completed' non chiude la sessione (era mriqc: ora MRIQC e' pull e
-    # PUT processing e' 403; la propagazione item->sessione resta in vigore per freesurfer/lstai)
-    assert _put_item(server, admin_user, items[0], {"status": "completed"}).status == "200 OK"
+    # sulla run nuova (job pull) lo stato lo scrive solo il server
+    assert _put_item(server, admin_user, items[0], {"status": "completed"}).status == "403 Forbidden"
     assert _session(ses)["status"] == "queued"
     assert _item(items[1])["status"] == "queued"
 
@@ -391,16 +409,6 @@ def test_cancel_on_cancelling_session_with_terminal_job_closes_session(
     assert _item(a)["status"] == "cancelled"
     assert _item(b)["status"] == "cancelled"
     assert _item(c)["status"] == "completed"
-
-
-@pytest.mark.parametrize("job_status", [_RUNNING, _CANCELING])
-def test_cancel_on_cancelling_session_with_active_job_is_idempotent(
-        server, fsAssetstore, admin_user, job_status):
-    ses, (a, b, c), job = _cancelling_session(admin_user, job_status)
-    resp = _post(server, admin_user, ses, "cancel")
-    assert resp.status == "200 OK", resp.json
-    assert Job().load(job["_id"], force=True)["status"] == job_status
-    assert _session(ses)["status"] == "cancelling"
 
 
 def test_cancel_batch_on_cancelling_session_with_terminal_job(
@@ -453,8 +461,6 @@ def test_folder_copy_in_local_worker_clears_diadema(
 
     for name in ("model.item.copy.after", "model.folder.copy.after"):
         events.unbind(name, "bids_hive")
-    monkeypatch.setattr(worker_entry, "_patch_gw_signals", lambda: None)
-    monkeypatch.setattr(worker_entry, "_setup_single_shot_shutdown", lambda: None)
     try:
         worker_entry.DiademaWorkerPlugin(object())
         copyFolderTask(folderId=str(ses["_id"]), parentType="folder",
@@ -469,43 +475,6 @@ def test_folder_copy_in_local_worker_clears_diadema(
     assert len(copied) == len(items)
     assert all("diadema" not in i for i in copied)
     assert _session(ses)["status"] == "running"  # la sorgente resta com'era
-
-
-def _uploading_session(admin_user, job_status):
-    """FreeSurfer: job terminale (di solito SUCCESS), sotto-task di upload in corso."""
-    ses, (a, b, c) = _make_session(admin_user)
-    job = Job().createJob(title="t", type="diadema", user=admin_user)
-    Job().update({"_id": job["_id"]}, {"$set": {"status": job_status}})
-    Folder().update({"_id": ses["_id"]}, {"$set": {
-        f"diadema.{TOOL}.status": "uploading", f"diadema.{TOOL}.job_id": str(job["_id"])}})
-    _set_item(a, "uploading")
-    return ses, (a, b, c), job
-
-
-@pytest.mark.parametrize("job_status", [3, _ERROR])
-def test_cancel_while_uploading_blocks_new_run_until_upload_closes(
-        server, fsAssetstore, admin_user, no_dispatch, job_status):
-    ses, (a, b, c), job = _uploading_session(admin_user, job_status)
-    assert _post(server, admin_user, ses, "cancel").status == "200 OK"
-    assert Job().load(job["_id"], force=True)["status"] == job_status  # job terminale intatto
-    assert _session(ses)["status"] == "cancelling"
-    assert _item(a)["status"] == "cancelling"
-    # l'upload e' ancora in corso: una nuova run non deve partire
-    assert _post(server, admin_user, ses, "run").status.startswith("409")
-    # l'upload chiude la sessione: nessun item resta in 'cancelling'
-    _put_session(server, admin_user, ses, {"status": "completed"})
-    assert _session(ses)["status"] == "completed"
-    assert "status" not in _item(a)
-
-
-def test_second_cancel_while_uploading_closes_session(server, fsAssetstore, admin_user):
-    """Via d'uscita se il sotto-task di upload e' morto."""
-    ses, (a, b, c), job = _uploading_session(admin_user, 3)
-    assert _post(server, admin_user, ses, "cancel").status == "200 OK"
-    assert _post(server, admin_user, ses, "cancel").status == "200 OK"
-    assert Job().load(job["_id"], force=True)["status"] == 3
-    assert _session(ses)["status"] == "cancelled"
-    assert _item(a)["status"] == "cancelled"
 
 
 def _foreign_job_session(admin_user):
@@ -557,13 +526,10 @@ def test_reset_with_foreign_job_does_not_touch_the_job(server, fsAssetstore, adm
 
 @pytest.fixture
 def failing_dispatch(monkeypatch):
-    from girder_bids_hive import tasks
-
     def _boom(*a, **kw):
-        raise RuntimeError("broker non raggiungibile")
+        raise RuntimeError("coda non raggiungibile")
 
-    for name in ("run_mriqc_task", "run_freesurfer_task", "run_lstai_task"):
-        monkeypatch.setattr(getattr(tasks, name), "apply_async", _boom)
+    monkeypatch.setattr(Job(), "scheduleJob", _boom)
 
 
 def test_failed_dispatch_releases_session_items(
@@ -594,7 +560,7 @@ def test_failed_dispatch_in_batch_releases_session_items(
 
 @pytest.mark.parametrize("target", ["root", "anat"])
 def test_run_on_non_session_folder_is_400_and_queues_nothing(
-        server, fsAssetstore, admin_user, no_dispatch, target):
+        server, fsAssetstore, admin_user, target):
     ses, items = _make_session(admin_user)
     anat = Folder().findOne({"parentId": ses["_id"], "name": "anat"})
     root = Folder().load(Folder().load(ses["parentId"], force=True)["parentId"], force=True)
@@ -604,10 +570,10 @@ def test_run_on_non_session_folder_is_400_and_queues_nothing(
     assert resp.status == "400 Bad Request", resp.json
     assert [_item(i).get("status") for i in items] == [None] * 3
     assert "diadema" not in Folder().load(folder["_id"], force=True)
-    assert no_dispatch == []
+    assert Job().find({}).count() == 0
 
 
-def test_batch_skips_non_session_target(server, fsAssetstore, admin_user, no_dispatch):
+def test_batch_skips_non_session_target(server, fsAssetstore, admin_user):
     ses, items = _make_session(admin_user)
     root = Folder().load(Folder().load(ses["parentId"], force=True)["parentId"], force=True)
     resp = server.request(
@@ -618,7 +584,6 @@ def test_batch_skips_non_session_target(server, fsAssetstore, admin_user, no_dis
     assert resp.status == "200 OK", resp.json
     assert [_item(i).get("status") for i in items] == [None] * 3
     assert "diadema" not in Folder().load(root["_id"], force=True)
-    assert no_dispatch == []
 
 
 # ── Cancel contro una sessione appena conclusa (race) ────────────────────────

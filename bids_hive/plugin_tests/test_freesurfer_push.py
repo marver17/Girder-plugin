@@ -37,7 +37,6 @@ from .test_pull_switch import (  # noqa: F401
     _only_job,
     _run,
     mri_session,
-    no_dispatch,
     owner,
 )
 
@@ -127,20 +126,10 @@ def test_flag_param_without_optional_needs_default():
 # ── switch e lancio ──────────────────────────────────────────────────────────
 
 
-def test_without_manifest_freesurfer_stays_on_celery(server, owner, mri_session, no_dispatch):
-    assert _fs(server, owner, mri_session[0]).status == "200 OK"
-    job = Job().findOne({})
-    assert job.get("handler") != "diadema_pull"
-    kw = no_dispatch[0]["kwargs"]
-    assert [kw[k] for k in ("timeout", "directive", "hemi", "openmp_threads", "no_isrunning", "mprage",
-                            "keep_subjects_dir")] == [14400, "-all", "both", 4, True, False, False]
-
-
-def test_run_creates_pull_job_with_roles(approved, server, owner, mri_session, no_dispatch):
+def test_run_creates_pull_job_with_roles(approved, server, owner, mri_session):
     ses, files = mri_session
     resp = _fs(server, owner, ses)
     assert resp.status == "200 OK", resp.json
-    assert no_dispatch == []
     job = _only_job()
     assert job["handler"] == "diadema_pull" and job["type"] == "diadema_freesurfer"
     assert job["diademaCaps"] == ["freesurfer"]
@@ -265,13 +254,6 @@ def test_more_selected_files_than_a_role_takes_is_400(approved, server, owner, m
     assert _fs(server, owner, ses, selectedFileIds=ids).status.startswith("400")
 
 
-def test_override_list_is_refused_on_celery(server, owner, mri_session, no_dispatch):
-    ses, files = mri_session
-    ids = f'{files["T1w"][1]["_id"]},{files["T2w"][1]["_id"]}'
-    assert _fs(server, owner, ses, t1wFileId=ids).status.startswith("400")
-    assert no_dispatch == []
-
-
 @pytest.mark.parametrize("params", [{"subjectsDir": "/data/diadema/x"}, {"outputBaseDir": "/data/diadema/x"}])
 def test_server_side_folders_are_400_on_push(approved, server, owner, mri_session, params):
     resp = _fs(server, owner, mri_session[0], **params)
@@ -299,12 +281,12 @@ def test_missing_t1w_is_400(approved, server, owner, mri_session):
     assert resp.status.startswith("400") and "T1w" in resp.json["message"]
 
 
-def test_batch_uses_the_push_job(approved, server, owner, mri_session, no_dispatch):
+def test_batch_uses_the_push_job(approved, server, owner, mri_session):
     ses = mri_session[0]
     resp = _run_batch(server, owner, "freesurfer", _dataset_root(), [{"folderId": str(ses["_id"])}],
                       params={"flags": ["-qcache"], "openmp": 2})
     assert resp.status == "200 OK" and resp.json["queued"] == 1, resp.json
-    assert no_dispatch == [] and _only_job()["kwargs"]["params"]["flags"] == ["-qcache"]
+    assert _only_job()["kwargs"]["params"]["flags"] == ["-qcache"]
 
 
 def test_catalog_exposes_what_the_client_needs(approved, server, owner):

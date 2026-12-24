@@ -8,7 +8,7 @@ const FreesurferTool = {
     icon: 'icon-cog',
     description: 'recon-all – Cortical and subcortical segmentation',
     resultField: 'diadema_freesurfer',
-    workerNote: 'Requires the freesurfer-worker container (freesurfer/freesurfer)',
+    workerNote: 'Requires a FreeSurfer worker and an approved manifest (Workers)',
 
     params: [
         {

@@ -184,14 +184,13 @@ def test_notrack_fisso_in_ogni_comando_mriqc():
         m = runner.MANIFESTS[tool]
         assert "--notrack" in m["command"]
         assert not [s for s in m["params"].values() if "track" in s.get("flag", "")]
-    repo = Path(__file__).resolve().parents[2]
-    for source in ("hive-worker/hive_worker/mriqc.py", "bids_hive/girder_bids_hive/tasks/mriqc.py"):
-        assert '"--notrack"' in (repo / source).read_text(), source
+    source = Path(__file__).resolve().parents[1] / "hive_worker/mriqc.py"
+    assert '"--notrack"' in source.read_text()
 
 
 @pytest.mark.parametrize("stack", ["testing", "full"])
 def test_stack_di_deploy_con_worker_mriqc_push(stack):
-    """MRIQC va sul modello push: gli stack costruiscono il worker 26, quello Celery non parte di default."""
+    """MRIQC va sul modello push: gli stack costruiscono il worker 26 e non hanno worker Celery."""
     import yaml
 
     repo = Path(__file__).resolve().parents[2]
@@ -199,7 +198,7 @@ def test_stack_di_deploy_con_worker_mriqc_push(stack):
     push = services["diadema-pull-worker"]
     assert push["build"]["dockerfile"] == "hive-worker/mriqc.Dockerfile"
     assert push["environment"]["WORKER_SECRET"] == "${DIADEMA_WORKER_SECRET:-}"
-    assert services["diadema-mriqc-worker"]["profiles"] == ["celery-mriqc"]
+    assert "diadema-mriqc-worker" not in services
     assert push["environment"]["WORKER_TOOLS"] == "mriqc,mriqc-group"
     if stack == "full":  # HTTPS verso nginx: deve fidarsi della CA interna
         ca = push["environment"]["REQUESTS_CA_BUNDLE"]

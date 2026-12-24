@@ -8,7 +8,7 @@ const LstaiTool = {
     icon: 'icon-search',
     description: 'LST-AI – Automatic WM lesion segmentation with deep learning',
     resultField: 'diadema_lstai',
-    workerNote: 'Requires the lstai-worker container with LST-AI installed',
+    workerNote: 'Requires an LST-AI worker and an approved manifest (Workers)',
 
     params: [
         {

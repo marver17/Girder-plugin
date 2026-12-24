@@ -35,7 +35,6 @@ from .test_pull_switch import (  # noqa: F401
     _only_job,
     _run,
     mri_session,
-    no_dispatch,
     owner,
 )
 
@@ -117,7 +116,7 @@ def test_invalid_generic_params_are_rejected(m):
 # ── lancio di sessione ───────────────────────────────────────────────────────
 
 
-def test_session_run_with_defaults(toy, server, owner, mri_session, no_dispatch):
+def test_session_run_with_defaults(toy, server, owner, mri_session):
     ses, files = mri_session
     resp = _run(server, owner, ses, tool=TOOL)
     assert resp.status == "200 OK", resp.json
@@ -130,10 +129,9 @@ def test_session_run_with_defaults(toy, server, owner, mri_session, no_dispatch)
     assert _sess(ses)["status"] == "queued"
     assert _item_status(files["T1w"][0]) == "queued"
     assert _item_status(files["T2w"][0]) is None
-    assert no_dispatch == []
 
 
-def test_session_run_with_values(toy, server, owner, mri_session, no_dispatch):
+def test_session_run_with_values(toy, server, owner, mri_session):
     ses, _ = mri_session
     resp = _run(server, owner, ses, tool=TOOL, level="high", n_iter=10, ratio=0.25, verbose=True,
                 modality="FLAIR", timeout=900)
@@ -305,15 +303,6 @@ def test_negative_numbers_only_after_an_option(command, ok):
     else:
         with pytest.raises(ValidationException):
             validate_manifest(m, TOOL)
-
-
-def test_generic_params_are_not_checked_for_celery_tools(server, owner, mri_session, no_dispatch, monkeypatch):
-    """Ripiego Celery di mriqc (`pull: False`): il manifest approvato non tocca il suo lancio."""
-    ses, _ = mri_session
-    monkeypatch.setitem(rest._TOOL_CONFIG, "mriqc", {**rest._TOOL_CONFIG["mriqc"], "pull": False})
-    Setting().set(PluginSettings.TOOL_MANIFESTS, {"mriqc": {**copy.deepcopy(TOY), "tool": "mriqc"}})
-    resp = _run(server, owner, ses, tool="mriqc", n_iter="99")
-    assert resp.status == "200 OK", resp.json
 
 
 def test_launch_users_applies_to_manifest_tools(toy, server, owner, outsider, mri_session):

@@ -334,7 +334,7 @@ def _tool_params(tool, argv, typed=()):
     out = vars(values)
     for name, spec in tool.params().items():
         if spec.get("multiple") and len(out.get(name) or ()) == 1:
-            out[name] = out[name][0]  # un solo valore: stringa (vale anche per i tool su Celery)
+            out[name] = out[name][0]  # un solo valore: stringa (vale anche per i manifest senza `multiple`)
     return out
 
 

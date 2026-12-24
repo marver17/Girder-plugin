@@ -517,7 +517,7 @@ def test_label_routes_survive_session_label_httperror(
     """27: bids_resolve_session_label solleva HttpError(403) -> 200 con session_label null."""
     from girder_client import HttpError
 
-    from girder_bids_hive.tasks import _helpers
+    from girder_bids_hive import bids as _helpers
 
     def _boom(gc, folder_id):
         raise HttpError(403, "forbidden", "folder/x", "GET")

@@ -6,8 +6,7 @@ Orchestratore per analisi neuroimaging multi-tool:
   - FreeSurfer recon-all
   - LST-AI lesion segmentation
 
-Ogni tool gira in un container Docker dedicato e comunica
-tramite Celery worker + RabbitMQ.
+Ogni tool gira su un worker registrato per URL (hive_worker): job pull via HTTPS.
 """
 
 import logging

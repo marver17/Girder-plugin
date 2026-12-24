@@ -23,13 +23,12 @@ This document describes how the components of the DIADEMA stack interact with on
 ║  │                    Girder Server                               │  ║
 ║  │            (diadema-test-girder :8080)                         │  ║
 ║  └────────────────────────────────────────────────────────────────┘  ║
-║         │                │               │               │           ║
-║  ┌──────▼──────┐  ┌──────▼──────┐  ┌─────▼──────┐  ┌─────▼──────┐    ║
-║  │celery-worker│  │diadema-     │  │freesurfer- │  │lstai-      │    ║
-║  │             │  │mriqc-worker │  │worker      │  │worker      │    ║
-║  │ queue:celery│  │queue:       │  │queue:      │  │queue:      │    ║
-║  │             │  │diadema_mriqc│  │freesurfer  │  │lstai       │    ║
-║  └─────────────┘  └─────────────┘  └────────────┘  └────────────┘    ║
+║         │ Celery (AMQP)                      │ HTTP(S) jobs              ║
+║  ┌──────▼────────────┐              ┌────────▼─────────────────────┐ ║
+║  │  celery-worker    │              │  hive_worker containers      │ ║
+║  │  queues:          │              │  (MRIQC, FreeSurfer, LST-AI, │ ║
+║  │  celery, local    │              │   bids-validator), by URL    │ ║
+║  └───────────────────┘              └──────────────────────────────┘ ║
 ╚══════════════════════════════════════════════════════════════════════╝
 ```
 
@@ -44,17 +43,11 @@ The main database where Girder stores everything: users, folders, files (metadat
 Used exclusively by Girder for **real-time notifications** to the browser. When a job changes state (running, completed, error), Girder publishes the event on Redis and the browser receives it via Server-Sent Events without having to poll.
 
 ### RabbitMQ
-The **message bus** between Girder and the Celery workers. Girder never performs the heavy processing directly: it writes a message to a RabbitMQ queue and returns immediately. The worker reads the message and starts the work. This fully decouples the HTTP server from the processing.
-
-Each type of analysis has its **own dedicated queue**, so the specialized workers only receive the jobs they are responsible for:
-
-```
-  RabbitMQ
-  ├── queue: celery         → celery-worker        (generic jobs)
-  ├── queue: diadema_mriqc  → diadema-mriqc-worker (DIADEMA MRIQC, solo ripiego Celery: MRIQC gira sul worker push)
-  ├── queue: freesurfer     → freesurfer-worker    (FreeSurfer)
-  └── queue: lstai          → lstai-worker         (LST-AI)
-```
+The broker of **Girder's own queues only**. Girder 5 core publishes folder/collection delete and copy and
+assetstore import as Celery tasks on `local` (`girder/tasks.py`); `nifti_viewer` adds `nifti_ingest` there.
+A generic worker next to Girder consumes `celery,local` (database and assetstore access). The compute tools
+do **not** use RabbitMQ: they are `girder_jobs` documents with `handler="diadema_pull"`, delivered over HTTP(S)
+to workers registered by URL (or claimed by them, §13).
 
 ---
 
@@ -80,8 +73,9 @@ When the stack starts, the containers come up in an order guaranteed by their de
         │  (healthcheck: responds on /api/v1/system/version)
         ▼
   [4] All workers
-        │  (wait for Girder to be healthy before connecting)
-        └─ connect to RabbitMQ and stay listening
+        │  (wait for Girder to be healthy)
+        ├─ celery-worker connects to RabbitMQ (queues celery, local)
+        └─ tool workers listen for jobs over HTTP (or poll Girder)
 ```
 
 ---
@@ -110,7 +104,7 @@ Girder is the heart of the system. It is responsible for:
   │  │           Job tracking               │    │
   │  │                                      │    │
   │  │ - creates job with state QUEUED      │    │
-  │  │ - publishes task on RabbitMQ         │    │
+  │  │ - delivers it to a tool worker       │    │
   │  │ - updates state (RUNNING/SUCCESS/    │    │
   │  │   ERROR) when the worker responds    │    │
   │  └──────────────────────────────────────┘    │
@@ -118,7 +112,7 @@ Girder is the heart of the system. It is responsible for:
   │  │              Plugins                 │    │
   │  │                                      │    │
   │  │ - add their own REST routes          │    │
-  │  │ - define the Celery tasks            │    │
+  │  │ - define Girder's local-queue tasks  │    │
   │  │ - extend the web interface           │    │
   │  └──────────────────────────────────────┘    │
   └──────────────────────────────────────────────┘
@@ -150,7 +144,7 @@ Binary files (NIfTI images, report PDFs, analysis output) are not stored in Mong
 The plugins are **Python packages** installed in the same process as Girder. At startup Girder loads them automatically and each one can:
 
 - add its own **REST endpoints** (e.g. `/api/v1/bids_hive/session/{folderId}/run/{toolId}`)
-- define **Celery tasks** that will be executed by the workers
+- define **Celery tasks** for Girder's `local` queue (file operations only)
 - add **widgets** to the web interface
 
 ```
@@ -164,170 +158,77 @@ The plugins are **Python packages** installed in the same process as Girder. At 
 
   girder_bids_hive
   ├── adds REST endpoints to launch the pipelines
-  ├── defines the "diadema_mriqc" task → diadema_mriqc queue
-  └── defines the "freesurfer" task    → freesurfer queue
+  └── creates the "diadema_pull" jobs delivered to the tool workers
 ```
 
 ---
 
-## 6. The Celery workers
+## 6. The workers
 
-Each worker is a Python process that stays **passively listening** on RabbitMQ. It exposes no HTTP ports. It has no direct access to MongoDB.
+**Generic Girder worker** (`girder-worker` in dev, `celery-worker` in testing/full): same image and volumes as
+Girder, consumes `celery,local` with `--pool=solo --heartbeat-interval=0`. It runs only Girder's own file
+operations. `girder_bids_hive/worker_entry.py` gives it two things: the broker settings needed with the solo pool
+(no AMQP heartbeats, one message at a time, late ack) and the binding that keeps copied folders from inheriting
+job state. It never moves to a remote node and never runs compute.
 
-```
-  Worker (idle state)
-
-  ┌─────────────────────────────────────┐
-  │          celery-worker              │
-  │                                     │
-  │   Installed plugins:                │
-  │   (same as the Girder Server,       │
-  │    needed in order to import        │
-  │    the task functions)              │
-  │                                     │
-  │   ┌─────────────────────────────┐   │
-  │   │   Celery process            │   │
-  │   │   listening on:             │   │
-  │   │   amqp://rabbitmq:5672      │   │
-  │   │   queue: celery             │   │
-  │   │                             │   │
-  │   │   [no message] → wait       │   │
-  │   └─────────────────────────────┘   │
-  └─────────────────────────────────────┘
-```
-
-### Why must the plugins be installed in the workers too?
-
-The Celery tasks are **Python functions** defined inside the plugins. When the worker receives a message from the queue, it must be able to **import** that function in order to execute it. If the plugin were not installed in the worker, the import would fail.
+**Tool workers** (`hive-worker/`, one image per tool): no broker, no database, no assetstore. The admin registers
+each one in `diadema.workers`; see `docs/aggiungere-un-worker.md`.
 
 ---
 
 ## 7. Lifecycle of a job
 
-Full sequence from the user's request to completion:
-
 ```
-  PHASE 1 – Request
-  ════════════════════════════════════════════════════
-  Browser
-    │
-    │  POST /api/v1/bids_hive/session/{folderId}/run/mriqc
-    │  ?modality=T1w&timeout=1800 ...
-    │  Girder-Token: <user token>
+  POST /api/v1/bids_hive/session/{folderId}/run/{tool}   (user token)
+    │  Girder checks permissions and manifest, resolves the inputs
+    │  creates the Job (handler diadema_pull) → QUEUED
     ▼
-  Girder Server
-    │  - verifies token and permissions
-    │  - creates a Job on MongoDB  → state: QUEUED
-    │  - generates a temporary token for the worker
-    │  - publishes a message on RabbitMQ (queue: diadema_mriqc)
-    │    { job_id, file_id, girder_token, girder_api_url }
+  dispatcher ── POST {worker url}/jobs (worker secret) ──▶ free worker     (or the worker claims it, §13)
+    │
+  worker: PUT /job/:id (RUNNING, progress, log; job token in the body)
+          GET /bids_hive/job/:id/file/:fileId        downloads the inputs
+          runs the tool
+          POST /bids_hive/job/:id/derivative         uploads the derivatives
+          POST /bids_hive/job/:id/results            records the results
+          PUT /job/:id (SUCCESS or ERROR)
     ▼
-  Response to the browser: { job_id, status: "queued" }
-
-
-  PHASE 2 – Execution
-  ════════════════════════════════════════════════════
-  diadema-mriqc-worker
-    │  (receives the message from RabbitMQ)
-    │
-    ├─ notifies Girder: state → RUNNING
-    │     Girder updates MongoDB
-    │     Girder sends an event to Redis → browser receives notification
-    │
-    ├─ GET /api/v1/file/{file_id}/download
-    │     downloads the NIfTI file from the assetstore via REST
-    │
-    ├─ runs MRIQC locally in the container
-    │     (neuroimaging tool installed in the Docker image)
-    │
-    └─ uploads the results to Girder
-          POST /api/v1/item  (creates the result item)
-          PUT  /api/v1/file  (uploads HTML/JSON report)
-
-
-  PHASE 3 – Completion
-  ════════════════════════════════════════════════════
-  diadema-mriqc-worker
-    │
-    └─ notifies Girder: state → SUCCESS (or ERROR)
-          Girder updates MongoDB
-          Girder sends an event to Redis → browser receives final notification
-
-
-  FINAL STATE
-  ════════════════════════════════════════════════════
-  Browser
-    │  (has received the notification via Server-Sent Events)
-    └─ GET /api/v1/job/{job_id}
-         returns { status: "success", output_item_id: "xyz" }
+  Girder writes the session and item status from the job events; the browser is notified via Redis/SSE
 ```
+
+A lease with a reaper requeues the jobs of a worker that stops answering.
 
 ### Job state diagram
 
 ```
   QUEUED ──────► RUNNING ──────► SUCCESS
-                    │
-                    └──────────► ERROR
+     ▲              │ └────────► ERROR / CANCELED
+     └─ lease expired
 ```
 
 ---
 
 ## 8. How the workers communicate with Girder
 
-The workers **have no direct access to MongoDB**. All communication happens through Girder's REST API, using a **temporary token** generated by Girder at the moment it creates the job.
+The tool workers **have no direct access to MongoDB or the assetstore**. Everything goes through Girder's REST API
+with a token scoped to the single job (§13 lists what it allows).
 
-```
-  Worker                              Girder (HTTP)
-    │                                      │
-    ├── GET  /api/v1/file/{id}/download ──►│
-    │◄─ binary file stream ────────────────┤
-    │                                      │
-    ├── POST /api/v1/item              ───►│
-    │◄─ { item_id }                ────────┤
-    │                                      │
-    ├── PUT  /api/v1/file?parentId=...  ──►│
-    │   (upload result)                    │
-    │◄─ { file_id }                ────────┤
-    │                                      │
-    └── PUT  /api/v1/job/{id}          ───►│
-        { status: "success" }              │
-                                           │
-                                    updates MongoDB
-                                    notifies Redis → browser
-```
-
-This design has important advantages:
-- the worker **has no database credentials** → security
-- the temporary token has **permissions limited** to the specific job
-- the worker can run on a **different machine** than Girder (scale-out)
-
-> In the full deployment (`deploy/full`) this worker↔Girder communication
-> **no longer travels in clear text**: the workers call `https://nginx/api/v1`,
-> verifying the certificate against an internal CA. See
+> In the full deployment (`deploy/full`) this worker↔Girder communication does **not** travel in clear text: the
+> workers call `https://nginx/api/v1`, verifying the certificate against an internal CA. See
 > [section 12 – Communication security (TLS/HTTPS)](#12-communication-security-tlshttps).
 
 ---
 
 ## 9. Specialized workers vs. generic worker
 
-```
-  ┌────────────────┬──────────────┬──────────────────────────────────┐
-  │   Container    │    Queue     │  What it runs                    │
-  ├────────────────┼──────────────┼──────────────────────────────────┤
-  │ celery-worker  │ celery       │ Generic Girder Worker jobs       │
-  │                │              │ (e.g. conversions, non-          │
-  │                │              │  specialized file operations)    │
-  ├────────────────┼──────────────┼──────────────────────────────────┤
-  │diadema-mriqc   │ diadema_mriqc│ DIADEMA MRIQC pipeline           │
-  │   -worker      │              │ (custom version of the pipeline) │
-  ├────────────────┼──────────────┼──────────────────────────────────┤
-  │freesurfer      │ freesurfer   │ FreeSurfer cortical analysis     │
-  │  -worker       │              │ (full FreeSurfer installed in    │
-  │                │              │  the image, requires a license)  │
-  └────────────────┴──────────────┴──────────────────────────────────┘
-```
+| Container | Delivery | What it runs |
+|---|---|---|
+| `celery-worker` | Celery, queues `celery,local` | Girder's own file operations, NIfTI parsing |
+| `diadema-pull-worker` | HTTP job | MRIQC (participant and group) |
+| `freesurfer-hive-worker`, `lstai-hive-worker` | HTTP job | FreeSurfer, LST-AI |
+| `bids-validator-worker` | HTTP job | bids-validator |
 
-The specialized workers (mriqc, freesurfer) use **dedicated Docker images** because the neuroimaging tools they contain (nipreps/mriqc, FreeSurfer) are heavy pieces of software (tens of GB) that should not live in Girder's base image.
+The tool images are heavy (tens of GB) and do not belong in Girder's base image. FreeSurfer, LST-AI and the
+validator services are defined in the dev stack; elsewhere see `docs/aggiungere-un-worker.md`.
 
 ---
 
@@ -341,13 +242,12 @@ The specialized workers (mriqc, freesurfer) use **dedicated Docker images** beca
   │  rabbitmq_data         → RabbitMQ queues and messages            │
   │  girder_data           → pip cache, girder user local data       │
   │  girder_assetstore     → binary files uploaded by users          │
-  │  diadema_mriqc_data    → MRIQC output produced by the worker     │
-  │  diadema_subjects_data → FreeSurfer subjects (can be >100GB)     │
+  │  freesurfer_hive_subjects → subject folders kept by FreeSurfer   │
   └──────────────────────────────────────────────────────────────────┘
 
-  Note: girder_assetstore is shared only by the girder container.
-  The workers ALWAYS access files through Girder's API,
-  never by mounting the assetstore volume directly.
+  Note: girder_assetstore is shared by Girder and the generic worker.
+  The tool workers ALWAYS access files through Girder's API,
+  never by mounting the assetstore volume.
 ```
 
 ---
@@ -418,8 +318,7 @@ store (extractable with `docker compose cp nginx:/etc/nginx/certs/ca.crt ./ca.cr
 
 ### Certificate verification in the jobs
 
-The workers call Girder over `https://nginx/api/v1` (`GIRDER_API_URL` and
-`GIRDER_WORKER_CALLBACK_URL` variables). Certificate verification is **not disabled**: each
+The workers call Girder over `https://nginx/api/v1` (`GIRDER_API_URL`). Certificate verification is **not disabled**: each
 client container (girder + workers) mounts the CA and points to it via the standard
 **`REQUESTS_CA_BUNDLE=/etc/nginx/certs/ca.crt`** variable, so `GirderClient`/`requests`
 validate the chain against the internal CA. An invalid certificate makes the call fail.
@@ -480,60 +379,3 @@ BIDS sidecars and inherited metadata; for a dataset tool, the target folder tree
 again at each request, write the job's progress, logs and results, and nothing else. A compromised worker machine
 still sees the patient images of the jobs it runs, and its secret lets it claim further jobs of its tools: trust
 it accordingly and revoke it from the admin page (running jobs are requeued and their tokens removed at once).
-
-### 13.2 Celery fallback over WireGuard (tools still on Celery)
-
-The rest of this section applies only to the tools not yet migrated (LST-AI, FreeSurfer without an approved
-manifest).
-
-Compute-heavy pipelines (MRIQC/FreeSurfer/LST-AI) can be offloaded to a Kubernetes cluster
-hosted at a different site, while **management stays strictly internal** — only compute
-runs remotely. Full detail: `deploy/k8s-remote-worker/README.md`.
-
-- **Connectivity**: a point-to-point WireGuard tunnel between two gateway containers — one in
-  `deploy/full/docker-compose.yml` (service `wireguard-gateway`), one in the remote cluster
-  (`deploy/k8s-remote-worker/wireguard-gateway.yaml`) — rather than routing whole subnets. Each
-  gateway forwards only the two ports that matter (5671 AMQPS, 443 HTTPS) into its peer's tunnel
-  IP via `socat`; no general L3 routing into either side's internal network. The remote cluster
-  (fixed IP) is the WireGuard "server" side (listens on a `NodePort` UDP `Service`); Girder's
-  side dials out, so no inbound port needs to be opened on Girder's own network. Remote worker
-  pods reach RabbitMQ/Girder only via the in-namespace `Service wireguard-gateway`, never a raw
-  IP — see `deploy/k8s-remote-worker/networkpolicy.yaml` for the egress allow-list (restricted
-  to that one pod).
-- **Broker channel**: RabbitMQ gets a TLS listener (AMQPS, port 5671, `deploy/full/rabbitmq/rabbitmq.conf`)
-  in addition to the existing plaintext 5672 used by local workers. A dedicated RabbitMQ user
-  (`init-rabbitmq-remote` service in `deploy/full/docker-compose.yml`) is provisioned on the
-  **same default vhost** as local workers — a separate vhost would isolate the remote worker
-  from the existing queues and require changing the task-dispatch side too — but with
-  permissions restricted by regex to only the queue(s) offloaded remotely
-  (`REMOTE_WORKER_QUEUES_REGEX`, default `^diadema_mriqc$`). A compromised remote cluster
-  therefore cannot see or touch the other pipelines' queues, exchanges, or the management API.
-- **No MongoDB access from remote workers**: MongoDB is Girder's own database *and* the Celery
-  result backend (`CELERY_RESULT_BACKEND` in the `x-celery-env` compose anchor) — remote worker
-  manifests set `CELERY_RESULT_BACKEND=cache+memory://` instead (an in-process backend; `rpc://`
-  would need write rights on `amq.default`, which the restricted RabbitMQ user lacks), so MongoDB
-  never needs to be reachable from the remote site. Note: DIADEMA tasks must **not** set
-  `task_ignore_result = True` — girder_worker relies on the result state to close the Girder Job
-  (see the comment in `worker_entry.py`).
-- **Job routing requires no application code change**: which pipeline runs remotely is decided
-  purely by which queue name (`--queues=...`) the remote worker container consumes — the same
-  mechanism already used to dedicate one worker container per pipeline locally. Offloading
-  FreeSurfer/LST-AI follows the same pattern as the MRIQC example in `deploy/k8s-remote-worker/`.
-- **Data path unchanged**: remote workers never mount the assetstore. Input/output still flow
-  exclusively through the Girder REST API over HTTPS (§8), the one channel already prepared for
-  cross-network exposure (internal CA + `REQUESTS_CA_BUNDLE`).
-- **Scheduling on the remote cluster**: workers are deployed as a KEDA `ScaledJob`
-  (`deploy/k8s-remote-worker/scaledjob-mriqc.yaml`), not a permanent `Deployment` — one
-  Kubernetes `Job` is created per queued message (RabbitMQ scaler), scaling to zero when idle.
-  A low `PriorityClass` (`priorityclass.yaml`) keeps these batch jobs preemptible if the remote
-  cluster is shared with other workloads.
-- **Container images**: built locally (`deploy/full/docker-compose.yml`, `build.context: ../../`).
-  The MRIQC worker image is published to GitHub Container Registry
-  (`ghcr.io/marver17/diadema-mriqc-worker`, private package) via a manual `docker build`/`docker push`
-  — there is still no CI automation to rebuild/republish it on every commit, see the prerequisites
-  in `deploy/k8s-remote-worker/README.md`.
-- **TLS hostname for the tunnel**: the server certificate generated by `init-certs` needs the
-  Kubernetes `Service` DNS name (`wireguard-gateway.diadema-remote.svc.cluster.local`) as an
-  extra SAN, since remote workers validate TLS against that hostname, not `nginx`/`localhost`.
-  Set via `DIADEMA_EXTRA_SAN` in `deploy/full/.env` before `init-certs` first generates the
-  certificate.

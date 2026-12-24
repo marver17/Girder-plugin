@@ -28,8 +28,6 @@ dependencies = [
     "girder-plugin-worker>=5.0.0a1",
     "girder-client>=5.0.0a1",
     "requests",
-    "nibabel>=5.2.0",
-    "numpy>=1.24.0",
 ]
 
 [project.optional-dependencies]
@@ -42,6 +40,7 @@ dev = [
 bids_hive = "girder_bids_hive:DiademaPlugin"
 
 [project.entry-points."girder_worker_plugins"]
+# nome storico: nessun task, solo la configurazione del worker generico di Girder
 bids_hive_tasks = "girder_bids_hive.worker_entry:load_worker_plugin"
 
 [tool.setuptools.packages.find]

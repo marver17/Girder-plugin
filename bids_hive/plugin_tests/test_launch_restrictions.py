@@ -14,9 +14,10 @@ from girder.models.item import Item
 from girder.models.setting import Setting
 from girder.models.token import Token
 from girder.models.user import User
+from girder_jobs.models.job import Job
 
 from .test_basic import _make_session
-from .test_batch import _make_dataset, _run_batch, no_dispatch  # noqa: F401
+from .test_batch import _make_dataset, _pull_jobs, _run_batch  # noqa: F401
 
 LAUNCH = "diadema.launch_users"
 
@@ -30,13 +31,16 @@ def other(db):
 def shared_session(admin, other):
     """Sessione dell'admin su cui `other` ha WRITE."""
     ses, _ = _make_session(admin, "sub-001")
+    # i derivati vanno nella radice del dataset: `other` deve poterci scrivere
+    root = Folder().findOne({"name": "BIDSOverride"})
+    Folder().setUserAccess(root, other, AccessType.WRITE, save=True)
     acl = Folder().getFullAccessList(ses)
     acl["users"].append({"id": other["_id"], "level": AccessType.WRITE})
     # ricorsivo: anche anat/ e i suoi item (rotta processing a livello item)
     return Folder().setAccessList(ses, acl, save=True, recurse=True, user=admin)
 
 
-def _run(server, user, ses, tool="freesurfer"):
+def _run(server, user, ses, tool="mriqc"):
     return server.request(path=f"/bids_hive/session/{ses['_id']}/run/{tool}",
                           method="POST", user=user)
 
@@ -46,46 +50,43 @@ def _put_settings(server, admin, value):
                           type="application/json", body=json.dumps(value))
 
 
-def test_no_restriction_by_default(server, fsAssetstore, shared_session, other, no_dispatch):
+def test_no_restriction_by_default(server, fsAssetstore, shared_session, other):
     assert _run(server, other, shared_session).status == "200 OK"
-    assert len(no_dispatch) == 1
+    assert len(_pull_jobs()) == 1
 
 
-def test_restricted_user_cannot_run(server, fsAssetstore, admin, shared_session, other, no_dispatch):
+def test_restricted_user_cannot_run(server, fsAssetstore, admin, shared_session, other):
     Setting().set(LAUNCH, [str(admin["_id"])])
     assert _run(server, other, shared_session).status == "403 Forbidden"
-    assert no_dispatch == []
 
 
-def test_listed_user_can_run(server, fsAssetstore, shared_session, other, no_dispatch):
+def test_listed_user_can_run(server, fsAssetstore, shared_session, other):
     Setting().set(LAUNCH, [str(other["_id"])])
     assert _run(server, other, shared_session).status == "200 OK"
 
 
-def test_admin_always_allowed(server, fsAssetstore, admin, shared_session, other, no_dispatch):
+def test_admin_always_allowed(server, fsAssetstore, admin, shared_session, other):
     Setting().set(LAUNCH, [str(other["_id"])])
     assert _run(server, admin, shared_session).status == "200 OK"
 
 
 @pytest.mark.parametrize("action", ["cancel", "reset"])
-def test_restricted_user_cannot_cancel_or_reset(server, fsAssetstore, shared_session, admin, other,
-                                                no_dispatch, action):
+def test_restricted_user_cannot_cancel_or_reset(server, fsAssetstore, shared_session, admin, other, action):
     assert _run(server, admin, shared_session).status == "200 OK"
     Setting().set(LAUNCH, [str(admin["_id"])])
-    resp = server.request(path=f"/bids_hive/session/{shared_session['_id']}/{action}/freesurfer",
+    resp = server.request(path=f"/bids_hive/session/{shared_session['_id']}/{action}/mriqc",
                           method="POST", user=other)
     assert resp.status == "403 Forbidden"
-    status = Folder().load(shared_session["_id"], force=True)["diadema"]["freesurfer"]["status"]
+    status = Folder().load(shared_session["_id"], force=True)["diadema"]["mriqc"]["status"]
     assert status == "queued"
 
 
-def test_restricted_user_cannot_run_batch(server, fsAssetstore, admin, other, no_dispatch):
-    root = _make_dataset(other)
+def test_restricted_user_cannot_run_batch(server, fsAssetstore, admin, other):
+    root = _make_dataset(other, with_files=True)
     Setting().set(LAUNCH, [str(admin["_id"])])
     sessions = list(Folder().find({"name": "ses-01"}))
-    resp = _run_batch(server, other, "freesurfer", root, [{"folderId": str(s["_id"])} for s in sessions])
+    resp = _run_batch(server, other, "mriqc", root, [{"folderId": str(s["_id"])} for s in sessions])
     assert resp.status == "403 Forbidden"
-    assert no_dispatch == []
 
 
 def test_widget_settings_can_launch(server, fsAssetstore, admin, other):
@@ -122,16 +123,16 @@ def test_can_launch_true_without_restriction(server, fsAssetstore, other):
     assert server.request(path="/bids_hive/widget_settings", user=other).json["can_launch"] is True
 
 
-def test_restricted_user_cannot_cancel_batch(server, fsAssetstore, admin, other, no_dispatch):
-    root = _make_dataset(other)
+def test_restricted_user_cannot_cancel_batch(server, fsAssetstore, admin, other):
+    root = _make_dataset(other, with_files=True)
     sessions = list(Folder().find({"name": "ses-01"}))
-    resp = _run_batch(server, other, "freesurfer", root, [{"folderId": str(s["_id"])} for s in sessions])
+    resp = _run_batch(server, other, "mriqc", root, [{"folderId": str(s["_id"])} for s in sessions])
     assert resp.status == "200 OK", resp.json
     Setting().set(LAUNCH, [str(admin["_id"])])
     resp = server.request(path=f"/bids_hive/batch/{resp.json['batch_id']}/cancel",
                           method="POST", user=other)
     assert resp.status == "403 Forbidden"
-    assert {Folder().load(s["_id"], force=True)["diadema"]["freesurfer"]["status"] for s in sessions} == {"queued"}
+    assert {Folder().load(s["_id"], force=True)["diadema"]["mriqc"]["status"] for s in sessions} == {"queued"}
 
 
 # ── PUT processing: chi non può lanciare non riscrive lo stato; il token del job sì ────────
@@ -139,8 +140,15 @@ def test_restricted_user_cannot_cancel_batch(server, fsAssetstore, admin, other,
 
 def _processing_paths(ses):
     item = Item().findOne({"name": "sub-001_ses-01_T1w.nii.gz"})
-    return [f"/bids_hive/session/{ses['_id']}/processing/freesurfer",
-            f"/bids_hive/{item['_id']}/processing/freesurfer"]
+    return [f"/bids_hive/session/{ses['_id']}/processing/mriqc",
+            f"/bids_hive/{item['_id']}/processing/mriqc"]
+
+
+def _leftover_job(ses, user):
+    """Job Celery rimasto dall'upgrade, registrato sulla sessione: il solo che scrive con PUT processing."""
+    job = Job().createJob(title="t", type="diadema_mriqc", user=user)
+    Folder().update({"_id": ses["_id"]}, {"$set": {"diadema.mriqc": {"status": "queued", "job_id": str(job["_id"])}}})
+    return str(job["_id"])
 
 
 def _put(server, path, user=None, token=None, status="cancelled"):
@@ -149,22 +157,20 @@ def _put(server, path, user=None, token=None, status="cancelled"):
 
 
 @pytest.mark.parametrize("which", [0, 1], ids=["sessione", "item"])
-def test_restricted_user_cannot_write_processing(server, fsAssetstore, admin, shared_session, other,
-                                                 no_dispatch, which):
-    assert _run(server, admin, shared_session).status == "200 OK"
+def test_restricted_user_cannot_write_processing(server, fsAssetstore, admin, shared_session, other, which):
+    _leftover_job(shared_session, admin)
     Setting().set(LAUNCH, [str(admin["_id"])])
     path = _processing_paths(shared_session)[which]
     assert _put(server, path, user=other).status == "403 Forbidden"
-    assert Folder().load(shared_session["_id"], force=True)["diadema"]["freesurfer"]["status"] == "queued"
+    assert Folder().load(shared_session["_id"], force=True)["diadema"]["mriqc"]["status"] == "queued"
 
 
 @pytest.mark.parametrize("which", [0, 1], ids=["sessione", "item"])
 def test_job_token_writes_processing_even_if_owner_delisted(server, fsAssetstore, admin, shared_session,
-                                                            other, no_dispatch, which):
+                                                            other, which):
     """Il proprietario esce dalla lista a job avviato: il suo worker deve poter chiudere il job."""
-    assert _run(server, other, shared_session).status == "200 OK"
+    job_id = _leftover_job(shared_session, other)
     Setting().set(LAUNCH, [str(admin["_id"])])
-    job_id = Folder().load(shared_session["_id"], force=True)["diadema"]["freesurfer"]["job_id"]
     tok = Token().createToken(user=other, days=1,
                               scope=[TokenScope.DATA_READ, TokenScope.DATA_WRITE, f"jobs.job_{job_id}"])
     path = _processing_paths(shared_session)[which]

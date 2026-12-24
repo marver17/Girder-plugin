@@ -6,7 +6,7 @@ Plugin Girder v5 per l'orchestrazione di tool di analisi neuroimaging:
 - **FreeSurfer recon-all** – segmentazione corticale e subcorticale
 - **LST-AI** – segmentazione delle lesioni della sostanza bianca
 
-Ogni tool gira in un container Docker separato come worker Celery. Il pannello UI si inietta in Girder nella view di ogni item NIfTI.
+Ogni tool gira su un worker `hive_worker` registrato per URL (job via HTTP, senza broker), descritto da un manifest che l'admin approva. Il pannello UI si inietta in Girder nella view di ogni item NIfTI.
 
 ---
 
@@ -24,13 +24,11 @@ Girder (HTTP API)
         ├── GET  /settings                    → legge settings del plugin
         └── PUT  /settings                    → aggiorna settings del plugin
 
-Workers Celery (code separate)
-  ├── diadema_mriqc  → tasks/mriqc.py       (run_mriqc_task)
-  ├── freesurfer     → tasks/freesurfer.py  (run_freesurfer_task, upload_freesurfer_results)
-  └── lstai          → tasks/lstai.py       (run_lstai_task)
+Job `handler="diadema_pull"` (pull_jobs.py)
+  └── consegnati ai worker di `diadema.workers`, o presi da loro (mode: pull)
 ```
 
-I worker comunicano con Girder tramite `girder-client`. I risultati vengono salvati nel campo `item.diadema` e i file caricati nella struttura BIDS.
+I worker comunicano solo con l'API REST di Girder, con il token del job. I risultati vengono salvati nel campo `item.diadema` e i file caricati nella struttura BIDS.
 
 ---
 
@@ -41,10 +39,8 @@ I worker comunicano con Girder tramite `girder-client`. I risultati vengono salv
 - girder-worker ≥ 5.0.0a1
 - girder-plugin-worker ≥ 5.0.0a1
 - girder-client ≥ 5.0.0a1
-- nibabel ≥ 5.2.0
-- numpy ≥ 1.24.0
 - Node.js ≥ 18 (solo per build frontend)
-- RabbitMQ (message broker Celery)
+- RabbitMQ (solo per le code `celery` e `local` di Girder)
 - MongoDB (usato da Girder)
 
 ---
@@ -85,18 +81,8 @@ Il file JS compilato viene servito da Girder su:
 
 ## Docker Compose
 
-I servizi worker sono definiti in `docker-compose.yml` (root), `deploy/testing/` e `deploy/full/`.
-
-Variabili d'ambiente necessarie nei worker:
-
-| Variabile | Descrizione |
-|-----------|-------------|
-| `GIRDER_API_URL` | URL dell'API Girder raggiungibile dal worker |
-| `GIRDER_WORKER_CALLBACK_URL` | URL per i callback (può differire se su rete interna) |
-| `FREESURFER_HOME` | (solo freesurfer-worker) path installazione FreeSurfer |
-| `SUBJECTS_DIR` | (solo freesurfer-worker) directory output soggetti |
-| `LSTAI_MODEL_DIR` | (solo lstai-worker) directory modelli LST-AI |
-| `C_FORCE_ROOT` | `1` per permettere al worker di girare come root nel container |
+I servizi worker sono definiti in `docker-compose.yml` (root), `deploy/testing/`, `deploy/full/` e
+`deploy/remote-worker/`; variabili e registrazione in `docs/aggiungere-un-worker.md`.
 
 ---
 
@@ -141,13 +127,13 @@ Valori possibili di `status`: `inactive`, `queued`, `running`, `success`, `error
 Avvia un'elaborazione su una sessione BIDS (accesso WRITE sulla cartella). Cancel e reset: `.../session/:folderId/cancel|reset/:toolId`.
 `toolId` ∈ `{mriqc, freesurfer, lstai}`
 
-**Risposta:** oggetto Job Girder.
+**Risposta:** `{job_id, session_folder_id, tool, status}`. FreeSurfer e LST-AI richiedono il manifest approvato (400 altrimenti).
 
 ---
 
 ### `POST /api/v1/bids_hive/job/:jobId/force_cancelled`
 
-Forza lo stato di un job a `CANCELLED (5)` tramite aggiornamento diretto MongoDB.
+Solo per i job delle vecchie run Celery: forza lo stato a `CANCELLED (5)` con un aggiornamento diretto MongoDB.
 
 ---
 
@@ -173,7 +159,7 @@ Strategie di risoluzione (ordine di priorità):
 
 ### `POST /api/v1/bids_hive/cleanup_stuck_jobs`
 
-Pulisce job in stati `QUEUED (1)`, `RUNNING (2)` o `CANCELING (824)` oltre una soglia temporale. Richiede privilegi di admin. Usa aggiornamento diretto MongoDB.
+Marca ERROR i job delle vecchie run Celery rimasti in `QUEUED (1)`, `RUNNING (2)` o `CANCELING (824)` e passa il reaper sui job attuali. Richiede privilegi di admin. Usa aggiornamento diretto MongoDB.
 
 ---
 
@@ -249,31 +235,8 @@ Il pannello è visibile solo su item NIfTI. Verifica a tre livelli:
 
 ## Note implementative
 
-### Idempotenza (acks_late)
-
-Con `acks_late=True` e `reject_on_worker_lost=True`, la funzione `idempotency_guard()` in `_helpers.py` verifica lo stato del job prima di iniziare per evitare esecuzioni doppie su re-delivery.
-
-### Cancellazione cooperativa
-
-Il task controlla periodicamente lo stato del job. Se trova stato `824` (CANCELING):
-1. Termina il processo in corso
-2. Chiama `set_job_cancelled()` → `PUT /job/:id?status=5`
-3. Se fallisce, chiama `POST /bids_hive/job/:id/force_cancelled` (MongoDB diretto)
-4. Solleva `Ignore` per evitare che Celery segni il task come errore
-
-> **Importante:** `from celery.exceptions import Ignore` deve essere importato **solo a livello di modulo**. Un import all'interno della funzione causa `UnboundLocalError` perché Python tratta `Ignore` come variabile locale in tutta la funzione.
-
-### Transizioni di stato Girder
-
-| Codice | Nome | Note |
-|--------|------|------|
-| 0 | INACTIVE | Job creato ma non in coda |
-| 1 | QUEUED | In attesa nel broker |
-| 2 | RUNNING | In esecuzione |
-| 3 | SUCCESS | Completato |
-| 4 | ERROR | Errore |
-| 5 | CANCELLED | Cancellato |
-| 824 | CANCELING | Le transizioni `RUNNING→CANCELING` e `CANCELING→CANCELLED` richiedono `Job().update()` diretto su MongoDB |
+Lo stato di sessione e item dei job lo scrive il server dagli eventi del job; lease e reaper rimettono in coda i job
+di un worker che non risponde. `Cancel` su un job di una vecchia run Celery lo chiude subito.
 
 ---
 
@@ -295,13 +258,8 @@ bash start-dev.sh
 
 ### Aggiungere un nuovo tool
 
-1. Creare `tasks/<tool>.py` con il task Celery
-2. Aggiungere la configurazione in `_TOOL_CONFIG` in `rest.py`
-3. Creare `web_client/views/tools/<tool>.js` con i parametri del form
-4. Registrare la vista in `web_client/views/DiademaPanel.js`
-5. Aggiornare `worker_entry.py`
-6. Creare il `Dockerfile` in `<tool>-worker/`
-7. Aggiungere il servizio worker negli stack (`docker-compose.yml`, `deploy/testing/`, `deploy/full/`)
+Manifest in `hive-worker/hive_worker/manifests/`, immagine del worker, registrazione e approvazione nella pagina
+admin: vedi `docs/aggiungere-un-worker.md`.
 
 ---
 

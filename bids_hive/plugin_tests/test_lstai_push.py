@@ -38,7 +38,6 @@ from .test_pull_switch import (  # noqa: F401
     _only_job,
     _run,
     mri_session,
-    no_dispatch,
     owner,
 )
 
@@ -96,13 +95,13 @@ def test_threshold_name_is_reserved_for_other_tools():
         validate_manifest(m, "other")
 
 
-def test_launch_without_flair_is_400(server, owner, approved, no_dispatch):
+def test_launch_without_flair_is_400(server, owner, approved):
     ses, _ = _make_session(owner, mods=("T1w", "T2w"))
     resp = _lst(server, owner, ses)
     assert resp.status == "400 Bad Request" and "FLAIR" in resp.json["message"]
 
 
-def test_launch_resolves_roles_and_params(server, owner, mri_session, approved, no_dispatch):
+def test_launch_resolves_roles_and_params(server, owner, mri_session, approved):
     _add(mri_session[0], owner, "sub-001_ses-01_ce-gad_T1w.nii.gz")
     resp = _lst(server, owner, mri_session[0], threshold="0.4", device="0", fast_mode=True)
     assert resp.status == "200 OK", resp.json
@@ -115,16 +114,16 @@ def test_launch_resolves_roles_and_params(server, owner, mri_session, approved, 
 
 
 @pytest.mark.parametrize("params", [{"threshold": "0.95"}, {"device": "cuda; rm"}])
-def test_invalid_params_are_400(server, owner, mri_session, approved, no_dispatch, params):
+def test_invalid_params_are_400(server, owner, mri_session, approved, params):
     assert _lst(server, owner, mri_session[0], **params).status == "400 Bad Request"
 
 
-def test_files_results_are_not_a_tree(server, owner, mri_session, approved, no_dispatch):
+def test_files_results_are_not_a_tree(server, owner, mri_session, approved):
     assert _lst(server, owner, mri_session[0]).status == "200 OK"
     assert _only_job()["kwargs"]["tree"] is False
 
 
-def test_upload_and_results_in_bids_layout(server, owner, mri_session, approved, no_dispatch):
+def test_upload_and_results_in_bids_layout(server, owner, mri_session, approved):
     assert _lst(server, owner, mri_session[0]).status == "200 OK"
     body = _claim(server, _key_token(_make_worker("lstworker")), caps=("lstai",)).json
     job_id, token, kwargs = body["job"]["_id"], body["jobToken"], body["job"]["kwargs"]
@@ -157,7 +156,7 @@ def _job_run(server, owner, ses, names):
     Job().updateJob(Job().load(job_id, force=True), status=JobStatus.SUCCESS)
 
 
-def test_rerun_removes_only_what_a_previous_run_wrote(server, owner, mri_session, approved, no_dispatch):
+def test_rerun_removes_only_what_a_previous_run_wrote(server, owner, mri_session, approved):
     prefix = "sub-001_ses-01_space-FLAIR_"
     mask, annot = f"{prefix}label-lesion_mask.nii.gz", f"{prefix}desc-annotated_dseg.nii.gz"
     _job_run(server, owner, mri_session[0], [mask, annot])
@@ -167,7 +166,7 @@ def test_rerun_removes_only_what_a_previous_run_wrote(server, owner, mri_session
     assert {i["name"] for i in Folder().childItems(anat)} == {mask, f"{prefix}desc-manual_mask.nii.gz"}
 
 
-def test_existing_bidsignore_gets_the_stats_line(server, owner, mri_session, approved, no_dispatch):
+def test_existing_bidsignore_gets_the_stats_line(server, owner, mri_session, approved):
     pipeline = _dataset_root()
     for name in ("derivatives", "lstai"):
         pipeline = Folder().createFolder(pipeline, name, creator=owner, reuseExisting=True)
@@ -184,7 +183,7 @@ def _description():
     return json.loads(_content(Item().findOne({"folderId": pipeline["_id"], "name": "dataset_description.json"})))
 
 
-def test_description_links_the_source_dataset(server, owner, mri_session, approved, no_dispatch):
+def test_description_links_the_source_dataset(server, owner, mri_session, approved):
     _job_run(server, owner, mri_session[0], [])
     assert _description()["DatasetLinks"] == {"raw": "../.."}
 
@@ -195,7 +194,7 @@ def test_description_links_the_source_dataset(server, owner, mri_session, approv
     ({"raw": "file:///mine"}, {"raw": "file:///mine"}),
 ])
 def test_existing_description_gets_the_link_without_losing_fields(
-        server, owner, mri_session, approved, no_dispatch, links, expected):
+        server, owner, mri_session, approved, links, expected):
     pipeline = _dataset_root()
     for name in ("derivatives", "lstai"):
         pipeline = Folder().createFolder(pipeline, name, creator=owner, reuseExisting=True)
@@ -208,7 +207,7 @@ def test_existing_description_gets_the_link_without_losing_fields(
     assert (new["Name"], new["License"], new["DatasetLinks"]) == ("mine", "CC0", expected)
 
 
-def test_outside_the_source_dataset_there_is_no_raw_uri(server, owner, mri_session, approved, no_dispatch):
+def test_outside_the_source_dataset_there_is_no_raw_uri(server, owner, mri_session, approved):
     elsewhere = Folder().createFolder(owner, "elsewhere", parentType="user", creator=owner)
     resp = _lst(server, owner, mri_session[0], derivativesRootId=str(elsewhere["_id"]))
     assert resp.status == "200 OK", resp.json

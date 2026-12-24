@@ -1,5 +1,5 @@
 # Manifest del tool FreeSurfer recon-all (F1.h). Girder lo usa solo dopo l'approvazione dell'admin; senza,
-# freesurfer resta sul task Celery. Il comando finale e' `command` seguito da:
+# freesurfer non si lancia. Il comando finale e' `command` seguito da:
 #   1. per ogni ruolo di `inputs.roles`, nell'ordine scritto qui: `<flag> <file>` per ciascun file, poi `after`;
 #   2. i parametri con `flag` (boolean: il flag solo se true; enum/numeri: flag e valore), gli enum
 #      `as_flag` (il valore e' il flag, da solo) e i `flags` (un sottoinsieme di `allowed`), nell'ordine di

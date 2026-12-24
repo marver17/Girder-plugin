@@ -11,26 +11,26 @@ of *"A Collaborative Framework for Neuroimaging Data Management Using Girder"*.
 |--------|-----------|---------|-------------|
 | 🧠 **NIfTI Viewer** | `nifti_viewer/` | **1.0.0** | Interactive 2D viewer for NIfTI files with BIDS-aware browsing, automatic metadata extraction and advanced metadata search. |
 | 🔐 **OAuth2** | `oauth2/` | **1.0.0** | OAuth2 authentication supporting multiple identity providers (Google, GitHub, Microsoft, Keycloak, Globus, CILogon, LinkedIn, Box, Bitbucket). |
-| ⚙️ **BIDS Hive** | `bids_hive/` | **0.1.0** | Orchestrates the neuroimaging processing pipeline (MRIQC, FreeSurfer, LST-AI) through Celery workers, with REST endpoints and a launch/monitoring UI. |
+| ⚙️ **BIDS Hive** | `bids_hive/` | **0.1.0** | Orchestrates the neuroimaging processing pipeline (MRIQC, FreeSurfer, LST-AI) on workers registered by URL, with REST endpoints and a launch/monitoring UI. |
 
 Each plugin follows [Semantic Versioning](https://semver.org/); see the
 `CHANGELOG.md` inside each plugin directory.
 
 ## Processing workers
 
-The BIDS Hive plugin dispatches long-running jobs to containerized
-Celery workers. The task implementations live in
-`bids_hive/girder_bids_hive/tasks/`; each worker is a Docker image
-that loads them via entry points.
+BIDS Hive runs each tool on a `hive_worker` container (`hive-worker/`) registered by URL in the admin page:
+jobs are delivered over HTTP(S), without a message broker. Each tool is described by a manifest
+(`hive-worker/hive_worker/manifests/`) that an administrator approves. See
+[`docs/aggiungere-un-worker.md`](docs/aggiungere-un-worker.md).
 
-| Worker | Directory | Celery queue | Base image |
-|--------|-----------|--------------|------------|
-| MRIQC (push, default) | `hive-worker/mriqc.Dockerfile` | none (HTTP push) | `nipreps/mriqc:26.1.1` (pinned digest) |
-| MRIQC (Celery fallback, off by default) | `diadema-mriqc-worker/` | `diadema_mriqc` | `nipreps/mriqc` 25.1 (pinned digest) |
-| FreeSurfer | `freesurfer-worker/` | `freesurfer` | `freesurfer/freesurfer:8.1.0` |
-| LST-AI | `lst-worker/` | `lstai` | `jqmcginnis/lst-ai:v1.2.0` |
+| Tool | Image | Base image |
+|------|-------|------------|
+| MRIQC | `hive-worker/mriqc.Dockerfile` | `nipreps/mriqc:26.1.1` (pinned digest) |
+| FreeSurfer | `freesurfer-worker/Dockerfile.push` | `freesurfer/freesurfer:8.1.0` |
+| LST-AI (not yet verified on the real image) | `lst-worker/Dockerfile.push` | `jqmcginnis/lst-ai:v1.2.0` |
+| bids-validator | `bids-validator-worker/Dockerfile` | `python:3.12-slim` |
 
-All workers pin the same Girder commit as the server image for reproducibility.
+Celery and RabbitMQ serve only Girder's own queues (`celery`, `local`), on the Girder node.
 
 ## Requirements
 
@@ -40,8 +40,9 @@ All workers pin the same Girder commit as the server image for reproducibility.
 
 ## Quick start (development)
 
-The root `docker-compose.yml` brings up Girder, MongoDB, Redis, RabbitMQ and the
-three workers for local development:
+The root `docker-compose.yml` brings up Girder, MongoDB, Redis, RabbitMQ, the generic
+Girder worker and the MRIQC and validator workers for local development (FreeSurfer and LST-AI are in the
+`freesurfer` and `lstai` compose profiles):
 
 ```bash
 cp .env.example .env        # adjust credentials
@@ -57,8 +58,7 @@ ASGI app via `uvicorn girder.asgi:app`, following the
 Two compose stacks are provided under `deploy/`:
 
 - **`deploy/testing/`** – production-like stack (Girder + infrastructure +
-  MRIQC/FreeSurfer workers). The LST-AI worker is omitted here to keep the
-  testing stack light; use the full stack to include it.
+  MRIQC worker).
 - **`deploy/full/`** – complete stack fronted by an **nginx** reverse proxy that
   terminates TLS, raises timeouts and disables buffering for large NIfTI
   transfers, as recommended by the Girder deployment guide.
@@ -68,7 +68,6 @@ For each stack:
 ```bash
 cd deploy/full          # or deploy/testing
 cp .env.example .env     # set admin credentials, RabbitMQ password, etc.
-cp /path/to/freesurfer_license.txt ./freesurfer_license.txt
 docker compose up -d --build
 ```
 
@@ -82,10 +81,11 @@ filesystem assetstore and core settings on first start.
 .
 ├── oauth2/                  # OAuth2 plugin
 ├── nifti_viewer/            # NIfTI viewer plugin
-├── bids_hive/        # Pipeline orchestration plugin (+ worker tasks)
-├── diadema-mriqc-worker/    # MRIQC worker image
+├── bids_hive/               # Pipeline orchestration plugin
+├── hive-worker/             # Tool worker (runner, manifests, MRIQC image)
 ├── freesurfer-worker/       # FreeSurfer worker image
 ├── lst-worker/              # LST-AI worker image
+├── bids-validator-worker/   # bids-validator worker image
 ├── deploy/                  # testing and full deployment stacks
 ├── Dockerfile               # Girder 5 server image (ASGI / uvicorn)
 └── docker-compose.yml       # development stack

@@ -26,7 +26,7 @@ const MriqcTool = {
     icon: 'icon-chart-bar',
     description: 'MRIQC – Image Quality Metrics for structural and functional MRI',
     resultField: 'diadema_mriqc',
-    workerNote: 'Requires the diadema-mriqc-worker container (nipreps/mriqc)',
+    workerNote: 'Requires an MRIQC worker registered in Workers',
 
     params: [
         {

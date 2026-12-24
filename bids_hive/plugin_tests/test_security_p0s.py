@@ -19,7 +19,6 @@ from .test_batch import (  # noqa: F401
     _pull_jobs,
     _run_batch,
     _set_status,
-    no_dispatch,
 )
 
 
@@ -55,7 +54,11 @@ def _diadema(folder):
 
 @pytest.fixture
 def folder_of_owner(user):
-    return Folder().createFolder(user, "ses-01", parentType="user", creator=user)
+    """Sessione con un job Celery rimasto dall'upgrade: l'unico caso in cui il PUT processing scrive."""
+    folder = Folder().createFolder(user, "ses-01", parentType="user", creator=user)
+    job = Job().createJob(title="t", type="diadema_freesurfer", user=user)
+    Folder().update({"_id": folder["_id"]}, {"$set": {"diadema.freesurfer.job_id": str(job["_id"])}})
+    return Folder().load(folder["_id"], force=True)
 
 
 # ── 1. updateSessionProcessing ───────────────────────────────────────────────
@@ -132,7 +135,7 @@ def test_derivatives_root_override_malformed_id_is_not_500(server, own_item, use
 # ── 4. cancelBatch con target non scrivibile ─────────────────────────────────
 
 
-def test_cancel_batch_skips_unwritable_target(server, fsAssetstore, admin_user, user, no_dispatch):
+def test_cancel_batch_skips_unwritable_target(server, fsAssetstore, admin_user, user):
     own_root = _make_dataset(user, subjects=("sub-009",))
     own_folder = Folder().findOne({"name": "ses-01", "creatorId": user["_id"]})
     foreign_root = _make_dataset(admin_user, subjects=("sub-001",))
@@ -184,7 +187,7 @@ def test_cancel_batch_skips_unwritable_target(server, fsAssetstore, admin_user, 
 
 
 def test_batch_run_malformed_folder_id_is_skipped_not_400(
-    server, fsAssetstore, user, no_dispatch
+    server, fsAssetstore, user
 ):
     """Un folderId malformato a metà lista viene saltato; gli altri partono e il batch esiste."""
     root = _make_dataset(user, subjects=("sub-001", "sub-002"), with_files=True)
@@ -202,8 +205,7 @@ def test_batch_run_malformed_folder_id_is_skipped_not_400(
     assert resp.status == "200 OK"
     assert resp.json["queued"] == 2
     assert resp.json["skipped"] == 1
-    assert len(_pull_jobs()) == 2  # MRIQC: due job pull, nessun task Celery
-    assert len(no_dispatch) == 0
+    assert len(_pull_jobs()) == 2  # due job pull
     from girder_bids_hive.models.batch import DiademaBatch
     assert DiademaBatch().load(resp.json["batch_id"], force=True) is not None
 

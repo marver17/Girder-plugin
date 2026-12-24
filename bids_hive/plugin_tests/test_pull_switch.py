@@ -1,13 +1,11 @@
 """
-Test F1.c1 (passo 4): passaggio del dispatch MRIQC (run di sessione e batch) da Celery a un job
+Test F1.c1 (passo 4): passaggio del dispatch MRIQC (run di sessione e batch) a un job
 `girder_jobs` con handler `diadema_pull` (design F1.c, sezioni 1, 2, 3 ultimo punto, 7).
-Descrivono il comportamento CORRETTO: sul codice attuale falliscono (il dispatch usa ancora Celery).
 
 Numeri = sezione 7 del design:
   1 job pull creato dalla run, 2 niente output_base_dir/keep_work_dir nei kwargs, 3 modality /
   selectedFileIds / participantLabel, 4 sessione senza input -> 400 e sessione intatta,
-  5 derivativesRootId non scrivibile -> 403 prima del claim, 6 freesurfer/lstai ancora Celery,
-  7 batch -> N job pull, 8 il claim restituisce i kwargs del job, 20 PUT processing mriqc -> 403.
+  5 derivativesRootId non scrivibile -> 403 prima del claim, 7 batch -> N job pull, 8 il claim restituisce i kwargs del job, 20 PUT processing mriqc -> 403.
 
 Decisioni successive al design:
   - kwargs["inputs"] contiene SOLO le modalita' che MRIQC gestisce (T1w, T2w, bold, dwi); FLAIR,
@@ -39,7 +37,7 @@ from girder.models.user import User
 from girder_jobs.models.job import Job
 
 # fixture (incluse le autouse) e helper dei test precedenti
-from .test_batch import _make_dataset, _pull_jobs, _run_batch, no_dispatch  # noqa: F401
+from .test_batch import _make_dataset, _pull_jobs, _run_batch  # noqa: F401
 from .test_pull_dispatch import _item_status, _sess  # noqa: F401
 from .test_pull_jobs import (  # noqa: F401
     QUEUED,
@@ -159,7 +157,7 @@ def _claim_job(server, worker):
 # ── 1: run di sessione -> job pull ───────────────────────────────────────────
 
 
-def test_run_creates_pull_job(server, owner, mri_session, no_dispatch):
+def test_run_creates_pull_job(server, owner, mri_session):
     """1: un job diadema_pull QUEUED con i campi e i kwargs del design; nessun Celery."""
     folder, files = mri_session
     resp = _run(server, owner, folder)
@@ -196,7 +194,6 @@ def test_run_creates_pull_job(server, owner, mri_session, no_dispatch):
     # nessun token job registrato alla creazione, nessun jobInfoSpec, nessun task Celery
     assert "jobInfoSpec" not in job
     assert Token().find({"scope": f"jobs.job_{job['_id']}"}).count() == 0
-    assert no_dispatch == []
 
     state = _sess(folder)
     assert state["status"] == "queued"
@@ -325,7 +322,7 @@ def _no_input_unrecognized(owner):
     [_no_input_empty, _no_input_unhandled, _no_input_without_file, _no_input_unrecognized],
     ids=["vuota", "solo-modalita-non-gestite", "item-senza-file", "modalita-non-riconosciuta"],
 )
-def test_session_without_inputs_is_400_and_untouched(server, owner, no_dispatch, build):
+def test_session_without_inputs_is_400_and_untouched(server, owner, build):
     """4: nessun input MRIQC -> 400; niente claim (nessun `queued` bloccato), niente job."""
     folder = build(owner)
     items_before = {i["_id"]: i.get("diadema") for i in Item().find()}
@@ -336,7 +333,6 @@ def test_session_without_inputs_is_400_and_untouched(server, owner, no_dispatch,
     assert _diadema(folder) is None
     assert {i["_id"]: i.get("diadema") for i in Item().find()} == items_before
     assert Job().find({}).count() == 0
-    assert no_dispatch == []
 
     # nessun 409 "per sempre": aggiunto un input valido la run parte
     _add_item(folder, owner, "sub-001_ses-01_T2w.nii.gz")  # nome diverso: Girder rinomina i duplicati
@@ -360,7 +356,7 @@ def test_kwargs_failure_leaves_session_untouched(server, owner, mri_session, mon
     assert Job().find({}).count() == 0
 
 
-def test_batch_target_without_inputs_is_skipped_with_message(server, owner, no_dispatch):
+def test_batch_target_without_inputs_is_skipped_with_message(server, owner):
     """4/7: nel batch un target senza input si salta con messaggio, intatto; gli altri partono."""
     root = _make_dataset(owner, subjects=("sub-001", "sub-002"), with_files=True)
     sub = {n: Folder().findOne({"name": n}) for n in ("sub-001", "sub-002")}
@@ -380,7 +376,6 @@ def test_batch_target_without_inputs_is_skipped_with_message(server, owner, no_d
     assert entry["dispatch"] == "skipped" and entry["message"]
     assert _diadema(bad) is None
     assert len(_pull_jobs()) == 1
-    assert no_dispatch == []
 
 
 def test_batch_kwargs_failure_leaves_target_untouched(server, owner, monkeypatch):
@@ -421,7 +416,7 @@ def test_unwritable_derivatives_root_is_403_before_claim(server, owner, outsider
     assert Job().find({}).count() == 0
 
 
-def test_unwritable_derivatives_root_rejects_whole_batch(server, owner, outsider, no_dispatch):
+def test_unwritable_derivatives_root_rejects_whole_batch(server, owner, outsider):
     """5: stessa validazione nel batch (parametri comuni): 403 e nessun job."""
     root = _make_dataset(owner, subjects=("sub-001",), with_files=True)
     folder = Folder().findOne({"name": "ses-01"})
@@ -456,30 +451,10 @@ def test_derivatives_root_absent_is_none_on_job(server, owner, mri_session):
     assert job.get("diademaDerivativesRootId") is None
 
 
-# ── 6: freesurfer e lstai restano su Celery (regressione) ───────────────────
-
-
-@pytest.mark.parametrize("tool, queue", [("freesurfer", "freesurfer"), ("lstai", "lstai")])
-def test_freesurfer_and_lstai_still_use_celery(server, owner, mri_session, no_dispatch, tool, queue):
-    """6: nessun job pull; un task Celery sulla coda del tool, con job e job_id come prima."""
-    folder, _ = mri_session
-    resp = _run(server, owner, folder, tool=tool)
-    assert resp.status == "200 OK", resp.json
-
-    assert [c["queue"] for c in no_dispatch] == [queue]
-    assert resp.json["celery_task_id"]
-    assert _pull_jobs() == []
-    job = Job().load(resp.json["job_id"], force=True)
-    assert job.get("handler") != "diadema_pull"
-    assert (_diadema(folder)[tool]["status"], _diadema(folder)[tool]["job_id"]) == (
-        "queued", resp.json["job_id"],
-    )
-
-
 # ── 7: batch -> N job pull ───────────────────────────────────────────────────
 
 
-def test_batch_creates_one_pull_job_per_session(server, owner, no_dispatch):
+def test_batch_creates_one_pull_job_per_session(server, owner):
     """7: N target -> N job pull con i kwargs della propria sessione; nessun Celery."""
     root = _make_dataset(owner, subjects=("sub-001", "sub-002"), with_files=True)
     folders = {
@@ -490,7 +465,6 @@ def test_batch_creates_one_pull_job_per_session(server, owner, no_dispatch):
     )
     assert resp.status == "200 OK", resp.json
     assert (resp.json["queued"], resp.json["skipped"], resp.json["failed"]) == (2, 0, 0)
-    assert no_dispatch == []
 
     jobs = {j["sessionFolderId"]: _decoded(j) for j in _pull_jobs()}
     assert len(jobs) == 2
@@ -514,7 +488,6 @@ def test_batch_creates_one_pull_job_per_session(server, owner, no_dispatch):
     for t in resp.json["targets"]:
         assert t["dispatch"] == "queued"
         assert t["jobId"] == jobs[t["folderId"]]["_id"].__str__()
-        assert t["celeryTaskId"] is None
 
 
 # ── 8: il claim restituisce i kwargs del job ────────────────────────────────
@@ -560,26 +533,6 @@ def test_processing_put_for_mriqc_is_403_and_changes_nothing(
 
     assert Item().load(item["_id"], force=True).get("diadema") is None
     assert _diadema(folder) is None
-
-
-def test_processing_put_for_freesurfer_still_200(server, owner, mri_session):
-    """20: freesurfer (ancora Celery) continua a scrivere il proprio stato via PUT."""
-    folder, files = mri_session
-    item = files["T1w"][0]
-    resp = server.request(
-        path=f"/bids_hive/{item['_id']}/processing/freesurfer",
-        method="PUT", user=owner, params={"data": json.dumps({"status": "running"})},
-    )
-    assert resp.status == "200 OK"
-    assert Item().load(item["_id"], force=True)["diadema"]["freesurfer"]["status"] == "running"
-
-    resp = server.request(
-        path=f"/bids_hive/session/{folder['_id']}/processing/freesurfer",
-        method="PUT", user=owner, type="application/json",
-        body=json.dumps({"status": "error"}),
-    )
-    assert resp.status == "200 OK"
-    assert _diadema(folder)["freesurfer"]["status"] == "error"
 
 
 # ── nota di review 6: /results accetta solo gli item fra gli input del job ─
@@ -699,20 +652,6 @@ def test_undeterminable_derivatives_root_is_400_at_launch(server, owner):
     assert Job().find({}).count() == 0
 
 
-def test_rollback_pull_false_uses_celery(server, owner, mri_session, no_dispatch, monkeypatch):
-    """Con "pull": False MRIQC torna sul task Celery: coda diadema_mriqc, nessun job pull, PUT 200."""
-    from girder_bids_hive import rest
-
-    monkeypatch.setitem(rest._TOOL_CONFIG["mriqc"], "pull", False)
-    folder, files = mri_session
-
-    resp = _run(server, owner, folder)
-    assert resp.status == "200 OK", resp.json
-    assert [c["queue"] for c in no_dispatch] == ["diadema_mriqc"]
-    assert _pull_jobs() == []
-    assert _put_session_processing(server, owner, folder).status == "200 OK"
-
-
 def test_non_input_items_lose_stale_status(server, owner, mri_session):
     """Un NIfTI non input con un vecchio 'error' (es. Celery) viene ripulito al lancio."""
     folder, files = mri_session
@@ -738,7 +677,7 @@ def test_invalid_timeout_is_400(server, owner, mri_session, timeout):
 # ── BIDS: radice del dataset ─────────────────────────────────────────────────
 
 
-def test_run_without_bids_root_warns_but_launches(server, owner, mri_session, no_dispatch):
+def test_run_without_bids_root_warns_but_launches(server, owner, mri_session):
     """Senza dataset_description.json fra gli antenati il lancio parte, con un avviso nella risposta;
     con la radice BIDS nessun avviso."""
     from girder.models.collection import Collection
@@ -770,7 +709,7 @@ def test_run_without_bids_root_warns_but_launches(server, owner, mri_session, no
     assert resp.json["warnings"] == [warning.replace("ses-01", "ses-02")] or len(resp.json["warnings"]) == 1
 
 
-def test_bold_without_task_gets_no_stem(server, owner, no_dispatch):
+def test_bold_without_task_gets_no_stem(server, owner):
     """BIDS: un bold senza `task-` non e' un nome valido: niente stem, il worker lo ricostruisce."""
     folder, files = _make_session(owner, mods=("bold",))
     item, f = files["bold"]

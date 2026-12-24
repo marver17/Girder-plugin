@@ -1,6 +1,6 @@
 """Task MRIQC del worker pull: scarica gli input, esegue `mriqc`, carica i derivati, ritorna i risultati.
 
-Porting di `bids_hive/tasks/mriqc.py` senza dipendenze dal server. Solo ID nei log e nei
+Nessuna dipendenza dal server. Solo ID nei log e nei
 messaggi di progresso: mai percorsi, nomi file o etichette sub-/ses-. L'output di MRIQC va nel log del job
 (visibile a proprietario e admin) e intero tra i derivati della sessione (chi ha READ sul dataset).
 """

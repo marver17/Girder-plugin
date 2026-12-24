@@ -20,7 +20,6 @@ deploy/testing/
 ├── .env                    ← (da creare, non committare)
 ├── docker-compose.yml
 ├── entrypoint-girder.sh    ← installa plugin + avvia girder/worker
-├── freesurfer_license.txt  ← (da ottenere, non committare)
 └── README.md
 ```
 
@@ -38,36 +37,21 @@ cp .env.example .env
 #   GIRDER_ADMIN_PASSWORD
 ```
 
-### 2. Licenza FreeSurfer
-
-Scarica la licenza gratuita su <https://surfer.nmr.mgh.harvard.edu/registration.html>
-e copiala in questa cartella:
-
-```bash
-cp /path/to/license.txt deploy/testing/freesurfer_license.txt
-```
-
-Se non hai la licenza e vuoi avviare lo stack senza FreeSurfer:
-
-```bash
-docker compose up -d mongodb redis rabbitmq girder celery-worker diadema-pull-worker
-```
-
-### 3. Build frontend
+### 2. Build frontend
 
 ```bash
 # Dalla root del progetto:
 bash build-frontend.sh
 ```
 
-### 4. Avvio
+### 3. Avvio
 
 ```bash
 cd deploy/testing
 docker compose up -d
 ```
 
-### 5. Registrazione del worker MRIQC
+### 4. Registrazione del worker MRIQC
 
 MRIQC (26.1.1) gira sul worker push `diadema-pull-worker`; finche' non e' registrato i job restano in coda.
 
@@ -78,8 +62,9 @@ MRIQC (26.1.1) gira sul worker push `diadema-pull-worker`; finche' non e' regist
 4. Nella stessa pagina: Test, poi Approve dei manifest `mriqc` e `mriqc-group` (da ripetere quando
    un aggiornamento cambia il manifest).
 
-Il vecchio worker Celery `diadema-mriqc-worker` (MRIQC 25.1) e' nel profilo `celery-mriqc` e non parte di
-default: se esiste gia' un container, rimuovilo con `docker compose rm -sf diadema-mriqc-worker`.
+FreeSurfer e LST-AI non sono in questo stack: si registrano come gli altri worker
+(`docs/aggiungere-un-worker.md`). Dopo l'aggiornamento da una versione con i worker Celery,
+`docker compose up -d --remove-orphans` toglie i container vecchi.
 
 ---
 
@@ -91,9 +76,8 @@ default: se esiste gia' un container, rimuovilo con `docker compose rm -sf diade
 | `diadema-test-redis`                | Notifiche real-time Girder | –               |
 | `diadema-test-rabbitmq`             | Message broker Celery      | –               |
 | `diadema-test-girder`               | Girder HTTP server         | –               |
-| `diadema-test-celery-worker`        | Worker Girder generico     | `celery`        |
+| `diadema-test-celery-worker`        | Worker Girder generico     | `celery,local`  |
 | `diadema-test-pull-worker`          | Worker MRIQC 26 (push)     | – (HTTP)        |
-| `diadema-test-freesurfer-worker`    | Worker FreeSurfer          | `freesurfer`    |
 
 ---
 
@@ -194,7 +178,6 @@ docker compose ps
 docker compose logs -f girder
 docker compose logs -f celery-worker
 docker compose logs -f diadema-pull-worker
-docker compose logs -f diadema-freesurfer-worker
 
 # Riavviare solo un servizio
 docker compose restart girder
@@ -229,12 +212,10 @@ I pacchetti vengono cachati nel volume `diadema-test-girder-data`
 
 ### Codice sorgente montato
 
-Il sorgente del workspace è montato in sola lettura come volume nei container
-worker. Questo permette di aggiornare il codice Python dei task senza
-rebuilddare le immagini: basta `docker compose restart <worker>`.
+Il sorgente del workspace è montato nei container di Girder e del worker generico: dopo una modifica Python basta
+`docker compose restart girder celery-worker`.
 
 ### Build immagini worker
 
-Le immagini `diadema-pull-worker` e `diadema-freesurfer-worker` sono pesanti
-(contengono nipreps/mriqc e FreeSurfer completi). Il primo build richiede
-diversi minuti. I build successivi usano la cache Docker.
+L'immagine `diadema-pull-worker` contiene nipreps/mriqc completo: il primo build richiede diversi minuti, i
+successivi usano la cache Docker.

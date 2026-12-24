@@ -5,7 +5,6 @@
 # Prerequisiti:
 #   1. cp .env.example .env  (e personalizza i valori)
 #   2. cd ../../  &&  bash build-frontend.sh  (o manualmente npm run build)
-#   3. cp /path/to/freesurfer_license.txt ./freesurfer_license.txt
 # ═══════════════════════════════════════════════════════════════════
 
 # ── Variabili di build per YAML anchors ─────────────────────────────────────
@@ -22,7 +21,6 @@ x-girder-env: &girder-env
   GIRDER_REDIS_URL: "redis://redis:6379"
   GIRDER_NOTIFICATION_REDIS_URL: "redis://redis:6379"
   BROKER_URL: "amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672//"
-  GIRDER_WORKER_CALLBACK_URL: "http://girder:8080/api/v1"
   GIRDER_API_URL: "http://girder:8080/api/v1"
 
 x-worker-deps: &worker-deps
@@ -202,64 +200,6 @@ services:
     # senza secret il worker esce con 2: niente riavvii infiniti
     restart: on-failure:5
 
-  # ── Ripiego Celery (coda 'diadema_mriqc', MRIQC 25.1): non parte di default ──
-  # Girder manda MRIQC al worker push; questo serve solo tornando a Celery nel codice
-  # (`_TOOL_CONFIG["mriqc"]["pull"] = False`) e da' i risultati di MRIQC 25.1, non di 26.
-
-  diadema-mriqc-worker:
-    profiles: ["celery-mriqc"]
-    build:
-      context: ../../
-      dockerfile: diadema-mriqc-worker/Dockerfile
-    image: diadema-diadema-mriqc-worker:testing
-    container_name: diadema-test-diadema-mriqc-worker
-    networks: [diadema-test-net]
-    <<: *worker-deps
-    environment:
-      <<: *celery-env
-      C_FORCE_ROOT: "1"
-      GIRDER_API_URL: "http://girder:8080/api/v1"
-      DIADEMA_MRIQC_OUTPUT_DIR: /data/diadema/mriqc
-    volumes:
-      - ../../bids_hive:/opt/bids_hive
-      - diadema_mriqc_data:/data/diadema/mriqc
-    # Testing: reinstalla in editable mode dal volume (live-edit di tasks.py).
-    command: >
-      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
-             celery -A girder_worker.app worker --queues=diadema_mriqc --loglevel=info
-             --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_bids_hive.tasks"
-    restart: unless-stopped
-
-  # ── FreeSurfer worker – coda 'freesurfer' ─────────────────────────────────
-
-  diadema-freesurfer-worker:
-    build:
-      context: ../../
-      dockerfile: freesurfer-worker/Dockerfile
-    image: diadema-freesurfer-worker:testing
-    container_name: diadema-test-freesurfer-worker
-    networks: [diadema-test-net]
-    <<: *worker-deps
-    environment:
-      <<: *celery-env
-      C_FORCE_ROOT: "1"
-      GIRDER_API_URL: "http://girder:8080/api/v1"
-      FS_LICENSE: /usr/local/freesurfer/license.txt
-      DIADEMA_SUBJECTS_DIR: /data/diadema/subjects
-    volumes:
-      - ../../bids_hive:/opt/bids_hive
-      - diadema_subjects_data:/data/diadema/subjects
-      # Licenza FreeSurfer dall'host (percorso configurato in .env)
-      - ${FREESURFER_LICENSE_PATH:-./license.txt}:/usr/local/freesurfer/license.txt:ro
-    # Testing: reinstalla in editable mode dal volume (live-edit di tasks.py).
-    command: >
-      sh -c "pip uninstall -y -q girder-diadema-pipeline 2>/dev/null; pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/bids_hive &&
-             celery -A girder_worker.app worker --queues=freesurfer --loglevel=info
-             --pool=solo --concurrency=1 --heartbeat-interval=0
-             --include=girder_bids_hive.tasks"
-    restart: unless-stopped
-
 # ─────────────────────────────────────────────────────────────────────────────
 
 networks:
@@ -276,7 +216,3 @@ volumes:
     name: diadema-test-girder-data
   girder_assetstore:
     name: diadema-test-girder-assetstore
-  diadema_mriqc_data:
-    name: diadema-test-mriqc-output
-  diadema_subjects_data:
-    name: diadema-test-freesurfer-subjects

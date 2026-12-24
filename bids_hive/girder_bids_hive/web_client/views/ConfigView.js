@@ -118,9 +118,7 @@ function buildTemplate(settings) {
     <div class="panel-heading"><strong>Worker directories</strong></div>
     <div class="panel-body">
       <p class="text-muted">
-        Leave empty to use the container environment variable
-        (<code>DIADEMA_MRIQC_OUTPUT_DIR</code>, <code>DIADEMA_SUBJECTS_DIR</code>, etc.)
-        or the default path.
+        Not used: the workers choose their own folders.
       </p>
 
       <div class="form-group">
@@ -128,9 +126,6 @@ function buildTemplate(settings) {
         <input id="g-diadema-mriqc-dir" type="text"
                class="form-control input-sm" placeholder="/data/diadema/mriqc"
                value="${_escAttr(mriqcDir)}">
-        <small class="text-muted">
-          Matches the <code>DIADEMA_MRIQC_OUTPUT_DIR</code> env var in the worker container.
-        </small>
       </div>
 
       <div class="form-group">
@@ -138,9 +133,6 @@ function buildTemplate(settings) {
         <input id="g-diadema-subjects-dir" type="text"
                class="form-control input-sm" placeholder="/data/diadema/subjects"
                value="${_escAttr(subjectsDir)}">
-        <small class="text-muted">
-          Matches the <code>DIADEMA_SUBJECTS_DIR</code> env var in the worker container.
-        </small>
       </div>
 
       <div class="form-group">
@@ -441,7 +433,8 @@ var ConfigView = View.extend({
                     const state = current ? `manifest v${m.version} approved`
                         : m.approved ? `manifest v${m.version} changed since the approved v${m.approved}: `
                             + `${tool} jobs are not sent to this worker until it is approved`
-                            : `manifest v${m.version} not approved (the worker runs its built-in task)`;
+                            : `manifest v${m.version} not approved (`
+                                + `${tool === 'mriqc' ? 'the worker runs its built-in task' : 'the tool cannot be launched'})`;
                     const details = `<details style="display:inline-block"><summary>details</summary>`
                         + `<code>${_escAttr((m.command || []).join(' '))}</code><br>`
                         + `<small>digest ${_escAttr(String(m.digest || '').slice(0, 12))}</small></details>`;

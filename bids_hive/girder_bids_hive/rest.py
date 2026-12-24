@@ -7,19 +7,17 @@ import json
 import logging
 import os
 import re
-import shlex
 
 from bson import ObjectId
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
-from girder.api.rest import Resource, getApiUrl, getCurrentToken, getCurrentUser
+from girder.api.rest import Resource, getCurrentToken, getCurrentUser
 from girder.constants import AccessType, TokenScope
 from girder.exceptions import AccessException, RestException, ValidationException
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.setting import Setting
-from girder.models.token import Token
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
@@ -34,33 +32,11 @@ from .models.batch import (
 
 logger = logging.getLogger(__name__)
 
-# Margine fra soft_time_limit (timeout applicativo del tool) e time_limit (kill
-# duro Celery): dà al task il tempo di gestire SoftTimeLimitExceeded, fare
-# cleanup e marcare lo stato 'error' prima dell'uccisione forzata del processo.
-_CELERY_TIMEOUT_MARGIN_S = 300
-
-# Tool supportati → coda Celery + task name (da aggiungere man mano)
+# Tool storici di sessione: tipo e titolo dei job (anche di quelli Celery rimasti nello storico)
 _TOOL_CONFIG = {
-    "mriqc": {
-        "queue": "diadema_mriqc",
-        "job_type": "diadema_mriqc",
-        "title_prefix": "DIADEMA MRI QC",
-        "result_field": "diadema_mriqc",
-        # consegna via job `diadema_pull` (HTTPS); False = rollback sul task Celery
-        "pull": True,
-    },
-    "freesurfer": {
-        "queue": "freesurfer",
-        "job_type": "diadema_freesurfer",
-        "title_prefix": "DIADEMA FreeSurfer",
-        "result_field": "diadema_freesurfer",
-    },
-    "lstai": {
-        "queue": "lstai",
-        "job_type": "diadema_lstai",
-        "title_prefix": "DIADEMA LST-AI",
-        "result_field": "diadema_lstai",
-    },
+    "mriqc": {"job_type": "diadema_mriqc", "title_prefix": "DIADEMA MRI QC"},
+    "freesurfer": {"job_type": "diadema_freesurfer", "title_prefix": "DIADEMA FreeSurfer"},
+    "lstai": {"job_type": "diadema_lstai", "title_prefix": "DIADEMA LST-AI"},
 }
 
 
@@ -72,27 +48,28 @@ def _manifest(tool_id):
 
 
 def _tool_config(tool_id):
-    """Configurazione di un tool di sessione: `_TOOL_CONFIG`, altrimenti derivata dal manifest approvato
-    di sessione (sempre job pull). FreeSurfer e LST-AI passano dal task Celery al job pull solo col manifest approvato.
-    None se il tool non e' lanciabile per sessione."""
-    if tool_id in ("freesurfer", "lstai") and _manifest(tool_id):
-        return {**_TOOL_CONFIG[tool_id], "pull": True}
-    if tool_id in _TOOL_CONFIG:
-        return _TOOL_CONFIG[tool_id]
+    """Configurazione di un tool di sessione (sempre un job pull), o None se non e' lanciabile per sessione.
+
+    MRIQC vale anche senza manifest (task integrato nel worker); gli altri vogliono un manifest approvato.
+    """
     manifest = _manifest(tool_id)
+    if tool_id == "mriqc" or (tool_id in _TOOL_CONFIG and manifest):
+        return _TOOL_CONFIG[tool_id]
     if not manifest or manifest["inputs"]["mode"] not in SESSION_MODES:
         return None
-    return {"job_type": f"bids_hive.{tool_id}", "title_prefix": manifest["title"], "pull": True}
+    return {"job_type": f"bids_hive.{tool_id}", "title_prefix": manifest["title"]}
 
 
 def _require_tool(tool_id):
     cfg = _tool_config(tool_id)
-    if not cfg:
-        raise RestException(
-            f"Unsupported tool: '{tool_id}'. Allowed values: {list(_TOOL_CONFIG)} "
-            "and the tools with an approved session manifest", 400
-        )
-    return cfg
+    if cfg:
+        return cfg
+    if tool_id in _TOOL_CONFIG:
+        raise RestException(f"no approved manifest for {tool_id}: approve it in Workers", 400)
+    raise RestException(
+        f"Unsupported tool: '{tool_id}'. Allowed values: {list(_TOOL_CONFIG)} "
+        "and the tools with an approved session manifest", 400
+    )
 
 
 # parametri storici della route di lancio -> nomi del manifest di freesurfer
@@ -116,9 +93,7 @@ def _push_params(tool_id, p):
 
 
 def _generic_param_values(tool_id, p):
-    """Parametri generici del manifest, validati (400) e completati con i default. Solo tool pull."""
-    if tool_id in _TOOL_CONFIG and not _tool_config(tool_id).get("pull"):
-        return {}  # i task Celery non li ricevono: non devono poter bloccare il lancio
+    """Parametri generici del manifest, validati (400) e completati con i default."""
     p = _push_params(tool_id, p)
     out = {}
     for name, spec in ((_manifest(tool_id) or {}).get("params") or {}).items():
@@ -134,7 +109,7 @@ def _generic_param_values(tool_id, p):
 
 
 def _require_tool_or_state(folder, tool_id):
-    """Cancel e reset: vale anche uno stato gia' registrato sulla sessione, cosi' un manifest revocato
+    """Cancel, reset e PUT processing: vale anche uno stato gia' registrato sulla sessione, cosi' un manifest revocato
     non lascia il job bloccato. Solo ses-XX: lo stato dei bersagli dataset si gestisce dalle loro route."""
     if not (_SESSION_FOLDER_NAME_RE.match(folder.get("name") or "")
             and (folder.get("diadema") or {}).get(tool_id)):
@@ -145,8 +120,6 @@ def _require_tool_or_state(folder, tool_id):
 
 _ACTIVE_STATUSES = ("running", "queued", "processing", "uploading", "cancelling")
 _PARTICIPANT_LABEL_RE = re.compile(r"^[a-zA-Z0-9]{1,64}$")
-# Flag (-x/--x) o valore semplice (es. "-openmp 4"); niente path o shell-metachar
-_EXTRA_FLAG_RE = re.compile(r"^-{0,2}[A-Za-z0-9_=\-\.]+$")
 _ALLOWED_DIRECTIVES = (
     "-all", "-autorecon1", "-autorecon2", "-autorecon3",
     "-autorecon2-cp", "-autorecon2-wm",
@@ -204,53 +177,6 @@ def _validate_threshold(threshold):
         raise RestException(
             f"threshold must be in [0.0, 1.0], got: {threshold}", 400
         )
-
-
-def _validate_extra_flags(extra_flags, user):
-    """Flag extra recon-all: solo admin, formato whitelistato per token."""
-    if not (extra_flags or "").strip():
-        return
-    if not user.get("admin"):
-        raise RestException("extraFlags is reserved to administrators", 403)
-    try:
-        tokens = shlex.split(extra_flags)
-    except ValueError as exc:
-        raise RestException(f"extraFlags cannot be parsed: {exc}", 400)
-    for tok in tokens:
-        if not _EXTRA_FLAG_RE.match(tok):
-            raise RestException(
-                f"extraFlags contains a disallowed token: '{tok}'", 400
-            )
-
-
-def _tool_soft_time_limit(tool_id, task_kwargs):
-    """Ricava il soft time limit Celery (secondi) dal timeout applicativo del tool.
-
-    I task usano un proprio loop di polling per il timeout (meccanismo primario,
-    indipendente dal pool); questo è un backstop Celery nel caso il processo si
-    blocchi in modo che il poll non intercetti, o prima ancora che la subprocess
-    parta. NB: i time limit Celery sono effettivi solo con pool prefork; con
-    --pool=solo (config attuale dei worker) non vengono applicati, ma impostarli
-    è corretto-per-costruzione e diventa attivo se si passa a prefork.
-    Restituisce None se non determinabile (nessun limite imposto).
-    """
-    # Tutti i task espongono il timeout come kwarg "timeout"
-    # (freesurfer riceve fsTimeout già mappato su "timeout").
-    raw = task_kwargs.get("timeout")
-    if tool_id == "lstai" and not raw:
-        raw = 3600  # default del task LST-AI (non passa timeout esplicito)
-    try:
-        val = int(raw)
-        return val if val > 0 else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _worker_callback_url() -> str:
-    url = os.environ.get("GIRDER_WORKER_CALLBACK_URL") or getApiUrl()
-    if "localhost" in url or "127.0.0.1" in url:
-        url = url.replace("127.0.0.1", "girder").replace("localhost", "girder")
-    return url
 
 
 # ── Propagazione bidirezionale stato item ↔ sessione BIDS ────────────────────
@@ -472,13 +398,13 @@ def _internal_api_url() -> str:
 
 # ── Batch multi-soggetto ─────────────────────────────────────────────────────
 # Un batch è un fan-out: una sola richiesta HTTP genera N run di sessione
-# indipendenti (N Girder Job + N task Celery). Non esiste un "task batch" lato
+# indipendenti (N Girder Job pull). Non esiste un "job batch" lato
 # worker; il documento batch registra solo *cosa* è stato lanciato, mentre
 # l'unica fonte di verità sull'avanzamento resta folder.diadema.<tool>.status,
 # esattamente come per una run singola.
 
 # Tetto per singola richiesta: impedisce che un click riempia la coda con
-# migliaia di messaggi (i pod KEDA vengono creati uno per messaggio).
+# migliaia di job (KEDA crea un pod per job in coda).
 _MAX_BATCH_TARGETS = 200
 
 # Profondità massima di discesa dataset → sub-XX → (datatype) → ses-XX.
@@ -626,14 +552,12 @@ def _validate_run_params(user, tool_id, p):
         values = _modalities(p.get("modality"))
         for value in values:
             _validate_choice(value, _ALLOWED_MODALITIES, "modality")
-        if len(values) > 1 and not _tool_config(tool_id).get("pull"):
-            raise RestException(f"The {tool_id} worker handles one modality at a time: pass a single value", 400)
     elif p.get("modality"):
         spec = _manifest(tool_id)["params"].get("modality")
         for value in _modalities(p["modality"]):
             _validate_choice(value, spec["values"] if spec else (), "modality")
     _generic_param_values(tool_id, p)
-    push = tool_id == "freesurfer" and _tool_config(tool_id).get("pull")
+    push = tool_id == "freesurfer"  # sempre col manifest (_require_tool)
     if push and str(p.get("extraFlags") or "").strip():
         raise RestException("extraFlags is not supported by the FreeSurfer worker: use the parameter 'flags' "
                             "(values allowed by the manifest)", 400)
@@ -645,7 +569,6 @@ def _validate_run_params(user, tool_id, p):
     _validate_choice(p.get("hemi"), _ALLOWED_HEMI, "hemi")
     _validate_output_dir(p.get("outputBaseDir"), "outputBaseDir")
     _validate_output_dir(p.get("subjectsDir"), "subjectsDir")
-    _validate_extra_flags(p.get("extraFlags"), user)
     _validate_threshold(p.get("threshold"))
     root_id = p.get("derivativesRootId")
     if root_id:
@@ -704,7 +627,7 @@ _MRIQC_MODALITIES = {"t1w": "T1w", "t2w": "T2w", "bold": "bold", "dwi": "dwi"}
 
 def _session_candidates(folder):
     """(item_id, file, modalita' rilevata, datatype) dei NIfTI della sessione."""
-    from .tasks._helpers import bids_detect_modality
+    from .bids import bids_detect_modality
 
     out = []
     for item in _list_session_nifti_items(folder):
@@ -776,8 +699,11 @@ def _role_inputs(folder, manifest, p, selected):
     return inputs
 
 
-def _build_pull_kwargs(folder, tool_id, p, user=None):
-    """kwargs del job pull di un tool di sessione: input risolti dal server (mai percorsi scelti dal client)."""
+def _build_session_task_kwargs(folder, tool_id, p, user=None):
+    """kwargs del job di un tool di sessione: input risolti dal server (mai percorsi scelti dal client).
+
+    Usato identico da run singola e batch.
+    """
     from .pull_jobs import TOKEN_DAYS
     from .settings import PluginSettings
     # manifest approvato (F1.h): restringe modalita' e timeout; senza (solo MRIQC), valgono le regole fisse
@@ -973,12 +899,10 @@ def _bids_stem(name, pl, sl, modality):
     return stem if re.fullmatch(pattern, stem) else None
 
 
-def _check_pull_root(user, folder, tool_id, p):
-    """Tool pull: la radice effettiva dei derivati (esplicita o implicita) deve esistere e
+def _check_pull_root(user, folder, p):
+    """La radice effettiva dei derivati (esplicita o implicita) deve esistere e
     essere scrivibile dall'utente, cosi' l'errore emerge al lancio e non dopo l'esecuzione.
     Ritorna un avviso (o None) se la radice e' la collection: nessun dataset BIDS trovato."""
-    if not _tool_config(tool_id).get("pull"):
-        return
     model, root, root_type = _derivatives_root(
         {"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder
     )
@@ -992,95 +916,15 @@ def _check_pull_root(user, folder, tool_id, p):
 
 
 def _processing_forbidden(folder, tool_id):
-    """403 su PUT processing: tool pull il cui stato lo scrive il server.
+    """403 su PUT processing: lo stato dei job pull lo scrive il server.
 
-    Un job Celery ancora in volo (job_id di un job non `diadema_pull`) continua a poter scrivere.
+    Solo un job Celery ancora attivo al momento dell'upgrade (non `diadema_pull`) puo' scrivere: uno chiuso
+    no, o chiunque possa lanciare riscriverebbe risultati e versione di un run storico.
     """
-    if not _tool_config(tool_id).get("pull"):
-        return False
     job_id = (((folder or {}).get("diadema") or {}).get(tool_id) or {}).get("job_id")
     job = Job().load(job_id, force=True, exc=False) if job_id and ObjectId.is_valid(job_id) else None
-    return not job or job.get("handler") == HANDLER
-
-
-def _build_session_task_kwargs(folder, tool_id, p, user=None):
-    """Costruisce (celery_task, task_kwargs) per una run di sessione.
-
-    `folder` e' il documento della sessione. Per i tool `pull` (MRIQC, tool da manifest) non c'e' task Celery:
-    ritorna (None, kwargs del job).
-
-    Estratto da runSessionTool per essere riusato identico dal batch: i default
-    dei PluginSettings vanno applicati in un solo posto, altrimenti batch e run
-    singola divergono silenziosamente sulle directory di output.
-    """
-    from .settings import PluginSettings
-
-    folder_id = str(folder["_id"])
-    if _tool_config(tool_id).get("pull"):
-        return None, _build_pull_kwargs(folder, tool_id, p, user)
-    for name in ("t1wFileId", "t2wFileId", "flairFileId"):
-        if "," in str(p.get(name) or ""):
-            raise RestException(f"{name} takes a single file with this worker", 400)
-    if tool_id == "mriqc":
-        from .tasks import run_mriqc_task as celery_task
-
-        # selectedFileIds: CSV di file ID → override auto-detect (es. "id1,id2")
-        selected_ids = [
-            f.strip() for f in (p.get("selectedFileIds") or "").split(",") if f.strip()
-        ]
-        task_kwargs = dict(
-            session_folder_id=folder_id,
-            participant_label=p.get("participantLabel") or "",
-            modality_filter="".join(_modalities(p.get("modality"))),  # al piu' una (_validate_run_params)
-            selected_file_ids=selected_ids or None,
-            timeout=p.get("timeout"),
-            output_base_dir=(
-                p.get("outputBaseDir")
-                or Setting().get(PluginSettings.MRIQC_OUTPUT_DIR)
-                or None
-            ),
-            keep_work_dir=p.get("keepWorkDir"),
-            derivatives_root_id=p.get("derivativesRootId") or None,
-        )
-    elif tool_id == "freesurfer":
-        from .tasks import run_freesurfer_task as celery_task
-
-        task_kwargs = dict(
-            session_folder_id=folder_id,
-            participant_label=p.get("participantLabel") or "",
-            override_t1w_file_id=p.get("t1wFileId") or None,
-            override_t2w_file_id=p.get("t2wFileId") or None,
-            directive=p.get("directive") or "-all",
-            hemi=p.get("hemi") or "both",
-            openmp_threads=p.get("openmpThreads") or 4,
-            mprage=bool(p.get("mprage")),
-            wsatlas=bool(p.get("wsatlas")),
-            deface=bool(p.get("deface")),
-            no_isrunning=p.get("noIsrunning") is not False,
-            extra_flags=p.get("extraFlags") or "",
-            subjects_dir=(
-                p.get("subjectsDir")
-                or Setting().get(PluginSettings.SUBJECTS_DIR)
-                or None
-            ),
-            keep_subjects_dir=bool(p.get("keepSubjectsDir", False)),
-            timeout=p.get("fsTimeout") or 14400,
-            derivatives_root_id=p.get("derivativesRootId") or None,
-        )
-    else:  # lstai
-        from .tasks import run_lstai_task as celery_task
-
-        task_kwargs = dict(
-            session_folder_id=folder_id,
-            participant_label=p.get("participantLabel") or "",
-            override_t1w_file_id=p.get("t1wFileId") or None,
-            override_flair_file_id=p.get("flairFileId") or None,
-            threshold=p.get("threshold"),
-            use_gpu=p.get("useGpu"),
-            output_base_dir=Setting().get(PluginSettings.LSTAI_OUTPUT_DIR) or None,
-        )
-
-    return celery_task, task_kwargs
+    return not job or job.get("handler") == HANDLER or job["status"] in (
+        JobStatus.SUCCESS, JobStatus.ERROR, JobStatus.CANCELED)
 
 
 def _claim_session(folder, tool_id, force):
@@ -1124,7 +968,7 @@ def _active_job_id(folder_id, tool_id):
 
 def _cancel_superseded(folder, tool_id):
     """Rilancio forzato: il job attivo si annulla (non deve girare fino in fondo per poi fallire) e si marca
-    subito come superato, cosi' un task Celery in chiusura non scrive piu' sulla sessione."""
+    subito come superato, cosi' un vecchio task Celery in chiusura non scrive piu' sulla sessione."""
     state = (folder.get("diadema") or {}).get(tool_id) or {}
     if state.get("status") not in _ACTIVE_STATUSES or not state.get("job_id"):
         return
@@ -1241,7 +1085,7 @@ def _load_writable_folder(folder_id, user):
 
 
 def _cancel_session_job(folder, tool_id):
-    """Porta a 'cancelling' il job attivo di un tool su una sessione.
+    """Annulla il job attivo di un tool su una sessione.
 
     Condiviso fra cancel singolo e cancel batch: la logica di cancellazione va
     tenuta in un posto solo, come per la propagazione di stato.
@@ -1265,39 +1109,36 @@ def _cancel_session_job(folder, tool_id):
     key = f"diadema.{tool_id}.status"
     active_items = _session_nifti_query(folder, {key: {"$in": list(_ACTIVE_STATUSES)}})
 
-    # Job già chiuso o di un'altra sessione (stato ereditato da una copia): nessun
-    # worker chiuderà più lo stato, lo chiudiamo qui senza toccare il job.
-    # Eccezione: FreeSurfer in 'uploading' ha il job terminale (di solito SUCCESS;
-    # ERROR se fallisce dopo aver accodato l'upload) ma il sotto-task di upload
-    # scriverà ancora l'esito: si resta attivi ('cancelling') fino ad allora,
-    # altrimenti una nuova run passerebbe il claim. Un secondo Cancel chiude.
+    # Job pull attivo di questa sessione: transizione vera a CANCELED, lo stato lo scrive l'evento
+    foreign = _is_foreign_job(job, folder)
     terminal = job["status"] in (JobStatus.SUCCESS, JobStatus.ERROR, JobStatus.CANCELED)
-    close_now = _is_foreign_job(job, folder) or (terminal and status != "uploading")
-    if status == "cancelling" and not close_now:
-        return True, job_id, None  # già in annullamento: idempotente
-    if job.get("handler") == HANDLER and not close_now:
-        # Job pull: transizione vera a CANCELED (niente 824); lo stato lo scrive l'evento
+    if job.get("handler") == HANDLER and not foreign and not terminal:
         try:
             Job().cancelJob(job)
         except ValidationException:
             return False, f"Job '{tool_id}' already finished on this session", 409
         return True, job_id, None
 
-    # Update condizionale sullo stato attivo: se il worker ha chiuso la sessione
-    # dopo il load del documento, non si sovrascrive nulla.
-    new_status = "cancelled" if close_now else "cancelling"
+    # Job già chiuso, di un'altra sessione (stato ereditato da una copia) o Celery rimasto
+    # dall'upgrade: nessun worker chiuderà più lo stato, lo si chiude qui.
+    # Update condizionale sullo stato attivo: se la sessione si è chiusa dopo il load
+    # del documento, non si sovrascrive nulla.
     res = Folder().update(
         {"_id": folder["_id"], key: {"$in": list(_ACTIVE_STATUSES)}},
-        {"$set": {key: new_status}},
+        {"$set": {key: "cancelled"}},
         multi=False,
     )
     if res.matched_count == 0:
         return False, f"Job '{tool_id}' already finished on this session", 409
-    Item().update(active_items, {"$set": {key: new_status}}, multi=True)
-    if not close_now and not terminal:
-        # Update diretto: 824 (CANCELING) non è una transizione valida da ogni stato
-        # e girder_jobs rifiuterebbe l'updateJob.
-        Job().update({"_id": job["_id"]}, {"$set": {"status": 824}}, multi=False)
+    Item().update(active_items, {"$set": {key: "cancelled"}}, multi=True)
+    if not foreign and not terminal and job["status"] == 824:
+        # le transizioni di default dei vecchi job Celery (senza handler) non ammettono 824 -> CANCELED
+        Job().update({"_id": job["_id"]}, {"$set": {"status": JobStatus.CANCELED}})
+    elif not foreign and not terminal:
+        try:
+            Job().updateJob(job, status=JobStatus.CANCELED)
+        except ValidationException as exc:
+            logger.warning("[diadema] cannot cancel the leftover job %s: %s", job_id, exc)
     return True, job_id, None
 
 
@@ -1715,7 +1556,7 @@ class DiademaResource(Resource):
     def resolveParticipantLabel(self, item, hint, params):
         from girder_client import GirderClient, HttpError
 
-        from .tasks._helpers import bids_resolve_participant_label
+        from .bids import bids_resolve_participant_label
 
         token = getCurrentToken()
         gc = GirderClient(apiUrl=_internal_api_url())
@@ -2088,8 +1929,8 @@ class DiademaResource(Resource):
         Description(
             "Forces the status of a DIADEMA job to CANCELLED (5), "
             "bypassing the Girder status transition validation. "
-            "Used by the workers when the CANCELING(824)→CANCELLED(5) transition "
-            "is rejected by the normal API."
+            "Only for Celery jobs left from before the upgrade, when the "
+            "CANCELING(824)→CANCELLED(5) transition is rejected by the normal API."
         ).param("jobId", "Girder job ID", paramType="path")
     )
     def forceJobCancelled(self, jobId, params):
@@ -2156,8 +1997,9 @@ class DiademaResource(Resource):
         .errorResponse("Unsupported tool", 400)
     )
     def updateProcessing(self, item, toolId, data, params):
-        _require_tool(toolId)
         session = _find_ancestor_session_folder(item.get("folderId"))
+        # basta lo stato gia' sulla sessione: un job Celery in volo all'upgrade non ha un manifest approvato
+        _require_tool_or_state(session or {}, toolId)
         if _processing_forbidden(session, toolId):
             raise RestException("The status of this tool is written only by the server", 403)
         if _superseded_caller():
@@ -2275,7 +2117,7 @@ class DiademaResource(Resource):
         .param("wsatlas", "Skull stripping with atlas", required=False, dataType="boolean")
         .param("deface", "Volume defacing", required=False, dataType="boolean")
         .param("noIsrunning", "Skip the already-running check. Empty: true", required=False, dataType="boolean")
-        .param("extraFlags", "Extra flags for recon-all (Celery worker only; otherwise use 'flags')",
+        .param("extraFlags", "Not supported by the FreeSurfer worker: use 'flags'",
                required=False, default="")
         .param("subjectsDir", "Directory SUBJECTS_DIR FreeSurfer", required=False, default="")
         .param("keepSubjectsDir", "Keep the subject folder (FreeSurfer worker: on the worker, for "
@@ -2293,8 +2135,8 @@ class DiademaResource(Resource):
         )
         .param("force", "Force a re-run", required=False, dataType="boolean", default=False)
         # Override file espliciti (opzionali — se vuoti usa auto-detect dalla sessione)
-        .param("t1wFileId", "T1w file ID (override auto-detect, FreeSurfer/LST-AI; comma separated list with the "
-                            "FreeSurfer worker)", required=False, default="")
+        .param("t1wFileId", "T1w file ID (override auto-detect, FreeSurfer/LST-AI; comma separated list "
+                            "for FreeSurfer)", required=False, default="")
         .param("t2wFileId", "T2w file ID (override auto-detect, FreeSurfer)", required=False, default="")
         .param("flairFileId", "FLAIR file ID (override auto-detect, LST-AI)", required=False, default="")
         .param("selectedFileIds", "Selected file IDs (CSV, override auto-detect, MRIQC)", required=False, default="")
@@ -2374,8 +2216,8 @@ class DiademaResource(Resource):
         _validate_override_files(current_user, folder, run_params)
 
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
-        warning = _check_pull_root(current_user, folder, toolId, run_params)
-        celery_task, task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, current_user)
+        warning = _check_pull_root(current_user, folder, run_params)
+        task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, current_user)
 
         # ── Controllo double-run: claim atomico dello stato 'queued' ──────────
         claimed, current_status = _claim_session(folder, toolId, force)
@@ -2390,11 +2232,9 @@ class DiademaResource(Resource):
         # ─────────────────────────────────────────────────────────────────────
 
         cfg = _tool_config(toolId)
-        soft_limit = _tool_soft_time_limit(toolId, task_kwargs)
         try:
             out = self._dispatchSessionTool(
-                folder, toolId, cfg, current_user, celery_task, task_kwargs,
-                soft_time_limit=soft_limit,
+                folder, toolId, cfg, current_user, task_kwargs,
                 derivatives_root_id=derivativesRootId or None,
             )
             if force:
@@ -2407,135 +2247,53 @@ class DiademaResource(Resource):
             _release_session_claim(folder["_id"], toolId)
             raise
 
-    def _dispatchSessionTool(self, folder, toolId, cfg, current_user,
-                             celery_task, task_kwargs, soft_time_limit=None,
+    def _dispatchSessionTool(self, folder, toolId, cfg, current_user, task_kwargs,
                              derivatives_root_id=None):
-        """Crea Job/token e invia il task Celery a livello sessione (job pull per i tool `pull`)."""
+        """Crea e mette in coda il job pull di una sessione."""
         folder_id = str(folder["_id"])
-        if cfg.get("pull"):
-            # Solo gli input passano a 'queued'; stato e job_id sulla sessione PRIMA di
-            # scheduleJob, cosi' l'evento di claim trova gia' il job_id giusto.
-            input_ids = [ObjectId(i["item_id"]) for i in task_kwargs["inputs"]]
-            Item().update(
-                {"_id": {"$in": input_ids}},
-                {"$set": {f"diadema.{toolId}.status": "queued"}},
-                multi=True,
-            )
-            # i NIfTI non input non restano con stati vecchi (es. un 'error' di una run Celery)
-            Item().update(
-                _session_nifti_query(folder, {"_id": {"$nin": input_ids}}),
-                {"$unset": {f"diadema.{toolId}.status": ""}},
-                multi=True,
-            )
-            sl = task_kwargs.get("session_label")
-            job = Job().createJob(
-                # etichette BIDS: il job lo vedono solo il proprietario e gli admin (READ sui dati)
-                title=f"{cfg['title_prefix']} – sub-{task_kwargs['participant_label']}"
-                + (f" / ses-{sl}" if sl else ""),
-                type=cfg["job_type"],
-                user=current_user,
-                handler=HANDLER,
-                public=False,
-                kwargs=task_kwargs,
-                otherFields={
-                    "sessionFolderId": folder_id,
-                    "tool": toolId,
-                    "diademaCaps": [toolId],
-                    "diademaDerivativesRootId": derivatives_root_id,
-                    "meta": {"session": f"#folder/{folder_id}"},
-                },
-            )
-            Folder().update(
-                {"_id": folder["_id"]},
-                {"$set": {
-                    f"diadema.{toolId}.status": "queued",
-                    f"diadema.{toolId}.job_id": str(job["_id"]),
-                }},
-                multi=False,
-            )
-            Job().scheduleJob(job)
-            return {
-                "job_id": str(job["_id"]),
-                "session_folder_id": folder_id,
-                "tool": toolId,
-                "status": "queued",
-            }
-        # Item della sessione 'queued' subito (anche sopra vecchi stati terminali);
-        # qui, nell'helper condiviso, cosi' vale anche per il batch
+        # Solo gli input passano a 'queued'; stato e job_id sulla sessione PRIMA di
+        # scheduleJob, cosi' l'evento di claim trova gia' il job_id giusto.
+        input_ids = [ObjectId(i["item_id"]) for i in task_kwargs["inputs"]]
         Item().update(
-            _session_nifti_query(folder),
+            {"_id": {"$in": input_ids}},
             {"$set": {f"diadema.{toolId}.status": "queued"}},
             multi=True,
         )
+        # i NIfTI non input non restano con stati vecchi (es. un 'error' di una run Celery)
+        Item().update(
+            _session_nifti_query(folder, {"_id": {"$nin": input_ids}}),
+            {"$unset": {f"diadema.{toolId}.status": ""}},
+            multi=True,
+        )
+        sl = task_kwargs.get("session_label")
         job = Job().createJob(
-            title=f"{cfg['title_prefix']} – {folder['name']} (session)",
+            # etichette BIDS: il job lo vedono solo il proprietario e gli admin (READ sui dati)
+            title=f"{cfg['title_prefix']} – sub-{task_kwargs['participant_label']}"
+            + (f" / ses-{sl}" if sl else ""),
             type=cfg["job_type"],
             user=current_user,
+            handler=HANDLER,
             public=False,
+            kwargs=task_kwargs,
             otherFields={
                 "sessionFolderId": folder_id,
                 "tool": toolId,
+                "diademaCaps": [toolId],
+                "diademaDerivativesRootId": derivatives_root_id,
                 "meta": {"session": f"#folder/{folder_id}"},
-                # per lo storico: i parametri, senza cartelle del server
-                "diademaParams": {k: v for k, v in task_kwargs.items()
-                                  if v not in (None, "") and not k.endswith("_dir") and k != "session_folder_id"},
             },
         )
-        job_id = str(job["_id"])
-        job_token = Job().createJobToken(job)
-        job_token_id = str(job_token["_id"])
-
-        job_info_spec = {
-            "method": "PUT",
-            "url": f"{_worker_callback_url()}/job/{job_id}",
-            "reference": job_id,
-            "headers": {"Girder-Token": job_token_id},
-            "logPrint": True,
-        }
-
-        token = Token().createToken(
-            user=current_user,
-            days=1,
-            scope=[TokenScope.DATA_READ, TokenScope.DATA_WRITE, f"jobs.job_{job_id}"],
-        )
-
-        Job().updateJob(job, status=JobStatus.QUEUED)
-
         Folder().update(
             {"_id": folder["_id"]},
-            {
-                "$set": {
-                    f"diadema.{toolId}.status": "queued",
-                    f"diadema.{toolId}.job_id": job_id,
-                }
-            },
+            {"$set": {
+                f"diadema.{toolId}.status": "queued",
+                f"diadema.{toolId}.job_id": str(job["_id"]),
+            }},
             multi=False,
         )
-
-        apply_kwargs = dict(
-            kwargs=dict(
-                job_id=job_id,
-                job_token_id=job_token_id,
-                **task_kwargs,
-            ),
-            headers={
-                "girder_client_token": str(token["_id"]),
-                "girder_api_url": _worker_callback_url(),
-                "jobInfoSpec": job_info_spec,
-            },
-            queue=cfg["queue"],
-        )
-        if soft_time_limit:
-            apply_kwargs["soft_time_limit"] = soft_time_limit
-            apply_kwargs["time_limit"] = soft_time_limit + _CELERY_TIMEOUT_MARGIN_S
-
-        celery_job = celery_task.apply_async(**apply_kwargs)
-
-        Job().updateJob(job, otherFields={"celeryTaskId": celery_job.id})
-
+        Job().scheduleJob(job)
         return {
-            "job_id": job_id,
-            "celery_task_id": celery_job.id,
+            "job_id": str(job["_id"]),
             "session_folder_id": folder_id,
             "tool": toolId,
             "status": "queued",
@@ -2549,7 +2307,7 @@ class DiademaResource(Resource):
         .jsonParam("data", "Fields to update", requireObject=True, paramType="body")
     )
     def updateSessionProcessing(self, folder, toolId, data, params):
-        _require_tool(toolId)
+        _require_tool_or_state(folder, toolId)
         if _processing_forbidden(folder, toolId):
             raise RestException("The status of this tool is written only by the server", 403)
         if _superseded_caller():
@@ -2594,7 +2352,7 @@ class DiademaResource(Resource):
     def resolveSessionParticipantLabel(self, folder, hint, params):
         from girder_client import GirderClient, HttpError
 
-        from .tasks._helpers import bids_resolve_participant_label_from_folder, bids_resolve_session_label
+        from .bids import bids_resolve_participant_label_from_folder, bids_resolve_session_label
 
         token = getCurrentToken()
         gc = GirderClient(apiUrl=_internal_api_url())
@@ -2626,7 +2384,7 @@ class DiademaResource(Resource):
     def getSessionFiles(self, folder, params):
         from girder_client import GirderClient, HttpError
 
-        from .tasks._helpers import (
+        from .bids import (
             bids_detect_modality,
             bids_list_session_files,
             bids_resolve_participant_label_from_folder,
@@ -2844,7 +2602,6 @@ class DiademaResource(Resource):
                 "sessionLabel": (raw or {}).get("sessionLabel") if isinstance(raw, dict) else None,
                 "path": (raw or {}).get("path") if isinstance(raw, dict) else None,
                 "jobId": None,
-                "celeryTaskId": None,
                 "dispatch": DISPATCH_SKIPPED,
                 "message": None,
             }
@@ -2880,10 +2637,10 @@ class DiademaResource(Resource):
 
             # kwargs PRIMA del claim: un target senza input o con kwargs non costruibili resta intatto
             try:
-                warning = _check_pull_root(user, folder, toolId, run_params)
+                warning = _check_pull_root(user, folder, run_params)
                 if warning and warning not in warnings:
                     warnings.append(warning)
-                celery_task, task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, user)
+                task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, user)
             except RestException as exc:
                 entry["message"] = exc.message
                 continue
@@ -2903,8 +2660,7 @@ class DiademaResource(Resource):
 
             try:
                 dispatched = self._dispatchSessionTool(
-                    folder, toolId, cfg, user, celery_task, task_kwargs,
-                    soft_time_limit=_tool_soft_time_limit(toolId, task_kwargs),
+                    folder, toolId, cfg, user, task_kwargs,
                     derivatives_root_id=run_params.get("derivativesRootId") or None,
                 )
             except Exception as exc:
@@ -2923,7 +2679,6 @@ class DiademaResource(Resource):
                                  dispatched["job_id"])
             entry["dispatch"] = DISPATCH_QUEUED
             entry["jobId"] = dispatched["job_id"]
-            entry["celeryTaskId"] = dispatched.get("celery_task_id")
 
         batch = DiademaBatch().createBatch(
             creator=user,

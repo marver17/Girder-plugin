@@ -43,6 +43,13 @@ TRUNCATED = "\n[job log truncated: the full log is saved with the derivatives]\n
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # colori del terminale: illeggibili nella pagina del job
 
 
+def _why(e):
+    """Causa di un errore per il log del processo: tipo e, per le risposte HTTP, il codice (es. `HttpError 400`).
+    Mai il testo della risposta ne' l'URL: possono contenere nomi di file (solo id nel log del processo)."""
+    status = getattr(e, "status", None)
+    return f"{type(e).__name__} {status}" if isinstance(status, int) else type(e).__name__
+
+
 _SECRET_NAME = re.compile(r"SECRET|TOKEN|KEY|PASSWORD|^GIRDER_", re.IGNORECASE)
 
 
@@ -104,7 +111,7 @@ class Context:
                     last = dict(self._last)
                 self._call("put", notify="false", **last)
             except Exception as e:
-                log.warning("job %s: heartbeat failed: %s", self._id, type(e).__name__)
+                log.warning("job %s: heartbeat failed: %s", self._id, _why(e))
 
     def stop_heartbeat(self):
         self._stop.set()
@@ -129,7 +136,7 @@ class Context:
                 return
             # un heartbeat perso non fa fallire il job (la lease scade solo se i PUT mancano a lungo)
             if "status" not in params and (status is None or status >= 500):
-                log.warning("job %s: PUT failed: %s", self._id, type(e).__name__)
+                log.warning("job %s: PUT failed: %s", self._id, _why(e))
                 return
             raise
         if res.get("status") == CANCELED:
@@ -194,7 +201,7 @@ class Context:
         try:
             self._job_route("post", "release")
         except Exception as e:  # la lease scade comunque
-            log.warning("job %s: not released: %s", self._id, type(e).__name__)
+            log.warning("job %s: not released: %s", self._id, _why(e))
 
     def _post(self, path, **kw):
         return self._job_route("post", path, **kw)
@@ -284,7 +291,7 @@ def _upload_tool_log(ctx, tool, job):
         ctx.tool_log = None
         ctx.upload_derivative(dest, "logs")
     except Exception as e:
-        log.warning("job %s: tool log not uploaded: %s", job_id, type(e).__name__)
+        log.warning("job %s: tool log not uploaded: %s", job_id, _why(e))
 
 
 def _handle(api_url, claim):
@@ -311,7 +318,7 @@ def _handle(api_url, claim):
     except Context.Cancelled:
         log.info("job %s tool %s cancelled", job["_id"], tool)
     except Exception as e:
-        log.error("job %s tool %s failed: %s", job["_id"], tool, type(e).__name__)
+        log.error("job %s tool %s failed: %s", job["_id"], tool, _why(e))
         try:
             _upload_tool_log(ctx, tool, job)
             ctx.finish(ERROR, ctx._clip(f"Error: {type(e).__name__}: {e}\n") or None)

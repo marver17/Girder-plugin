@@ -249,12 +249,12 @@ def _internal_host(host):
     """Nome di servizio Docker (senza punti), Service Kubernetes (*.svc[.cluster.local]), IP privato."""
     import ipaddress
 
-    if "." not in host or host.endswith((".svc", ".svc.cluster.local")):
-        return True
     try:
-        return ipaddress.ip_address(host).is_private
+        ip = ipaddress.ip_address(host)  # prima dei nomi: un IPv6 pubblico non ha punti
     except ValueError:
-        return False
+        return "." not in host or host.endswith((".svc", ".svc.cluster.local"))
+    # 6to4 e Teredo risultano "privati" ma incapsulano indirizzi pubblici
+    return ip.is_private and getattr(ip, "sixtofour", None) is None and getattr(ip, "teredo", None) is None
 
 
 @setting_utilities.validator(PluginSettings.WORKERS)
@@ -268,20 +268,26 @@ def _validate_workers(doc):
         raise ValidationException("workers must be a list of objects", "value")
     out, names = [], set()
     for w in value:
+        mode = w.get("mode", "push")
         name, url, tools = w.get("name"), w.get("url"), w.get("tools")
         if not isinstance(name, str) or not re.match(_WORKER_NAME_RE, name):
             raise ValidationException(f"Invalid worker name: {name!r}", "value")
         if name in names:
             raise ValidationException(f"Duplicate worker name: {name}", "value")
         names.add(name)
-        parsed = urlparse(url) if isinstance(url, str) else None
-        if not parsed or parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValidationException(f"Worker {name}: the URL must be http(s)://host[:port]", "value")
-        if parsed.scheme == "http" and not _internal_host(parsed.hostname):
-            # job token e token dati del proprietario viaggerebbero in chiaro
-            raise ValidationException(
-                f"Worker {name}: plain http is allowed only inside a Docker/Kubernetes network or a "
-                "private network; use https", "value")
+        if mode not in ("push", "pull"):
+            raise ValidationException(f"Worker {name}: mode must be push or pull", "value")
+        if mode == "pull":
+            url = ""  # chiama il worker: un URL rimasto nella pagina non si conserva
+        else:
+            parsed = urlparse(url) if isinstance(url, str) else None
+            if not parsed or parsed.scheme not in ("http", "https") or not parsed.hostname:
+                raise ValidationException(f"Worker {name}: the URL must be http(s)://host[:port]", "value")
+            if parsed.scheme == "http" and not _internal_host(parsed.hostname):
+                # job token, secret e immagini viaggerebbero in chiaro
+                raise ValidationException(
+                    f"Worker {name}: plain http is allowed only inside a Docker/Kubernetes network or a "
+                    "private network; use https", "value")
         if not isinstance(tools, list) or not tools or not all(
             isinstance(t, str) and re.match(_WORKER_TOOL_RE, t) for t in tools
         ):
@@ -291,11 +297,15 @@ def _validate_workers(doc):
             raise ValidationException(f"Worker {name}: the secret must be at least 32 characters", "value")
         out.append({
             "name": name,
+            "mode": mode,
             "url": url.rstrip("/"),
             "tools": list(dict.fromkeys(tools)),
             "enabled": w.get("enabled", True) is not False,
             "secret": secret or secrets.token_urlsafe(32),
         })
+    for w in out:  # il secret identifica il worker pull
+        if w["mode"] == "pull" and sum(o["secret"] == w["secret"] for o in out) > 1:
+            raise ValidationException(f"Worker {w['name']}: the secret of a pull worker must be unique", "value")
     doc["value"] = out
 
 

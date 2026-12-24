@@ -52,7 +52,7 @@ def _req(base, path, body=None, secret=SECRET):
 
 
 def _claim(jid="j1"):
-    return {"job": {"_id": jid, "kwargs": {"tool_id": "fake"}}, "jobToken": "jt", "dataToken": "dt",
+    return {"job": {"_id": jid, "kwargs": {"tool_id": "fake"}}, "jobToken": "jt",
             "leaseSeconds": 300}
 
 
@@ -84,7 +84,7 @@ def test_job_accepted_then_busy_then_free(server):
     assert _req(base, "/health")[1]["status"] == "idle"
 
 
-@pytest.mark.parametrize("body", [{}, {"job": {}}, {"job": {"_id": "j"}, "jobToken": "", "dataToken": "d"}, [1]])
+@pytest.mark.parametrize("body", [{}, {"job": {}}, {"job": {"_id": "j"}, "jobToken": ""}, [1]])
 def test_invalid_payload_is_400(server, body):
     base, _, _, handled = server
     assert _req(base, "/jobs", body)[0] == 400
@@ -124,7 +124,7 @@ def test_manifest_only_registered_tools_and_secret(server, registry):
     assert _req(base, "/manifest") == (200, {})  # "fake" non ha manifest
     registry["mriqc"] = lambda ctx, params: None
     code, body = _req(base, "/manifest")
-    assert code == 200 and list(body) == ["mriqc"] and body["mriqc"]["version"] == 4
+    assert code == 200 and list(body) == ["mriqc"] and body["mriqc"]["version"] == 5
     from hive_worker.runner import digest
 
     assert _req(base, "/health")[1]["manifests"] == {"mriqc": digest(body["mriqc"])}  # dopo il giro JSON

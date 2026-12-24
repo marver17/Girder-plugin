@@ -1,0 +1,26 @@
+# Worker BIDS Hive per LST-AI (F1.d/F1.h): LST-AI 1.2.0 + hive_worker. Girder gli consegna i job con
+# POST {url}/jobs; il manifest e' hive_worker/manifests/lstai.yaml, da approvare nella pagina admin.
+# Build dalla root del repo: docker build -f lst-worker/Dockerfile.push .
+#
+# MAI ANCORA COSTRUITO. Assunzione da verificare: modelli (LST-AI, HD-BET) gia' nella base, sotto i
+# pacchetti Python o in /root. Nessun download a runtime sui nodi clinici: dopo il build lanciare `lst`
+# su dati sintetici con `docker run --network none` prima di usare l'immagine. Fissare anche il digest.
+
+# Python per il worker, separato da quello di LST-AI (nessun conflitto di dipendenze)
+FROM condaforge/miniforge3:25.3.1-0 AS python
+
+FROM jqmcginnis/lst-ai:v1.2.0
+COPY --from=python /opt/conda /opt/conda
+# versioni di hive-worker/uv.lock
+RUN /opt/conda/bin/pip install --no-cache-dir "setuptools>=61" girder-client==5.0.27 pyyaml==6.0.5
+COPY hive-worker /opt/hive-worker
+RUN /opt/conda/bin/pip install --no-cache-dir --no-deps --no-build-isolation /opt/hive-worker
+
+# utente non root che legge i modelli di /root (HOME di HD-BET) senza copiarli ne' poterli scrivere
+RUN useradd --system --no-create-home worker && chmod 755 /root
+USER worker
+ENV HOME=/root MPLCONFIGDIR=/tmp/matplotlib PYTHONUNBUFFERED=1 WORKER_PORT=8000 WORKER_TOOLS=lstai
+WORKDIR /tmp
+EXPOSE 8000
+ENTRYPOINT []
+CMD ["/opt/conda/bin/python", "-m", "hive_worker"]

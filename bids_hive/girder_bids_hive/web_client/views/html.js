@@ -73,6 +73,16 @@ export function fileOptionHtml(f, selected) {
     return `<option value="${esc(f.file_id || '')}" ${selected ? 'selected' : ''}>${esc(f.name)}</option>`;
 }
 
+/** Opzioni del file di un ruolo (T1w, FLAIR...): preselezionato il primo della modalita', mai `ce-`, come il
+ * server. La voce vuota manca solo se il ruolo e' obbligatorio e c'e' un file adatto: senza, resta, cosi'
+ * non parte per errore il primo file della lista. */
+export function roleOptionsHtml(files, label, required) {
+    const match = files.find(f => f.modality && f.modality.toLowerCase() === label.toLowerCase()
+        && !/(^|_)ce-/i.test(f.name));
+    const empty = required && match ? '' : '<option value="">— none —</option>';
+    return empty + files.map(f => fileOptionHtml(f, !!match && f.file_id === match.file_id)).join('');
+}
+
 export function statusFallbackBadgeHtml(status) {
     return `<span class="label label-default" style="font-size:11px;">${esc(status)}</span>`;
 }
@@ -179,4 +189,33 @@ export function emptyAlertHtml(message) {
                 <i class="icon-info-circled"></i>
                 ${esc(message)}
             </div>`;
+}
+
+// Riga della tabella Workers (pagina admin). `pull`: il worker chiede i job, niente URL.
+export function workerRowHtml(w, i) {
+    const pull = w.mode === 'pull';
+    const option = (value, label) => `<option value="${value}" ${(w.mode || 'push') === value ? 'selected' : ''}>${label}</option>`;
+    return `
+        <tr data-index="${i}">
+          <td><input class="form-control input-sm g-dw-name" value="${esc(w.name)}" placeholder="mriqc-1" aria-label="Name"></td>
+          <td><select class="form-control input-sm g-dw-mode" aria-label="Mode" style="min-width:140px">
+            ${option('push', 'Girder delivers')}${option('pull', 'Worker asks')}
+          </select></td>
+          <td>${pull
+        ? '<span class="text-muted small">none (outbound only)</span>'
+        : `<input class="form-control input-sm g-dw-url" value="${esc(w.url)}" placeholder="http://host:8000" aria-label="URL">`}</td>
+          <td><input class="form-control input-sm g-dw-tools" value="${esc((w.tools || []).join(', '))}" placeholder="mriqc" aria-label="Tools"></td>
+          <td><input type="checkbox" class="g-dw-enabled" ${w.enabled !== false ? 'checked' : ''} aria-label="Enabled"></td>
+          <td>${w.secret
+        ? `<input class="form-control input-sm g-dw-secret" readonly value="${esc(w.secret)}" aria-label="Secret"
+                  style="font-family:monospace;min-width:200px">
+           <a class="small g-diadema-worker-regen" style="cursor:pointer">Regenerate</a>`
+        : '<span class="text-muted small">generated on save</span>'}</td>
+          <td style="white-space:nowrap">
+            <button class="btn btn-default btn-xs g-diadema-worker-test" ${w.secret ? '' : 'disabled'}
+                    title="Save first">${pull ? 'Last contact' : 'Test'}</button>
+            <a class="g-diadema-worker-remove" style="cursor:pointer" title="Remove"><i class="icon-cancel"></i></a>
+            <div class="small g-dw-result"></div>
+          </td>
+        </tr>`;
 }

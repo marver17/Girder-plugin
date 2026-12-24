@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ERROR, SUCCESS, DATA_TOKEN, JOB_TOKEN
+from conftest import ERROR, SUCCESS, JOB_TOKEN
 
 I_T1, I_BOLD = "c3" * 12, "d4" * 12
 F_T1, F_BOLD = "a1" * 12, "b2" * 12
@@ -200,7 +200,7 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     assert run_worker("--max-tasks", "1") == 0
     # download col token DATI
     assert {d["id"] for d in girder.downloads} == {F_T1, F_BOLD}
-    assert {d["token"] for d in girder.downloads} == {f"{DATA_TOKEN}-j1"}
+    assert {d["token"] for d in girder.downloads} == {f"{JOB_TOKEN}-j1"}
     # layout BIDS visto dal comando: dataset_description.json serve a MRIQC per riconoscere il dataset
     assert set(env.layout) == {"dataset_description.json",
                                "sub-001/ses-01/anat/sub-001_ses-01_T1w.nii.gz",
@@ -418,15 +418,15 @@ def test_14_errore_nel_poll_non_lascia_mriqc_orfano(girder, run_worker, mq, monk
 
 def test_15_download_interrotto_nessun_file_fuori_dalla_tmpdir(girder, run_worker, mq, monkeypatch, tmp_path):
     env, _ = mq
-    import girder_client
+    import hive_worker
 
-    def broken(self, fid, chunkSize=65536):
+    def broken(self, fid):
         yield b"parziale"
         raise ConnectionError("sintetico")
 
     (tmp_path / "tmp").mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
-    monkeypatch.setattr(girder_client.GirderClient, "downloadFileAsIterator", broken)
+    monkeypatch.setattr(hive_worker.Context, "download", broken)
     _add(girder)
     run_worker("--max-tasks", "1")
     assert girder.final_statuses("j1") == [ERROR] and env.procs == []

@@ -280,7 +280,7 @@ def test_cancel_queued_pull_job(server, owner, worker, session):
 
 
 def test_cancel_running_pull_job_is_seen_by_worker(server, owner, worker, session):
-    """22a: cancel di un job RUNNING -> il worker legge status 5, il token dati e' revocato."""
+    """22a: cancel di un job RUNNING -> il worker legge status 5, il job token resta leggibile."""
     folder, items = session
     job = _pull_job(owner, folder)
     body = _claim(server, _key_token(worker)).json
@@ -296,7 +296,6 @@ def test_cancel_running_pull_job_is_seen_by_worker(server, owner, worker, sessio
     got = server.request(path=f"/job/{job['_id']}", token=body["jobToken"], exception=True)
     assert got.json["status"] == CANCELED
     assert 824 not in _statuses_in_timestamps(job)
-    assert not _token_alive(body["dataToken"])
     assert _sess(folder)["status"] == "cancelled"
     assert _item_status(items[0]) == "cancelled"
 
@@ -333,7 +332,7 @@ def test_cancelled_job_rejects_results_endpoints(server, owner, worker, session,
 
 @pytest.mark.parametrize("claimed", [False, True])
 def test_reset_active_pull_job_cancels_it_properly(server, owner, worker, session, claimed):
-    """23: reset di un job pull attivo -> CANCELED con timestamps validi, token dati revocato, item liberi."""
+    """23: reset di un job pull attivo -> CANCELED con timestamps validi, item liberi."""
     folder, items = session
     job = _pull_job(owner, folder)
     body = _claim(server, _key_token(worker)).json if claimed else None
@@ -348,8 +347,6 @@ def test_reset_active_pull_job_cancels_it_properly(server, owner, worker, sessio
 
     assert _reload(job)["status"] == CANCELED
     assert _statuses_in_timestamps(job)[-1] == CANCELED  # transizione vera, non $set forzato
-    if body:
-        assert not _token_alive(body["dataToken"])
     assert _sess(folder)["status"] == "cancelled"
     assert _item_status(items[0]) is None
 
@@ -483,23 +480,21 @@ def test_claim_race_job_cancelled_while_claiming(server, owner, worker, session)
 
     assert resp.json == {"job": None}
     assert _reload(job)["status"] == CANCELED
-    assert _live_tokens_of(owner) == 0  # nessun token dati del proprietario
+    assert _live_tokens_of(owner) == 0  # nessun token del proprietario
     assert Token().find({"scope": f"jobs.job_{job['_id']}"}).count() == 0
 
 
-def test_claim_race_cancel_with_stale_dict_revokes_data_token(server, owner, worker, session):
-    """26b: cancel con dict caricato PRIMA della scrittura dei token -> il token dati e' gia' revocato."""
+def test_claim_race_cancel_with_stale_dict_leaves_no_token(server, owner, worker, session):
+    """26b: cancel con dict caricato PRIMA della scrittura dei token -> nessun token vivo dopo il claim."""
     folder, _ = session
     job = _pull_job(owner, folder)
     stale = Job().load(job["_id"], force=True)  # senza diademaTokens
-    seen = []
 
     def _cancel_on_tokens(event):
         j = event.info["job"]
         if j["handler"] == "diadema_pull" and j["status"] == RUNNING and j.get("diademaTokens"):
             events.unbind("jobs.job.update.after", "test_race2")
             Job().cancelJob(stale)
-            seen.append(_live_tokens_of(owner))  # subito dopo il cancel, prima del controllo del claim
 
     events.bind("jobs.job.update.after", "test_race2", _cancel_on_tokens)
     try:
@@ -507,10 +502,9 @@ def test_claim_race_cancel_with_stale_dict_revokes_data_token(server, owner, wor
     finally:
         events.unbind("jobs.job.update.after", "test_race2")
 
-    assert seen == [0]
     assert resp.json == {"job": None}
     assert _reload(job)["status"] == CANCELED
-    assert _live_tokens_of(owner) == 0
+    assert Token().find({"scope": f"jobs.job_{job['_id']}"}).count() == 0
 
 
 # ── 27: rotte label con HttpError ────────────────────────────────────────────

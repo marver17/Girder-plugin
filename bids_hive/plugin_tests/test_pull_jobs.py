@@ -24,25 +24,25 @@ claim_job(caps, worker)
     vecchio (campo `created`) e lo si porta a RUNNING con `Job().updateJob` (update condizionato
     sullo stato: chi perde la corsa prova il successivo); `diademaWorker` = nome del worker.
     Ritorna:
-      - `{"job": {...}, "jobToken": str, "dataToken": str, "leaseSeconds": int}`
+      - `{"job": {...}, "jobToken": str, "leaseSeconds": int}`
         `job` contiene almeno `_id`, `status` (2), `kwargs`, `diademaCaps`, `diademaAttempts`.
         `jobToken`: scope esattamente `jobs.job_<id>`, senza utente (si usa per PUT/GET /job/:id).
-        `dataToken`: token breve (<= 24 h) dell'utente proprietario del job, per i dati:
-        scope solo `core.data.read` e `core.data.write` (mai USER_AUTH: niente API key, ecc.).
+        Nessun token del proprietario: i file del job si leggono col job token
+        (`test_pull_security.py`).
       - `{"job": null}` se non c'e' nessun job compatibile.
 
 Reaper (all'inizio di ogni giro del dispatcher)
     Job `diadema_pull` RUNNING con `diademaLeaseUntil` nel passato:
-      - `diademaAttempts` < 3  -> QUEUED, job token e token dati revocati (fencing);
+      - `diademaAttempts` < 3  -> QUEUED, job token revocato (fencing);
       (anche un job RUNNING senza lease, p.es. portato a RUNNING via REST, e' recuperato)
       - altrimenti             -> ERROR.
     La transizione RUNNING -> QUEUED e' ammessa solo per `diadema_pull`, tramite
     `jobs.status.validTransitions` (per ogni altro handler resta invalida).
 
 Fine job
-    A SUCCESS o ERROR (via `PUT /job/:id`) job token e token dati vengono revocati; lo stesso
+    A SUCCESS o ERROR (via `PUT /job/:id`) il job token viene revocato; lo stesso
     se il job torna QUEUED (anche via REST), e il claim successivo revoca comunque i token vecchi.
-    La cancellazione (`Job().cancelJob`) porta il job a CANCELED, revoca il token dati ma NON
+    La cancellazione (`Job().cancelJob`) porta il job a CANCELED, NON revoca
     il job token:
     il worker lo legge con `GET /job/:id` (campo `status` == 5) e si ferma.
 
@@ -225,11 +225,7 @@ def test_claim_returns_running_job_with_tokens(server, owner, worker):
     assert jt["scope"] == [f"jobs.job_{job['_id']}"]
     assert jt.get("userId") is None
 
-    dt = Token().load(body["dataToken"], force=True, objectId=False)
-    assert dt["userId"] == owner["_id"]
-    assert _utc(dt["expires"]) - _now() <= datetime.timedelta(hours=24)
-    # solo dati: niente USER_AUTH (con USER_AUTH un nodo compromesso potrebbe creare API key)
-    assert sorted(dt["scope"]) == ["core.data.read", "core.data.write"]
+    assert "dataToken" not in body
 
 
 def test_claim_empty_queue_returns_null_job(server, worker):
@@ -358,7 +354,6 @@ def test_expired_lease_requeues_and_revokes_tokens(server, owner, worker):
     assert doc["status"] == QUEUED
     assert doc["diademaAttempts"] == 1
     assert not _token_alive(body["jobToken"])
-    assert not _token_alive(body["dataToken"])
     # fencing: il worker zombie non puo' piu' scrivere
     resp = server.request(
         path=f"/job/{job['_id']}",
@@ -435,17 +430,16 @@ def test_cancel_queued_job_is_never_claimed(server, owner, worker):
     assert _claim(server, _key_token(worker)).json == {"job": None}
 
 
-def test_cancel_revokes_data_token_but_not_job_token(server, owner, worker):
+def test_cancel_keeps_the_job_token(server, owner, worker):
     job, body = _claimed(server, owner, _key_token(worker))
     Job().cancelJob(_reload(job))
-    assert not _token_alive(body["dataToken"])
     assert _token_alive(body["jobToken"])
 
 
-def test_dataToken_cannot_use_user_auth_routes(server, owner, worker):
+def test_job_token_cannot_use_user_auth_routes(server, owner, worker):
     _, body = _claimed(server, owner, _key_token(worker))
     resp = server.request(
-        path="/api_key", method="POST", token=body["dataToken"], params={"name": "x"}, exception=True
+        path="/api_key", method="POST", token=body["jobToken"], params={"name": "x"}, exception=True
     )
     assert resp.status in ("401 Unauthorized", "403 Forbidden")
 
@@ -459,10 +453,9 @@ def test_rest_requeue_revokes_old_tokens_and_allows_new_claim(server, owner, wor
     assert resp.status == "200 OK"
     assert _reload(job)["status"] == QUEUED
     assert not _token_alive(body["jobToken"])
-    assert not _token_alive(body["dataToken"])
     again = _claim(server, _key_token(worker)).json
     assert again["job"]["_id"] == str(job["_id"])
-    assert _token_alive(again["jobToken"]) and _token_alive(again["dataToken"])
+    assert _token_alive(again["jobToken"])
 
 
 def test_running_job_without_lease_is_reaped(server, owner, worker):
@@ -490,7 +483,6 @@ def test_tokens_revoked_at_end_of_job(server, owner, worker, final):
     assert resp.status == "200 OK"
     assert _reload(job)["status"] == final
     assert not _token_alive(body["jobToken"])
-    assert not _token_alive(body["dataToken"])
 
 
 # ── stats (KEDA) ─────────────────────────────────────────────────────────────
@@ -543,7 +535,6 @@ def test_job_document_exposes_no_token_to_reader(server, owner, worker):
     assert "jobInfoSpec" not in resp.json
     text = json.dumps(resp.json)
     assert body["jobToken"] not in text
-    assert body["dataToken"] not in text
 
     # nemmeno nel documento salvato: niente token valido fuori dal claim
     stored = _reload(job).get("jobInfoSpec")

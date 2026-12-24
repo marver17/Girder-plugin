@@ -16,6 +16,7 @@ import events from '@girder/core/events';
 import View from '@girder/core/views/View';
 import PluginConfigBreadcrumbWidget from '@girder/core/views/widgets/PluginConfigBreadcrumbWidget';
 
+import { workerRowHtml } from './html';
 import { resetUiConfig } from './panelMode';
 
 // ── Catalogo completo dei campi disponibili ────────────────────────────────────
@@ -261,15 +262,18 @@ function buildTemplate(settings) {
     <div class="panel-heading"><strong>Workers</strong></div>
     <div class="panel-body">
       <p class="text-muted small">
-        Where each worker is hosted: Girder sends it the jobs at this URL (one job at a time).
-        Examples: <code>http://diadema-pull-worker:8000</code> (Docker network),
-        <code>http://mriqc.diadema.svc:8000</code> (Kubernetes). Plain <code>http</code> only inside
-        a Docker/Kubernetes or private network; anywhere else use <code>https</code>.
+        <strong>Girder delivers</strong>: for workers in the same network, Girder sends them the jobs
+        at this URL (one job at a time), e.g. <code>http://diadema-pull-worker:8000</code> (Docker network)
+        or <code>http://mriqc.diadema.svc:8000</code> (Kubernetes). Plain <code>http</code> only inside
+        a Docker/Kubernetes or private network; anywhere else use <code>https</code>.<br>
+        <strong>Worker asks</strong>: for remote workers, no URL and no open port; the worker runs with
+        <code>WORKER_MODE=pull</code> and calls Girder over HTTPS. Replicas can share one entry.<br>
         The secret is generated on save: copy it into the worker environment as <code>WORKER_SECRET</code>.
+        Disable, remove or regenerate (then save) to revoke it.
       </p>
       <table class="table table-condensed" id="g-diadema-workers">
         <thead><tr>
-          <th>Name</th><th>URL</th><th>Tools (comma separated)</th><th>Enabled</th><th>Secret</th><th></th>
+          <th>Name</th><th>Mode</th><th>URL</th><th>Tools (comma separated)</th><th>Enabled</th><th>Secret</th><th></th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -309,7 +313,7 @@ var ConfigView = View.extend({
         'click #g-diadema-launch-add': '_onAddLaunchUser',
         'click #g-diadema-worker-add': function () {
             this._syncWorkers();
-            this._workers.push({ name: '', url: '', tools: [], enabled: true });
+            this._workers.push({ name: '', mode: 'push', url: '', tools: [], enabled: true });
             this._renderWorkers();
         },
         'click .g-diadema-worker-remove': function (e) {
@@ -318,6 +322,15 @@ var ConfigView = View.extend({
             this._renderWorkers();
         },
         'click .g-diadema-worker-test': '_onTestWorker',
+        'change .g-dw-mode': function () {
+            this._syncWorkers();
+            this._renderWorkers();
+        },
+        'click .g-diadema-worker-regen': function (e) {
+            this._syncWorkers();
+            delete this._workers[$(e.currentTarget).closest('tr').data('index')].secret;
+            this._renderWorkers();
+        },
         'click .g-diadema-manifest-approve': '_onApproveManifest',
         'focus .g-dw-secret': function (e) { e.currentTarget.select(); },
         'click .g-diadema-launch-remove': function (e) {
@@ -389,25 +402,14 @@ var ConfigView = View.extend({
     },
 
     _renderWorkers: function () {
-        const rows = this._workers.map((w, i) => `
-            <tr data-index="${i}">
-              <td><input class="form-control input-sm g-dw-name" value="${_escAttr(w.name)}" placeholder="mriqc-1"></td>
-              <td><input class="form-control input-sm g-dw-url" value="${_escAttr(w.url)}" placeholder="http://host:8000"></td>
-              <td><input class="form-control input-sm g-dw-tools" value="${_escAttr((w.tools || []).join(', '))}" placeholder="mriqc"></td>
-              <td><input type="checkbox" class="g-dw-enabled" ${w.enabled !== false ? 'checked' : ''}></td>
-              <td>${w.secret
-                ? `<input class="form-control input-sm g-dw-secret" readonly value="${_escAttr(w.secret)}"
-                          style="font-family:monospace;min-width:200px">`
-                : '<span class="text-muted small">generated on save</span>'}</td>
-              <td style="white-space:nowrap">
-                <button class="btn btn-default btn-xs g-diadema-worker-test" ${w.secret ? '' : 'disabled'}
-                        title="Save first, then test the connection">Test</button>
-                <a class="g-diadema-worker-remove" style="cursor:pointer" title="Remove"><i class="icon-cancel"></i></a>
-                <div class="small g-dw-result"></div>
-              </td>
-            </tr>`).join('');
+        const rows = this._workers.map(workerRowHtml).join('');
         this.$('#g-diadema-workers tbody').html(rows ||
-            '<tr><td colspan="6" class="text-muted">No workers: jobs stay queued</td></tr>');
+            '<tr><td colspan="7" class="text-muted">No workers: jobs stay queued</td></tr>');
+        // un worker pull non si puo' chiamare: il suo ultimo contatto si mostra subito
+        this.$('#g-diadema-workers tbody tr[data-index]').each((n, tr) => {
+            const w = this._workers[$(tr).data('index')];
+            if (w.mode === 'pull' && w.secret) $(tr).find('.g-diadema-worker-test').trigger('click');
+        });
     },
 
     _syncWorkers: function () {
@@ -416,7 +418,8 @@ var ConfigView = View.extend({
         this.$('#g-diadema-workers tbody tr[data-index]').each(function () {
             const w = self._workers[$(this).data('index')];
             w.name = $(this).find('.g-dw-name').val().trim();
-            w.url = $(this).find('.g-dw-url').val().trim();
+            w.mode = $(this).find('.g-dw-mode').val();
+            w.url = ($(this).find('.g-dw-url').val() ?? w.url ?? '').trim();
             w.tools = $(this).find('.g-dw-tools').val().split(',').map((t) => t.trim()).filter(Boolean);
             w.enabled = $(this).find('.g-dw-enabled').is(':checked');
         });
@@ -428,7 +431,9 @@ var ConfigView = View.extend({
         const $res = $row.find('.g-dw-result').html('<span class="text-muted">Testing...</span>');
         restRequest({ method: 'POST', url: 'bids_hive/workers/test', data: { name }, error: null })
             .done((r) => {
-                const detail = r.ok ? `${r.status}, tools: ${(r.tools || []).join(', ')}` : r.message;
+                const state = r.lastContact
+                    ? `last contact ${new Date(r.lastContact).toLocaleString()}, version ${r.version}` : r.status;
+                const detail = r.ok ? `${state}, tools: ${(r.tools || []).join(', ')}` : r.message;
                 // manifest offerti (F1.h): uno nuovo o cambiato vale solo dopo Approve
                 const manifests = Object.entries(r.manifests || {}).map(([tool, m]) => {
                     // `current`: il contenuto coincide con quello approvato (impronta), non solo la versione
@@ -448,7 +453,7 @@ var ConfigView = View.extend({
                     ? `<br><small class="text-warning">Manifests not available: ${_escAttr(r.manifestError)}</small>` : '';
                 $res.html(`<span class="${r.ok ? 'text-success' : 'text-danger'}">${_escAttr(detail)}</span>${manifests}${manifestError}`);
             })
-            .fail((err) => $res.html(`<span class="text-danger">${_escAttr(err.responseJSON?.message || 'Test failed')}</span>`));
+            .fail((err) => $res.html(`<span class="text-danger">${_escAttr(err.responseJSON?.message || 'Request failed')}</span>`));
     },
 
     _onApproveManifest: function (e) {

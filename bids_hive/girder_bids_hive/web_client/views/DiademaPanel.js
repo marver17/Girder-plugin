@@ -17,7 +17,7 @@ import events from '@girder/core/events';
 
 import { TOOLS } from './tools/index';
 
-import { esc, sessionFileRowHtml, fileOptionHtml, statusFallbackBadgeHtml } from './html';
+import { esc, sessionFileRowHtml, roleOptionsHtml, statusFallbackBadgeHtml } from './html';
 import { renderParamForm, buildParamFieldHTML } from './paramForm';
 import { fieldValue } from './manifest';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
@@ -391,26 +391,16 @@ const DiademaPanel = {
         // FreeSurfer / LST-AI: select per ogni modalità richiesta/opzionale
         const modalities = toolId === 'freesurfer'
             ? [{ key: 't1wFileId', label: 'T1w', required: true }, { key: 't2wFileId', label: 'T2w', required: false }]
-            : [{ key: 't1wFileId', label: 'T1w', required: true }, { key: 'flairFileId', label: 'FLAIR', required: false }];
+            : [{ key: 't1wFileId', label: 'T1w', required: true }, { key: 'flairFileId', label: 'FLAIR', required: true }];
 
         return modalities.map(({ key, label, required }) => {
-            // preselezione come il server: mai un'acquisizione col mezzo di contrasto (ce-)
-            const matching = files.filter(f => f.modality && f.modality.toLowerCase() === label.toLowerCase()
-                && !/(^|_)ce-/i.test(f.name));
-            const options = [
-                required ? '' : '<option value="">— none —</option>',
-                ...files.map(f => {
-                    const sel = matching.length > 0 && f.file_id === matching[0].file_id ? 'selected' : '';
-                    return fileOptionHtml(f, sel);
-                }),
-            ].join('');
             return `
                 <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
                     <span style="width:54px;font-weight:600;color:${required ? '#c0392b' : '#555'};">
                         ${label}${required ? ' *' : ''}
                     </span>
                     <select class="form-control" data-session-file="${key}" style="flex:1;height:28px;padding:2px 6px;font-size:12px;">
-                        ${options}
+                        ${roleOptionsHtml(files, label, required)}
                     </select>
                 </div>`;
         }).join('');

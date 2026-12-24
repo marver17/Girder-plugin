@@ -24,14 +24,14 @@ Configurazione
     Senza configurazione `main()` ritorna 2 senza richieste di rete.
 
 Server HTTP (F1.g; contratto in `test_server.py`)
-    `POST /jobs` col payload della consegna `{"job", "jobToken", "dataToken", "leaseSeconds"}`
+    `POST /jobs` col payload della consegna `{"job", "jobToken", "leaseSeconds"}`
     (stesso formato del vecchio claim): 202 e job eseguito in un thread; 409 se occupato.
     Il job ha `kwargs = {"tool_id": ..., ...}`: il task e' `TASKS[tool_id]`
     e `params` e' l'intero dict `kwargs`.
 
 Esecuzione di un job
     `run(ctx, params)` e' chiamato con:
-      ctx.gc          GirderClient autenticato col token DATI (`dataToken`)
+      ctx.download(id) byte di un file del job, col job token (nessun altro token)
       ctx.progress(current, total, message)
                       `PUT job/:id` col job token con progressCurrent/progressTotal/
                       progressMessage; e' anche l'heartbeat (rinnova la lease)
@@ -56,7 +56,7 @@ import os
 
 import pytest
 
-from conftest import CANCELED, ERROR, SUCCESS, DATA_TOKEN, JOB_TOKEN, SESSION
+from conftest import CANCELED, ERROR, SUCCESS, JOB_TOKEN, SESSION
 
 def _import():
     import hive_worker
@@ -94,19 +94,19 @@ def test_senza_configurazione_esce_con_2_senza_rete(girder, monkeypatch, secret)
 
 def test_job_riuscito_progresso_e_token(girder, run_worker, registry):
     girder.add_job("j1", "fake", extra=7)
+    girder.files["a" * 24] = b"abc"
     visti = {}
 
     def run(ctx, params):
         visti["params"] = params
-        visti["gc_token"] = ctx.gc.token
-        ctx.gc.get("item/abc")
+        visti["data"] = b"".join(ctx.download("a" * 24))
         ctx.progress(1, 4, "passo uno")
 
     registry["fake"] = run
     assert run_worker("--max-tasks", "1") == 0
     assert visti["params"]["tool_id"] == "fake" and visti["params"]["extra"] == 7
-    assert visti["gc_token"] == f"{DATA_TOKEN}-j1"
-    assert girder.data_calls == [f"{DATA_TOKEN}-j1"]
+    assert visti["data"] == b"abc"
+    assert girder.downloads == [{"id": "a" * 24, "token": f"{JOB_TOKEN}-j1"}]
     prog = [p for p in girder.puts if "progressCurrent" in p["params"]][0]
     assert prog["token"] == f"{JOB_TOKEN}-j1"
     assert (prog["params"]["progressCurrent"], prog["params"]["progressTotal"],

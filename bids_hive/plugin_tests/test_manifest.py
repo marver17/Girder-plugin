@@ -96,7 +96,7 @@ def _approve(server, user, tool="mriqc", name="w1", seen=None):
 
 def test_mriqc_manifest_is_valid_and_public_view_hides_the_command():
     m = validate_manifest(MANIFEST, "mriqc")
-    assert m["version"] == 4 and m["inputs"]["modalities"] == ["T1w", "T2w", "bold", "dwi"]
+    assert m["version"] == 5 and m["inputs"]["modalities"] == ["T1w", "T2w", "bold", "dwi"]
     assert [w["widget"] for w in m["display"]] == ["metrics", "files"]
     pub = public_view(m)
     assert "command" not in pub and "results" not in pub and "runner" not in pub
@@ -114,6 +114,12 @@ def _broken(path, value):
     return m
 
 
+def test_container_limits_are_kept_in_the_normalized_manifest():
+    params = validate_manifest(copy.deepcopy(MANIFEST), "mriqc")["params"]
+    assert params["nprocs"]["limit"] == "cpus" and params["mem_gb"]["limit"] == "memory_gb"
+    assert "limit" not in params["omp_nthreads"]
+
+
 @pytest.mark.parametrize("m", [
     _broken(["extra"], 1),
     _broken(["tool"], "other"),
@@ -127,6 +133,9 @@ def _broken(path, value):
     _broken(["display", 0, "title"], "<img src=x onerror=alert(1)>"),
     _broken(["display", 0, "fields", 0, "format"], "%.2f"),
     _broken(["inputs", "mode"], "regex"),
+    _broken(["params", "nprocs", "limit"], "memory_gb"),  # tipo sbagliato per un intero
+    _broken(["params", "mem_gb", "limit"], "disk"),
+    _broken(["params", "random_seed", "limit"], ["cpus"]),
 ])
 def test_invalid_manifests_are_rejected(m):
     with pytest.raises(ValidationException):
@@ -142,10 +151,10 @@ def test_test_button_reports_offered_and_approved_versions(server, owner, worker
                               params={"name": "w1"}, exception=True).json["manifests"]
 
     seen = digest(MANIFEST)
-    common = {"version": 4, "digest": seen, "command": MANIFEST["command"]}
+    common = {"version": 5, "digest": seen, "command": MANIFEST["command"]}
     assert test() == {"mriqc": {**common, "approved": None, "current": False}}
-    assert _approve(server, owner, seen=seen).json == {"tool": "mriqc", "version": 4}
-    assert test() == {"mriqc": {**common, "approved": 4, "current": True}}
+    assert _approve(server, owner, seen=seen).json == {"tool": "mriqc", "version": 5}
+    assert test() == {"mriqc": {**common, "approved": 5, "current": True}}
     # stesso numero di versione, comando cambiato: non e' piu' quello approvato
     worker_offers.manifests["mriqc"]["command"].append("--no-datalad-get")
     assert test()["mriqc"]["current"] is False

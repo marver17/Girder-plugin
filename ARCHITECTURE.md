@@ -455,7 +455,36 @@ that never leaves the container.
 - A public certificate (e.g. Let's Encrypt) is not provided: trust is based on the internal
   CA, suitable for container-to-container communication.
 
-## 13. Remote workers on an external Kubernetes cluster
+## 13. Remote workers
+
+### 13.1 Pull workers (tools on the HTTPS job model)
+
+The push workers of BIDS Hive are called by Girder, so they must be reachable from it. A worker elsewhere
+(another machine or cluster, behind NAT) is registered in `diadema.workers` with `mode: pull`: no URL, no
+inbound port, no VPN. It only makes HTTPS calls to Girder's public URL.
+
+```
+  pull worker ──POST /bids_hive/workers/claim──▶ Girder   (worker secret header; version, tools, manifests)
+              ◀── {job, jobToken} ──────────────          (same rules as push delivery, or {"job": null})
+              ──GET /bids_hive/job/:id/file(s), PUT /job/:id, POST /bids_hive/job/:id/{derivative,results,release}──▶
+  KEDA        ──GET /bids_hive/workers/queue──▶ {"queued": n}
+```
+
+The dispatcher skips pull workers. Replicas share one registration; each process runs one job at a time, so a
+KEDA `ScaledJob` can scale from zero (`WORKER_MAX_JOBS=1`). Lease, reaper and per-job tokens are the same as
+for push. Examples in `deploy/remote-worker/`, guide in `docs/aggiungere-un-worker.md`.
+
+**What a worker can reach** (push and pull alike). It gets one token per job, scoped to that job, and no token
+of the job owner. With it, while the job is RUNNING, it can read the files the server chose for the job (inputs,
+BIDS sidecars and inherited metadata; for a dataset tool, the target folder tree), with the owner's READ checked
+again at each request, write the job's progress, logs and results, and nothing else. A compromised worker machine
+still sees the patient images of the jobs it runs, and its secret lets it claim further jobs of its tools: trust
+it accordingly and revoke it from the admin page (running jobs are requeued and their tokens removed at once).
+
+### 13.2 Celery fallback over WireGuard (tools still on Celery)
+
+The rest of this section applies only to the tools not yet migrated (LST-AI, FreeSurfer without an approved
+manifest).
 
 Compute-heavy pipelines (MRIQC/FreeSurfer/LST-AI) can be offloaded to a Kubernetes cluster
 hosted at a different site, while **management stays strictly internal** — only compute

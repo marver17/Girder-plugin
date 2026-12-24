@@ -1,4 +1,4 @@
-# DIADEMA α: piano di lavoro e verifiche (aggiornato al 2026-12-12)
+# Alfa della suite BIDS per Girder: piano di lavoro e verifiche (perimetro rivisto il 2026-12-23)
 
 Questo documento riassume il piano operativo per arrivare alla prima alfa e dice, fase per fase,
 cosa va verificato dal lato server (test automatici) e dal lato front end (interfaccia).
@@ -9,21 +9,40 @@ Il quadro architetturale resta in `ARCHITECTURE.md`; le regole di sviluppo in `C
 
 ## 1. Obiettivo dell'alfa
 
-Un repository di dati medici basato su Girder 5 che:
+Il progetto è una **suite open source di plugin per Girder 5 per la gestione dei dati BIDS** (bids_import,
+BIDS Hive, nifti_viewer, oauth2), con worker di calcolo descritti da manifest e un client Python (`girder_bids`).
+Girder fa da aggregatore: i ricercatori caricano e trovano i dati, lanciano i tool sui server come da riga di
+comando (frontend o Python) e riusano i risultati dei colleghi invece di rifare gli esperimenti.
+DIADEMA è **un caso d'uso** (una configurazione di tool, worker e titoli), non il nome del progetto.
 
-- raccoglie dataset BIDS su storage S3 (MinIO per i test);
-- permette di selezionare coorti interrogando i metadati;
-- lancia MRIQC, FreeSurfer e LST-AI su migliaia di sessioni, con il calcolo configurabile per istituto.
+L'alfa è un sistema che, **su pochi dataset**:
+
+- carica e valida dataset BIDS (`bids_import`, bids-validator);
+- lancia MRIQC, FreeSurfer e LST-AI su sessione, soggetto e dataset, con risultati identici al lancio locale da
+  CLI, su worker locali o remoti (anche scalabili) registrati dall'admin;
+- registra la provenienza di ogni derivato (sorgente, tool, versione, parametri, job);
+- permette di trovare sessioni e coorti per metadati non identificativi e risultati dei tool, ed esportarle.
+
+**Perimetro rivisto il 2026-12-23** (il resto del documento va letto alla luce di questo):
+
+| Tema | Decisione |
+|---|---|
+| Storage S3 (F2) | **Non indispensabile** per l'alfa: solo valutazione dei benefici. Il design non lo preclude (tutto l'I/O passa dall'API Girder, indipendente dall'assetstore); prima di dichiararlo, una prova dei flussi principali con un assetstore S3 |
+| Migliaia di sessioni (F3.c, prove di carico) | **Dopo**: prima l'uso su pochi dataset, poi si scala. Il popolamento massivo va valutato più avanti |
+| F3 | Ridotta: catalogo e coorti su piccola scala, lancio sulla coorte con il batch attuale (`_MAX_BATCH_TARGETS`) |
+| Nomi | Testi visibili, README e documentazione parlano della suite; DIADEMA solo come esempio di configurazione. I nomi interni (`diadema.*`, campo `diadema`, handler `diadema_pull`, variabili `DIADEMA_*`) restano per compatibilità finché non si sceglie il nome della suite |
+| Ordine | F1 (chiusura del calcolo) → F4 (provenienza) → F3 ridotta → nomi → Fine (documentazione, end-to-end su `deploy/testing` con pochi dataset, test dell'alfa con utenti) |
+| Rinviati | F2 (S3), batch e carico su migliaia di sessioni, popolamento massivo, app trame (sospesa dal 2026-12-22), caso AI (in sospeso) |
 
 Scelte già prese:
 
 | Tema | Decisione |
 |---|---|
 | Strategia | Incrementale su Girder: Girder resta il control plane (auth, ACL, catalogo, job); storage e calcolo diventano servizi separati |
-| Ingestione | Upload su bucket S3, prima MinIO |
-| Calcolo DIADEMA | **Opzione B** di `distributed-jobs`: i worker tirano i job da Girder via sola HTTPS (claim atomico, lease, heartbeat, token per job). Lo stesso worker gira in compose, su K8s o come agente SLURM |
+| Ingestione | `bids_import` (staging, validazione, promozione) sull'assetstore di Girder; S3 rinviato (vedi sopra) |
+| Calcolo | Job `girder_jobs` consegnati via HTTPS: Girder consegna ai worker della sua rete (push, F1.g), i worker remoti e scalabili chiedono il lavoro con il loro secret (pull, F1.i). Nessuna VPN; lo stesso worker gira in compose, su K8s (anche ScaledJob KEDA) o su un'altra macchina |
 | Celery e RabbitMQ | **Restano**, ma solo per le code proprie di Girder 5 (`local`, `celery`) sul nodo Girder: cancellazione e copia di cartelle e import da assetstore girano lì |
-| Output per la ricerca | Selezione coorti ed export; l'import massivo da Python arriva dopo, senza che il design lo precluda |
+| Output per la ricerca | Selezione coorti ed export; client Python `girder_bids` per lanciare, attendere, scaricare e caricare dataset |
 
 ## 2. Regole di esecuzione
 
@@ -39,7 +58,8 @@ Scelte già prese:
 
   ```bash
   M="--mongo-uri=mongodb://mongodb:27017"
-  docker compose exec girder pytest /workspace/diadema_pipeline/plugin_tests/ -v $M
+  docker compose exec girder pytest /workspace/bids_hive/plugin_tests/ -v $M
+  docker compose exec girder pytest /workspace/bids_import/plugin_tests/ -v $M
   docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/ -v $M
   docker compose exec girder pytest /workspace/oauth2/plugin_tests/ -v $M
   ```
@@ -57,12 +77,21 @@ Scelte già prese:
 | S1 | Sicurezza del login Keycloak e OAuth | Committato (7284ccc). Aperti: bundle di CA in `deploy/full` per Keycloak; verificare che dietro nginx `getApiUrl()` dia https |
 | F0.b | Igiene dei task (errori, upload, `ses-`, `keepSubjectsDir`) | Committato (e394e0a) |
 | F0.c | `nifti_viewer`: log, `$set`, scope di `parseNifti` | Committato (8856363) |
-| F1.a–F1.f | Job via HTTPS (opzione B) | F1.a committato (21a6890); F1.b fatto (worker `diadema-worker/`, 24 test, E2E sullo stack dev: successo, annullamento, errore); F1.c fatto (dispatch `diadema_pull` lato server, task MRIQC nel worker; test unitari, E2E sullo stack dev ancora da fare); F1.d–F1.f da fare |
-| T0–T5 | App trame: repository di dati medici su Girder (shell + viewer trame-slicer) | T0 GO (trame-slicer); TS fatto: layer dati con `girder_client` + Vuetify. T1 fatto (shell `diadema-shell`, 94 test). Prossimo: T2 (viewer) |
-| F2 | Storage S3 (MinIO) | Da fare |
-| F3.a–F3.d | Catalogo, coorti, batch su larga scala, UI coorte | Da fare |
-| F4 | Provenienza e osservabilità | Da fare |
-| Fine | Documentazione, test di carico, end-to-end | Da fare |
+| F1.a–F1.c | Job via HTTPS: handler `diadema_pull`, lease, reaper, token per job, worker | Committati (21a6890 e seguenti) |
+| F1.g | Worker registrati per URL, consegna push | Committato |
+| F1.h | Tool descritti da manifest; MRIQC (26.1.1, risultati identici al locale, `--notrack`, `mriqc-group`), bids-validator, tool solo da manifest con interfaccia web | Committati (c33b0e0, 7c9fc55, 99e3976, a1d5519) |
+| F1.d FreeSurfer | recon-all sul worker a manifest | Committato (46678a6); manca la prova vera con l'immagine 8.1.0 |
+| F1.d LST-AI | Porting al worker a manifest | In corso (studio, poi porting) |
+| F1.i | Worker remoti e scalabili in modo pull (Docker su altra macchina, K8s ScaledJob KEDA), senza VPN | In corso: correzioni di sicurezza, poi prova con minikube |
+| F1.f | Uscita dei tool da Celery (`worker_entry.py`, code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS remoto) | Dopo LST-AI |
+| Client | `girder_bids` 0.2.0: tool con nome CLI, riaggancio, storico, download, upload | Committato (0ad283e, f489c5f); da allineare a storico/`mriqc-group`/`modality` multipla |
+| I4 | Validazione dei dataset all'import (bids-validator) | Committato (0f74138) |
+| T0–T5 | App trame (shell + viewer trame-slicer) | **Sospesa** dal 2026-12-22 (T2a a metà nel working tree) |
+| F2 | Storage S3 (MinIO) | **Rinviato**: solo valutazione dei benefici e prova di compatibilità |
+| F3 ridotta | Catalogo e coorti su piccola scala, export, lancio sulla coorte col batch attuale, UI coorte | Da fare (dopo F4). F3.c su migliaia di sessioni rinviata |
+| F4 | Provenienza e osservabilità | Da fare (dopo F1); già presenti versione e parametri sul job, `GeneratedBy` |
+| Nomi | Testi visibili e documentazione sulla suite, DIADEMA come caso d'uso | Da fare |
+| Fine | Documentazione, end-to-end su `deploy/testing` con pochi dataset, test dell'alfa con utenti (prove di carico rinviate) | Da fare |
 
 ---
 
@@ -168,6 +197,7 @@ Principio: cambia solo **consegna e cancellazione**. Stato, progresso, log e fin
 | F1.f | Uscita dei tool DIADEMA da Celery: via `worker_entry.py`, le code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS 5671 e l'utente RabbitMQ remoto; KEDA su `metrics-api`. Prima vanno ridichiarati heartbeat, prefetch e `acks_late` per il worker `celery,local` |
 | F1.g | Worker definiti dall'admin per URL (rete Docker, Kubernetes, altro), consegna push da Girder, un job alla volta per worker, log completi salvati (vedi sotto) |
 | F1.h | Tool descritti da un manifest YAML nel worker (parametri, comando, risultati, widget), approvato dall'admin; MRIQC per primo (vedi sotto) |
+| F1.i | Worker remoti in modo pull (solo HTTPS in uscita), scalabili con KEDA, senza VPN (vedi sotto) |
 
 **Note dalla revisione pre-commit di F0.b/F0.c (2026-12-12), da chiudere nei pacchetti che toccano quel codice:**
 - **F1.c/F1.d:** i `logger.info` di `bids_upload_derivative` scrivono ancora il nome BIDS del derivato (Sovrascrittura, Nuovo item, Upload completato) → loggare `target_item_id`/`dtype_id`; i progress "Avvio recon-all/LST-AI: {cmd}" (`freesurfer.py:610`, `lstai.py:229`) e il contenuto della cartella di output (`mriqc.py:374`) mandano nei messaggi del job percorsi temporanei ed etichette `sub-`/`ses-` → nel job solo un messaggio generico, il comando nel logger.
@@ -348,6 +378,86 @@ un'impronta diversa dall'approvata) e partono dopo l'approvazione. Un job gia' c
 riavvio del worker si interrompe: alla scadenza della lease torna in coda (fino a 3 tentativi). Far finire i job
 in corso prima del passo 2.
 - Da fare: E2E con l'immagine vera; verifica dei flag con `recon-all --help`.
+
+#### F1.i: worker remoti che chiedono il lavoro (decisione del 2026-12-23)
+
+Worker generici e scalabili (Docker su qualunque macchina, Kubernetes) senza VPN: accanto alla consegna
+push di F1.g, un worker con `mode: pull` chiama Girder in HTTPS e non apre porte.
+
+- **Setting** `diadema.workers`: `mode` `push` (default) | `pull`. In pull l'URL e' scartato; il secret
+  identifica il worker (unico fra i pull), si rigenera dalla pagina admin.
+- **Route** (secret in `X-Diadema-Worker-Secret`, confronto a tempo costante, altrimenti 401):
+  `POST /bids_hive/workers/claim` `{version, tools, manifests: {tool: manifest}}` → payload della consegna
+  push o `{"job": null}`; `GET /bids_hive/workers/queue` → `{"queued": n}`. Il claim riusa le regole del
+  dispatcher (`_claim_for` → `claim_job`): tool assegnati e dichiarati, impronta del manifest approvato.
+- **Manifest**: il worker pull li manda interi (Girder non puo' chiamarlo per leggerli) e il server ne calcola
+  le impronte; l'ultimo contatto (collection `diadema_worker_contact`) serve a Approve e alla pagina admin.
+- **Worker**: `WORKER_MODE=pull`, backoff 2-30 s con jitter, `WORKER_MAX_JOBS`, `WORKER_MAX_IDLE`; `http` solo
+  verso host interni.
+- **Deploy**: `deploy/remote-worker/` (Compose push e pull, ScaledJob KEDA `metrics-api`, Deployment,
+  NetworkPolicy); guida `docs/aggiungere-un-worker.md`. `deploy/k8s-remote-worker` resta solo come ripiego Celery.
+- **Solo job token** (push e pull, revisione di sicurezza): nessun token del proprietario esce da Girder. I file
+  si leggono con `GET /bids_hive/job/:id/file/:fileId` (sessione: solo gli id scelti dal server nei kwargs;
+  bersaglio: il sottoalbero) e `GET .../files?folderId=` (una cartella del bersaglio), solo a job RUNNING e con
+  READ del proprietario ricontrollato. `POST .../release`: il worker fermato da SIGTERM restituisce il job (le
+  prime 3 volte senza consumare un tentativo). Girder e worker vanno aggiornati insieme.
+- **Revoca immediata** dei job RUNNING di un worker pull rimosso, disattivato o con secret rigenerato.
+- **Coda** (`workers/queue`): conta solo tool dichiarati nell'ultimo contatto e con manifest approvato uguale;
+  senza contatto conta i tool assegnati.
+- **Limiti accettati:** niente rate limit sulle route; con KEDA il primo contatto di un tool da
+  approvare va fatto con un pod avviato a mano.
+- Verificato sul dev: worker pull MRIQC senza porte, dati sintetici, job SUCCESS e derivati caricati, coda 1 → 0,
+  uscita con `WORKER_MAX_JOBS=1` e `WORKER_MAX_IDLE`.
+- Da fare: prova su un cluster vero con KEDA (manifest mai applicati) e attraverso nginx/TLS.
+
+#### F1.d LST-AI sul worker a manifest: studio (2026-12-23)
+
+**Com'e' oggi (Celery, `tasks/lstai.py`, `lst-worker/Dockerfile`).** Solo lettura del codice: l'immagine
+`jqmcginnis/lst-ai:v1.2.0` non e' presente in locale. Il task lancia `lst_ai --t1 T1 --output DIR --threshold X
+[--flair F] [--no-gpu]`, tollera la FLAIR mancante, cerca un `report.json` e carica tutta la cartella in
+`derivatives/lstai/sub-/ses-/anat` con i nomi del tool. Secondo la documentazione di LST-AI (da verificare
+sull'immagine) la CLI e' `lst`, la FLAIR e' obbligatoria, la GPU si sceglie con `--device` e non esiste
+`report.json`: oggi conteggio e volume resterebbero vuoti e `--no-gpu` farebbe fallire il comando.
+
+**Tool.** Input T1w + FLAIR nativi (LST-AI fa da se' registrazione, skull stripping con HD-BET e annotazione;
+`--stripped` se gia' fatto). Output nello spazio FLAIR: maschera binaria, maschera annotata (1 periventricolare,
+2 iuxtacorticale, 3 sottocorticale, 4 infratentoriale), CSV di numero e volume. Risorse indicative, non misurate:
+minuti su GPU, anche ore su CPU, 16 GB di RAM. Modelli da includere nell'immagine; nessuna telemetria nota.
+
+**Decisioni.**
+- Tool id `lstai` invariato (route, stato, batch, impostazioni, widget) e cartella `derivatives/lstai/`: BIDS non
+  impone il nome della cartella di pipeline, e rinominarla dividerebbe i derivati gia' scritti.
+- Manifest `mode: roles` come FreeSurfer (`t1w` e `flair` con `min: 1, max: 1`, T1w automatico mai `ce-`): il
+  400 senza FLAIR arriva da `_role_inputs` senza codice nuovo.
+- Lo schema aveva solo `results.tree` (nomi non BIDS, ignorati) e `per_input`: aggiunto `results.files` (percorso
+  esatto del file prodotto -> nome BIDS, `labels` per le dseg, parser registrato).
+- Parametri come da CLI, tipi chiusi: `threshold`, `device` (cpu|0), `fast_mode`, `stripped`,
+  `threads`, `timeout`. Esclusi: `--existing_seg`/`--annotate_only` (manca un ruolo maschera),
+  `--probability_map` (nomi degli output non verificati), `--clipping` (flag a due valori), `--segment_only`
+  (non si sa quali file e CSV scriva: torna dopo `lst --help` e un run vero). `useGpu` della route
+  non si usa sul push: decide `device`.
+- Riassunto dai CSV (`lstai_results.py`): colonne inattese, o un volume diverso da Num_Vox x voxel della maschera
+  (unita' non mm3), = job in errore prima di caricare, mai numeri inventati.
+- Rilancio: Girder toglie da `sub-X/ses-Y/` i derivati di run precedenti della stessa sessione non riprodotti
+  (solo quelli marcati `diademaTree`, mai file fatti a mano).
+- Disclaimer "research result, not a diagnosis" in descrizione del tool, titolo del widget, `results.message` e
+  sidecar delle maschere.
+
+**Layout BIDS-Derivatives** (`derivatives/lstai/`, `dataset_description.json` e `.bidsignore` scritti da Girder),
+sotto `sub-X/ses-Y/anat/`, prefisso `sub-X_ses-Y_`:
+`space-FLAIR_label-lesion_mask.nii.gz` e `.json` (`SpatialReference`: URI `bids:raw:` della FLAIR sorgente,
+`Sources`: T1w e FLAIR; `orig` senza `Sources` se i nomi in ingresso non sono BIDS o i derivati stanno fuori dal dataset);
+`space-FLAIR_desc-annotated_dseg.nii.gz`, `.json`, `.tsv` (index, name);
+`space-FLAIR_label-lesion_stats.tsv`, `space-FLAIR_desc-annotated_stats.tsv` (non sono suffissi BIDS:
+`*_stats.tsv` in `.bidsignore`).
+`raw` e' definito in `DatasetLinks` di `dataset_description.json` come percorso relativo `../..` (per tutti i tool
+i cui derivati stanno nel dataset sorgente; un `raw` gia' scritto non si cambia). Provenienza: `results.source_item_ids`, versione, soglia.
+
+**Stato.** Manifest, runner, schema, parser, widget, `lst-worker/Dockerfile.push` e servizio compose
+`lstai-hive-worker` (profilo `lstai`) fatti, con test su un finto `lst`. Lo switch al push avviene col manifest
+approvato; senza, il task Celery resta come ripiego.
+**Da fare:** build dell'immagine; `lst --help`; output e CSV veri contro manifest e parser; prova senza rete;
+E2E.
 
 #### Nome: BIDS Hive (2026-12-23)
 
@@ -608,6 +718,27 @@ rifiutati) e motore del viewer con NIfTI sintetici dalla geometria non banale.
 - **F3.d** UI: pannello coorte (filtri, conteggio, export, lancio batch). Le metriche LST-AI sono
   etichettate come risultati di ricerca, **non diagnosi**.
 - Front end: §5.7.
+
+#### F3 ridotta: decisioni (2026-12-23)
+
+Lato server in `girder_bids_hive/cohort.py`; UI (F3.d) dopo.
+
+- **Nessun `DiademaCatalog`: query al volo.** Per decine o centinaia di sessioni bastano una query di
+  cartelle per livello e una di item. Niente da sincronizzare con eventi, e le ACL sono sempre quelle
+  correnti (filtro nella query, `findWithPermissions`). Oltre 20.000 immagini la richiesta è rifiutata:
+  lì, o quando la latenza pesa, si passa al catalogo (F3.a).
+- **Una riga per immagine NIfTI**, con `sessionFolderId` per il batch. Radici: `rootId`, oppure tutte le
+  cartelle leggibili con `dataset_description.json` (esclusi `derivatives`, `sourcedata`, `code` e gli
+  staging non promossi). L'indice di `bids_import` non serve: ha solo aggregati dei partecipanti.
+- **Whitelist**: da `participants.tsv` solo `age` (90 = 90 o più), `sex`, `group`, `handedness`, solo
+  valori di forma chiusa e solo con READ sulla radice del dataset. Nessun nome di file o di item.
+  Metriche: alcuni IQM MRIQC (per immagine) e numero e volume delle lesioni LST-AI (per sessione,
+  ripetuti su ogni immagine), colonne `lstai_research_*`: risultati di ricerca, non diagnosi.
+- **Route** (sotto `/bids_hive`): `GET cohort`, `GET cohort/export` (CSV o TSV in streaming),
+  `POST|GET cohort/saved`, `DELETE cohort/saved/:id`. La coorte salvata conserva filtri e id; si
+  riapre con `cohortId`, che ricontrolla gli accessi.
+- **Batch**: nessuna route nuova; la UI raccoglie i `sessionFolderId` e chiama `/batch/run/:toolId`
+  (tetto `_MAX_BATCH_TARGETS`). F3.c rimandata.
 
 ### F4: provenienza e osservabilità
 

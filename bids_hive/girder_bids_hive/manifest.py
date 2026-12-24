@@ -39,6 +39,11 @@ _ROLE_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 # per gli altri tool restano riservati: il default della route coprirebbe quello del manifest
 _FREESURFER_ROUTE_PARAMS = {"directive", "hemi", "mprage", "wsatlas", "deface"}
 _MAX_TREE_MB = 10240
+# come sopra, per LST-AI: la soglia e' un parametro storico della route (default 0.5, uguale al manifest)
+_ROUTE_PARAMS = {"freesurfer": _FREESURFER_ROUTE_PARAMS, "lstai": {"threshold"}}
+# results.files: nome BIDS in coda a `sub-<pl>_ses-<sl>_`
+_OUTPUT_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,100}\.(nii\.gz|tsv)")
+_LABEL_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 
 
 def digest(manifest):
@@ -140,14 +145,14 @@ def param_value(spec, raw):
 
 def _generic_param(tool, name, p):
     where = f"params.{name}"
-    reserved = _RESERVED_PARAMS - (_FREESURFER_ROUTE_PARAMS if tool == "freesurfer" else set())
+    reserved = _RESERVED_PARAMS - _ROUTE_PARAMS.get(tool, set())
     if not _PARAM_NAME_RE.match(name) or name in reserved:
         _fail(tool, f"{where}: reserved or invalid parameter name")
     kind = p.get("type") if isinstance(p, dict) else None
     if kind not in ("enum", "integer", "float", "boolean", "flags"):
         _fail(tool, f"{where}: type must be enum, integer, float, boolean or flags")
-    extra = {"enum": ("values", "flag", "as_flag", "optional"), "integer": ("min", "max", "flag", "optional"),
-             "float": ("min", "max", "flag", "optional"), "boolean": ("flag",), "flags": ("allowed",)}[kind]
+    extra = {"enum": ("values", "flag", "as_flag", "optional"), "integer": ("min", "max", "flag", "optional", "limit"),
+             "float": ("min", "max", "flag", "optional", "limit"), "boolean": ("flag",), "flags": ("allowed",)}[kind]
     _keys(tool, p, ("type", "default", "label", "hint", *extra), where)
     spec = {"type": kind, "label": _text(tool, p.get("label"), "label", 64),
             "hint": _text(tool, p.get("hint"), "hint", optional=True)}
@@ -161,6 +166,10 @@ def _generic_param(tool, name, p):
             if p[key] is not True:
                 _fail(tool, f"{where}.{key} must be true or absent")
             spec[key] = True
+    if "limit" in p:  # default e tetto dalle risorse del contenitore del worker (hive_worker/limits.py)
+        if p["limit"] not in {"integer": ("cpus",), "float": ("memory_gb",)}[kind] or "flag" not in p:
+            _fail(tool, f"{where}.limit must be cpus (integer) or memory_gb (float), on a flag parameter")
+        spec["limit"] = p["limit"]
     if spec.get("as_flag") and "flag" in spec:
         _fail(tool, f"{where}: flag and as_flag are exclusive")
     if spec.get("optional") and not ("flag" in spec or spec.get("as_flag")):
@@ -361,7 +370,11 @@ def validate_manifest(m, tool=None):
             _fail(name, "results.dataset: report must be a relative glob, summary a parser name")
         out_results = {"dataset": {"report": out_results["report"], "summary": summary}}
     elif roles:
-        out_results = {"tree": _tree(name, results)}
+        # l'albero della cartella prodotta, oppure singoli file con nomi BIDS
+        if isinstance(results, dict) and "files" in results:
+            out_results = {"files": _files(name, results)}
+        else:
+            out_results = {"tree": _tree(name, results)}
     else:
         out_results = {"per_input": _per_input(name, results)}
 
@@ -435,6 +448,32 @@ def _tree(name, results):
         _fail(name, "results.tree.require_summary: a list of flags, with a summary")
     return {"exclude": exclude, "max_mb": max_mb, "summary": summary,
             **({"require_summary": required} if required else {})}
+
+
+def _files(name, results):
+    """results.files: file prodotti (percorso esatto, senza glob) e nome BIDS del derivato; `labels` per le
+    segmentazioni discrete (valori 1..n); `summary`: parser registrato nel worker."""
+    _keys(name, results, ("files",), "results")
+    files = results.get("files")
+    _keys(name, files, ("outputs", "summary"), "results.files")
+    summary, outputs = files.get("summary"), files.get("outputs")
+    if not isinstance(outputs, list) or not outputs \
+            or (summary is not None and not (isinstance(summary, str) and _TOOL_RE.match(summary))):
+        _fail(name, "results.files: a list of outputs, summary a parser name")
+    out = []
+    for o in outputs:
+        _keys(name, o, ("path", "name", "required", "description", "labels"), "results.files.outputs")
+        path, target, labels = o.get("path"), o.get("name"), o.get("labels")
+        if not _glob(path) or set(path) & set("*{}"):
+            _fail(name, "results.files.outputs.path must be a relative file path")
+        if not isinstance(target, str) or not _OUTPUT_NAME_RE.fullmatch(target):
+            _fail(name, "results.files.outputs.name must be a .nii.gz or .tsv file name")
+        if labels is not None and not (isinstance(labels, list) and labels and all(
+                isinstance(v, str) and _LABEL_NAME_RE.fullmatch(v) for v in labels)):
+            _fail(name, "results.files.outputs.labels must be a list of simple names")
+        _text(name, o.get("description"), "description", optional=True)
+        out.append(dict(o))
+    return {"outputs": out, "summary": summary}
 
 
 def _per_input(name, results):

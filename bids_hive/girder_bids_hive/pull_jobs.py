@@ -6,31 +6,35 @@ Un job con `handler="diadema_pull"` resta QUEUED nella collection `job` finche' 
 `diadema.workers` che ha i tool richiesti; un job alla volta per worker. Stato, progresso e log
 passano da `PUT /job/:id` col job token; la lease (`diademaLeaseUntil`) e' rinnovata a ogni
 update e un reaper rimette in coda i job il cui worker e' sparito.
-Contratto: `plugin_tests/test_pull_jobs.py` e `plugin_tests/test_pull_push.py`.
+I worker con `mode: pull` (F1.i, remoti: solo HTTPS in uscita, nessuna porta) non sono chiamati
+dal dispatcher: chiedono il lavoro con `POST /bids_hive/workers/claim`, autenticati dal loro secret.
+
+Contratto: `plugin_tests/test_pull_jobs.py`, `test_pull_push.py` e `test_pull_workers.py`.
 """
 
 import datetime
+import hmac
 import json
 import logging
 import os
 import threading
 
+import cherrypy
 import requests
 
 from girder import events
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
 from girder.api.rest import Resource
-from girder.constants import TokenScope
 from girder.exceptions import RestException, ValidationException
 from girder.models.setting import Setting
 from girder.models.token import Token
-from girder.models.user import User
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 from .manifest import digest
 from .manifest import digest as manifest_digest  # il parametro `digest` di approveManifest lo nasconde
+from .models.worker_contact import WorkerContact, worker_key
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +52,8 @@ def _now():
 
 
 def _revoke_tokens(job, data_only=False):
-    """Revoca job token e token dati del job (fencing); `data_only`: solo il token dati."""
+    """Revoca i token del job (fencing). `data_only`: solo quelli oltre il job token, cioe' il token
+    dati dei job presi prima che il worker leggesse i file col solo job token."""
     # id riletti dal DB: il dict di un evento/cancel concorrente puo' precedere la scrittura dei token
     current = Job().load(job["_id"], force=True, fields=["diademaTokens"])
     ids = (current or {}).get("diademaTokens")
@@ -90,7 +95,7 @@ def _renew_lease(event):
 
 
 def _revoke_at_end(event):
-    """`jobs.job.update.after`: a SUCCESS/ERROR/QUEUED revoca tutto; a CANCELED solo i dati.
+    """`jobs.job.update.after`: a SUCCESS/ERROR/QUEUED revoca tutto; a CANCELED il job token resta.
 
     Il job token resta a CANCELED: il worker lo usa per leggere status 5 e fermarsi.
     """
@@ -122,6 +127,7 @@ def bind(info):
     events.bind("jobs.status.validTransitions", "diadema_pull", _valid_transitions)
     events.bind("jobs.job.update.after", "diadema_pull_lease", _renew_lease)
     events.bind("jobs.job.update.after", "diadema_pull", _revoke_at_end)
+    events.bind("model.setting.save.after", "diadema_pull", _workers_saved)
     # L'handler del worker aggancerebbe jobInfoSpec (job token valido) a ogni job senza `module`
     events.unbind("model.job.save.after", "worker")
     events.bind("model.job.save.after", "diadema_pull", _attach_job_info_spec)
@@ -137,21 +143,55 @@ def reap_expired():
         {"handler": HANDLER, "status": JobStatus.RUNNING, "diademaLeaseUntil": {"$not": {"$gte": _now()}}}  # anche senza lease
     )
     for job in expired:
-        _revoke_tokens(job)  # prima della transizione: il worker zombie non scrive piu'
-        retry = job.get("diademaAttempts", 0) < MAX_ATTEMPTS
-        try:
-            Job().updateJob(
-                job,
-                status=JobStatus.QUEUED if retry else JobStatus.ERROR,
-                log="Lease expired: worker unreachable."
-                + ("" if retry else " Tentativi esauriti."),
-                otherFields={"diademaTokens": []},
-            )
-        except ValidationException:
-            continue  # il job e' cambiato nel frattempo (fine job o cancel)
+        _requeue(job, "Lease expired: worker unreachable.")
 
 
-def claim_job(caps, worker=None):
+def _requeue(job, reason, **fields):
+    """Toglie il job al worker: QUEUED, oppure ERROR se i tentativi sono esauriti."""
+    _revoke_tokens(job)  # prima della transizione: il worker di prima non scrive piu'
+    retry = fields.get("diademaAttempts", job.get("diademaAttempts", 0)) < MAX_ATTEMPTS
+    try:
+        Job().updateJob(
+            job,
+            status=JobStatus.QUEUED if retry else JobStatus.ERROR,
+            log=reason + ("" if retry else " No attempts left.") + "\n",
+            otherFields={"diademaTokens": [], **fields},
+        )
+    except ValidationException:
+        pass  # il job e' cambiato nel frattempo (fine job o cancel)
+
+
+def release_job(job):
+    """Il worker si sta spegnendo: il job torna subito in coda. Il tentativo non conta, ma solo per
+    le prime MAX_ATTEMPTS volte: un SIGTERM da activeDeadlineSeconds girerebbe altrimenti all'infinito."""
+    releases = job.get("diademaReleases", 0) + 1
+    attempts = job.get("diademaAttempts", 1) - (releases <= MAX_ATTEMPTS)
+    _requeue(job, "Worker terminated: job released.", diademaAttempts=attempts, diademaReleases=releases)
+
+
+def revoke_orphans():
+    """Job RUNNING presi da un worker pull poi rimosso, disattivato o con un altro secret."""
+    from .settings import PluginSettings
+
+    valid = {(w["name"], worker_key(w)) for w in Setting().get(PluginSettings.WORKERS) or []
+             if w.get("mode") == "pull" and w.get("enabled")}
+    for job in Job().find({"handler": HANDLER, "status": JobStatus.RUNNING,
+                           "diademaWorkerKey": {"$type": "string"}}):
+        if (job.get("diademaWorker"), job["diademaWorkerKey"]) not in valid:
+            _requeue(job, "Worker revoked by an administrator.")
+
+
+def _workers_saved(event):
+    """`model.setting.save.after`: la revoca di un worker vale subito anche per i job in corso."""
+    from .settings import PluginSettings
+
+    if event.info.get("key") != PluginSettings.WORKERS:
+        return
+    revoke_orphans()
+    WorkerContact().collection.delete_many({"_id": {"$nin": [w["name"] for w in event.info["value"]]}})
+
+
+def claim_job(caps, worker=None, key=None):
     """Prende il QUEUED piu' vecchio compatibile con `caps`: RUNNING, lease e token per job.
 
     Ritorna il payload consegnato al worker ({"job": None} se non c'e' niente da fare).
@@ -174,24 +214,18 @@ def claim_job(caps, worker=None):
                     "diademaAttempts": job.get("diademaAttempts", 0) + 1,
                     "diademaLeaseUntil": _now() + datetime.timedelta(seconds=LEASE_SECONDS),
                     "diademaWorker": worker,
+                    "diademaWorkerKey": key,  # solo i claim pull (vedi revoke_orphans)
                     "diademaTreeItems": [],  # un tentativo nuovo riparte da zero (rest._prune_tree)
                     "meta": {**(job.get("meta") or {}), "worker": worker},
                 },
             )
         except ValidationException:
             continue
-        owner = User().load(job["userId"], force=True)  # token del proprietario
         _revoke_tokens(job)  # difesa: token di un claim precedente (requeue via REST)
+        # solo il job token: il worker legge i file del job con le rotte bids_hive/job/:id/file(s),
+        # nessun token del proprietario esce da Girder
         job_token = Job().createJobToken(job, days=TOKEN_DAYS)
-        # solo dati: con USER_AUTH un nodo compromesso potrebbe creare API key persistenti
-        data_token = Token().createToken(
-            user=owner,
-            days=TOKEN_DAYS,
-            scope=[TokenScope.DATA_READ, TokenScope.DATA_WRITE],
-        )
-        Job().updateJob(
-            job, otherFields={"diademaTokens": [job_token["_id"], data_token["_id"]]}
-        )
+        Job().updateJob(job, otherFields={"diademaTokens": [job_token["_id"]]})
         # Race: un cancel durante l'update a RUNNING ha girato prima che i token fossero
         # registrati (non li ha revocati): se il job non e' piu' RUNNING li revoca il claim.
         current = Job().load(job["_id"], force=True)
@@ -207,7 +241,6 @@ def claim_job(caps, worker=None):
                 else job.get("kwargs"),
             },
             "jobToken": job_token["_id"],
-            "dataToken": data_token["_id"],
             "leaseSeconds": LEASE_SECONDS,
         }
     return {"job": None}
@@ -252,12 +285,82 @@ def _deliver(worker, payload):
     return resp.status_code == 202
 
 
+def _queued_query(caps):
+    return {"handler": HANDLER, "status": JobStatus.QUEUED,
+            "diademaCaps": {"$not": {"$elemMatch": {"$nin": caps}}}}
+
+
 def _has_queued(caps):
-    return Job().findOne(
-        {"handler": HANDLER, "status": JobStatus.QUEUED,
-         "diademaCaps": {"$not": {"$elemMatch": {"$nin": caps}}}},
-        fields=["_id"],
-    ) is not None
+    return Job().findOne(_queued_query(caps), fields=["_id"]) is not None
+
+
+def _eligible(tools, offered):
+    """Di `tools` quelli consegnabili: un tool con manifest approvato solo se `offered`
+    ({tool: impronta}) coincide."""
+    from .settings import PluginSettings
+
+    approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
+    return [t for t in tools if t not in approved or offered.get(t) == approved[t].get("digest")]
+
+
+def _claim_for(name, tools, offered, key=None):
+    """Claim per il worker `name` (consegna push e richiesta pull): un tool con manifest approvato
+    solo se `offered` ({tool: impronta}) coincide, e l'impronta va nei kwargs."""
+    from .settings import PluginSettings
+
+    approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
+    tools = _eligible(tools, offered)
+    if not tools:  # con `caps` vuoto claim_job prenderebbe i job senza capacita'
+        return {"job": None}
+    payload = claim_job(tools, worker=name, key=key)
+    if payload["job"]:
+        kwargs = payload["job"]["kwargs"] or {}
+        if kwargs.get("tool_id") in approved:  # alla consegna: vale anche per i job gia' in coda
+            kwargs["manifest_digest"] = approved[kwargs["tool_id"]]["digest"]
+    return payload
+
+
+def _str_list(value):
+    """`command` dichiarato da un worker pull: solo una lista di stringhe arriva alla pagina admin."""
+    return value if isinstance(value, list) and all(isinstance(v, str) for v in value) else None
+
+
+def _pull_worker():
+    """Il worker pull abilitato col secret dell'header (confronto a tempo costante), altrimenti 401."""
+    from .settings import PluginSettings
+
+    given = cherrypy.request.headers.get(SECRET_HEADER, "").encode()
+    found = None
+    if given:
+        # shortcut: cache del setting per processo, revoca immediata solo con un processo REST; con piu'
+        # processi leggere il setting senza cache (Setting().findOne)
+        for w in Setting().get(PluginSettings.WORKERS) or []:
+            if w.get("mode") == "pull" and w.get("enabled") and hmac.compare_digest(w["secret"].encode(), given):
+                found = w
+    if not found:
+        raise RestException("Invalid worker secret", 401)
+    return found
+
+
+MAX_CLAIM_BODY = 1_000_000  # i manifest offerti stanno in poche decine di KB
+
+
+def _claim_body():
+    """(version, tools, manifests) del claim; letto a mano, solo dopo l'autenticazione."""
+    raw = cherrypy.request.body.read(MAX_CLAIM_BODY + 1)
+    try:
+        if len(raw) > MAX_CLAIM_BODY:
+            raise ValueError("size")
+        body = json.loads(raw)
+        tools, manifests = body["tools"], body.get("manifests", {})
+        version = str(body.get("version") or "")[:64]
+        if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools) \
+                or not isinstance(manifests, dict) \
+                or not all(isinstance(m, dict) for m in manifests.values()):
+            raise ValueError("types")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise RestException("Invalid claim body")
+    return version, tools, manifests
 
 
 def _health(worker, timeout=(2, 3)):
@@ -296,11 +399,13 @@ def dispatch():
 
     with _dispatch_lock:
         reap_expired()
+        revoke_orphans()  # un claim arrivato durante il salvataggio che revocava il suo worker
         busy = set(Job().collection.distinct(
             "diademaWorker", {"handler": HANDLER, "status": JobStatus.RUNNING}
         ))
         for worker in Setting().get(PluginSettings.WORKERS) or []:
-            if not worker.get("enabled") or worker["name"] in busy:
+            # i worker pull chiedono loro il lavoro: Girder non li chiama mai
+            if worker.get("mode") == "pull" or not worker.get("enabled") or worker["name"] in busy:
                 continue
             # prima di toccare il job: senza un job compatibile o con il worker giu'/occupato il
             # job resta QUEUED (niente RUNNING->QUEUED a ogni giro, niente notifiche a vuoto)
@@ -309,19 +414,10 @@ def dispatch():
             health = _health(worker)
             if health.get("status") != "idle":
                 continue
-            # tool con manifest approvato: solo ai worker che ne hanno lo stesso contenuto
-            approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
             offered = health.get("manifests") if isinstance(health.get("manifests"), dict) else {}
-            tools = [t for t in worker["tools"]
-                     if t not in approved or offered.get(t) == approved[t].get("digest")]
-            if not tools:
-                continue
-            payload = claim_job(tools, worker=worker["name"])
+            payload = _claim_for(worker["name"], worker["tools"], offered)
             if not payload["job"]:
                 continue
-            kwargs = payload["job"]["kwargs"] or {}
-            if kwargs.get("tool_id") in approved:  # alla consegna: vale anche per i job gia' in coda
-                kwargs["manifest_digest"] = approved[kwargs["tool_id"]]["digest"]
             if not _deliver(worker, payload):
                 _release(payload["job"]["_id"], payload["job"]["diademaAttempts"] - 1)
 
@@ -361,18 +457,25 @@ class PullJobs(Resource):
         worker = next((w for w in Setting().get(PluginSettings.WORKERS) or [] if w["name"] == name), None)
         if not worker:
             raise RestException("Unknown worker; save the configuration first.")
-        body = _health(worker, timeout=(3, 5))
+        contact = None
+        if worker.get("mode") == "pull":
+            contact = WorkerContact().last(worker)
+            if not contact:
+                return {"ok": False, "message": "The worker has never contacted Girder"}
+            body = {"tools": contact["tools"]}
+        else:
+            body = _health(worker, timeout=(3, 5))
         if "error" in body:
             return {"ok": False, "message": body["error"]}
         tools = body.get("tools") or []
         missing = [t for t in worker["tools"] if t not in tools]
         approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
-        offered = _worker_get(worker, "/manifest")
+        offered = contact["manifests"] if contact else _worker_get(worker, "/manifest")
         manifests = {
             t: {"version": m.get("version"), "approved": (approved.get(t) or {}).get("version"),
                 "current": (approved.get(t) or {}).get("digest") == digest(m),
                 # per l'admin: cosa approverebbe (impronta da rimandare ad Approve, comando eseguito)
-                "digest": digest(m), "command": m.get("command")}
+                "digest": digest(m), "command": _str_list(m.get("command"))}
             for t, m in offered.items() if t in worker["tools"] and isinstance(m, dict)
         }
         out = {
@@ -382,7 +485,9 @@ class PullJobs(Resource):
             "manifests": manifests,
             "message": f"Missing tools on the worker: {', '.join(missing)}" if missing else "OK",
         }
-        if "error" in offered:  # es. worker precedente a F1.h, senza GET /manifest
+        if contact:
+            out.update(lastContact=contact["at"], version=contact["version"])
+        elif "error" in offered:  # es. worker precedente a F1.h, senza GET /manifest
             out["manifestError"] = offered["error"]
         return out
 
@@ -402,7 +507,11 @@ class PullJobs(Resource):
         if not worker or tool not in worker["tools"]:
             raise RestException("Unknown worker or tool not assigned to it.")
         # letto qui dal server, mai dal browser: si approva cio' che il worker esegue davvero
-        offered = _worker_get(worker, "/manifest")
+        if worker.get("mode") == "pull":
+            contact = WorkerContact().last(worker)
+            offered = contact["manifests"] if contact else {"error": "The worker has never contacted Girder"}
+        else:
+            offered = _worker_get(worker, "/manifest")
         if "error" in offered:
             raise RestException(offered["error"])
         if not isinstance(offered.get(tool), dict):
@@ -415,6 +524,42 @@ class PullJobs(Resource):
         doc = Setting().set(PluginSettings.TOOL_MANIFESTS, approved)  # valida; 400 se non valido
         logger.info("[bids_hive] manifest %s v%s approved", tool, doc["value"][tool]["version"])
         return {"tool": tool, "version": doc["value"][tool]["version"]}
+
+    # public: l'autenticazione e' il secret del worker (`_pull_worker`), non un utente Girder.
+    # shortcut: nessun rate limit; senza secret valido il costo e' la lettura del setting.
+    @access.public
+    @autoDescribeRoute(
+        Description("A pull worker asks for its next job (worker secret in the X-Diadema-Worker-Secret header).")
+        .notes("JSON body: {version, tools: [tool], manifests: {tool: manifest}}.")
+        .errorResponse("Invalid worker secret.", 401)
+        .errorResponse("Invalid claim body.", 400)
+    )
+    def claimJob(self):
+        worker = _pull_worker()
+        version, tools, manifests = _claim_body()
+        WorkerContact().record(worker, version, tools, manifests)
+        # solo i tool assegnati a questo worker e che il processo dichiara di avere. Niente "un job
+        # alla volta per nome": piu' repliche condividono il secret, ogni processo ne esegue uno.
+        payload = _claim_for(worker["name"], [t for t in worker["tools"] if t in tools],
+                             {t: manifest_digest(m) for t, m in manifests.items()}, key=worker_key(worker))
+        if payload["job"]:
+            logger.info("worker %s claimed job %s", worker["name"], payload["job"]["_id"])
+        return payload
+
+    @access.public
+    @autoDescribeRoute(
+        Description("Queued jobs a pull worker could take (KEDA metrics-api; worker secret header).")
+        .errorResponse("Invalid worker secret.", 401)
+    )
+    def queuedJobs(self):
+        worker = _pull_worker()
+        tools, contact = worker["tools"], WorkerContact().last(worker)
+        # secondo l'ultimo contatto: senza, KEDA creerebbe pod a vuoto finche' l'immagine non ha il
+        # manifest approvato. Mai contattato: conta tutto, serve il primo pod.
+        if contact:
+            tools = _eligible([t for t in tools if t in contact["tools"]],
+                              {t: manifest_digest(m) for t, m in contact["manifests"].items()})
+        return {"queued": Job().collection.count_documents(_queued_query(tools)) if tools else 0}
 
     # shortcut: solo admin; per KEDA (scaling F1.g livello 3) serve una credenziale dedicata
     @access.admin

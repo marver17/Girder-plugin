@@ -149,7 +149,7 @@ def test_dispatch_delivers_to_free_worker_with_secret(server, owner, post):
     assert headers[pull_jobs.SECRET_HEADER] == SECRET
     assert body["job"]["_id"] == str(job["_id"])
     assert body["job"]["kwargs"]["tool_id"] == "mriqc"
-    assert _token_alive(body["jobToken"]) and _token_alive(body["dataToken"])
+    assert _token_alive(body["jobToken"])
 
 
 def test_busy_worker_gets_one_job_at_a_time(server, owner, post):
@@ -194,7 +194,7 @@ def test_refused_or_unreachable_goes_to_next_worker(server, owner, post):
     assert job["meta"]["worker"] == "w3"
     tokens = {c[0]: c[2] for c in post.calls}
     # i token consegnati a chi ha rifiutato sono revocati
-    assert not _token_alive(tokens["w1"]["jobToken"]) and not _token_alive(tokens["w1"]["dataToken"])
+    assert not _token_alive(tokens["w1"]["jobToken"])
     assert not _token_alive(tokens["w2"]["jobToken"])
     assert _token_alive(tokens["w3"]["jobToken"])
 

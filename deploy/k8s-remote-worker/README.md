@@ -1,9 +1,14 @@
 # Worker DIADEMA su cluster Kubernetes remoto
 
+> **Solo ripiego.** Questo percorso (WireGuard + RabbitMQ) resta unicamente per i tool ancora su Celery
+> (LST-AI, FreeSurfer finche' il suo manifest non e' approvato). Per un worker remoto di un tool sul modello
+> a job HTTPS non serve alcuna VPN: vedi [`../remote-worker/`](../remote-worker/) e
+> [`docs/aggiungere-un-worker.md`](../../docs/aggiungere-un-worker.md).
+
 > **MRIQC non passa piu' da qui.** MRIQC gira sul worker push (`diadema-pull-worker`, MRIQC 26.1.1) accanto a
 > Girder: la coda `diadema_mriqc` resta vuota e KEDA non crea pod MRIQC. Il cluster riceve job MRIQC solo con il
 > ripiego Celery (profilo `celery-mriqc` e `pull: False` per mriqc in `_TOOL_CONFIG`), che usa MRIQC 25.1.
-> Per un worker push remoto si registra nella pagina admin un URL raggiungibile (vedi `docs/piano-alfa.md`).
+> Per un worker MRIQC remoto si usa il modo pull (`deploy/remote-worker/`).
 
 Manifest per eseguire i worker MRIQC e FreeSurfer (`scaledjob-mriqc.yaml`,
 `scaledjob-freesurfer.yaml` — pattern replicabile anche per LST-AI) su un

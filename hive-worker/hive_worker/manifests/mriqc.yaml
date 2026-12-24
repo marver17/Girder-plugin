@@ -2,7 +2,7 @@
 # l'approvazione dell'admin (vale per questo contenuto: ogni modifica va riapprovata); finche'
 # non e' approvato il worker esegue mriqc.py. Il comando resta qui, nell'immagine del worker.
 tool: mriqc
-version: 4
+version: 5
 runner: generic          # "python" = torna a hive_worker/mriqc.py
 cli: mriqc               # nome del comando per il ricercatore (client Python)
 name: MRIQC              # nei messaggi di progresso e di errore
@@ -31,10 +31,12 @@ params:
     hint: "MRIQC typically takes 5-30 min. Default: 30 min."
   # opzioni di `mriqc participant` (nomi verificati con `mriqc --help` di 26.1.1): assenti = default di
   # MRIQC. --no-sub e' nel comando e non si puo' togliere.
-  nprocs: {type: integer, min: 1, max: 128, optional: true, flag: "--nprocs", label: CPUs,
-           hint: "Parallel processes. Empty: all CPUs of the worker."}
+  # limit: default e tetto dai limiti del contenitore del worker (in un pod MRIQC vedrebbe le CPU del nodo)
+  nprocs: {type: integer, min: 1, max: 128, optional: true, flag: "--nprocs", label: CPUs, limit: cpus,
+           hint: "Parallel processes. Empty: all CPUs of the worker container (never more)."}
   omp_nthreads: {type: integer, min: 1, max: 128, optional: true, flag: "--omp-nthreads", label: Threads per process}
-  mem_gb: {type: float, min: 1, max: 1024, optional: true, flag: "--mem-gb", label: Memory limit (GB)}
+  mem_gb: {type: float, min: 1, max: 1024, optional: true, flag: "--mem-gb", label: Memory limit (GB), limit: memory_gb,
+           hint: "Empty: 90% of the worker container memory (never more)."}
   random_seed: {type: integer, min: 0, max: 2147483647, optional: true, flag: "--random-seed", label: Random seed,
                 hint: "Fix it to get repeatable results across runs."}
   species: {type: enum, values: [human, rat], optional: true, flag: "--species", label: Species}

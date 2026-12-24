@@ -1,0 +1,36 @@
+# (b) Worker pull su un'altra macchina (mode: pull, "il worker chiede"): solo HTTPS in uscita verso
+# Girder, nessuna porta in ingresso, nessuna VPN.
+#
+#   GIRDER_API_URL=https://girder.example.org/api/v1 WORKER_SECRET=... \
+#       docker compose -f deploy/remote-worker/compose.pull.yml up -d --build
+services:
+  hive-mriqc-pull:
+    build:
+      context: ../..
+      dockerfile: hive-worker/mriqc.Dockerfile
+    image: ${WORKER_IMAGE:-hive-mriqc-worker:26.1.1}
+    environment:
+      - WORKER_MODE=pull
+      - GIRDER_API_URL=${GIRDER_API_URL:?URL pubblico https di Girder, con /api/v1}
+      - WORKER_SECRET=${WORKER_SECRET:?secret generato dalla pagina admin}
+      - WORKER_TOOLS=${WORKER_TOOLS:-mriqc,mriqc-group}
+      # CA interna (es. deploy/full): montare il file (in volumes) e decommentare
+      # - REQUESTS_CA_BUNDLE=/etc/hive/ca.crt
+    # filesystem dell'immagine in sola lettura; scrivibili solo la cartella di lavoro (su disco: i
+    # volumi di MRIQC occupano GB) e la cache di MRIQC. ~/.cache/templateflow resta quella dell'immagine.
+    read_only: true
+    volumes:
+      - /tmp
+      # - ./ca.crt:/etc/hive/ca.crt:ro
+    tmpfs:
+      - /home/mriqc/.cache/mriqc:uid=1000,gid=1000
+    # limiti del contenitore: il worker li legge (cgroup) per nprocs e mem_gb; senza, MRIQC usa tutta la macchina
+    # e N repliche se la contendono. Repliche: `docker compose up --scale hive-mriqc-pull=N`
+    cpus: ${WORKER_CPUS:-4}
+    mem_limit: ${WORKER_MEMORY:-10g}
+    # SIGTERM: il worker ferma il tool e restituisce il job prima di uscire
+    stop_grace_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    restart: unless-stopped

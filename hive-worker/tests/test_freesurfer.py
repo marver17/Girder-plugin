@@ -177,7 +177,7 @@ def test_manifest_cli_name_is_validated(tmp_path):
     import yaml
 
     for name, m in runner.MANIFESTS.items():
-        assert m.get("cli") == {"freesurfer": "recon-all", "mriqc": "mriqc"}.get(name)
+        assert m.get("cli") == {"freesurfer": "recon-all", "lstai": "lst", "mriqc": "mriqc"}.get(name)
     (tmp_path / "x.yaml").write_text(yaml.safe_dump({**M, "cli": "Bad Name"}))
     with pytest.raises(ValueError):
         runner.load_manifests(tmp_path)
@@ -278,3 +278,10 @@ def test_the_current_session_is_not_purged_before_a_resume(fs, girder):
     os.utime(fs.kept, (1, 1))  # scaduta, ma e' la sessione di questo job
     log = fs("j2", params={"directive": "-autorecon2", "keep_subject_dir": True})
     assert girder.final_statuses("j2") == [dw.SUCCESS], log
+
+
+def test_clean_env_drops_the_worker_cwd(monkeypatch):
+    monkeypatch.setenv("PWD", "/root")  # base FreeSurfer: tcsh userebbe la cartella del worker
+    monkeypatch.setenv("OLDPWD", "/")
+    env = dw.clean_env()
+    assert "PWD" not in env and "OLDPWD" not in env and "PATH" in env

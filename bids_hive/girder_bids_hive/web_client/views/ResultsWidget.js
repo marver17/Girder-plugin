@@ -137,7 +137,12 @@ const DiademaResultsWidget = View.extend({
         } else if (data.fsResults) {
             html += freesurferSectionHtml(data.fsResults, data.fsStatus);
         }
-        if (data.lstaiResults) {
+        // come sopra: i risultati del task Celery non hanno `metrics`
+        const lstDisplay = (manifests.lstai || {}).display || [];
+        if (data.lstaiResults && data.lstaiResults.metrics && lstDisplay.length) {
+            html += widgets('lstai', lstDisplay, data.lstaiResults, data.lstaiStatus);
+            filled.push(['lstai', lstDisplay, data.lstaiResults]);
+        } else if (data.lstaiResults) {
             html += lstaiSectionHtml(data.lstaiResults, data.lstaiStatus);
         }
         // tool descritti solo dal manifest: i widget del loro manifest, se l'item ha risultati

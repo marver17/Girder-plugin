@@ -7,6 +7,18 @@ project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Manifest parameters can declare `limit: cpus` or `limit: memory_gb`: the worker reads the container limits
+  (cgroup) and uses them as default and ceiling (MRIQC `nprocs`/`mem_gb` v5, FreeSurfer `openmp` v2, LST-AI
+  `threads`); both manifests need a new approval. Pull workers write `WORKER_READY_FILE` at claim, used by the
+  ScaledJob readiness probe with `pendingPodConditions: ["Ready"]` so KEDA does not start extra pods.
+- LST-AI on the push worker, described by a manifest (`results.files`, BIDS-Derivatives names under
+  `derivatives/lstai/`): active once its manifest is approved, the Celery task stays as fallback. Not yet verified
+  on the real image.
+- Remote pull workers (`mode: pull` in `diadema.workers`): outbound HTTPS only, `POST /bids_hive/workers/claim` and
+  `GET /bids_hive/workers/queue` (KEDA), examples in `deploy/remote-worker/`.
+- Workers no longer receive a token of the job owner: they read the job's files with the job token
+  (`GET /bids_hive/job/:id/file/:fileId`, `.../files`). **Update Girder and the worker images together.**
+- Revoking a pull worker requeues its running jobs; `POST /bids_hive/job/:id/release` on worker shutdown.
 - MRIQC derivatives as a local run: report figures in `sub-<label>/figures/`, run `config-*.toml` in `logs/`.
 - BIDS sidecars and inherited metadata (JSON, bval/bvec, events, `dataset_description.json`) passed to session tools.
 - MRIQC `participant` options in the manifest (v3); several modalities at once.
@@ -16,6 +28,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - `GET /bids_hive/folder/:folderId/jobs`: job history for readers of the folder; tool version stored on the job.
 
 ### Changed
+- **Existing data touched on upgrade.** `derivatives/<tool>/dataset_description.json` files already present
+  (MRIQC, FreeSurfer, LST-AI) get `DatasetLinks: {"raw": "../.."}` added on the next successful run, when the
+  derivatives live inside the source dataset; other fields and an existing `raw` are kept.
+- LST-AI (`results.files`) now prunes like FreeSurfer: a successful run removes files that earlier runs of the
+  same tool uploaded for the same session and this run did not produce (e.g. a previous `desc-annotated_dseg`).
+  Hand-made files and other sessions are not touched.
+- LST-AI sidecars carry `Type: "Lesion"` for the mask and `SpatialReference`/`Sources` as `bids:raw:` URIs (only
+  when the input sits in a real datatype folder of the source dataset; otherwise `SpatialReference: orig`).
+- LST-AI manifest: `segment_only` removed; `*_stats.tsv` added to `.bidsignore`; `tool_version` is `unknown`
+  when the version command fails.
+- Values lowered or filled by a container limit are written to the job log (`nprocs: 64 -> 4`).
 - `--notrack` is now always passed to MRIQC; the deploy stacks run MRIQC 26.1.1 on the push worker (register it in the admin page).
 - Manifests `mriqc` v4 and `mriqc-group` v2: re-approve them (Workers → Test, Approve), otherwise their jobs fail.
 - The remote Kubernetes worker (`deploy/k8s-remote-worker`) no longer receives MRIQC jobs: MRIQC runs on the push worker

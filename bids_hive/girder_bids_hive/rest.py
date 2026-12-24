@@ -23,7 +23,7 @@ from girder.models.token import Token
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
-from .pull_jobs import HANDLER, PullJobs, reap_expired
+from .pull_jobs import HANDLER, PullJobs, reap_expired, release_job
 from .manifest import SESSION_MODES, param_value
 from .models.batch import (
     DISPATCH_FAILED,
@@ -73,9 +73,9 @@ def _manifest(tool_id):
 
 def _tool_config(tool_id):
     """Configurazione di un tool di sessione: `_TOOL_CONFIG`, altrimenti derivata dal manifest approvato
-    di sessione (sempre job pull). FreeSurfer passa dal task Celery al job pull solo col manifest approvato.
+    di sessione (sempre job pull). FreeSurfer e LST-AI passano dal task Celery al job pull solo col manifest approvato.
     None se il tool non e' lanciabile per sessione."""
-    if tool_id == "freesurfer" and _manifest(tool_id):
+    if tool_id in ("freesurfer", "lstai") and _manifest(tool_id):
         return {**_TOOL_CONFIG[tool_id], "pull": True}
     if tool_id in _TOOL_CONFIG:
         return _TOOL_CONFIG[tool_id]
@@ -769,9 +769,9 @@ def _role_inputs(folder, manifest, p, selected):
     inputs = []
     for role, spec in roles.items():
         canonical = {m.lower(): m for m in spec["modalities"]}
-        inputs += [{"item_id": item_id, "file_id": str(nifti["_id"]), "role": role,
+        inputs += [{"item_id": item_id, "file_id": str(nifti["_id"]), "role": role, "_name": nifti.get("name", ""),
                     "modality": canonical.get((modality or "").lower(), spec["modalities"][0]),
-                    "datatype": datatype or "anat"}
+                    "datatype": datatype or "anat", "_real_datatype": bool(datatype)}
                    for item_id, nifti, modality, datatype in picked[role]]
     return inputs
 
@@ -837,11 +837,15 @@ def _build_pull_kwargs(folder, tool_id, p, user=None):
     # figure del report (mosaici, anche del volto) solo se i derivati stanno nel dataset della sessione:
     # chi li legge vede gia' le immagini sorgente; altrove (radice esplicita o collection) no
     _, root, root_type = _derivatives_root({"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder)
-    embed = root_type == "folder" and _is_dataset_root(root) and _is_ancestor(root, folder)
+    embed = _is_source_dataset(root, root_type, folder)
     aux = [] if roles else _bids_metadata(user or getCurrentUser(), folder, inputs, pl, sl)
     for it in inputs:  # nome BIDS originale (entita' acq-/run-/task-...) se coerente con sub/ses/modalita'
-        stem = None if roles else _bids_stem(it.pop("_name"), pl, sl, it["modality"])
-        if stem:
+        name, real_datatype = it.pop("_name"), it.pop("_real_datatype", False)
+        stem = _bids_stem(name, pl, sl, it["modality"])
+        if stem and roles:  # percorso nel dataset, per SpatialReference/Sources (`bids:raw:`) dei derivati
+            if embed and real_datatype:  # fuori dal dataset o senza cartella anat/ l'URI non si risolverebbe
+                it["source"] = f"sub-{pl}/ses-{sl}/{it['datatype']}/{name}"
+        elif stem:
             it["stem"] = stem
     kwargs = {
         "tool_id": tool_id,
@@ -859,7 +863,8 @@ def _build_pull_kwargs(folder, tool_id, p, user=None):
     if roles:  # la cartella del soggetto si carica come albero; il worker la tiene per sessione
         chosen = {v for x in generic.values() for v in (x if isinstance(x, list) else [x]) if isinstance(v, str)}
         resume = bool(chosen & set(manifest["inputs"].get("resume", {}).get("flags") or []))
-        kwargs.update(tree=True, session_id=str(folder["_id"]), resume=resume)
+        # albero solo se il manifest lo dichiara: con results.files (LST-AI) il .bidsignore nasconderebbe sub-*/
+        kwargs.update(tree="tree" in manifest["results"], session_id=str(folder["_id"]), resume=resume)
     return kwargs
 
 
@@ -1304,7 +1309,7 @@ _DERIVATIVE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # MRIQC 
 _DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "report", "logs", "figures")
 # config del run di MRIQC: tiene il suo nome (unico per run) in logs/
 _RUN_CONFIG_RE = re.compile(r"config-[0-9]{8}-[0-9]{6}_[0-9a-f-]{36}\.toml")
-_BIDSIGNORE = "logs/\n*.html\nfigures\n*+iqms.json\n*+iqms.parquet\ngroup_*.tsv\n"  # come MRIQC 26
+_BIDSIGNORE = "logs/\n*.html\nfigures\n*+iqms.json\n*+iqms.parquet\ngroup_*.tsv\n*_stats.tsv\n"  # come MRIQC 26, + LST-AI
 # albero di un tool (es. subjects dir di FreeSurfer): nomi non BIDS, ignorati per intero
 _TREE_BIDSIGNORE = "logs/\nsub-*/\n"
 _TREE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # aparc+aseg.mgz
@@ -1374,6 +1379,30 @@ def _update_generator_version(current, generator):
     return json.dumps(doc, indent=2) + "\n"
 
 
+# i derivati stanno in <dataset>/derivatives/<tool>/: il dataset sorgente (`bids:raw:`) e' due livelli sopra
+_RAW_LINK = "../.."
+
+
+def _is_source_dataset(root, root_type, folder):
+    """True se la radice dei derivati e' il dataset BIDS che contiene `folder`."""
+    return root_type == "folder" and _is_dataset_root(root) and _is_ancestor(root, folder)
+
+
+def _update_description(current, description):
+    """Il dataset_description esistente con la versione del generatore aggiornata e `DatasetLinks.raw` se
+    manca, senza togliere campi ne' cambiare un `raw` gia' scritto; None se non c'e' nulla da cambiare."""
+    text = _update_generator_version(current, description["GeneratedBy"][0])
+    try:
+        doc = json.loads(text or current)
+        links = doc.get("DatasetLinks", {})
+        if "DatasetLinks" in description and "raw" not in links:
+            doc["DatasetLinks"] = {**links, **description["DatasetLinks"]}
+            return json.dumps(doc, indent=2) + "\n"
+    except (ValueError, TypeError, AttributeError):  # non e' un oggetto JSON: non si tocca
+        pass
+    return text
+
+
 def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE):
     """BIDS-Derivatives: dataset_description.json (DatasetType, GeneratedBy) e .bidsignore della pipeline."""
     from girder.models.user import User
@@ -1395,8 +1424,10 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
         "GeneratedBy": [{"Name": manifest.get("name") or tool,
                          "Version": found.group(0) if found else (raw or "unknown")}],
     }
+    if _is_source_dataset(root, root_type, folder):
+        description["DatasetLinks"] = {"raw": _RAW_LINK}
     _ensure_text_item(pipeline, "dataset_description.json", json.dumps(description, indent=2) + "\n", owner,
-                      lambda current: _update_generator_version(current, description["GeneratedBy"][0]))
+                      lambda current: _update_description(current, description))
     _ensure_text_item(pipeline, ".bidsignore", bidsignore, owner,
                       lambda current: _add_missing_lines(current, bidsignore))
 
@@ -1456,6 +1487,32 @@ def _registered_pull_job(job_id):
     ):
         raise RestException("Session relaunched or not active", 409)
     return job, folder, tool
+
+
+def _job_file_ids(job):
+    """I file che un job di sessione puo' leggere: input, sidecar e metadati ereditati, scelti dal
+    server al lancio."""
+    kwargs = job.get("kwargs") or {}
+    if isinstance(kwargs, str):
+        kwargs = json.loads(kwargs)
+    inputs = kwargs.get("inputs") or []
+    return {str(f.get("file_id")) for f in (
+        *inputs, *(s for i in inputs for s in i.get("sidecars") or []), *(kwargs.get("aux") or []))}
+
+
+def _reading_job(job_id):
+    """Guardia delle letture: (job, proprietario, cartella bersaglio o None). Come per i risultati:
+    job token del claim, job RUNNING, sessione o bersaglio non rilanciati."""
+    from girder.models.user import User
+    from .targets import _target_job
+
+    job = _running_pull_job(job_id)
+    target = None
+    if job.get("diademaTarget") and not job.get("sessionFolderId"):
+        _, target, _ = _target_job(job_id)
+    else:
+        _registered_pull_job(job_id)
+    return job, User().load(job["userId"], force=True), target
 
 
 def _body_size():
@@ -1545,8 +1602,8 @@ def _derivatives_root(job, folder):
 
 
 def _prune_tree(job, folder, tool):
-    """Dopo un run completo riuscito: toglie dalla cartella del soggetto i resti di un run precedente, cioe'
-    gli item marcati `diademaTree` da questo tool per la stessa sessione e non ricaricati dal job. Il resto
+    """Dopo un run completo riuscito: toglie dalla cartella del soggetto (albero) o della sessione
+    (results.files) i resti di un run precedente, cioe' gli item marcati `diademaTree` da questo tool per la stessa sessione e non ricaricati dal job. Il resto
     (file aggiunti a mano, di altre sessioni, in cartelle senza WRITE del proprietario) resta. Solo a
     risultati registrati: un job fallito non perde nulla."""
     from girder.models.user import User
@@ -1557,7 +1614,9 @@ def _prune_tree(job, folder, tool):
         return
     kwargs = json.loads(job["kwargs"]) if isinstance(job.get("kwargs"), str) else job["kwargs"]
     parent, parent_type = root, root_type
-    for name in ("derivatives", tool, f"sub-{kwargs['participant_label']}_ses-{kwargs['session_label']}"):
+    pl, sl = kwargs["participant_label"], kwargs["session_label"]
+    names = (f"sub-{pl}_ses-{sl}",) if kwargs.get("tree") else (f"sub-{pl}", f"ses-{sl}")
+    for name in ("derivatives", tool, *names):
         parent = Folder().findOne({"parentId": parent["_id"], "parentCollection": parent_type, "name": name})
         if not parent:
             return
@@ -1606,6 +1665,8 @@ class DiademaResource(Resource):
         # Job DIADEMA consegnati ai worker registrati (F1.g), vedi pull_jobs.py
         pull = PullJobs()
         self.route("GET", ("job", "stats"), pull.stats)
+        self.route("POST", ("workers", "claim"), pull.claimJob)
+        self.route("GET", ("workers", "queue"), pull.queuedJobs)
         self.route("POST", ("workers", "test"), pull.testWorker)
         self.route("POST", ("workers", "manifest", "approve"), pull.approveManifest)
         self.route("GET", ("tools",), self.getTools)
@@ -1613,6 +1674,9 @@ class DiademaResource(Resource):
         self.route("POST", ("job", ":jobId", "force_cancelled"), self.forceJobCancelled)
         self.route("POST", ("job", ":jobId", "derivative"), self.uploadDerivative)
         self.route("POST", ("job", ":jobId", "results"), self.postResults)
+        self.route("GET", ("job", ":jobId", "files"), self.listJobFolder)
+        self.route("GET", ("job", ":jobId", "file", ":fileId"), self.downloadJobFile)
+        self.route("POST", ("job", ":jobId", "release"), self.releaseJob)
         self.route("PUT", (":id", "processing", ":toolId"), self.updateProcessing)
         self.route("GET", (":id", "derivatives_root"), self.resolveDerivativesRoot)
         self.route("GET", (":id", "participant_label"), self.resolveParticipantLabel)
@@ -1874,11 +1938,74 @@ class DiademaResource(Resource):
         item = _store_body(parent, name, size, owner, job)
         if not tree and name.endswith("+iqms.json"):
             _remove_legacy_iqm(job, folder, tool, parent, name)
-        if tree:  # provenienza e cosa ha caricato questo tentativo: vedi _prune_tree
+        # results.files (tree False): stessa marcatura dell'albero; i log restano
+        if tree or (kwargs.get("tree") is False and datatype != "logs"):  # vedi _prune_tree
             mark = {"tool": tool, "sessionId": str(folder["_id"]), "jobId": str(job["_id"])}
             Item().update({"_id": item["_id"]}, {"$set": {"diademaTree": mark}}, multi=False)
             Job().update({"_id": job["_id"]}, {"$addToSet": {"diademaTreeItems": item["_id"]}}, multi=False)
         return {"item_id": str(item["_id"])}
+
+    @access.token
+    @autoDescribeRoute(
+        Description("Downloads a file the pull job may read (job token).")
+        .param("jobId", "Job ID", paramType="path")
+        .param("fileId", "File ID", paramType="path")
+        .errorResponse("Invalid token, or not a file of this job", 403)
+        .errorResponse("Job not active", 409)
+    )
+    def downloadJobFile(self, jobId, fileId, params):
+        job, owner, target_folder = _reading_job(jobId)
+        file = File().load(fileId, force=True, exc=False) if ObjectId.is_valid(fileId) else None
+        item = Item().load(file["itemId"], force=True, exc=False) if file and file.get("itemId") else None
+        folder = Folder().load(item["folderId"], force=True, exc=False) if item else None
+        if target_folder:  # job sul bersaglio: tutto il suo sottoalbero
+            allowed = bool(folder) and _is_ancestor(target_folder, folder)
+        else:  # job di sessione: solo i file scelti dal server al lancio (kwargs)
+            allowed = str((file or {}).get("_id")) in _job_file_ids(job)
+        # READ ricontrollato adesso: il proprietario puo' averlo perso dopo il lancio
+        if not (allowed and folder and Folder().hasAccess(folder, user=owner, level=AccessType.READ)):
+            raise RestException("Not a file of this job", 403)
+        if file.get("linkUrl"):
+            raise RestException("Link files have no content", 400)
+        return File().download(file)
+
+    @access.token
+    @autoDescribeRoute(
+        Description("Lists one folder of the target of a pull job (job token).")
+        .param("jobId", "Job ID", paramType="path")
+        .param("folderId", "Folder inside the target; default: the target.", required=False, default="")
+        .errorResponse("The job has no target folder", 400)
+        .errorResponse("Invalid token, or folder outside the target", 403)
+        .errorResponse("Job not active", 409)
+    )
+    def listJobFolder(self, jobId, folderId, params):
+        _, owner, target_folder = _reading_job(jobId)
+        if not target_folder:
+            raise RestException("The job has no target folder", 400)
+        folder = target_folder
+        if folderId:
+            folder = Folder().load(folderId, force=True, exc=False) if ObjectId.is_valid(folderId) else None
+        if not (folder and _is_ancestor(target_folder, folder)
+                and Folder().hasAccess(folder, user=owner, level=AccessType.READ)):
+            raise RestException("Folder not readable by this job", 403)
+        items = [i["_id"] for i in Folder().childItems(folder, fields=["_id"])]
+        return {
+            "folders": [{"_id": str(f["_id"]), "name": f["name"]}
+                        for f in Folder().childFolders(folder, "folder", user=owner)],
+            "files": [{"_id": str(f["_id"]), "name": f["name"], "link": bool(f.get("linkUrl"))}
+                      for f in File().find({"itemId": {"$in": items}}, sort=[("name", 1)])],
+        }
+
+    @access.token
+    @autoDescribeRoute(
+        Description("A worker that is shutting down gives its job back (job token).")
+        .param("jobId", "Job ID", paramType="path")
+        .errorResponse("Invalid token", 403)
+        .errorResponse("Job not running", 409)
+    )
+    def releaseJob(self, jobId, params):
+        release_job(_running_pull_job(jobId))
+        return {}
 
     @access.token
     @autoDescribeRoute(
@@ -1946,8 +2073,10 @@ class DiademaResource(Resource):
                                        _TREE_BIDSIGNORE if kwargs.get("tree") else _BIDSIGNORE)
         except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
             logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"], type(e).__name__)
-        # con l'albero non caricato per intero (tree_uploaded false) i file vecchi restano
-        if kwargs.get("tree") and not kwargs.get("resume") and results.get("tree_uploaded") is True:
+        # con l'albero non caricato per intero (tree_uploaded false) i file vecchi restano;
+        # results.files (tree False) arriva qui solo a upload completato
+        if kwargs.get("tree") is False or (
+                kwargs.get("tree") and not kwargs.get("resume") and results.get("tree_uploaded") is True):
             try:
                 _prune_tree(job, folder, tool)
             except Exception as e:  # i risultati restano validi

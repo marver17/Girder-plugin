@@ -23,6 +23,7 @@ from girder.models.setting import Setting
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
+from girder_bids_hive import rest
 from girder_bids_hive.manifest import validate_manifest
 from girder_bids_hive.settings import PluginSettings
 
@@ -306,12 +307,12 @@ def test_negative_numbers_only_after_an_option(command, ok):
             validate_manifest(m, TOOL)
 
 
-def test_generic_params_are_not_checked_for_celery_tools(server, owner, mri_session, no_dispatch):
-    """Un manifest approvato per un tool Celery non tocca il suo lancio."""
+def test_generic_params_are_not_checked_for_celery_tools(server, owner, mri_session, no_dispatch, monkeypatch):
+    """Ripiego Celery di mriqc (`pull: False`): il manifest approvato non tocca il suo lancio."""
     ses, _ = mri_session
-    Setting().set(PluginSettings.TOOL_MANIFESTS,
-                  {"lstai": {**copy.deepcopy(TOY), "tool": "lstai"}})
-    resp = _run(server, owner, ses, tool="lstai", n_iter="99")
+    monkeypatch.setitem(rest._TOOL_CONFIG, "mriqc", {**rest._TOOL_CONFIG["mriqc"], "pull": False})
+    Setting().set(PluginSettings.TOOL_MANIFESTS, {"mriqc": {**copy.deepcopy(TOY), "tool": "mriqc"}})
+    resp = _run(server, owner, ses, tool="mriqc", n_iter="99")
     assert resp.status == "200 OK", resp.json
 
 

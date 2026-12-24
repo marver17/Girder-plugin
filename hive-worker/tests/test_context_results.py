@@ -15,7 +15,7 @@ CONTRATTO
 
 import pytest
 
-from conftest import ERROR, SUCCESS, DATA_TOKEN, JOB_TOKEN
+from conftest import ERROR, SUCCESS, JOB_TOKEN
 
 
 def _dw():
@@ -26,8 +26,7 @@ def _dw():
 
 def _ctx(tmp_path, jid="j1"):
     dw = _dw()
-    return dw.Context("http://girder.test/api/v1", {"_id": jid}, f"{JOB_TOKEN}-{jid}",
-                      f"{DATA_TOKEN}-{jid}", str(tmp_path))
+    return dw.Context("http://girder.test/api/v1", {"_id": jid}, f"{JOB_TOKEN}-{jid}", str(tmp_path))
 
 
 @pytest.fixture
@@ -46,7 +45,7 @@ def test_upload_derivative_usa_job_token_e_corpo_grezzo(girder, ctx, tmp_path):
     f.write_bytes(b'{"snr": 1.5}')
     item_id = ctx.upload_derivative(str(f), "anat")
     (d,) = girder.derivatives
-    assert d["token"] == f"{JOB_TOKEN}-j1" and d["token"] != f"{DATA_TOKEN}-j1"
+    assert d["token"] == f"{JOB_TOKEN}-j1"
     assert (d["job"], d["name"], d["datatype"]) == ("j1", "sintetico_T1w.json", "anat")
     assert d["body"] == b'{"snr": 1.5}'
     assert d["content_type"] == "application/octet-stream"
@@ -203,7 +202,7 @@ def test_job_su_bersaglio_usa_le_rotte_target(girder, tmp_path):
 
     girder.rsps.add_callback(responses.POST, re.compile(r".*/bids_hive/job/t1/target/.*"), _cb)
     job = {"_id": "t1", "kwargs": {"tool_id": "bids-validator", "target": {"folder_id": "f"}}}
-    ctx = dw.Context("http://girder.test/api/v1", job, f"{JOB_TOKEN}-t1", f"{DATA_TOKEN}-t1", str(tmp_path))
+    ctx = dw.Context("http://girder.test/api/v1", job, f"{JOB_TOKEN}-t1", str(tmp_path))
     report = tmp_path / "report.json"
     report.write_text("{}")
     assert ctx.upload_target_file(str(report), "reports") == "i1"

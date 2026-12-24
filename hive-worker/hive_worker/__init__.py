@@ -2,6 +2,7 @@
 
 Girder conosce il worker solo per URL (setting `diadema.workers`) e lo autentica col secret
 condiviso (`WORKER_SECRET`, header `X-Diadema-Worker-Secret`). Un job alla volta: 409 se occupato.
+Con `WORKER_MODE=pull` (macchine remote, F1.i) non ascolta: chiede i job a Girder (`poll`).
 Il log del job (fasi, output del tool, causa dell'errore) lo vedono proprietario e admin; il log
 completo del tool e' caricato tra i derivati della sessione (lo legge chi ha READ sul dataset, che
 vede gia' le stesse etichette). Il log va sempre nel corpo dei PUT, mai nella query string.
@@ -10,16 +11,25 @@ Contratto: `tests/test_worker.py`. Dipende da `girder_client`, PyYAML (manifest)
 """
 
 import hmac
+import ipaddress
 import json
 import logging
 import os
+import random
 import re
 import shutil
+import signal
+import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
+from pathlib import Path
+from urllib.parse import urlparse
 
 import girder_client
+import requests
 
 log = logging.getLogger("hive_worker")
 
@@ -38,8 +48,10 @@ _SECRET_NAME = re.compile(r"SECRET|TOKEN|KEY|PASSWORD|^GIRDER_", re.IGNORECASE)
 
 def clean_env():
     """Ambiente dei sottoprocessi: senza segreti del worker ne' GIRDER_*. I tool lo scrivono nei loro
-    file (es. scripts/recon-all.env di recon-all), che finiscono tra i derivati leggibili da chi ha READ."""
-    return {k: v for k, v in os.environ.items() if not _SECRET_NAME.search(k)}
+    file (es. scripts/recon-all.env di recon-all), che finiscono tra i derivati leggibili da chi ha READ.
+    Senza PWD/OLDPWD: sono quelli del worker (es. /root della base FreeSurfer, illeggibile) e tcsh li usa
+    al posto della cartella vera del sottoprocesso ("/root: Permission denied.")."""
+    return {k: v for k, v in os.environ.items() if not _SECRET_NAME.search(k) and k not in ("PWD", "OLDPWD")}
 
 
 def register(tool_id):
@@ -53,17 +65,16 @@ def register(tool_id):
 
 
 class Context:
-    """Passato a `run`: client dati, progresso/heartbeat, cancellazione, cartella temporanea."""
+    """Passato a `run`: lettura dei file del job, progresso/heartbeat, cancellazione, cartella temporanea.
+    Tutto col job token: il worker non ha token del proprietario."""
 
     class Cancelled(Exception):
         """Il server ha rifiutato (401/409) un upload o i risultati: job cancellato, non e' un errore."""
 
-    def __init__(self, api_url, job, job_token, data_token, tmpdir):
+    def __init__(self, api_url, job, job_token, tmpdir):
         self._id = job["_id"]
         self._jobgc = girder_client.GirderClient(apiUrl=api_url)
         self._jobgc.setToken(job_token)
-        self.gc = girder_client.GirderClient(apiUrl=api_url)
-        self.gc.setToken(data_token)
         self.tmpdir = tmpdir
         self._cancelled = False
         self._stop = threading.Event()
@@ -170,10 +181,28 @@ class Context:
             self._call("get")
         return self._cancelled
 
-    def _post(self, path, **kw):
-        """POST col job token; 401 (token revocato) o 409 con job CANCELED => Cancelled."""
+    def download(self, file_id):
+        """Iteratore sui byte di un file che il job puo' leggere."""
+        return self._job_route("get", f"file/{file_id}", jsonResp=False, stream=True).iter_content(1 << 16)
+
+    def list_folder(self, folder_id):
+        """Job su un bersaglio: {"folders": [{_id, name}], "files": [{_id, name, link}]} di una cartella."""
+        return self._job_route("get", "files", parameters={"folderId": folder_id})
+
+    def release(self):
+        """Il worker si spegne: Girder rimette subito in coda il job, senza aspettare la lease."""
         try:
-            return self._jobgc.sendRestRequest("post", f"bids_hive/job/{self._id}/{path}", **kw)
+            self._job_route("post", "release")
+        except Exception as e:  # la lease scade comunque
+            log.warning("job %s: not released: %s", self._id, type(e).__name__)
+
+    def _post(self, path, **kw):
+        return self._job_route("post", path, **kw)
+
+    def _job_route(self, method, path, **kw):
+        """Rotte del job col job token; 401 (token revocato) o 409 con job CANCELED => Cancelled."""
+        try:
+            return self._jobgc.sendRestRequest(method, f"bids_hive/job/{self._id}/{path}", **kw)
         except girder_client.HttpError as e:
             if e.status == 409:  # anche una sessione rilanciata da' 409 col job ancora RUNNING: e' un errore
                 self._call("get")
@@ -258,7 +287,7 @@ def _upload_tool_log(ctx, tool, job):
 def _handle(api_url, claim):
     job = claim["job"]
     tool = (job.get("kwargs") or {}).get("tool_id")
-    ctx = Context(api_url, job, claim["jobToken"], claim["dataToken"], None)
+    ctx = Context(api_url, job, claim["jobToken"], None)
     try:
         ctx.tmpdir = tempfile.mkdtemp(prefix="diadema-")
         if tool not in TASKS:
@@ -272,6 +301,10 @@ def _handle(api_url, claim):
             ctx.stop_heartbeat()
         _upload_tool_log(ctx, tool, job)
         ctx.finish(SUCCESS)
+    except SystemExit:  # SIGTERM (vedi `_terminate`): il subprocess e' gia' stato fermato dal task
+        log.info("job %s tool %s released: worker terminating", job["_id"], tool)
+        ctx.release()
+        raise
     except Context.Cancelled:
         log.info("job %s tool %s cancelled", job["_id"], tool)
     except Exception as e:
@@ -287,6 +320,80 @@ def _handle(api_url, claim):
 
 
 MAX_BODY = 1_000_000
+
+
+def _offered():
+    """Manifest dei tool che questo processo esegue: {tool: manifest}."""
+    from hive_worker.runner import MANIFESTS  # qui: runner importa questo modulo
+
+    return {t: m for t, m in MANIFESTS.items() if t in TASKS}
+
+
+POLL_MIN, POLL_MAX = 2, 30  # secondi: attesa fra due claim a vuoto, raddoppia fino al massimo
+
+
+def poll(api_url, secret, max_jobs=0, max_idle=0, handle=None, ready_file=None):
+    """Modo pull: claim, esecuzione, di nuovo. `max_jobs`/`max_idle` (secondi) a 0 = senza limite.
+
+    Ritorna il codice d'uscita: 1 se si esce per inattivita' e l'ultimo claim era fallito.
+    """
+    handle = handle or _handle
+    # un processo ucciso (OOM) salta il finally di _handle: i dati di quel job non devono restare sul disco
+    # shortcut: presume una /tmp per worker (volume del contenitore, emptyDir del pod); due processi pull sullo
+    # stesso host senza contenitore si cancellerebbero il lavoro a vicenda: in quel caso usare un flock per cartella
+    for stale in Path(tempfile.gettempdir()).glob("diadema-*"):
+        shutil.rmtree(stale, ignore_errors=True)
+    try:
+        version = metadata.version("hive-worker")
+    except metadata.PackageNotFoundError:  # sorgente montato
+        version = "dev"
+    body = {"version": version, "tools": sorted(TASKS), "manifests": _offered()}
+    done, delay, idle_since = 0, POLL_MIN, time.monotonic()
+    while True:
+        claim, failed = None, False
+        try:
+            # certificato sempre verificato (REQUESTS_CA_BUNDLE per una CA interna); un redirect
+            # porterebbe il secret a un altro host
+            resp = requests.post(f"{api_url.rstrip('/')}/bids_hive/workers/claim", json=body,
+                                 headers={SECRET_HEADER: secret}, timeout=(10, 60), allow_redirects=False)
+            if resp.status_code != 200:
+                raise ValueError(f"HTTP {resp.status_code}")
+            data = resp.json()
+            claim = data if data["job"] else None
+        except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+            failed = True
+            log.warning("claim failed: %s", e if type(e) is ValueError else type(e).__name__)
+        if claim:
+            # sonda di prontezza del pod (k8s): pronto = ha un job; KEDA conta come "in attesa" i pod non pronti
+            # (pendingPodConditions: ["Ready"]) e non ne crea altri finche' la coda non e' scesa
+            if ready_file:
+                try:  # la prontezza non deve far perdere il job appena preso
+                    Path(ready_file).touch()
+                except OSError as e:
+                    log.warning("WORKER_READY_FILE not writable: %s", type(e).__name__)
+            handle(api_url, claim)
+            if ready_file:  # di nuovo "in attesa" tra un job e l'altro (WORKER_MAX_JOBS > 1)
+                Path(ready_file).unlink(missing_ok=True)
+            done += 1
+            if max_jobs and done >= max_jobs:
+                return 0
+            delay, idle_since = POLL_MIN, time.monotonic()
+            continue
+        if max_idle and time.monotonic() - idle_since >= max_idle:
+            log.info("no work for %s seconds, exiting", max_idle)
+            return int(failed)
+        time.sleep(delay * random.uniform(0.5, 1.5))  # jitter: le repliche non bussano insieme
+        delay = min(delay * 2, POLL_MAX)
+
+
+def _internal_host(host):
+    """Stessa regola di Girder (settings._internal_host): servizio Docker, Service Kubernetes, IP privato."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host or host.endswith((".svc", ".svc.cluster.local"))
+    # 6to4 e Teredo risultano "privati" ma incapsulano indirizzi pubblici
+    return ip.is_private and getattr(ip, "sixtofour", None) is None and getattr(ip, "teredo", None) is None
 
 
 def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
@@ -314,9 +421,9 @@ def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
                 return self._reply(404, {"message": "not found"})
             if not self._authorized():
                 return
-            from hive_worker.runner import MANIFESTS, digest  # qui: runner importa questo modulo
+            from hive_worker.runner import digest
 
-            offered = {t: m for t, m in MANIFESTS.items() if t in TASKS}
+            offered = _offered()
             if self.path == "/manifest":
                 return self._reply(200, offered)
             # impronte dei manifest: Girder consegna un tool solo se coincide con quella approvata
@@ -333,7 +440,7 @@ def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
                 if not 0 < size <= MAX_BODY:
                     raise ValueError("size")
                 claim = json.loads(self.rfile.read(size))
-                if not (claim["job"]["_id"] and claim["jobToken"] and claim["dataToken"]):
+                if not (claim["job"]["_id"] and claim["jobToken"]):
                     raise ValueError("payload")
             except (ValueError, KeyError, TypeError):
                 return self._reply(400, {"message": "invalid job"})
@@ -355,10 +462,31 @@ def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
     return ThreadingHTTPServer((host, port), Handler)
 
 
+def _terminate(*_):
+    """SIGTERM in modo pull: si esce, cancellando la cartella del job (dati paziente) e restituendolo."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # un secondo segnale non deve interrompere il rilascio
+    sys.exit(143)
+
+
 def main(argv=None):
     api_url, secret = os.environ.get("GIRDER_API_URL"), os.environ.get("WORKER_SECRET", "")
     if not api_url or len(secret) < 32:
         log.error("missing configuration: GIRDER_API_URL and WORKER_SECRET (at least 32 characters)")
+        return 2
+    mode = os.environ.get("WORKER_MODE") or "push"
+    if mode == "pull":
+        url = urlparse(api_url)
+        if not (url.scheme == "https" and url.hostname
+                or url.scheme == "http" and url.hostname and _internal_host(url.hostname)):
+            log.error("GIRDER_API_URL must be https (plain http only for internal hosts)")
+            return 2
+        signal.signal(signal.SIGTERM, _terminate)  # come PID 1 sarebbe altrimenti ignorato
+        log.info("pull mode, tools: %s", ",".join(sorted(TASKS)))
+        return poll(api_url, secret, max_jobs=int(os.environ.get("WORKER_MAX_JOBS") or 0),
+                    max_idle=int(os.environ.get("WORKER_MAX_IDLE") or 0),
+                    ready_file=os.environ.get("WORKER_READY_FILE") or None)
+    if mode != "push":
+        log.error("WORKER_MODE must be push or pull")
         return 2
     server = make_server(api_url, secret, int(os.environ.get("WORKER_PORT", "8000")))
     log.info("listening on port %s, tools: %s", server.server_address[1], ",".join(sorted(TASKS)))

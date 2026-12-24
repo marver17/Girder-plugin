@@ -1,0 +1,108 @@
+# (c) Kubernetes, scalato a zero: un Job (un pod, un job) per ogni job in coda su Girder.
+# Richiede KEDA. Campi dello scaler: https://keda.sh/docs/latest/scalers/metrics-api/
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: hive-worker
+  namespace: hive-worker
+spec:
+  jobTargetRef:
+    parallelism: 1
+    completions: 1
+    backoffLimit: 0
+    activeDeadlineSeconds: 86400  # oltre il timeout massimo dei manifest (82800 s) + 1 h per download e upload: sotto, un job lungo verrebbe rilanciato fino a esaurire i tentativi
+    template:
+      metadata:
+        labels:
+          app: hive-worker
+      spec:
+        restartPolicy: Never
+        automountServiceAccountToken: false
+        terminationGracePeriodSeconds: 60  # SIGTERM: ferma il tool e restituisce il job
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000  # utente "mriqc" dell'immagine (USER non numerico)
+          runAsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+          - name: hive-worker
+            # costruita con hive-worker/mriqc.Dockerfile e pubblicata sul proprio registry
+            image: registry.example.org/hive-mriqc-worker:26.1.1
+            env:
+              - name: WORKER_MODE
+                value: pull
+              - name: GIRDER_API_URL
+                value: https://girder.example.org/api/v1
+              - name: WORKER_TOOLS
+                value: mriqc,mriqc-group
+              - name: WORKER_MAX_JOBS  # il pod termina dopo un job
+                value: "1"
+              - name: WORKER_MAX_IDLE  # o dopo 2 minuti a vuoto
+                value: "120"
+              - name: WORKER_READY_FILE  # creato al claim: il pod e' "Ready" solo quando ha un job
+                value: /tmp/claimed
+              - name: WORKER_SECRET
+                valueFrom:
+                  secretKeyRef:
+                    name: hive-worker
+                    key: WORKER_SECRET
+            readinessProbe:
+              exec:
+                command: ["test", "-f", "/tmp/claimed"]
+              periodSeconds: 5
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            volumeMounts:
+              - {name: tmp, mountPath: /tmp}  # cartella di lavoro dei job
+              - {name: mriqc-cache, mountPath: /home/mriqc/.cache/mriqc}
+            resources:  # MRIQC su un T1w clinico: con 8Gi di limite va in OOM
+              requests:
+                cpu: "2"
+                memory: 6Gi
+                ephemeral-storage: 5Gi
+              limits:
+                cpu: "4"
+                memory: 16Gi
+                ephemeral-storage: 20Gi
+        volumes:
+          - name: tmp
+            emptyDir: {sizeLimit: 15Gi}
+          - name: mriqc-cache
+            emptyDir: {sizeLimit: 1Gi}
+  pollingInterval: 30
+  maxReplicaCount: 3
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  scalingStrategy:
+    # la coda conta solo i QUEUED (un job preso non c'e' piu'): e' il caso di "accurate"
+    strategy: accurate
+    # un pod partito ma senza claim conta come "in attesa": senza, KEDA vedrebbe la coda ancora piena e
+    # creerebbe pod in piu' (la coda scende solo al claim)
+    pendingPodConditions: ["Ready"]
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: https://girder.example.org/api/v1/bids_hive/workers/queue
+        format: json
+        valueLocation: queued
+        targetValue: "1"
+        authMode: apiKey
+        method: header
+        keyParamName: X-Diadema-Worker-Secret
+      authenticationRef:
+        name: hive-worker-queue
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: hive-worker-queue
+  namespace: hive-worker
+spec:
+  secretTargetRef:
+    - parameter: apiKey
+      name: hive-worker
+      key: WORKER_SECRET

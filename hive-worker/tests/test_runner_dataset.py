@@ -52,24 +52,26 @@ class FakeGC:
                     self.files[iid].append({"_id": file_id, "name": fname, **({"linkUrl": "x"} if data is None else {})})
                     self.content[file_id] = data
 
-    def listFolder(self, fid, parentFolderType="folder"):
-        return iter(self.folders[fid])
-
-    def listItem(self, fid):
-        return iter(self.items[fid])
-
-    def listFile(self, iid):
-        return iter(self.files[iid])
-
     def downloadFileAsIterator(self, file_id):
         yield self.content[file_id]
 
 
 class FakeCtx:
+    """Le due letture del job (`list_folder`, `download`) sopra l'albero finto."""
+
     def __init__(self, tmp_path, gc):
         self.tmpdir, self.gc = str(tmp_path / "job"), gc
+
         Path(self.tmpdir).mkdir()
         self.uploads, self.logs, self.tool_log = [], [], None
+
+    def list_folder(self, fid):
+        return {"folders": self.gc.folders[fid],
+                "files": [{"_id": f["_id"], "name": f["name"], "link": "linkUrl" in f}
+                          for item in self.gc.items[fid] for f in self.gc.files[item["_id"]]]}
+
+    def download(self, file_id):
+        yield from self.gc.downloadFileAsIterator(file_id)
 
     def progress(self, *a):
         pass

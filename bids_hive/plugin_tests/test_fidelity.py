@@ -187,7 +187,7 @@ def test_storico_con_read_senza_segreti_e_versione(server, admin, owner, outside
         assert entry["user"]["login"] == owner["login"] and entry["params"]["timeout"] == 600
         assert entry["tool_version"] == "MRIQC v1.2.3" and entry["status"]
         text = json.dumps(r.json)
-        assert claim["jobToken"] not in text and claim["dataToken"] not in text and "Token" not in text
+        assert claim["jobToken"] not in text and "Token" not in text
     assert history(outsider, ses).output_status.startswith(b"403")
     assert history(None, ses).output_status.startswith(b"401")
 

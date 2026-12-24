@@ -20,6 +20,7 @@ from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.setting import Setting
+from girder.models.token import Token
 from girder.models.user import User
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
@@ -290,11 +291,11 @@ OCTET = "application/octet-stream"
 
 @pytest.fixture
 def running(target, owner, fsAssetstore):
-    """Job sul bersaglio preso da un worker: (cartella, job, job token, token dati)."""
+    """Job sul bersaglio preso da un worker: (cartella, job, job token, token di un altro utente)."""
     folder = _dataset(owner)
     out = targets.launch(KIND, folder, TOOL, owner)
     payload = pull_jobs.claim_job([TOOL], worker="w1")
-    return folder, _job(out), payload["jobToken"], payload["dataToken"]
+    return folder, _job(out), payload["jobToken"], Token().createToken(owner)["_id"]
 
 
 def _file(server, job_id, token, name="report.json", dir="reports", body=b'{"issues": []}'):
@@ -372,8 +373,8 @@ def test_results_rejections_write_nothing(server, running, payload, code):
 
 
 def test_only_the_job_token_of_the_running_job(server, running, owner):
-    folder, job, token, data_token = running
-    assert _code(_file(server, job["_id"], data_token)) == 403  # token dati del proprietario
+    folder, job, token, user_token = running
+    assert _code(_file(server, job["_id"], user_token)) == 403  # token del proprietario
     resp = server.request(path=f"/bids_hive/job/{job['_id']}/target/results", method="POST", user=owner,
                           body=json.dumps({"results": {}}), type="application/json", exception=True)
     assert _code(resp) in (401, 403)

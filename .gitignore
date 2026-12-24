@@ -402,3 +402,6 @@ vite.config.ts.timestamp-*
 freesurfer-worker/license.txt
 deploy/testing/license.txt
 deploy/full/license.txt
+
+# secret dei worker remoti (copia di secret.example.yaml)
+deploy/remote-worker/k8s/secret.yaml

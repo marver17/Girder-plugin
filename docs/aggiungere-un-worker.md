@@ -1,0 +1,141 @@
+# Aggiungere un worker BIDS Hive
+
+Un worker e' l'immagine di un tool (`hive-worker/`) registrata in *Admin → Plugins → BIDS Hive → Workers*.
+Due modi, scelti per worker:
+
+| Modo (pagina admin) | Chi chiama | Quando | Serve al worker |
+|---|---|---|---|
+| **Girder delivers** (`push`, default) | Girder → worker | stessa rete Docker, stesso cluster, rete privata | URL raggiungibile da Girder, secret |
+| **Worker asks** (`pull`) | worker → Girder | altra macchina, altro cluster, dietro NAT | solo HTTPS in uscita verso Girder, secret |
+
+In pull non servono VPN ne' porte in ingresso: il worker verifica il certificato di Girder e si autentica col
+secret nell'header `X-Diadema-Worker-Secret`; per ogni job riceve un solo token, valido per quel job.
+Col job token, finche' il job e' in esecuzione, il worker legge solo i file che il server ha scelto per quel
+job (input, sidecar e metadati ereditati; per i tool sul dataset, l'albero della cartella bersaglio) e scrive
+progresso, log e risultati. Non riceve alcun token del proprietario. La macchina vede comunque le immagini dei
+pazienti dei job che esegue: registrare solo macchine fidate.
+
+## Variabili del worker
+
+| Variabile | Significato |
+|---|---|
+| `GIRDER_API_URL` | URL con `/api/v1`. In pull deve essere `https`; `http` solo per host interni |
+| `WORKER_SECRET` | secret generato dalla pagina admin (almeno 32 caratteri) |
+| `WORKER_TOOLS` | tool offerti, separati da virgola (vuoto = tutti quelli dell'immagine) |
+| `WORKER_MODE` | `push` (default) o `pull` |
+| `WORKER_MAX_JOBS` | pull: esce dopo N job (0 = mai) |
+| `WORKER_MAX_IDLE` | pull: esce dopo N secondi senza lavoro (0 = mai) |
+| `REQUESTS_CA_BUNDLE` | CA interna con cui verificare Girder |
+| `WORKER_READY_FILE` | pull: file creato al claim, per la sonda di prontezza del pod (vedi Kubernetes) |
+
+## Passi comuni
+
+1. Pagina admin, Workers: *Add worker*, nome, modo, tool; **Save**. Copiare il secret.
+2. Avviare il worker (sotto).
+3. **Test** (push) o **Last contact** (pull): tool e manifest offerti. **Approve** i manifest.
+
+Revoca: deselezionare *Enabled*, rimuovere il worker o *Regenerate*, poi Save. Per un worker pull vale
+subito anche per i job in esecuzione: il loro token e' cancellato e tornano in coda (o in errore, se i
+tentativi sono esauriti). Per un worker push i job gia' consegnati finiscono: annullarli se serve.
+
+Aggiornamento: Girder e le immagini dei worker vanno aggiornati insieme. Un worker precedente rifiuta i job
+(aspetta un token che non viene piu' inviato) e i job restano in coda.
+
+## (a) Docker sulla stessa rete (push)
+
+```bash
+GIRDER_NETWORK=girder-dev-network WORKER_SECRET=... \
+    docker compose -f deploy/remote-worker/compose.push.yml up -d --build
+```
+URL da registrare: `http://hive-mriqc-push:8000`.
+
+## (b) Docker su un'altra macchina (pull)
+
+```bash
+GIRDER_API_URL=https://girder.example.org/api/v1 WORKER_SECRET=... \
+    docker compose -f deploy/remote-worker/compose.pull.yml up -d --build
+```
+Il filesystem del container e' in sola lettura (scrivibili solo `/tmp` e la cache di MRIQC).
+Con la CA interna di `deploy/full`, montare `ca.crt` e impostare `REQUESTS_CA_BUNDLE` (righe commentate nel file);
+il nome host pubblico deve essere nel certificato del server.
+
+## (c) Kubernetes
+
+Costruire e pubblicare l'immagine (`docker build -f hive-worker/mriqc.Dockerfile .`), poi in
+`deploy/remote-worker/k8s/` sostituire `girder.example.org`, `registry.example.org` e l'IP della NetworkPolicy.
+
+```bash
+kubectl apply -f namespace.yaml -f networkpolicy.yaml
+cp secret.example.yaml secret.yaml   # incollare il secret; il file e' ignorato da git
+kubectl apply -f secret.yaml
+kubectl apply -f scaledjob.yaml      # con KEDA: da zero a maxReplicaCount pod
+# oppure: kubectl apply -f deployment.yaml   (repliche sempre accese)
+```
+
+KEDA legge `GET /bids_hive/workers/queue` (`{"queued": n}`) col secret del worker. Il suo operatore deve
+raggiungere Girder e fidarsi del certificato; con una CA interna va configurata anche in KEDA (cartella
+`/custom/ca` dell'operatore, oppure `authMode: "apiKey,tls"` con il parametro `ca`; non provato).
+
+**Primo contatto con KEDA:** senza job in coda non parte nessun pod, quindi la pagina admin non ha ancora
+manifest da approvare. Per i tool che richiedono l'approvazione avviare un pod a mano una volta
+(`kubectl create job --from=...` non vale per gli ScaledJob: usare `deployment.yaml`, o un `docker run` con
+`WORKER_MODE=pull` e `WORKER_MAX_IDLE=30`), poi Approve. Vale anche dopo un aggiornamento dell'immagine che
+cambia il manifest.
+
+Piu' repliche condividono una sola registrazione (nome e secret); ogni processo esegue un job alla volta.
+Un pod fermato con SIGTERM (drain, scale down) restituisce subito il job (le prime 3 volte non consuma un
+tentativo). Un pod che muore senza SIGTERM lascia il job RUNNING: allo scadere della lease (5 minuti) torna in
+coda (max 3 tentativi).
+
+La coda conta solo i job che il worker puo' prendere secondo il suo ultimo contatto (tool dichiarati e manifest
+approvato). Prima del primo contatto conta tutti i tool assegnati, per far partire il primo pod. Se dopo un
+aggiornamento dell'immagine la coda resta a 0, avviare un pod a mano e approvare il manifest. Con repliche di
+immagini diverse sulla stessa registrazione vale l'ultima che ha chiamato.
+
+**Copie in piu' e prontezza.** La coda scende solo quando un pod fa il claim, qualche secondo dopo essere
+partito: in quella finestra KEDA vedrebbe la coda ancora piena e creerebbe altri pod. `scaledjob.yaml` lo evita
+con `WORKER_READY_FILE`, una `readinessProbe` sul file e `pendingPodConditions: ["Ready"]`: un pod senza job
+conta come "in attesa". Prova su minikube (massimo 10 pod, raffiche da 3 job): senza 1 raffica su 5 con 3 pod
+in piu', con 0 su 5.
+
+## Risorse e autoscaling
+
+Tre livelli, ognuno deciso in un posto solo.
+
+1. **Il tool dentro il pod: il worker.** CPU e memoria del contenitore si leggono dai cgroup
+   (`hive_worker/limits.py`): un parametro del manifest con `limit: cpus` o `limit: memory_gb` (es. `nprocs` e
+   `mem_gb` di MRIQC, `openmp` di FreeSurfer, `threads` di LST-AI) vale la risorsa del contenitore se vuoto e non
+   la supera se indicato (memoria: 90% del limite). Senza, MRIQC in un pod da 4 CPU e 10 GiB su minikube ha usato
+   16 processi e visto 30 GB; con, 4 processi e 9 GB.
+2. **Quanti pod e di che taglia: il deploy.** Uno ScaledJob per classe di risorse, ognuno registrato in Girder
+   come worker pull con i suoi tool: la coda di ogni registrazione conta solo i job dei suoi tool. Esempio di
+   classe GPU (LST-AI), da aggiungere a una copia di `scaledjob.yaml`:
+
+   ```yaml
+   nodeSelector: {gpu: "true"}                 # etichetta del gruppo di nodi GPU
+   tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
+   resources:
+     limits: {nvidia.com/gpu: 1, cpu: "8", memory: 16Gi}
+   ```
+3. **Quante macchine: il cluster.** Cluster Autoscaler o Karpenter aggiungono nodi quando ci sono pod in attesa
+   per mancanza di risorse e li tolgono a vuoto (un gruppo GPU puo' scendere a zero). Tetti: `maxReplicaCount`
+   per classe, una `ResourceQuota` sul namespace, una `PriorityClass` per non scalzare altri carichi:
+
+   ```yaml
+   apiVersion: v1
+   kind: ResourceQuota
+   metadata: {name: hive-worker, namespace: hive-worker}
+   spec:
+     hard: {limits.cpu: "32", limits.memory: 128Gi, requests.nvidia.com/gpu: "2"}
+   ```
+
+Docker senza Kubernetes: niente autoscaling, N repliche del worker pull (`--scale`); ogni replica usa il proprio
+volume `/tmp` e il limite di `compose.pull.yml` (`WORKER_CPUS`, `WORKER_MEMORY`).
+
+Senza un limite nel cgroup del contenitore il worker ricade sulle risorse della macchina: un pod con sole
+`requests`, i limiti a livello di pod (pod-level resources, invisibili dal contenitore) o un compose senza
+`cpus`/`mem_limit`. Mettere sempre `limits` sul contenitore del worker.
+
+Limite noto: lo stesso tool su classi di taglia diversa non sceglie la classe in base all'input (Girder non
+conosce le risorse richieste da un job). Se servira' (worker eterogenei per lo stesso tool, OOM con input
+grandi), il passo successivo e' un blocco `resources` nel manifest e la capacita' dichiarata dal worker al claim.

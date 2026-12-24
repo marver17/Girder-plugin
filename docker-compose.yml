@@ -245,6 +245,34 @@ services:
       - freesurfer_hive_subjects:/data/subjects
     restart: on-failure:5
 
+  # BIDS Hive – worker LST-AI push (lst dal manifest). Nel profilo "lstai" (immagine di diversi GB):
+  # docker compose --profile lstai up -d --build lstai-hive-worker
+  # Registrarlo nella pagina admin con URL http://lstai-hive-worker:8000 e tool lstai, copiare il secret in
+  # LSTAI_WORKER_SECRET, poi Test e Approve.
+  lstai-hive-worker:
+    profiles: [lstai]
+    build:
+      context: .
+      dockerfile: lst-worker/Dockerfile.push
+    container_name: girder-lstai-hive-worker
+    networks:
+      - girder-dev-net
+    depends_on:
+      - girder
+    environment:
+      - GIRDER_API_URL=http://girder:8080/api/v1
+      - WORKER_SECRET=${LSTAI_WORKER_SECRET:-}
+    shm_size: 2gb # nnU-Net usa la memoria condivisa fra processi
+    restart: on-failure:5
+    # GPU NVIDIA: decommentare e lanciare con Device = 0.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
   # DIADEMA – FreeSurfer worker (freesurfer/freesurfer:8.1.0, coda freesurfer)
   diadema-freesurfer-worker:
     build:

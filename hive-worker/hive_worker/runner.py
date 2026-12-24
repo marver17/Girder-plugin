@@ -6,6 +6,7 @@ Stesse regole di `mriqc.py`: solo ID nei log del processo, output del tool nel l
 derivati, nessun processo orfano su timeout/cancellazione/errore.
 """
 
+import csv
 import fnmatch
 import functools
 import gzip
@@ -23,8 +24,9 @@ from pathlib import Path
 
 import yaml
 
-from hive_worker import TASKS, clean_env, freesurfer_stats
+from hive_worker import TASKS, clean_env, freesurfer_stats, limits, lstai_results
 from hive_worker.mriqc import (
+    _fetch,
     download_metadata,
     input_stem,
     kill_proc,
@@ -53,6 +55,7 @@ _CLI = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _FLAG = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*")
 _TREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # come Girder (rest._TREE_NAME_RE)
 TREE_MAX_DEPTH = 6  # cartelle dentro quella del soggetto
+_SOURCE = re.compile(r"sub-[A-Za-z0-9]+/(ses-[A-Za-z0-9]+/)?[a-z]+/[A-Za-z0-9_-]+\.nii(\.gz)?")
 MAX_FILE_BYTES = 100 * 1024 * 1024  # limite dei derivati di Girder
 
 
@@ -95,6 +98,9 @@ def summarize_bids_validator(report, version):
 
 SUMMARIES = {"bids_validator": summarize_bids_validator}
 TREE_SUMMARIES = {"freesurfer_stats": freesurfer_stats.collect}
+FILE_SUMMARIES = {"lstai_lesions": lstai_results.collect}
+DISCLAIMER = "Research result, not a diagnosis."
+_OUTPUT_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}\.(nii\.gz|tsv)")  # in coda a sub-<pl>_ses-<sl>_
 
 
 def _is_flag(spec):
@@ -128,13 +134,29 @@ def _param_args(manifest, sent):
             for name, spec in _generic_params(manifest).items()}
 
 
-def _flag_args(manifest, sent):
+def _within_limits(spec, value):
+    """`limit: cpus|memory_gb`: senza valore vale la risorsa del contenitore, con un valore non la supera."""
+    if spec.get("limit") not in ("cpus", "memory_gb") or isinstance(value, bool) or (
+            value is not None and not (isinstance(value, (int, float)) and spec["min"] <= value <= spec["max"])):
+        return value  # un valore non valido resta tale: lo rifiuta _text, non lo si corregge in silenzio
+    found = limits.cpus() if spec["limit"] == "cpus" else limits.memory_gb()
+    if found is None:
+        return value
+    found = max(spec["min"], min(found, spec["max"]))
+    if spec["type"] == "integer":
+        found = int(found)
+    return found if value is None else min(value, found)
+
+
+def _flag_args(manifest, sent, ctx=None):
     """Argomenti dei parametri a flag, nell'ordine del manifest."""
     out = []
     for name, spec in (manifest.get("params") or {}).items():
         if name in ("modality", "timeout") or not _is_flag(spec):
             continue
-        value = sent.get(name, spec.get("default"))
+        value = _within_limits(spec, sent.get(name, spec.get("default")))
+        if ctx and value != sent.get(name, spec.get("default")):  # riproducibilita': lo storico ha il valore chiesto
+            ctx.log(f"{name}: {sent.get(name, spec.get('default'))} -> {value} (worker container limit)\n")
         if value is None:  # optional assente
             continue
         if spec["type"] == "flags":
@@ -188,7 +210,13 @@ def load_manifests(directory=MANIFEST_DIR):
             out[m["tool"]] = m
             continue
         if mode == "roles":
-            if m["results"]["tree"].get("summary") not in (None, *TREE_SUMMARIES):
+            files = m["results"].get("files")
+            if files is not None:
+                if files.get("summary") not in (None, *FILE_SUMMARIES) or not all(
+                        _OUTPUT_NAME.fullmatch(o["name"]) and not o["path"].startswith("/") and ".." not in o["path"]
+                        for o in files["outputs"]):
+                    raise ValueError(f"{path.name}: invalid results.files")
+            elif m["results"]["tree"].get("summary") not in (None, *TREE_SUMMARIES):
                 raise ValueError(f"{path.name}: invalid results.tree")
             out[m["tool"]] = m
             continue
@@ -221,7 +249,7 @@ def install(manifests=None):
 def tool_version(cmd):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=clean_env())
-        return r.stdout.strip() or r.stderr.strip()
+        return (r.stdout.strip() or r.stderr.strip()) if r.returncode == 0 else "unknown"
     except Exception:
         return "unknown"
 
@@ -230,7 +258,7 @@ def _download_nifti(ctx, file_id, nii):
     """Il file in `nii` (.nii.gz), compresso se non lo era."""
     nii.parent.mkdir(parents=True, exist_ok=True)
     with open(nii, "wb") as f:
-        for chunk in ctx.gc.downloadFileAsIterator(file_id):
+        for chunk in ctx.download(file_id):
             f.write(chunk)
     with open(nii, "rb") as f:
         gz = f.read(2) == b"\x1f\x8b"
@@ -304,7 +332,8 @@ def _download_dataset(ctx, folder_id, dest, exclude, include=None):
     done, todo = 0, [(folder_id, Path(dest), "")]
     while todo:
         fid, path, rel = todo.pop()
-        for sub in ctx.gc.listFolder(fid, parentFolderType="folder"):
+        content = ctx.list_folder(fid)
+        for sub in content["folders"]:
             sub_rel = f"{rel}{sub['name']}"
             if not _safe_name(sub["name"]):
                 log.warning("folder %s has an unsafe name, skipped", sub["_id"])
@@ -312,22 +341,18 @@ def _download_dataset(ctx, folder_id, dest, exclude, include=None):
                 todo.append((sub["_id"], path / sub["name"], sub_rel + "/"))
         if ctx.cancelled():
             return done
-        for item in ctx.gc.listItem(fid):
-            for f in ctx.gc.listFile(item["_id"]):
-                target = path / f["name"]
-                if not _safe_name(f["name"]) or _excluded(f"{rel}{f['name']}", exclude) \
-                        or (include and not _excluded(f"{rel}{f['name']}", include)):
-                    continue
-                if f.get("linkUrl") or target.exists() or any(t[1] == target for t in todo):
-                    log.warning("file %s is a link, a duplicate or clashes with a folder, skipped", f["_id"])
-                    continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with open(target, "wb") as out:
-                    for chunk in ctx.gc.downloadFileAsIterator(f["_id"]):
-                        out.write(chunk)
-                done += 1
-                if done % 50 == 0:
-                    ctx.progress(10, 100, f"Downloading the dataset ({done} files)")
+        for f in content["files"]:
+            target = path / f["name"]
+            if not _safe_name(f["name"]) or _excluded(f"{rel}{f['name']}", exclude) \
+                    or (include and not _excluded(f"{rel}{f['name']}", include)):
+                continue
+            if f["link"] or target.exists() or any(t[1] == target for t in todo):
+                log.warning("file %s is a link, a duplicate or clashes with a folder, skipped", f["_id"])
+                continue
+            _fetch(ctx, f["_id"], target)
+            done += 1
+            if done % 50 == 0:
+                ctx.progress(10, 100, f"Downloading the dataset ({done} files)")
     return done
 
 
@@ -338,16 +363,13 @@ def _download_derivative(ctx, folder_id, pipeline, inp, out):
     dataset anche per il gruppo, ma legge solo gli IQM: le immagini non servono)."""
     fid = folder_id
     for name in ("derivatives", pipeline):
-        fid = next((f["_id"] for f in ctx.gc.listFolder(fid, parentFolderType="folder") if f["name"] == name), None)
+        fid = next((f["_id"] for f in ctx.list_folder(fid)["folders"] if f["name"] == name), None)
         if not fid:
             raise RuntimeError(f"No {pipeline} results in this dataset: rerun the sessions with MRIQC 26")
     _download_dataset(ctx, fid, out, [], include=["sub-*+iqms.parquet"])
-    for item in ctx.gc.listItem(folder_id):
-        for f in ctx.gc.listFile(item["_id"]):
-            if f["name"] == "dataset_description.json":
-                with open(inp / f["name"], "wb") as fh:
-                    for chunk in ctx.gc.downloadFileAsIterator(f["_id"]):
-                        fh.write(chunk)
+    for f in ctx.list_folder(folder_id)["files"]:
+        if f["name"] == "dataset_description.json":
+            _fetch(ctx, f["_id"], inp / f["name"])
     found = [p for p in out.glob("sub-*/**/sub-*+iqms.parquet") if p.parent.name in DATATYPES]
     for p in found:
         stub = inp / p.relative_to(out).parent / f"{p.stem.removesuffix('+iqms')}.nii.gz"
@@ -463,7 +485,8 @@ def _is_report(rel):
 def _run_tree(ctx, params, manifest, timeout):
     """Mode roles: un file per ruolo passato col suo flag; il risultato e' l'intera cartella del soggetto."""
     name, tool = manifest.get("name", manifest["tool"]), manifest["tool"]
-    inputs_spec, spec = manifest["inputs"], manifest["results"]["tree"]
+    inputs_spec, files_spec = manifest["inputs"], manifest["results"].get("files")
+    spec = manifest["results"].get("tree")
     pl, sl = params["participant_label"], params.get("session_label")
     session_id = str(params.get("session_id") or "")
     inputs = params.get("inputs") or []
@@ -475,12 +498,17 @@ def _run_tree(ctx, params, manifest, timeout):
         raise ValueError("invalid input")
     if len({it["role"] for it in inputs if inputs_spec["roles"][it["role"]].get("after")}) > 1:
         raise ValueError("only one of the pial surface inputs (T2 or FLAIR) can be used")
+    resume = inputs_spec.get("resume") or {}
     purge_subjects(session_id)
     sent = params.get("params") or {}
-    values, flags = _param_args(manifest, sent), _flag_args(manifest, sent)
-    resume = inputs_spec.get("resume") or {}
+    values, flags = _param_args(manifest, sent), _flag_args(manifest, sent, ctx)
     resuming = bool(set(flags) & set(resume.get("flags") or []))
     keep = sent.get("keep_subject_dir") is True
+    given = {it["role"] for it in inputs}
+    skipped_roles = resume.get("skip_roles") or [] if resuming else []
+    missing = [r for r, s in inputs_spec["roles"].items() if s.get("min") and r not in given | set(skipped_roles)]
+    if missing:
+        raise ValueError(f"missing input: {', '.join(missing)}")
 
     subject = f"sub-{pl}" + (f"_ses-{sl}" if sl else "")
     base = Path(ctx.tmpdir)
@@ -510,6 +538,8 @@ def _run_tree(ctx, params, manifest, timeout):
         d.mkdir(parents=True, exist_ok=True)
     if not resuming:
         shutil.rmtree(subject_dir, ignore_errors=True)  # recon-all rifiuta -i su un soggetto esistente
+    if files_spec:  # recon-all vuole crearsela; gli altri tool la trovano pronta
+        subject_dir.mkdir()
     done = oversize = False
     try:
         values.update({**{k: str(v) for k, v in dirs.items()}, "participant": str(pl),
@@ -517,6 +547,8 @@ def _run_tree(ctx, params, manifest, timeout):
         if not _run_command(ctx, manifest, values, timeout, args + flags):
             return None
         ctx.progress(80, 100, "Uploading the results")
+        if files_spec:
+            return _upload_files(ctx, params, manifest, subject_dir)
         version = tool_version(manifest["version_command"]) if manifest.get("version_command") else "unknown"
         summary = TREE_SUMMARIES[spec["summary"]](subject_dir) if spec.get("summary") else {}
         # recon-all puo' uscire con 0 senza aver prodotto nulla; le fasi intermedie non scrivono statistiche
@@ -566,6 +598,68 @@ def _run_tree(ctx, params, manifest, timeout):
             os.utime(subject_dir)  # la scadenza parte dall'ultimo uso
 
 
+def _upload_files(ctx, params, manifest, out_dir):
+    """results.files: gli output dichiarati, rinominati in BIDS-Derivatives e caricati in anat/. Prima si
+    controlla tutto (obbligatori e riassunto), poi si carica: un output inatteso non lascia derivati a meta'."""
+    name, tool, spec = manifest.get("name", manifest["tool"]), manifest["tool"], manifest["results"]["files"]
+    real_root = out_dir.resolve()
+    found = []
+    for output in spec["outputs"]:
+        path = out_dir / output["path"]
+        if path.is_file() and real_root in path.resolve().parents and path.stat().st_size <= MAX_FILE_BYTES:
+            found.append((output, path))
+        elif output.get("required"):
+            kind = "lesion statistics" if output["path"].endswith(".csv") else "output"
+            raise RuntimeError(f"{name} wrote no usable {kind} ({output['path']}): check the log")
+    summary = FILE_SUMMARIES[spec["summary"]](out_dir) if spec.get("summary") else {}
+    version = tool_version(manifest["version_command"]) if manifest.get("version_command") else "unknown"
+
+    pl, sl = params["participant_label"], params.get("session_label")
+    prefix = f"sub-{pl}_" + (f"ses-{sl}_" if sl else "")
+    dest = Path(ctx.tmpdir) / "derivatives"
+    dest.mkdir()
+    # input con il percorso BIDS mandato da Girder -> URI nei sidecar
+    sources = {it["role"]: f"bids:raw:{it['source']}" for it in params.get("inputs") or []
+               if _SOURCE.fullmatch(str(it.get("source", "")))}
+    space = {"SpatialReference": sources.get("flair", "orig"),
+             **({"Sources": list(sources.values())} if sources else {})}
+    staged = []
+    for output, path in found:
+        target = dest / f"{prefix}{output['name']}"
+        if target.suffix == ".tsv":
+            with open(path, newline="") as src, open(target, "w", newline="") as out:
+                csv.writer(out, delimiter="\t", lineterminator="\n").writerows(csv.reader(src))
+        else:
+            shutil.copyfile(path, target)
+        staged.append(target)
+        if target.name.endswith(".nii.gz"):  # sidecar: la maschera e' nello spazio della FLAIR di origine
+            stem = target.name[: -len(".nii.gz")]
+            sidecar = dest / f"{stem}.json"
+            # BIDS: per le maschere `Type` (Brain, Lesion, Face, ROI) e' raccomandato, dall'entita' label-
+            label = re.search(r"_label-([a-zA-Z0-9]+)_mask$", stem)
+            kind = {"brain": "Brain", "lesion": "Lesion", "face": "Face", "roi": "ROI"}.get(
+                label.group(1).lower()) if label else None
+            sidecar.write_text(json.dumps({"Description": f"{output.get('description', '')} {DISCLAIMER}".strip(),
+                                           **({"Type": kind} if kind else {}), **space}, indent=2) + "\n")
+            staged.append(sidecar)
+            if output.get("labels"):
+                table = dest / f"{stem}.tsv"
+                table.write_text("index\tname\n" + "".join(
+                    f"{i}\t{label}\n" for i, label in enumerate(output["labels"], 1)))
+                staged.append(table)
+    ids = [ctx.upload_derivative(str(p), "anat") for p in staged]
+    ctx.log(f"{len(ids)} derivatives uploaded\n")
+    inputs = params.get("inputs") or []
+    sent = params.get("params") or {}
+    results = {**summary, "timestamp": now_iso(), f"{tool}_version": version, "files_count": len(inputs),
+               "source_item_ids": [it["item_id"] for it in inputs], "derivative_item_ids": ids,
+               "message": DISCLAIMER}
+    if "threshold" in manifest["params"]:
+        results["threshold"] = sent.get("threshold", manifest["params"]["threshold"]["default"])
+    ctx.progress(95, 100, "Results uploaded")
+    return {"results": results, "items": {it["item_id"]: results for it in inputs}}
+
+
 def run_manifest(ctx, params, manifest, fallback=None):
     name, tool = manifest.get("name", manifest["tool"]), manifest["tool"]
     approved = params.get("manifest_digest")  # messo da Girder alla consegna, non al lancio
@@ -592,7 +686,7 @@ def run_manifest(ctx, params, manifest, fallback=None):
     if any(it["datatype"] not in DATATYPES for it in inputs):
         raise ValueError("invalid input")
     sent = params.get("params") or {}
-    param_args, flags = _param_args(manifest, sent), _flag_args(manifest, sent)
+    param_args, flags = _param_args(manifest, sent), _flag_args(manifest, sent, ctx)
     modalities = set(manifest["inputs"]["modalities"])
     for it in inputs:
         if it["modality"] not in modalities:

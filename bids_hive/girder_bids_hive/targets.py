@@ -9,7 +9,7 @@ plugin chiamante decide quali cartelle sono un bersaglio valido (`check`) e qual
 Il job e' un normale job `diadema_pull` senza `sessionFolderId`: lo stato sta in `folder.diadema.<tool>`
 della cartella bersaglio (stessi valori delle sessioni), lo scrive solo l'handler di questo modulo e
 nessun item viene toccato. Nei kwargs va il riferimento alla cartella, non la lista dei file: per un
-dataset intero supererebbe il limite del corpo del worker; il worker la percorre con il token dati.
+dataset intero supererebbe il limite del corpo del worker; il worker la percorre col job token (`bids_hive/job/:id/files`).
 """
 
 import json

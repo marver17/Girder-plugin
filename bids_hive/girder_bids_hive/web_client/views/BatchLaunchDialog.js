@@ -92,7 +92,7 @@ const BatchLaunchDialog = View.extend({
         }).fail((err) => {
             const msg = err?.responseJSON?.message || 'Failed to load the sessions';
             this.$('.g-batch-body').html(
-                `<div class="alert alert-danger" style="margin:15px;">${msg}</div>`
+                `<div class="alert alert-danger" style="margin:15px;">${esc(msg)}</div>`
             );
         });
     },
@@ -152,16 +152,16 @@ const BatchLaunchDialog = View.extend({
             const pending = isPending(t.status);
             return `
                 <tr class="g-batch-row" data-index="${i}"
-                    data-search="${((t.subject_label || '') + ' ' + (t.session_label || '')).toLowerCase()}"
-                    data-status="${t.status || ''}">
+                    data-search="${esc(((t.subject_label || '') + ' ' + (t.session_label || '')).toLowerCase())}"
+                    data-status="${esc(t.status || '')}">
                   <td style="width:32px;">
                     <input type="checkbox" class="g-batch-check"
-                           data-index="${i}" data-folder-id="${t.folder_id}"
+                           data-index="${i}" data-folder-id="${esc(t.folder_id)}"
                            ${this.selected.has(t.folder_id) ? 'checked' : ''}
                            ${pending ? 'disabled' : ''}>
                   </td>
-                  <td>${t.subject_label || '<span class="text-muted">—</span>'}</td>
-                  <td>${t.session_label || ''}</td>
+                  <td>${t.subject_label ? esc(t.subject_label) : '<span class="text-muted">—</span>'}</td>
+                  <td>${esc(t.session_label || '')}</td>
                   <td class="text-muted">${t.nifti_count} files</td>
                   <td>${badgeHtml(t.status) || '<span class="text-muted">—</span>'}</td>
                 </tr>`;
@@ -201,7 +201,7 @@ const BatchLaunchDialog = View.extend({
 
         const selectedList = this.targets
             .filter(t => this.selected.has(t.folder_id))
-            .map(t => `<li>${t.path || t.session_label}</li>`)
+            .map(t => `<li>${esc(t.path || t.session_label)}</li>`)
             .join('');
 
         return `

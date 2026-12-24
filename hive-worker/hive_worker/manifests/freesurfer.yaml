@@ -7,7 +7,7 @@
 # Niente testo libero in argv: un'opzione nuova di recon-all va aggiunta qui e il manifest riapprovato.
 # Flag verificati sul sorgente di recon-all dell'immagine freesurfer/freesurfer:8.1.0 (build 20250718-f30dfed).
 tool: freesurfer
-version: 1
+version: 2
 runner: generic
 cli: recon-all
 name: FreeSurfer
@@ -39,7 +39,8 @@ params:
     label: recon-all directive
     hint: "Stages after -autorecon1 need the subject kept on the worker (Keep subject folder)."
   hemi: {type: enum, values: [lh, rh], optional: true, flag: "-hemi", label: Hemisphere, hint: "Empty: both."}
-  openmp: {type: integer, default: 4, min: 1, max: 32, flag: "-openmp", label: OpenMP threads}
+  openmp: {type: integer, default: 4, min: 1, max: 32, flag: "-openmp", label: OpenMP threads, limit: cpus,
+           hint: "Capped at the CPUs of the worker container."}
   parallel: {type: boolean, default: false, flag: "-parallel", label: Process hemispheres in parallel}
   three_t: {type: boolean, default: false, flag: "-3T", label: 3T data}
   mprage: {type: boolean, default: false, flag: "-mprage", label: MP-RAGE protocol}

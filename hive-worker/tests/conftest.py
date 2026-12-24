@@ -7,8 +7,17 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 import responses
 
+from hive_worker import limits
+
+
+@pytest.fixture(autouse=True)
+def unknown_limits(monkeypatch):
+    """Test indipendenti dalla macchina: limiti del contenitore ignoti salvo dove un test li imposta."""
+    monkeypatch.setattr(limits, "cpus", lambda root=None: None)
+    monkeypatch.setattr(limits, "memory_gb", lambda root=None: None)
+
 API = "http://girder.test/api/v1"
-SESSION, JOB_TOKEN, DATA_TOKEN = "tok-session", "tok-job", "tok-data"
+SESSION, JOB_TOKEN = "tok-session", "tok-job"
 QUEUED, RUNNING, SUCCESS, ERROR, CANCELED = 1, 2, 3, 4, 5
 
 
@@ -19,7 +28,6 @@ class FakeGirder:
         self.puts = []  # PUT /job/:id: {"id", "token", "params"}
         self.put_queries = []  # query string dei PUT: deve restare vuota (log nel corpo)
         self.gets = []  # GET /job/:id: {"id", "token"}
-        self.data_calls = []  # token usato su GET /item/...
         self.queue = []  # job da consegnare, in ordine
         self.status = {}  # job id -> stato lato server
         self.lease_renewals = []  # job id: PUT che in girder_jobs rinnovano la lease
@@ -29,6 +37,7 @@ class FakeGirder:
         self.files = {}  # file id -> contenuto (bytes) servito da GET /file/:id/download
         self.download_status = {}  # file id -> codice HTTP di errore al download
         self.downloads = []  # {"id", "token"} per ogni download
+        self.releases = []  # {"job", "token"}
         self.derivatives = []  # POST .../derivative: {"job", "token", "name", "datatype", "body", ...}
         self.derivative_status = {}  # job id -> codice HTTP di errore (es. 401/409)
         self.results_posts = []  # POST .../results: {"job", "token", "text", "payload"}
@@ -37,9 +46,8 @@ class FakeGirder:
         self.events = []  # sequenza ordinata: ("derivative", job), ("results", job), ("status", job, n)
         rsps.add_callback(responses.PUT, re.compile(API + r"/job/[^/?]+"), self._put)
         rsps.add_callback(responses.GET, re.compile(API + r"/job/[^/?]+"), self._get)
-        rsps.add_callback(responses.GET, re.compile(API + r"/item/[^/?]+"), self._item)
-        rsps.add_callback(responses.GET, re.compile(API + r"/file/[^/?]+(\?.*)?$"), self._file_meta)
-        rsps.add_callback(responses.GET, re.compile(API + r"/file/[^/?]+/download"), self._download)
+        rsps.add_callback(responses.GET, re.compile(API + r"/bids_hive/job/[^/?]+/file/[^/?]+"), self._download)
+        rsps.add_callback(responses.POST, re.compile(API + r"/bids_hive/job/[^/?]+/release"), self._release)
         rsps.add_callback(responses.POST, re.compile(API + r"/bids_hive/job/[^/?]+/derivative"),
                           self._derivative)
         rsps.add_callback(responses.POST, re.compile(API + r"/bids_hive/job/[^/?]+/results"),
@@ -48,7 +56,8 @@ class FakeGirder:
     @staticmethod
     def _params(request):
         p = {k: v[0] for k, v in parse_qs(urlparse(request.url).query).items()}
-        body = request.body
+        # solo i form: il corpo di un derivato e' binario
+        body = request.body if "urlencoded" in request.headers.get("Content-Type", "") else None
         if isinstance(body, bytes):
             body = body.decode()
         if isinstance(body, str) and body:
@@ -61,7 +70,7 @@ class FakeGirder:
             "diademaAttempts": 1, "kwargs": {"tool_id": tool_id, "folder_id": "f" * 24, **kwargs},
         }
         self.queue.append({"job": job, "jobToken": f"{JOB_TOKEN}-{job_id}",
-                           "dataToken": f"{DATA_TOKEN}-{job_id}", "leaseSeconds": 300})
+                           "leaseSeconds": 300})
         self.status[job_id] = RUNNING
 
     @staticmethod
@@ -91,10 +100,6 @@ class FakeGirder:
             return 401, {}, json.dumps({"message": "Invalid token"})
         return 200, {}, json.dumps({"_id": jid, "status": self.status[jid]})
 
-    def _item(self, request):
-        self.data_calls.append(request.headers.get("Girder-Token"))
-        return 200, {}, json.dumps({"_id": "i"})
-
     @staticmethod
     def _raw_body(request):
         body = request.body
@@ -106,18 +111,18 @@ class FakeGirder:
             body = b"".join(body)
         return body.encode() if isinstance(body, str) else body
 
-    def _file_meta(self, request):
-        """GirderClient.downloadFile legge prima i metadati del file."""
-        fid = urlparse(request.url).path.rsplit("/", 1)[1]
-        return 200, {}, json.dumps({"_id": fid, "name": "sintetico.nii.gz", "created": "2026-01-01T00:00:00",
-                                    "size": len(self.files.get(fid, b""))})
-
     def _download(self, request):
-        fid = urlparse(request.url).path.rsplit("/", 2)[1]
+        fid = urlparse(request.url).path.rsplit("/", 1)[1]
         self.downloads.append({"id": fid, "token": request.headers.get("Girder-Token")})
         if fid in self.download_status:
             return self.download_status[fid], {}, json.dumps({"message": "errore"})
         return 200, {"Content-Type": "application/octet-stream"}, self.files[fid]
+
+    def _release(self, request):
+        jid = self._post_job_id(request)
+        self.releases.append({"job": jid, "token": request.headers.get("Girder-Token")})
+        self.status[jid] = QUEUED
+        return 200, {}, "{}"
 
     @staticmethod
     def _post_job_id(request):

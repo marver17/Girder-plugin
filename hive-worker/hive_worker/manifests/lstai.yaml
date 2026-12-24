@@ -1,0 +1,92 @@
+# Manifest del tool LST-AI (F1.d/F1.h). Girder lo usa solo dopo l'approvazione dell'admin; senza, lstai
+# resta sul task Celery. Comando finale: `command`, poi `--t1 <file> --flair <file>`, poi i parametri a flag.
+# DA VERIFICARE con `lst --help` sull'immagine jqmcginnis/lst-ai:v1.2.0: flag, nomi dei file di output,
+# colonne dei CSV e numeri delle regioni vengono dalla documentazione di LST-AI, non dall'immagine.
+# Non esposti: --output/--temp (del worker), --existing_seg/--annotate_only (serve una maschera in ingresso,
+# non c'e' un ruolo), --probability_map (nomi degli output non verificati), --clipping (due valori: lo schema
+# non ha flag a due argomenti), --segment_only (non si sa quali file e CSV scriva: torna dopo `lst --help`
+# e un run vero).
+tool: lstai
+version: 1
+runner: generic
+cli: lst
+name: LST-AI
+title: DIADEMA LST-AI
+description: "MS white matter lesion segmentation from T1w + FLAIR. Research result, not a diagnosis."
+
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    # entrambi obbligatori; la scelta automatica esclude le acquisizioni `ce-`
+    t1w: {modalities: [T1w], min: 1, max: 1, flag: "--t1"}
+    flair: {modalities: [FLAIR], min: 1, max: 1, flag: "--flair"}
+
+params:
+  threshold:
+    type: float
+    default: 0.5
+    min: 0.1
+    max: 0.9
+    flag: "--threshold"
+    label: Lesion threshold
+    hint: "Lower values are more sensitive, higher values more specific."
+  device:
+    type: enum
+    values: ["cpu", "0"]
+    default: cpu
+    flag: "--device"
+    label: Device
+    hint: "cpu, or 0 = first GPU of the worker."
+  fast_mode: {type: boolean, default: false, flag: "--fast-mode", label: Fast skull stripping}
+  stripped: {type: boolean, default: false, flag: "--stripped", label: Inputs are already skull stripped}
+  threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "--threads", label: CPU threads,
+            limit: cpus, hint: "Empty: the CPUs of the worker container (never more)."}
+  timeout:
+    type: integer
+    default: 14400
+    min: 600
+    max: 82800
+    label: Timeout (seconds)
+    hint: "Minutes on a GPU, possibly hours on CPU."
+
+command: ["lst", "--output", "{work_dir}/{subject}", "--temp", "{output_dir}"]
+version_command: ["python3", "-c", "from importlib.metadata import version; print(version('lst-ai'))"]
+
+resources: {cpu: 8, memory_gb: 16, gpu: false}
+
+results:
+  files:               # derivatives/lstai/sub-<pl>/ses-<sl>/anat/sub-<pl>_ses-<sl>_<name>
+    summary: lstai_lesions
+    outputs:
+      - path: space-flair_seg-lst.nii.gz
+        name: space-FLAIR_label-lesion_mask.nii.gz
+        required: true
+        description: "Binary lesion mask."
+      - path: space-flair_desc-annotated_seg-lst.nii.gz
+        name: space-FLAIR_desc-annotated_dseg.nii.gz
+        description: "Lesions labelled by location."
+        labels: [Periventricular, Juxtacortical, Subcortical, Infratentorial]   # valori 1..4
+      - path: lesion_stats.csv
+        name: space-FLAIR_label-lesion_stats.tsv
+        required: true
+      - path: annotated_lesion_stats.csv
+        name: space-FLAIR_desc-annotated_stats.tsv
+
+display:
+  - widget: metrics
+    title: "Lesions (research result, not a diagnosis)"
+    fields:
+      - {key: lesion_count, label: Lesion count, format: "0"}
+      - {key: total_volume_ml, label: Total lesion volume, format: "0.00", unit: mL}
+      - {key: periventricular_volume_ml, label: Periventricular, format: "0.00", unit: mL}
+      - {key: juxtacortical_volume_ml, label: Juxtacortical, format: "0.00", unit: mL}
+      - {key: subcortical_volume_ml, label: Subcortical, format: "0.00", unit: mL}
+      - {key: infratentorial_volume_ml, label: Infratentorial, format: "0.00", unit: mL}
+    others: true
+  - widget: files
+    label: Lesion masks
+    suffix: .nii.gz
+  - widget: files
+    label: Lesion statistics
+    suffix: .tsv

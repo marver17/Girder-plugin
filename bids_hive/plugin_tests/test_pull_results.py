@@ -158,7 +158,7 @@ def _payload(item):
 
 
 # ── 18: rifiuti comuni alle due rotte ────────────────────────────────────────
-# Righe della sezione 4: senza token 401; sessione utente del proprietario / admin / token dati
+# Righe della sezione 4: senza token 401; sessione utente del proprietario / admin / altro token
 # 403; token di un altro job 403; createJobToken non registrato 403; job inesistente o non pull
 # 403; id non valido 400; job CANCELED 409; SUCCESS/ERROR o rimesso in coda (token revocato) 401;
 # sessione rilanciata (job_id diverso) 409; stato sessione non attivo ne' completed 409.
@@ -174,10 +174,6 @@ def _c_owner_session(ctx):
 
 def _c_admin(ctx):
     return ctx["job"]["_id"], None, ctx["admin"], "403 Forbidden"
-
-
-def _c_data_token(ctx):
-    return ctx["job"]["_id"], ctx["body"]["dataToken"], None, "403 Forbidden"
 
 
 def _c_other_job_token(ctx):
@@ -249,7 +245,6 @@ _REJECTIONS = {
     "anonymous-401": _c_anonymous,
     "owner-session-403": _c_owner_session,
     "admin-403": _c_admin,
-    "data-token-403": _c_data_token,
     "other-job-token-403": _c_other_job_token,
     "unregistered-job-token-403": _c_unregistered_token,
     "missing-job-403": _c_missing_job,
@@ -538,7 +533,7 @@ def test_results_skipped_item_ends_without_status(server, owner, worker, session
 
 
 def test_success_after_results_keeps_completed_and_revokes_tokens(server, owner, worker, session):
-    """17: dopo results, PUT SUCCESS lascia `completed` e revoca job token e token dati."""
+    """17: dopo results, PUT SUCCESS lascia `completed` e revoca job token e altro token."""
     folder, items = session
     job, body = _running(server, owner, worker, folder)
     _results(server, job["_id"], body["jobToken"], _payload(items[0]))
@@ -548,7 +543,6 @@ def test_success_after_results_keeps_completed_and_revokes_tokens(server, owner,
     assert _sess(folder)["status"] == "completed"
     assert _item_status(items[0]) == "completed"
     assert not _token_alive(body["jobToken"])
-    assert not _token_alive(body["dataToken"])
 
 
 # ── 18: payload dei risultati ────────────────────────────────────────────────
@@ -719,7 +713,7 @@ def test_results_write_dataset_description_and_bidsignore_once(server, owner, wo
     desc = json.loads(_text_of(pipeline, "dataset_description.json"))
     assert desc["DatasetType"] == "derivative" and desc["BIDSVersion"]
     assert desc["GeneratedBy"] == [{"Name": "mriqc", "Version": "24.0.2"}]
-    assert _text_of(pipeline, ".bidsignore") == "logs/\n*.html\nfigures\n*+iqms.json\n*+iqms.parquet\ngroup_*.tsv\n"
+    assert _text_of(pipeline, ".bidsignore") == "logs/\n*.html\nfigures\n*+iqms.json\n*+iqms.parquet\ngroup_*.tsv\n*_stats.tsv\n"
 
     # secondo job con un'altra versione: stesso file, versione aggiornata
     job2, body2 = _running(server, owner, worker, folder)

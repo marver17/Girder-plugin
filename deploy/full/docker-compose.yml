@@ -26,7 +26,9 @@ x-girder-env: &girder-env
   # GirderClient/requests verifichino il certificato senza disabilitare la verifica.
   GIRDER_WORKER_CALLBACK_URL: "https://nginx/api/v1"
   GIRDER_API_URL: "https://nginx/api/v1"
-  REQUESTS_CA_BUNDLE: /etc/nginx/certs/ca.crt
+  # Bundle = CA di sistema + CA interna: Girder parla sia con nginx (CA interna) sia con
+  # un Keycloak/provider OAuth esterno con certificato pubblico.
+  REQUESTS_CA_BUNDLE: /etc/nginx/certs/bundle.crt
 
 x-worker-deps: &worker-deps
   depends_on:
@@ -243,6 +245,10 @@ services:
       - -c
       - |
         set -e
+        # Rigenerato a ogni avvio: segue gli aggiornamenti delle CA di sistema dell'immagine.
+        if [ -f /certs/ca.crt ]; then
+          cat /etc/ssl/certs/ca-certificates.crt /certs/ca.crt > /certs/bundle.crt
+        fi
         if [ -f /certs/server.crt ]; then
           echo "Certificati già presenti in /certs, skip generazione"
           exit 0
@@ -271,6 +277,7 @@ services:
           -out server.crt -days 825 -extfile san.cnf
         rm -f server.csr san.cnf
         chmod 640 server.key ca.key
+        cat /etc/ssl/certs/ca-certificates.crt ca.crt > bundle.crt
         echo "Certificati generati in /certs"
     volumes:
       - certs:/certs

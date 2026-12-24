@@ -73,3 +73,32 @@ test('LST-AI mostra la dicitura di ricerca, non diagnosi', () => {
     // anche senza risultati utili la dicitura non deve sparire
     assert.match(h.lstaiSectionHtml({}, 'completed'), /research results, not a diagnosis/i);
 });
+
+test('riga worker push: URL, Test, nessuna rigenerazione prima del salvataggio', () => {
+    const html = h.workerRowHtml({ name: 'm', url: 'http://m:8000', tools: ['mriqc'] }, 0);
+    assert.match(html, /<option value="push" selected>/);
+    assert.ok(html.includes('g-dw-url') && html.includes('>Test<') && html.includes('generated on save'));
+    assert.ok(!html.includes('g-diadema-worker-regen'));
+});
+
+test('riga worker pull: niente URL, secret da copiare, ultimo contatto', () => {
+    const html = h.workerRowHtml({ name: 'r', mode: 'pull', url: '', tools: ['mriqc'], secret: 's'.repeat(40) }, 1);
+    assert.match(html, /<option value="pull" selected>/);
+    assert.ok(!html.includes('g-dw-url'));
+    assert.ok(html.includes('s'.repeat(40)) && html.includes('g-diadema-worker-regen'));
+    assert.ok(html.includes('>Last contact<'));
+});
+
+test('riga worker: valori escapati', () => {
+    assertSafe(h.workerRowHtml({ name: XSS, mode: 'pull', tools: [] }, 0));
+});
+
+test('file di un ruolo obbligatorio: niente "none" se la modalita\' c\'e\', mai un altro file preselezionato', () => {
+    const files = [{ file_id: 'a', name: 'sub-1_T1w.nii.gz', modality: 'T1w' },
+        { file_id: 'b', name: 'sub-1_FLAIR.nii.gz', modality: 'FLAIR' }];
+    const found = h.roleOptionsHtml(files, 'FLAIR', true);
+    assert.ok(!found.includes('value=""') && /value="b" selected/.test(found));
+    const missing = h.roleOptionsHtml(files.slice(0, 1), 'FLAIR', true);
+    assert.ok(missing.startsWith('<option value="">') && !missing.includes('selected'));
+    assert.ok(h.roleOptionsHtml(files, 'T2w', false).startsWith('<option value="">'));
+});

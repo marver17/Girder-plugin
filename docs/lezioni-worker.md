@@ -1,0 +1,44 @@
+# Portare un tool su un worker a manifest: lezioni apprese
+
+Registro delle lezioni raccolte portando MRIQC, bids-validator, FreeSurfer e LST-AI sul worker push/pull
+descritto dal manifest (F1.h, F1.i). Serve a scrivere la skill e l'agente per costruire nuovi worker: ogni porting
+aggiunge qui cosa è servito, cosa è stato difficile e cosa ha richiesto codice fuori dal manifest.
+LST-AI è il caso di prova "voglio aggiungere un worker al mio set": se ne misura la facilità.
+
+## Lezioni
+
+| # | Lezione | Da dove | Regola per la skill |
+|---|---|---|---|
+| 1 | I flag scritti dalla documentazione erano sbagliati: tre opzioni di recon-all non esistono in 8.1.0; il task Celery di LST-AI chiamava una CLI e un `report.json` inesistenti | FreeSurfer, LST-AI | Prima del manifest: `--help` (e, se serve, il sorgente) **dentro l'immagine** con la versione fissata |
+| 2 | Il tool manda telemetria in rete (MRIQC → migas) | MRIQC | Cercare telemetria e download a runtime; disattivarli con flag fissi (`--notrack`); prova con `--network none` |
+| 3 | Senza seme casuale i risultati non sono confrontabili con il locale | MRIQC | Esporre il seme (`random_seed`) e confrontare con un run locale identico |
+| 4 | Le variabili d'ambiente del worker (secret) finivano nei file di output (`recon-all.env`) | FreeSurfer | `clean_env` per il processo del tool; escludere dall'upload i file che copiano l'ambiente |
+| 5 | La scelta automatica degli input va scritta come regola (T1w non `ce-`, T2w se presente, FLAIR mai automatico, T2+FLAIR insieme rifiutati) | FreeSurfer, LST-AI | `inputs.mode: roles` con `min`/`max`/`auto`; i ruoli obbligatori controllati anche nel worker |
+| 6 | Un rilancio lascia file dei run precedenti | FreeSurfer, LST-AI | Marcare i risultati (albero o singoli file) e potarli; non esporre opzioni di cui non si conoscono gli output (es. `segment_only`) |
+| 7 | Lo schema dei risultati non copriva tutti i casi (file singoli con nomi BIDS) | LST-AI | Ogni nuovo tipo di risultato va nello schema (`results.files`), non in codice ad hoc |
+| 8 | Nomi non BIDS nei derivati (`*_stats.tsv`) | LST-AI | `.bidsignore` e `GeneratedBy` in `dataset_description.json`; verificare il layout BIDS-Derivatives |
+| 9 | Licenze e modelli | FreeSurfer, LST-AI | Licenza montata a runtime, mai nell'immagine; modelli dentro l'immagine, leggibili dall'utente non root |
+| 10 | Sicurezza del contenitore | MRIQC pull | Utente non root, filesystem in sola lettura, `emptyDir`/volumi solo per cache e temporanei, digest della base fissato dopo il primo pull |
+| 11 | Girder e immagini dei worker vanno aggiornati insieme (il token dati è stato tolto: worker vecchi rifiutano i job) | F1.i | Annotare nel CHANGELOG ogni cambio del contratto worker ↔ Girder |
+| 12 | Un manifest cambiato va riapprovato (approvazione per digest) | MRIQC, FreeSurfer | Dopo ogni modifica al manifest: Workers → Test → Approve |
+| 13 | In un pod il tool vede CPU e memoria del **nodo**, non i limiti del pod: MRIQC su minikube (limite 4 CPU, 10 GiB) ha scelto `nprocs = 16` e ha visto 30 GB | MRIQC su Kubernetes | Il worker legge i limiti del contenitore (cgroup) e li usa come default e tetto dei parametri di parallelismo e memoria |
+| 14 | L'immagine del worker era più vecchia del codice (partiva in push, senza pull) | Prova KEDA | Ricostruire le immagini a ogni cambio del worker; controllare la versione dichiarata al primo contatto |
+| 15 | KEDA può creare pod in più nella finestra "pod partito, claim non ancora fatto" (la coda scende solo al claim) | Prova KEDA | Sonda di prontezza dopo il claim + `pendingPodConditions: ["Ready"]`; `WORKER_MAX_IDLE` breve |
+| 16 | recon-all (tcsh) usciva subito con "/root: Permission denied.": il sottoprocesso ereditava `PWD=/root` (WORKDIR della base FreeSurfer, illeggibile all'utente non root) | FreeSurfer push | `clean_env` toglie `PWD`/`OLDPWD`; nel Dockerfile `WORKDIR` nella home dell'utente del worker. Provare il tool nell'immagine come utente non root prima del primo job |
+| 17 | Girder rifiuta ogni upload ("Assetstore is unavailable or has insufficient free space") sotto i 10 GB liberi (riserva di `GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES`): il job finisce in errore e anche il log del tool si perde | FreeSurfer sul dev (immagine da 26 GB) | Controllare lo spazio libero del disco dell'assetstore prima delle prove con immagini grandi; il messaggio arriva al worker solo come HttpError 400 |
+| 18 | Con FreeSurfer 8.1 la licenza puo' passare i primi controlli e fallire dopo un'ora: `mris_volmask` (ribbon) la rifiuta ("Invalid FreeSurfer license key") e poi va in segmentation fault | FreeSurfer push sul dev | Nel test del worker provare un binario che verifica la licenza in modo stretto, non solo `recon-all -version`; da valutare un controllo all'avvio del worker |
+
+## Facilità: cosa ha richiesto codice fuori dal manifest
+
+Da ridurre: ogni voce è un punto in cui "aggiungere un worker" non è solo scrivere un manifest e un Dockerfile.
+
+| Tool | Fuori dal manifest | Note |
+|---|---|---|
+| FreeSurfer | Lista fissa dei tool in `rest.py` (`tool_id == "freesurfer"`), mappatura dei vecchi parametri, parser delle statistiche nel worker | La lista fissa è una ridondanza da togliere |
+| LST-AI | Stessa lista fissa in `_tool_config`, `threshold` ammesso solo per `lstai` in `manifest.py`, parser dei risultati `lstai_results.py` (con controllo delle unità), percorso BIDS degli input, `*_stats.tsv` in `.bidsignore` e potatura in `rest.py`, widget in `ResultsWidget.js`, FLAIR obbligatoria in `DiademaPanel.js` | La lista fissa e `threshold` andrebbero derivati dal manifest; potatura e percorso degli input valgono per ogni `results.files` |
+
+## Da misurare nel porting di LST-AI
+
+- Tempo e passi dal pull dell'immagine al primo job riuscito.
+- Quante correzioni al manifest dopo `lst --help` e dopo il primo run vero.
+- Quante modifiche al codice di Girder o del worker (obiettivo: zero).

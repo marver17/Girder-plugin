@@ -107,7 +107,7 @@ _AUX_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 def _fetch(ctx, file_id, path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
-        for chunk in ctx.gc.downloadFileAsIterator(file_id):
+        for chunk in ctx.download(file_id):
             f.write(chunk)
 
 
@@ -187,9 +187,9 @@ def run(ctx, params):
             log.warning("input %s duplicated, skipped", it["item_id"])
             continue
         dest.mkdir(parents=True, exist_ok=True)
-        # direttamente nella tmpdir: downloadFile userebbe un temporaneo in /tmp non ripulito
+        # direttamente nella tmpdir: GirderClient.downloadFile userebbe un temporaneo in /tmp non ripulito
         with open(nii, "wb") as f:
-            for chunk in ctx.gc.downloadFileAsIterator(it["file_id"]):
+            for chunk in ctx.download(it["file_id"]):
                 f.write(chunk)
         with open(nii, "rb") as f:
             gz = f.read(2) == b"\x1f\x8b"

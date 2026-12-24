@@ -1,0 +1,64 @@
+# (c, variante) Kubernetes senza KEDA: repliche sempre accese che chiedono lavoro.
+# Usare questo oppure scaledjob.yaml, non entrambi.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hive-worker
+  namespace: hive-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hive-worker
+  template:
+    metadata:
+      labels:
+        app: hive-worker
+    spec:
+      restartPolicy: Always
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60  # SIGTERM: ferma il tool e restituisce il job
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000  # utente "mriqc" dell'immagine (USER non numerico)
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hive-worker
+          # costruita con hive-worker/mriqc.Dockerfile e pubblicata sul proprio registry
+          image: registry.example.org/hive-mriqc-worker:26.1.1
+          env:
+            - name: WORKER_MODE
+              value: pull
+            - name: GIRDER_API_URL
+              value: https://girder.example.org/api/v1
+            - name: WORKER_TOOLS
+              value: mriqc,mriqc-group
+            - name: WORKER_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: hive-worker
+                  key: WORKER_SECRET
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}  # cartella di lavoro dei job
+            - {name: mriqc-cache, mountPath: /home/mriqc/.cache/mriqc}
+          resources:  # MRIQC su un T1w clinico: con 8Gi di limite va in OOM
+            requests:
+              cpu: "2"
+              memory: 6Gi
+              ephemeral-storage: 5Gi
+            limits:
+              cpu: "4"
+              memory: 16Gi
+              ephemeral-storage: 20Gi
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 15Gi}
+        - name: mriqc-cache
+          emptyDir: {sizeLimit: 1Gi}

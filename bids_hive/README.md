@@ -126,7 +126,12 @@ Valori possibili di `status`: `inactive`, `queued`, `running`, `success`, `error
 Avvia un'elaborazione su una sessione BIDS (accesso WRITE sulla cartella). Cancel e reset: `.../session/:folderId/cancel|reset/:toolId`; con `jobId` il cancel annulla solo se quel job e' ancora il corrente (409 altrimenti).
 `toolId` ∈ `{mriqc, freesurfer, lstai}`
 
-**Risposta:** `{job_id, session_folder_id, tool, status}`. FreeSurfer e LST-AI richiedono il manifest approvato (400 altrimenti).
+**Risposta:** `{job_id, session_folder_id, tool, status, variant, folder}`. FreeSurfer e LST-AI richiedono il manifest approvato (400 altrimenti).
+
+Parametri di F4: `variant` (lettere e cifre; vuoto = impronta dei parametri), `replace` (senza, un lancio su risultati
+esistenti e' un 409 con `extra.code = results_exist`), `dryRun` (solo il piano: cartella, parametri, cosa verrebbe
+sostituito). Nel batch: `params.variant`, `replace` e `dryRun` nel corpo (il dry-run conta `wouldQueue` e
+`wouldSkip`). `mriqc-group`: `variant=-` indica `derivatives/mriqc` di prima delle varianti.
 
 ---
 
@@ -176,10 +181,17 @@ I risultati vengono caricati nella struttura:
 
 ```
 <derivatives_root>/
-  <toolId>/
+  <toolId>-<variante>/        # un dataset derivato per configurazione (parametri + versione del tool)
+    dataset_description.json  # GeneratedBy con versione e parametri della variante
+    logs/..._provenance.json  # provenienza del job (in .bidsignore)
     sub-<participantLabel>/
       <file output>
 ```
+
+Identita' della variante: i parametri del manifest senza quelli `variant: false` (fasi, selezioni, esecuzione) e la
+versione del tool, fissata al primo caricamento. Col solo nome di una variante esistente si riusano i suoi
+parametri; per le fasi successive di recon-all (resume) indicare lo stesso nome. Ogni item derivato ha il campo
+protetto `diademaProvenance` (solo id utente, mai nome o email).
 
 La radice derivatives viene determinata risalendo la gerarchia delle cartelle finché non si trova un item `dataset_description.json`, poi cercando la sotto-cartella `derivatives`. Se non trovata, viene creata nella cartella padre dell'item.
 

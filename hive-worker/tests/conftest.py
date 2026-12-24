@@ -135,6 +135,7 @@ class FakeGirder:
         self.derivatives.append({
             "job": jid, "token": request.headers.get("Girder-Token"), "name": q.get("name"),
             "datatype": q.get("datatype"), "path": q.get("path"), "body": body,
+            "toolVersion": q.get("toolVersion"),
             "content_length": request.headers.get("Content-Length"),
             "content_type": request.headers.get("Content-Type"),
             "transfer_encoding": request.headers.get("Transfer-Encoding")})

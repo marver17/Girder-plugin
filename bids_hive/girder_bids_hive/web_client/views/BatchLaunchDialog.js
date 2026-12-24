@@ -19,7 +19,8 @@ import View from '@girder/core/views/View';
 import events from '@girder/core/events';
 import { restRequest } from '@girder/core/rest';
 
-import { renderParamForm, collectParamValues, diffFromDefaults } from './paramForm';
+import { renderParamForm, collectParamValues, diffFromDefaults, applyParamValues } from './paramForm';
+import { launchParams, confirmText, variantFormValues } from './manifest';
 import { badgeHtml, isPending } from './status';
 import { esc } from './html';
 
@@ -33,6 +34,7 @@ const BatchLaunchDialog = View.extend({
         'click .g-batch-check-all': '_onCheckAll',
         'input .g-batch-filter':    '_onFilter',
         'change .g-batch-hide-done': '_onFilter',
+        'change [data-param="variant"]': '_onVariant',
     },
 
     /**
@@ -315,10 +317,33 @@ const BatchLaunchDialog = View.extend({
         this._renderStep();
     },
 
+    /** Nome di una variante esistente (sulle sessioni scelte): il form mostra i suoi parametri. */
+    _onVariant(e) {
+        const $input = $(e.currentTarget);
+        const variant = $input.val();
+        $input.removeData('prefilled');
+        if (!variant) return;
+        restRequest({
+            method: 'POST',
+            url: `bids_hive/batch/run/${this.tool.id}`,
+            contentType: 'application/json',
+            data: JSON.stringify({
+                rootFolderId: this.rootFolderId, params: { variant }, dryRun: true,
+                targets: [...this.selected].map(folderId => ({ folderId })),
+            }),
+            error: null,
+        }).done((plan) => {
+            if (!plan.variantExists || $input.val() !== variant) return;
+            applyParamValues(this.$('.g-batch-params'), variantFormValues(this.tool, plan.parameters));
+            $input.data('prefilled', variant);
+        });
+    },
+
     // ── Lancio ────────────────────────────────────────────────────────────────
 
     _onLaunch() {
-        const params = collectParamValues(this.$('.g-batch-params'));
+        const params = launchParams(this.tool, collectParamValues(this.$('.g-batch-params')),
+            this.$('[data-param="variant"]').data('prefilled'));
         const payload = {
             rootFolderId: this.rootFolderId,
             targets: this.targets
@@ -338,13 +363,22 @@ const BatchLaunchDialog = View.extend({
 
         const $btn = this.$('.g-batch-launch').prop('disabled', true).text('Sending…');
 
-        restRequest({
+        const post = (data) => restRequest({
             method: 'POST',
             url: `bids_hive/batch/run/${this.tool.id}`,
             contentType: 'application/json',
-            data: JSON.stringify(payload),
+            data: JSON.stringify(data),
             error: null,
-        }).done((resp) => {
+        });
+        const idle = () => $btn.prop('disabled', false).html('<i class="icon-play"></i> Run');
+        const failed = (err) => {
+            idle();
+            events.trigger('g:alert', {
+                icon: 'cancel', type: 'danger', timeout: 12000,
+                text: err?.responseJSON?.message || 'Failed to run the batch',
+            });
+        };
+        const launch = () => post(payload).done((resp) => {
             this.trigger('g:batchLaunched', resp);
             // es. dataset senza dataset_description.json: i job partono, i derivati escono dal dataset
             (resp.warnings || []).forEach((w) => events.trigger('g:alert', {
@@ -361,13 +395,19 @@ const BatchLaunchDialog = View.extend({
                     text: `${resp.queued} jobs queued for ${this.tool.label}`,
                 });
             }
-        }).fail((err) => {
-            $btn.prop('disabled', false).html('<i class="icon-play"></i> Run');
-            events.trigger('g:alert', {
-                icon: 'cancel', type: 'danger', timeout: 6000,
-                text: err?.responseJSON?.message || 'Failed to run the batch',
-            });
-        });
+        }).fail(failed);
+
+        post({ ...payload, dryRun: true }).done((plan) => {
+            const existing = plan.targets.filter(t => t.code === 'results_exist');
+            const question = confirmText(plan, existing, !!params.variant);
+            // eslint-disable-next-line no-alert
+            if (question && !window.confirm(question)) {
+                idle();
+                return;
+            }
+            if (existing.length) payload.replace = true;
+            launch();
+        }).fail(failed);
     },
 
     /** Esito del dispatch quando non tutti i target sono partiti. */

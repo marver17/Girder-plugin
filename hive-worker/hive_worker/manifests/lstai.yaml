@@ -41,7 +41,7 @@ params:
   fast_mode: {type: boolean, default: false, flag: "--fast-mode", label: Fast skull stripping}
   stripped: {type: boolean, default: false, flag: "--stripped", label: Inputs are already skull stripped}
   threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "--threads", label: CPU threads,
-            limit: cpus, hint: "Empty: the CPUs of the worker container (never more)."}
+            limit: cpus, variant: false, hint: "Empty: the CPUs of the worker container (never more)."}
   timeout:
     type: integer
     default: 14400

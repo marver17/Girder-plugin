@@ -13,6 +13,7 @@ import logging
 from pathlib import Path
 
 from girder.constants import AccessType
+from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.plugin import GirderPlugin, registerPluginStaticContent
 
@@ -37,7 +38,9 @@ class DiademaPlugin(GirderPlugin):
         from .models.batch import DiademaBatch
 
         # Esponi il campo diadema (tutti i dati di elaborazione) via REST
-        Item().exposeFields(level=AccessType.READ, fields={"diadema"})
+        Item().exposeFields(level=AccessType.READ, fields={"diadema", "diademaProvenance"})
+        # parametri e autore della variante: il client sceglie le varianti da qui, non dal nome della cartella
+        Folder().exposeFields(level=AccessType.READ, fields={"diademaVariant"})
 
         # Istanzia il modello batch al load: è qui che initialize() crea gli
         # indici e registra exposeFields, non alla prima richiesta REST.

@@ -90,7 +90,7 @@ _SPECIAL_PARAMS = ("modality", "timeout")
 _PARAM_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 # nomi gia' presi dalle route di lancio e dai segnaposto del worker (le route camelCase sono escluse dalla regex)
 _RESERVED_PARAMS = {"force", "directive", "hemi", "mprage", "wsatlas", "deface", "threshold", "params", "token",
-                    "participant", "session", "input_dir", "output_dir", "work_dir"}
+                    "participant", "session", "input_dir", "output_dir", "work_dir", "variant", "replace"}
 # niente spazi ne' trattino iniziale: un valore enum non puo' diventare un'opzione del comando
 _ENUM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -153,8 +153,8 @@ def _generic_param(tool, name, p):
     if kind not in ("enum", "integer", "float", "boolean", "flags"):
         _fail(tool, f"{where}: type must be enum, integer, float, boolean or flags")
     extra = {"enum": ("values", "flag", "as_flag", "optional"), "integer": ("min", "max", "flag", "optional", "limit"),
-             "float": ("min", "max", "flag", "optional", "limit"), "boolean": ("flag",), "flags": ("allowed",)}[kind]
-    _keys(tool, p, ("type", "default", "label", "hint", *extra), where)
+             "float": ("min", "max", "flag", "optional", "limit"), "boolean": ("flag",), "flags": ("allowed", "variant_false")}[kind]
+    _keys(tool, p, ("type", "default", "label", "hint", "variant", *extra), where)
     spec = {"type": kind, "label": _text(tool, p.get("label"), "label", 64),
             "hint": _text(tool, p.get("hint"), "hint", optional=True)}
     # le chiavi assenti non entrano nella forma normalizzata: il client e la rivalidazione si basano su questo
@@ -167,6 +167,11 @@ def _generic_param(tool, name, p):
             if p[key] is not True:
                 _fail(tool, f"{where}.{key} must be true or absent")
             spec[key] = True
+    # `variant: false`: fase, selezione o esecuzione; non entra nell'identita' della variante (F4)
+    if "variant" in p:
+        if p["variant"] is not False:
+            _fail(tool, f"{where}.variant must be false or absent")
+        spec["variant"] = False
     if "limit" in p:  # default e tetto dalle risorse del contenitore del worker (hive_worker/limits.py)
         if p["limit"] not in {"integer": ("cpus",), "float": ("memory_gb",)}[kind] or "flag" not in p:
             _fail(tool, f"{where}.limit must be cpus (integer) or memory_gb (float), on a flag parameter")
@@ -179,6 +184,10 @@ def _generic_param(tool, name, p):
         if not _flag_list(p.get("allowed")):
             _fail(tool, f"{where}: allowed must be a list of distinct flags")
         spec["allowed"] = p["allowed"]
+        if "variant_false" in p:  # i flag che non definiscono la variante
+            if not _flag_list(p["variant_false"]) or not set(p["variant_false"]) <= set(p["allowed"]):
+                _fail(tool, f"{where}.variant_false must be a list of flags among allowed")
+            spec["variant_false"] = p["variant_false"]
         default = p.get("default", [])
         if not isinstance(default, list):
             _fail(tool, f"{where}.default must be a list")

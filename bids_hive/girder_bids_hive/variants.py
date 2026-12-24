@@ -1,0 +1,275 @@
+"""
+Varianti e provenienza dei derivati (F4 passo 1).
+
+Una variante e' un dataset derivato a se', `derivatives/<tool>-<variante>/`: la sua identita' sono i parametri
+che cambiano il comando (senza quelli `variant: false` del manifest) piu' la versione del tool, registrati nel
+campo protetto `diademaVariant` della cartella. La provenienza sta nel campo protetto `diademaProvenance` di
+ogni item derivato e in un file in `logs/` (escluso da .bidsignore). Solo id: mai nomi o email degli utenti.
+"""
+
+import datetime
+import hashlib
+import json
+import re
+
+from girder.constants import AccessType
+from girder.exceptions import AccessException, RestException
+from girder.models.file import File
+from girder.models.folder import Folder
+from girder.models.item import Item
+from girder.models.user import User
+from girder_jobs.constants import JobStatus
+from girder_jobs.models.job import Job
+
+NAME_RE = re.compile(r"[A-Za-z0-9]{1,32}")
+_VERSION_RE = re.compile(r"\d+(?:\.\d+)+\S*")  # come hive_worker.runner.short_version
+
+
+def short_version(raw):
+    """`MRIQC v25.1.0` -> `25.1.0`; None se non c'e' un numero di versione (es. "unknown")."""
+    found = _VERSION_RE.search(str(raw or ""))
+    return found.group(0)[:100] if found else None
+
+
+def validate_name(name):
+    if name and not (isinstance(name, str) and NAME_RE.fullmatch(name)):
+        raise RestException("variant must be 1-32 letters and digits", 400)
+
+
+def pipeline_name(tool, kwargs):
+    """`<tool>-<variante>`; `<tool>` per i job accodati prima delle varianti."""
+    variant = (kwargs or {}).get("variant")
+    return f"{tool}-{variant}" if variant else tool
+
+
+def job_kwargs(job):
+    kwargs = job.get("kwargs") or {}
+    return json.loads(kwargs) if isinstance(kwargs, str) else kwargs
+
+
+def find_path(parent, parent_type, names):
+    """La cartella `parent/<names...>` senza creare nulla; None se manca."""
+    for name in names:
+        parent = Folder().findOne({"parentId": parent["_id"], "parentCollection": parent_type, "name": name})
+        if not parent:
+            return None
+        parent_type = "folder"
+    return parent
+
+
+def _identity(specs, generic):
+    """I parametri che definiscono la variante: quelli del comando effettivo, senza i `variant: false`."""
+    out = {}
+    for name, value in generic.items():
+        spec = specs[name]
+        if spec.get("variant") is False:
+            continue
+        if spec["type"] == "flags":
+            value = [f for f in value if f not in spec.get("variant_false", ())]
+        # booleano falso con flag e lista vuota non compaiono nel comando
+        if value == [] or (value is False and "flag" in spec):
+            continue
+        out[name] = value
+    return out
+
+
+def _hash(identity):
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def default_name(specs, generic_values):
+    """Nome automatico dei parametri di default; None se il tool ha parametri obbligatori."""
+    try:
+        return _hash(_identity(specs, generic_values({})))
+    except RestException:
+        return None
+
+
+def _case_clash(root, root_type, pipeline):
+    """`Mine` e `mine` sono la stessa variante (e la stessa cartella su un disco senza maiuscole).
+    shortcut: in `reserve` gira dopo createFolder, finestra quasi nulla; atomico solo con un indice con collation."""
+    top = find_path(root, root_type, ("derivatives",))
+    for f in Folder().find({"parentId": top["_id"], "parentCollection": "folder",
+                            "name": {"$regex": f"^{re.escape(pipeline)}$", "$options": "i"}}) if top else ():
+        if f["name"] != pipeline:
+            raise RestException(f"derivatives/{f['name']} already exists: variant names differing only in case "
+                                "collide. Use that name or choose another one.", 400)
+
+
+def _creator(doc):
+    # il login (mai nella provenienza) lo chiede la specifica per dire a chi rivolgersi; arriva solo a chi ha WRITE
+    user = User().load(doc.get("creatorId"), force=True, exc=False) if doc.get("creatorId") else None
+    return f"{(user or {}).get('login') or 'unknown'} (user id {doc.get('creatorId')})"
+
+
+def _check_same(pipeline, name, doc, identity):
+    keys = sorted(k for k in {*doc["params"], *identity} if doc["params"].get(k) != identity.get(k))
+    if not keys:
+        return
+    diff = "; ".join(f"{k}: {doc['params'].get(k, 'unset')} in the variant, {identity.get(k, 'unset')} requested"
+                     for k in keys)
+    raise RestException(f"Variant '{name}' ({pipeline}) already exists with different parameters ({diff}). "
+                        f"It was created by {_creator(doc)}. Choose another variant name.", 400)
+
+
+def resolve(root, root_type, tool, p, specs, generic_values, user):
+    """Variante del lancio -> (parametri completati, nome, identita', versione gia' fissata o None).
+
+    Non scrive nulla. `generic_values(p)` valida e completa i parametri del manifest. Con il solo nome di una
+    variante esistente, i parametri non indicati sono quelli della variante; se differiscono e' un 400.
+    """
+    given = str(p.get("variant") or "")
+    validate_name(given)
+    name = given or _hash(_identity(specs, generic_values(p)))
+    pipeline = f"{tool}-{name}"
+    _case_clash(root, root_type, pipeline)
+    folder = find_path(root, root_type, ("derivatives", pipeline))
+    doc = (folder or {}).get("diademaVariant")
+    if folder and not Folder().hasAccess(folder, user=user, level=AccessType.WRITE):
+        raise AccessException(f"No write permission on derivatives/{pipeline}")
+    if folder and not doc and Item().findOne({"folderId": folder["_id"], "name": "dataset_description.json"}):
+        raise RestException(f"derivatives/{pipeline} already exists and was not created by BIDS Hive: "
+                            "choose another variant name", 400)
+    if doc and given:
+        p = dict(p)
+        for key, spec in specs.items():
+            if key in ("modality", "timeout") or spec.get("variant") is False or p.get(key) not in (None, ""):
+                continue
+            empty = {"boolean": False, "flags": []}.get(spec["type"])
+            stored = doc["params"].get(key, empty)
+            if stored is not None:
+                p[key] = stored
+    identity = _identity(specs, generic_values(p))
+    if doc:
+        _check_same(pipeline, name, doc, identity)
+    return p, name, identity, (doc or {}).get("version")
+
+
+def reserve(root, root_type, tool, kwargs, user):
+    """Registra la variante sulla sua cartella (atomico: chi arriva secondo deve avere gli stessi parametri)."""
+    name, pipeline = kwargs["variant"], pipeline_name(tool, kwargs)
+    parent, parent_type = root, root_type
+    for part in ("derivatives", pipeline):
+        parent = Folder().createFolder(parent, part, parentType=parent_type, creator=user, reuseExisting=True)
+        parent_type = "folder"
+    # dopo la creazione: due prenotazioni concorrenti `Mine`/`mine` si vedono a vicenda (al peggio 400 a entrambe)
+    _case_clash(root, root_type, pipeline)
+    doc = {"tool": tool, "name": name, "params": kwargs["variant_params"], "creatorId": str(user["_id"]),
+           "created": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    Folder().update({"_id": parent["_id"], "diademaVariant": {"$exists": False}},
+                    {"$set": {"diademaVariant": doc}}, multi=False)
+    _check_same(pipeline, name, Folder().load(parent["_id"], force=True)["diademaVariant"],
+                kwargs["variant_params"])
+
+
+def check_version(folder, raw):
+    """Fissa la versione del tool sulla variante al primo caricamento; un'altra versione e' un 409."""
+    version = short_version(raw)
+    if not version or not folder or not folder.get("diademaVariant"):
+        return
+    Folder().update({"_id": folder["_id"], "diademaVariant.version": None},
+                    {"$set": {"diademaVariant.version": version}}, multi=False)
+    fixed = Folder().load(folder["_id"], force=True)["diademaVariant"]["version"]
+    if fixed != version:
+        raise RestException(f"Tool version changed: this variant was produced with {fixed}, the worker runs "
+                            f"{version}. Choose a new variant name.", 409)
+
+
+def existing_results(root, root_type, pipeline, names):
+    """Risultati gia' presenti nella cartella della sessione (`names`) di una variante, o None.
+    `modified`: file non scritti da un job o cambiati dopo (edit manuali)."""
+    top = find_path(root, root_type, ("derivatives", pipeline, *names))
+    if not top:
+        return None
+    # una query per livello di cartelle, poi una per gli item e una per i file
+    ids, frontier = [top["_id"]], [top["_id"]]
+    while frontier:
+        frontier = [f["_id"] for f in Folder().find(
+            {"parentId": {"$in": frontier}, "parentCollection": "folder"}, fields=["_id"])]
+        ids += frontier
+    items = list(Item().find({"folderId": {"$in": ids}}, fields=["diademaProvenance"]))
+    attached = {}
+    for f in File().find({"itemId": {"$in": [i["_id"] for i in items]}}, fields=["itemId"]):
+        attached.setdefault(f["itemId"], []).append(str(f["_id"]))
+    jobs, files, modified = {}, 0, 0
+    for item in items:
+        prov = item.get("diademaProvenance") or {}
+        found = attached.get(item["_id"], [])
+        if not found and not prov:  # upload fallito: item vuoto, niente da perdere
+            continue
+        files += 1
+        if prov.get("jobId"):
+            jobs[prov["jobId"]] = max(prov.get("uploaded") or "", jobs.get(prov["jobId"], ""))
+        if found != [prov.get("fileId")]:
+            modified += 1
+    if not files:
+        return None
+    return {"files": files, "modified": modified,
+            "jobs": [{"jobId": j, "date": d} for j, d in sorted(jobs.items(), key=lambda x: x[1], reverse=True)]}
+
+
+def replace_message(pipeline, info):
+    last = info["jobs"][0] if info["jobs"] else None
+    by = f" (last job {last['jobId']}, {last['date'][:10]})" if last else ""
+    edited = (f" {info['modified']} file(s) were added or changed outside a job (e.g. manual edits) and may be "
+              "lost.") if info["modified"] else ""
+    return f"Results already exist in derivatives/{pipeline}{by}: send replace=true to overwrite them.{edited}"
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _record(job):
+    """La parte di provenienza comune a tutti i derivati di un job."""
+    kwargs = job_kwargs(job)
+    started = [t["time"] for t in job.get("timestamps") or [] if t.get("status") == JobStatus.RUNNING]
+    file_ids = []  # input, sidecar e metadati ereditati: cio' che il worker ha letto
+    for it in kwargs.get("inputs") or []:
+        file_ids += [it.get("file_id"), *(s.get("file_id") for s in it.get("sidecars") or [])]
+    file_ids += [a.get("file_id") for a in kwargs.get("aux") or []]
+    sources = []
+    for fid in dict.fromkeys(f for f in file_ids if f):
+        f = File().load(fid, force=True, exc=False) or {}
+        sources.append({"fileId": str(fid), "sha512": f.get("sha512")})  # None: file importato senza checksum
+    return {
+        "jobId": str(job["_id"]),
+        "userId": str(job.get("userId")),
+        "worker": job.get("diademaWorker"),
+        "tool": job.get("tool"),
+        "manifest": job.get("diademaManifest"),
+        "variant": kwargs.get("variant"),
+        "requested": kwargs.get("requested") or {},
+        "effective": {k: kwargs[k] for k in ("params", "timeout") if kwargs.get(k) is not None},
+        "sources": sources,
+        "started": started[-1].isoformat() if started else None,
+    }
+
+
+def stamp(item, job, raw_version=None):
+    """Provenienza sull'item appena caricato dal job (`item` e' quello di prima: porta `replaces`)."""
+    old = item.get("diademaProvenance") or {}
+    fid = next((str(f["_id"]) for f in Item().childFiles(item)), None)
+    job_id = str(job["_id"])
+    replaces = old.get("jobId") if old.get("jobId") != job_id else old.get("replaces")
+    prov = {**_record(job), "toolVersion": short_version(raw_version), "uploaded": _now(), "fileId": fid,
+            **({"replaces": replaces} if replaces else {})}
+    Item().update({"_id": item["_id"]}, {"$set": {"diademaProvenance": prov}}, multi=False)
+    Job().update({"_id": job["_id"]}, {"$addToSet": {"diademaOutputs": item["_id"]}}, multi=False)
+
+
+def finish(job, raw_version):
+    """A risultati registrati: fine e versione sugli item del job. Ritorna il documento del file di provenienza."""
+    version, finished = short_version(raw_version), _now()
+    job = Job().load(job["_id"], force=True)
+    ids = job.get("diademaOutputs") or []
+    Item().update({"_id": {"$in": ids}, "diademaProvenance.jobId": str(job["_id"])},
+                  {"$set": {"diademaProvenance.finished": finished, "diademaProvenance.toolVersion": version}})
+    outputs = []
+    for item in Item().find({"_id": {"$in": ids}}, sort=[("name", 1)]):
+        prov = item.get("diademaProvenance") or {}
+        for f in Item().childFiles(item):
+            outputs.append({"itemId": str(item["_id"]), "name": f["name"], "sha512": f.get("sha512"),
+                            "uploaded": prov.get("uploaded"),
+                            **({"replaces": prov["replaces"]} if prov.get("replaces") else {})})
+    return {**_record(job), "toolVersion": version, "finished": finished, "outputs": outputs}

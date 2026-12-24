@@ -25,7 +25,7 @@ from pathlib import Path
 
 import yaml
 
-from hive_worker import TASKS, clean_env, freesurfer_stats, limits, lstai_results
+from hive_worker import TASKS, check_version, clean_env, freesurfer_stats, limits, lstai_results
 from hive_worker.mriqc import (
     _fetch,
     download_metadata,
@@ -405,7 +405,11 @@ def _run_dataset(ctx, params, manifest):
         d.mkdir()
     ctx.progress(5, 100, "Downloading the dataset")
     derivative = manifest["inputs"].get("derivative")
-    if derivative:
+    if derivative:  # la variante la sceglie Girder: solo `<pipeline>` o `<pipeline>-<nome>`
+        chosen = str(params.get("derivative") or derivative)
+        if not re.fullmatch(rf"{re.escape(derivative)}(-[A-Za-z0-9]+)?", chosen):
+            raise ValueError("invalid derivative")
+        derivative = chosen
         n = _download_derivative(ctx, target["folder_id"], derivative, dirs["input_dir"], dirs["output_dir"])
     else:
         n = _download_dataset(ctx, target["folder_id"], dirs["input_dir"], manifest["inputs"].get("exclude") or [])
@@ -453,7 +457,7 @@ def purge_subjects(current_session=None):
         return
     limit = time.time() - _keep_days() * 86400
     for session in Path(root).iterdir():
-        if not re.fullmatch(r"[0-9a-f]{24}", session.name) or session.name == current_session \
+        if not re.fullmatch(r"[0-9a-f]{24}(-[A-Za-z0-9]+)?", session.name) or session.name == current_session \
                 or session.is_symlink() or not session.is_dir():
             continue
         for subject in session.iterdir():
@@ -510,7 +514,6 @@ def _run_tree(ctx, params, manifest, timeout):
     if len({it["role"] for it in inputs if inputs_spec["roles"][it["role"]].get("after")}) > 1:
         raise ValueError("only one of the pial surface inputs (T2 or FLAIR) can be used")
     resume = inputs_spec.get("resume") or {}
-    purge_subjects(session_id)
     sent = params.get("params") or {}
     values, flags = _param_args(manifest, sent), _flag_args(manifest, sent, ctx)
     resuming = bool(set(flags) & set(resume.get("flags") or []))
@@ -524,8 +527,14 @@ def _run_tree(ctx, params, manifest, timeout):
     subject = f"sub-{pl}" + (f"_ses-{sl}" if sl else "")
     base = Path(ctx.tmpdir)
     # per sessione Girder: due dataset con lo stesso sub/ses non devono mai condividere la cartella
-    subjects = Path(os.environ.get("DIADEMA_SUBJECTS_DIR") or base / "subjects") / session_id
+    # e per variante (F4): una ripresa non deve riusare il soggetto calcolato con altri parametri
+    variant = str(params.get("variant") or "")
+    if variant and not _LABEL.fullmatch(variant):
+        raise ValueError("invalid variant")
+    kept = f"{session_id}-{variant}" if variant else session_id
+    subjects = Path(os.environ.get("DIADEMA_SUBJECTS_DIR") or base / "subjects") / kept
     subject_dir = subjects / subject
+    purge_subjects(kept)
     if resuming and not subject_dir.is_dir():
         raise RuntimeError(f"This stage needs the outputs of a previous run of the session on this worker: run "
                            f"{name} -all or -autorecon1 first with keep_subject_dir")
@@ -684,6 +693,8 @@ def run_manifest(ctx, params, manifest, fallback=None):
     if approved != digest(manifest):
         raise RuntimeError(f"The {tool} manifest of this worker differs from the approved one: "
                            "approve it again in the admin page (Workers, Test)")
+    if manifest.get("version_command"):
+        check_version(ctx, params, tool_version(manifest["version_command"]))
     if manifest["inputs"]["mode"] == "dataset":
         return _run_dataset(ctx, params, manifest)
     default = manifest.get("params", {}).get("timeout", {}).get("default", 1800)

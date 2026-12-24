@@ -29,10 +29,12 @@ from girder.models.setting import Setting
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
+from . import variants
 from .pull_jobs import HANDLER
 from .rest import _ACTIVE_STATUSES as _ACTIVE
 from .rest import (
     _DERIVATIVE_NAME_RE,
+    _derivatives_root,
     _RUN_CONFIG_RE,
     _body_size,
     _ensure_derivative_dataset,
@@ -44,6 +46,7 @@ from .rest import (
     _require_launcher,
     _running_pull_job,
     _store_body,
+    _write_provenance,
     update_folder_from_job,
 )
 
@@ -123,13 +126,43 @@ def _target(kind, folder, tool, user):
     return target
 
 
-def launch(kind, folder, tool, user, *, timeout=None, force=False):
+LEGACY = "-"  # `variant` per derivatives/<base>, scritta prima delle varianti (come nel client)
+
+
+def _group_input(folder, base, variant):
+    """Variante letta dall'analisi di gruppo -> (nome, pipeline). Con una sola scelta la fa il server;
+    con piu' di una (varianti e/o la cartella precedente le varianti) va indicata."""
+    if variant != LEGACY:
+        variants.validate_name(variant)
+    top = variants.find_path(folder, "folder", ("derivatives",))
+    found = []
+    for f in Folder().find({"parentId": top["_id"], "parentCollection": "folder"}) if top else ():
+        doc = f.get("diademaVariant") or {}
+        name = doc["name"] if doc.get("tool") == base else LEGACY if f["name"] == base else None
+        if name and Item().findOne({"folderId": f["_id"], "name": "dataset_description.json"}):
+            found.append(name)
+    found.sort()
+    if variant and variant not in found:
+        raise RestException(f"No results for variant '{variant}' of {base} in this dataset.", 400)
+    if not variant and len(found) > 1:
+        raise RestException(f"Several variants of {base} in this dataset: choose one with `variant` "
+                            f"({', '.join(found)}; '{LEGACY}' is derivatives/{base}).", 400)
+    variant = variant or (found[0] if found else None)
+    variant = None if variant == LEGACY else variant
+    return variant, variants.pipeline_name(base, {"variant": variant})
+
+
+def launch(kind, folder, tool, user, *, timeout=None, force=False, variant=None):
     """Accoda un job `tool` sulla cartella; {"job_id", "status"}. 409 se un job e' gia' attivo (senza force)."""
     target = _target(kind, folder, tool, user)
     manifest = _manifest(tool)
     timeout = _timeout(manifest, timeout)
     # l'analisi di gruppo scarica solo gli IQM: la dimensione del dataset non conta
     derivative = manifest["inputs"].get("derivative")
+    if derivative:
+        variant, derivative = _group_input(folder, derivative, variant)
+    elif variant:
+        raise RestException("This tool takes no variant.", 400)
     size = 0 if derivative else subtree_size(folder)
     if target["max_bytes"] is not None and size > target["max_bytes"]:
         raise RestException(
@@ -165,7 +198,8 @@ def launch(kind, folder, tool, user, *, timeout=None, force=False):
             public=False,
             kwargs={"tool_id": tool, "timeout": timeout,
                     "target": {"kind": kind, "folder_id": folder_id, "size": size},
-                    **({"derivative": derivative} if derivative else {})},
+                    **({"derivative": derivative} if derivative else {}),
+                    **({"variant": variant} if variant else {})},
             otherFields={
                 "tool": tool,
                 "diademaCaps": [tool],
@@ -189,7 +223,7 @@ def launch(kind, folder, tool, user, *, timeout=None, force=False):
             {"_id": folder["_id"], f"diadema.{tool}.status": "queued", f"diadema.{tool}.job_id": owned},
             {"$set": {f"diadema.{tool}.status": "error"}}, multi=False)
         raise
-    return {"job_id": str(job["_id"]), "status": "queued"}
+    return {"job_id": str(job["_id"]), "status": "queued", **({"variant": variant} if variant else {})}
 
 
 DATASET_KIND = "bids_hive.dataset"  # radice di un dataset BIDS: analisi di gruppo
@@ -300,6 +334,7 @@ class TargetResults(Resource):
         if dir != "root":
             parent = Folder().createFolder(parent, dir, parentType="folder", creator=owner, reuseExisting=True)
         item = _store_body(parent, name, size, owner, job)
+        variants.stamp(item, job)
         return {"item_id": str(item["_id"])}
 
     @access.token
@@ -321,24 +356,33 @@ class TargetResults(Resource):
             raise RestException("Disallowed keys in the results", 400)
         if len(json.dumps(results)) > MAX_SUMMARY_BYTES:
             raise RestException("Summary too large: send the full report as a file", 413)
-        _owner_with_write(job, folder)
+        owner = _owner_with_write(job, folder)
         key = f"diadema.{tool}"
+        variant = _kwargs(job).get("variant")
         res = Folder().update(
             {"_id": folder["_id"], f"{key}.job_id": str(job["_id"]),
              f"{key}.status": {"$in": [*_ACTIVE, "completed"]}},
-            {"$set": {f"{key}.results": results, f"{key}.status": "completed"},
-             "$unset": {f"{key}.error": ""}},
+            {"$set": {f"{key}.results": results, f"{key}.status": "completed",
+                      **({f"{key}.variant": variant} if variant else {})},
+             "$unset": {f"{key}.error": "", **({} if variant else {f"{key}.variant": ""})}},
             multi=False,
         )
         if res.matched_count == 0:
             raise RestException("Target no longer active", 409)
         _record_version(str(job["_id"]), tool, results)
-        if _kwargs(job).get("derivative"):  # la pipeline letta ha gia' il suo dataset_description
-            return {"completed": True}
+        derivative = _kwargs(job).get("derivative")
+        if not derivative:  # la pipeline letta ha gia' il suo dataset_description
+            try:
+                _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE, new_version=True)
+            except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
+                logger.warning("[bids_hive] dataset_description not written (job=%s): %s", job["_id"],
+                               type(e).__name__)
         try:
-            _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE)
-        except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
-            logger.warning("[bids_hive] dataset_description not written (job=%s): %s", job["_id"], type(e).__name__)
+            _, root, root_type = _derivatives_root(job, folder)
+            _write_provenance(_pipeline_folder(root, root_type, derivative or tool, owner), owner, job,
+                              results.get(f"{tool}_version"))
+        except Exception as e:  # la provenienza resta sugli item
+            logger.warning("[bids_hive] provenance file not written (job=%s): %s", job["_id"], type(e).__name__)
         return {"completed": True}
 
 
@@ -352,12 +396,14 @@ class DatasetTools(Resource):
         .param("toolId", "Tool: mriqc-group", paramType="path")
         .param("timeout", "Timeout in seconds. Empty: the manifest default", required=False, dataType="integer")
         .param("force", "Cancel the active job and run again", required=False, dataType="boolean", default=False)
+        .param("variant", "Variant of the derivatives read by the group analysis", required=False, default="")
         .errorResponse("Not a dataset root, or tool not available", 400)
         .errorResponse("Job already active", 409)
     )
-    def run(self, folder, toolId, timeout, force):
+    def run(self, folder, toolId, timeout, force, variant):
         _require_launcher(self.getCurrentUser())
-        return launch(DATASET_KIND, folder, toolId, self.getCurrentUser(), timeout=timeout, force=force)
+        return launch(DATASET_KIND, folder, toolId, self.getCurrentUser(), timeout=timeout, force=force,
+                      variant=variant)
 
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(

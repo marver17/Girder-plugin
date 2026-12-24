@@ -21,6 +21,8 @@ from girder.models.setting import Setting
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
+from . import variants
+
 from .pull_jobs import HANDLER, PullJobs, reap_expired, release_job
 from .manifest import SESSION_MODES, param_value
 from .models.batch import (
@@ -522,6 +524,7 @@ def _validate_run_params(user, tool_id, p):
     `p` è il dict dei parametri grezzi; solleva RestException(400/403).
     """
     _require_launcher(user)
+    variants.validate_name(p.get("variant"))
     _validate_participant_label(p.get("participantLabel"))
     if tool_id in _TOOL_CONFIG:  # per i tool da manifest le modalita' ammesse le dice il manifest
         values = _modalities(p.get("modality"))
@@ -680,6 +683,17 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
     name = manifest["name"] if manifest else "MRIQC"
     handled = set(manifest["inputs"].get("modalities") or ()) if manifest else None
     mparams = manifest["params"] if manifest else {}
+    # variante (F4): prima dei parametri, perche' col solo nome si riprendono quelli della variante
+    # nella provenienza solo parametri noti: niente testo libero del client, niente etichette del soggetto
+    requested = {k: v for k, v in p.items()
+                 if (k in _RUN_PARAM_TYPES or k in ("modality", "directive", "hemi") or k in mparams)
+                 and v not in (None, "")}
+    if not p.get("keepSubjectsDir"):
+        requested.pop("keepSubjectsDir", None)
+    _, root, root_type = _derivatives_root({"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder)
+    p, variant, variant_params, tool_version = variants.resolve(
+        root, root_type, tool_id, p, mparams, lambda values: _generic_param_values(tool_id, values),
+        user or getCurrentUser())
     p = _push_params(tool_id, p)
     wanted = _modalities(p.get("modality"))
     if "modality" in mparams and not set(wanted) <= set(mparams["modality"]["values"]):
@@ -731,7 +745,6 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
     sl = re.sub(r"^ses[-_]", "", folder["name"], flags=re.IGNORECASE)
     # figure del report (mosaici, anche del volto) solo se i derivati stanno nel dataset della sessione:
     # chi li legge vede gia' le immagini sorgente; altrove (radice esplicita o collection) no
-    _, root, root_type = _derivatives_root({"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder)
     embed = _is_source_dataset(root, root_type, folder)
     aux = [] if roles else _bids_metadata(user or getCurrentUser(), folder, inputs, pl, sl)
     for it in inputs:  # nome BIDS originale (entita' acq-/run-/task-...) se coerente con sub/ses/modalita'
@@ -749,7 +762,12 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
         "inputs": inputs,
         "timeout": timeout,
         "embed_report_figures": embed,
+        "variant": variant,
+        "variant_params": variant_params,
+        "requested": requested,
     }
+    if tool_version:  # il worker si ferma subito se la sua e' un'altra
+        kwargs["tool_version"] = tool_version
     if aux:
         kwargs["aux"] = aux
     generic = _generic_param_values(tool_id, p)
@@ -884,6 +902,28 @@ def _check_pull_root(user, folder, p):
     return None
 
 
+def _session_parts(kwargs):
+    """Cartella della sessione dentro la pipeline: albero `sub-X_ses-Y`, altrimenti `sub-X/ses-Y`."""
+    pl, sl = kwargs["participant_label"], kwargs["session_label"]
+    return (f"sub-{pl}_ses-{sl}",) if kwargs.get("tree") else (f"sub-{pl}", f"ses-{sl}")
+
+
+def _plan_run(folder, tool_id, kwargs, root_id):
+    """Dove va il run e cosa sostituisce (lancio, dry-run, batch): nessuna scrittura."""
+    _, root, root_type = _derivatives_root({"diademaDerivativesRootId": root_id}, folder)
+    pipeline = variants.pipeline_name(tool_id, kwargs)
+    top = variants.find_path(root, root_type, ("derivatives", pipeline))
+    return {
+        "variant": kwargs["variant"],
+        "variantExists": bool(top and top.get("diademaVariant")),
+        "folder": f"derivatives/{pipeline}",
+        "rootId": str(root["_id"]),
+        "rootName": root.get("name", ""),
+        "parameters": kwargs["variant_params"],
+        "existing": variants.existing_results(root, root_type, pipeline, _session_parts(kwargs)),
+    }
+
+
 def _processing_forbidden(folder, tool_id):
     """403 su PUT processing: lo stato dei job pull lo scrive il server.
 
@@ -991,7 +1031,7 @@ def _job_entry(job, users):
         kwargs = json.loads(kwargs)
     if job.get("handler") == HANDLER:
         inputs = kwargs.get("inputs") or []
-        params = {k: kwargs[k] for k in ("timeout", "params") if kwargs.get(k) is not None}
+        params = {k: kwargs[k] for k in ("timeout", "params", "variant") if kwargs.get(k) is not None}
         if inputs:
             params["modalities"] = sorted({i["modality"] for i in inputs if i.get("modality")})
             params["file_ids"] = [i["file_id"] for i in inputs]
@@ -1188,10 +1228,12 @@ def _is_source_dataset(root, root_type, folder):
     return root_type == "folder" and _is_dataset_root(root) and _is_ancestor(root, folder)
 
 
-def _update_description(current, description):
-    """Il dataset_description esistente con la versione del generatore aggiornata e `DatasetLinks.raw` se
-    manca, senza togliere campi ne' cambiare un `raw` gia' scritto; None se non c'e' nulla da cambiare."""
-    text = _update_generator_version(current, description["GeneratedBy"][0])
+def _update_description(current, description, new_version=False):
+    """Il dataset_description esistente con `DatasetLinks.raw` se manca, senza togliere campi ne' cambiare un
+    `raw` gia' scritto; None se non c'e' nulla da cambiare. La versione del generatore si aggiorna solo con
+    `new_version` (report di un tool sul dataset, riscritti per intero): nei derivati di sessione i file
+    vecchi risulterebbero prodotti dalla versione nuova."""
+    text = _update_generator_version(current, description["GeneratedBy"][0]) if new_version else None
     try:
         doc = json.loads(text or current)
         links = doc.get("DatasetLinks", {})
@@ -1203,7 +1245,7 @@ def _update_description(current, description):
     return text
 
 
-def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE):
+def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNORE, new_version=False):
     """BIDS-Derivatives: dataset_description.json (DatasetType, GeneratedBy) e .bidsignore della pipeline."""
     from girder.models.user import User
 
@@ -1211,7 +1253,8 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
 
     owner = User().load(job["userId"], force=True)
     model, root, root_type = _derivatives_root(job, folder)
-    pipeline = _pipeline_folder(root, root_type, tool, owner)
+    kwargs = variants.job_kwargs(job)
+    pipeline = _pipeline_folder(root, root_type, variants.pipeline_name(tool, kwargs), owner)
     manifest = (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).get(tool) or {}
     # `mriqc --version` stampa "MRIQC v25.1.0...": in GeneratedBy.Version va solo il numero
     raw = str(results.get(f"{tool}_version") or "")
@@ -1224,10 +1267,15 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
         "GeneratedBy": [{"Name": manifest.get("name") or tool,
                          "Version": found.group(0) if found else (raw or "unknown")}],
     }
+    if kwargs.get("variant"):
+        description["Name"] += f" ({kwargs['variant']})"
+        description["GeneratedBy"][0]["Description"] = (
+            f"Variant '{kwargs['variant']}', parameters: "
+            f"{json.dumps(kwargs.get('variant_params') or {}, sort_keys=True)}")
     if _is_source_dataset(root, root_type, folder):
         description["DatasetLinks"] = {"raw": _RAW_LINK}
     _ensure_text_item(pipeline, "dataset_description.json", json.dumps(description, indent=2) + "\n", owner,
-                      lambda current: _update_description(current, description))
+                      lambda current: _update_description(current, description, new_version))
     _ensure_text_item(pipeline, ".bidsignore", bidsignore, owner,
                       lambda current: _add_missing_lines(current, bidsignore))
 
@@ -1245,6 +1293,17 @@ def _remove_legacy_iqm(job, folder, tool, parent, name):
     else:  # nel log del job (proprietario e admin), dove le etichette sub-/ses- sono ammesse
         Job().updateJob(job, log=f"Warning: {legacy['name']} from an earlier run was left next to {name}: "
                                  "it was not recognised as an upload of this session.\n")
+
+
+def _write_provenance(pipeline, owner, job, raw_version):
+    """File di provenienza del job in `logs/` (in .bidsignore): sopravvive al download."""
+    record = variants.finish(job, raw_version)
+    kwargs = variants.job_kwargs(job)
+    pl, sl = kwargs.get("participant_label"), kwargs.get("session_label")
+    name = (f"sub-{pl}_ses-{sl}_" if pl and sl else "") + f"{job['tool']}-{job['_id']}_provenance.json"
+    logs = Folder().createFolder(pipeline, "logs", parentType="folder", creator=owner, reuseExisting=True)
+    text = json.dumps(record, indent=2) + "\n"
+    _ensure_text_item(logs, name, text, owner, lambda current: text)
 
 
 def _running_pull_job(job_id):
@@ -1414,9 +1473,7 @@ def _prune_tree(job, folder, tool):
         return
     kwargs = json.loads(job["kwargs"]) if isinstance(job.get("kwargs"), str) else job["kwargs"]
     parent, parent_type = root, root_type
-    pl, sl = kwargs["participant_label"], kwargs["session_label"]
-    names = (f"sub-{pl}_ses-{sl}",) if kwargs.get("tree") else (f"sub-{pl}", f"ses-{sl}")
-    for name in ("derivatives", tool, *names):
+    for name in ("derivatives", variants.pipeline_name(tool, kwargs), *_session_parts(kwargs)):
         parent = Folder().findOne({"parentId": parent["_id"], "parentCollection": parent_type, "name": name})
         if not parent:
             return
@@ -1506,12 +1563,13 @@ class DiademaResource(Resource):
         .param("name", "Derivative file name", required=True)
         .param("path", "Only with datatype 'tree': folder inside the subject folder.", required=False, default="")
         .param("datatype", "anat | func | dwi | perf", required=True)
+        .param("toolVersion", "Version of the tool that produced the file", required=False, default="")
         .errorResponse("Invalid name or datatype", 400)
         .errorResponse("Invalid token or permissions lost", 403)
         .errorResponse("Job not active", 409)
         .errorResponse("Derivative too large", 413)
     )
-    def uploadDerivative(self, jobId, name, datatype, path, params):
+    def uploadDerivative(self, jobId, name, datatype, path, toolVersion, params):
         from girder.models.user import User
 
         job, folder, tool = _registered_pull_job(jobId)
@@ -1538,7 +1596,8 @@ class DiademaResource(Resource):
         if not model.hasAccess(root, user=owner, level=AccessType.WRITE):
             raise RestException("The owner no longer has WRITE on the derivatives root", 403)
 
-        parent = _pipeline_folder(root, root_type, tool, owner)
+        parent = _pipeline_folder(root, root_type, variants.pipeline_name(tool, kwargs), owner)
+        variants.check_version(parent, toolVersion)  # prima di scrivere: mai due versioni nella stessa variante
         if tree:  # convenzione SUBJECTS_DIR: derivatives/<tool>/sub-<pl>_ses-<sl>/<albero del soggetto>
             parts = (prefix[:-1], *subdirs)
         else:
@@ -1548,6 +1607,7 @@ class DiademaResource(Resource):
         for part in parts:
             parent = Folder().createFolder(parent, part, parentType="folder", creator=owner, reuseExisting=True)
         item = _store_body(parent, name, size, owner, job)
+        variants.stamp(item, job, toolVersion)
         if not tree and name.endswith("+iqms.json"):
             _remove_legacy_iqm(job, folder, tool, parent, name)
         # results.files (tree False): stessa marcatura dell'albero; i log restano
@@ -1630,6 +1690,8 @@ class DiademaResource(Resource):
         .errorResponse("Job not active", 409)
     )
     def postResults(self, jobId, data, params):
+        from girder.models.user import User
+
         job, folder, tool = _registered_pull_job(jobId)
         results, per_item = data.get("results"), data.get("items")
         if (
@@ -1658,6 +1720,17 @@ class DiademaResource(Resource):
             raise RestException("Items do not belong to the session", 400)
 
         key = f"diadema.{tool}"
+        raw_version, variant = results.get(f"{tool}_version"), kwargs.get("variant")
+        pipeline = variants.pipeline_name(tool, kwargs)
+        try:
+            _, root, root_type = _derivatives_root(job, folder)
+        except RestException:  # i risultati si registrano lo stesso, come senza varianti
+            root = None
+        if root:
+            variants.check_version(variants.find_path(root, root_type, ("derivatives", pipeline)), raw_version)
+        stamp = {f"{key}.variant": variant} if variant else {}
+        # un job senza variante (accodato prima delle varianti) toglie quella di un run precedente, come targets.py
+        clear = {} if variant else {"$unset": {f"{key}.variant": ""}}
         # Prima la sessione, condizionale su job_id e stato: un cancel/rilancio concorrente
         # non viene sovrascritto e, se la sessione non e' piu' nostra, nessun item viene scritto.
         res = Folder().update(
@@ -1666,7 +1739,7 @@ class DiademaResource(Resource):
                 f"{key}.job_id": str(job["_id"]),
                 f"{key}.status": {"$in": [*_ACTIVE_STATUSES, "completed"]},
             },
-            {"$set": {f"{key}.results": results, f"{key}.status": "completed"}},
+            {"$set": {f"{key}.results": results, f"{key}.status": "completed", **stamp}, **clear},
             multi=False,
         )
         if res.matched_count == 0:
@@ -1674,7 +1747,7 @@ class DiademaResource(Resource):
         for doc in docs:
             Item().update(
                 {"_id": doc["_id"]},
-                {"$set": {f"{key}.results": per_item[doc["_id"]], f"{key}.status": "completed"}},
+                {"$set": {f"{key}.results": per_item[doc["_id"]], f"{key}.status": "completed", **stamp}, **clear},
                 multi=False,
             )
         _record_version(str(job["_id"]), tool, results)
@@ -1685,6 +1758,12 @@ class DiademaResource(Resource):
                                        _TREE_BIDSIGNORE if kwargs.get("tree") else _BIDSIGNORE)
         except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
             logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"], type(e).__name__)
+        try:
+            owner = User().load(job["userId"], force=True)
+            _, root, root_type = _derivatives_root(job, folder)
+            _write_provenance(_pipeline_folder(root, root_type, pipeline, owner), owner, job, raw_version)
+        except Exception as e:  # la provenienza resta sugli item
+            logger.warning("[diadema] provenance file not written (job=%s): %s", job["_id"], type(e).__name__)
         # con l'albero non caricato per intero (tree_uploaded false) i file vecchi restano;
         # results.files (tree False) arriva qui solo a upload completato
         if kwargs.get("tree") is False or (
@@ -1898,6 +1977,12 @@ class DiademaResource(Resource):
             default="",
         )
         .param("force", "Force a re-run", required=False, dataType="boolean", default=False)
+        .param("variant", "Variant name (letters and digits): results go to derivatives/<tool>-<variant>/. "
+                          "Empty: a fingerprint of the parameters", required=False, default="")
+        .param("replace", "Overwrite the results already present in the variant", required=False,
+               dataType="boolean", default=False)
+        .param("dryRun", "Only tell where the results would go and what they would replace", required=False,
+               dataType="boolean", default=False)
         # Override file espliciti (opzionali — se vuoti usa auto-detect dalla sessione)
         .param("t1wFileId", "T1w file ID (override auto-detect, FreeSurfer/LST-AI; comma separated list "
                             "for FreeSurfer)", required=False, default="")
@@ -1906,7 +1991,7 @@ class DiademaResource(Resource):
         .param("selectedFileIds", "Selected file IDs (CSV, override auto-detect, MRIQC)", required=False, default="")
         .errorResponse("Unsupported tool", 400)
         .errorResponse("The folder is not a ses-XX session", 400)
-        .errorResponse("Job already running for this session/tool", 409)
+        .errorResponse("Job already running for this session/tool, or results to replace", 409)
         .errorResponse("Folder not found", 404)
     )
     def runSessionTool(
@@ -1928,6 +2013,9 @@ class DiademaResource(Resource):
         fsTimeout,
         derivativesRootId,
         force,
+        variant,
+        replace,
+        dryRun,
         t1wFileId,
         t2wFileId,
         flairFileId,
@@ -1955,6 +2043,7 @@ class DiademaResource(Resource):
             t2wFileId=t2wFileId,
             flairFileId=flairFileId,
             selectedFileIds=selectedFileIds,
+            variant=variant,
         )
 
         # i parametri generici dei manifest non sono dichiarati nella route: arrivano in `params`
@@ -1972,6 +2061,13 @@ class DiademaResource(Resource):
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
         warning = _check_pull_root(current_user, folder, run_params)
         task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, current_user)
+        plan = _plan_run(folder, toolId, task_kwargs, derivativesRootId or None)
+        if dryRun:
+            return {"dryRun": True, **plan, **({"warnings": [warning]} if warning else {})}
+        if plan["existing"] and not replace:
+            raise RestException(variants.replace_message(plan["folder"].split("/")[1], plan["existing"]), 409,
+                                extra={"code": "results_exist", "existing": plan["existing"],
+                                       "variant": plan["variant"], "folder": plan["folder"]})
 
         # ── Controllo double-run: claim atomico dello stato 'queued' ──────────
         claimed, current_status = _claim_session(folder, toolId, force)
@@ -1995,6 +2091,7 @@ class DiademaResource(Resource):
                 _mark_superseded(((folder.get("diadema") or {}).get(toolId) or {}).get("job_id"), out["job_id"])
             if warning:
                 out["warnings"] = [warning]
+            out.update(variant=plan["variant"], folder=plan["folder"])
             return out
         except Exception:
             # Rilascia il claim 'queued' per non bloccare i run successivi
@@ -2005,6 +2102,8 @@ class DiademaResource(Resource):
                              derivatives_root_id=None):
         """Crea e mette in coda il job pull di una sessione."""
         folder_id = str(folder["_id"])
+        _, root, root_type = _derivatives_root({"diademaDerivativesRootId": derivatives_root_id}, folder)
+        variants.reserve(root, root_type, toolId, task_kwargs, current_user)
         # Solo gli input passano a 'queued'; stato e job_id sulla sessione PRIMA di
         # scheduleJob, cosi' l'evento di claim trova gia' il job_id giusto.
         input_ids = [ObjectId(i["item_id"]) for i in task_kwargs["inputs"]]
@@ -2310,8 +2409,8 @@ class DiademaResource(Resource):
         .param("toolId", "Tool to run (session tool, see GET bids_hive/tools)", paramType="path")
         .jsonParam(
             "body",
-            "Payload batch: {rootFolderId, targets:[{folderId}], params:{...}, "
-            "force, skipCompleted}",
+            "Payload batch: {rootFolderId, targets:[{folderId}], params:{..., variant}, "
+            "force, skipCompleted, replace, dryRun}",
             requireObject=True,
             paramType="body",
         )
@@ -2352,8 +2451,9 @@ class DiademaResource(Resource):
 
         force = bool(body.get("force"))
         skip_completed = bool(body.get("skipCompleted", True))
+        replace, dry_run = body.get("replace") is True, body.get("dryRun") is True
 
-        results, warnings = [], []
+        results, warnings, variant, parameters, exists = [], [], None, None, False
         for raw in raw_targets:
             folder_id = raw.get("folderId") if isinstance(raw, dict) else raw
             entry = {
@@ -2382,11 +2482,6 @@ class DiademaResource(Resource):
                 entry["message"] = "not a BIDS session (ses-XX)"
                 continue
 
-            current = ((folder.get("diadema") or {}).get(toolId) or {}).get("status")
-            if skip_completed and current == "completed" and not force:
-                entry["message"] = "already completed (skipCompleted)"
-                continue
-
             # Gli override file sono comuni al batch ma validi solo nella
             # sessione che li contiene: il target che non li rispetta si salta.
             try:
@@ -2401,6 +2496,7 @@ class DiademaResource(Resource):
                 if warning and warning not in warnings:
                     warnings.append(warning)
                 task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, user)
+                plan = _plan_run(folder, toolId, task_kwargs, run_params.get("derivativesRootId") or None)
             except RestException as exc:
                 entry["message"] = exc.message
                 continue
@@ -2410,6 +2506,36 @@ class DiademaResource(Resource):
                 )
                 entry["dispatch"] = DISPATCH_FAILED
                 entry["message"] = str(exc)
+                continue
+
+            variant = entry["variant"] = plan["variant"]
+            parameters, exists = plan["parameters"], exists or plan["variantExists"]
+            entry["folder"], entry["existing"] = plan["folder"], plan["existing"]
+            state = (folder.get("diadema") or {}).get(toolId) or {}
+            # si salta solo se questa variante ha gia' i risultati della sessione
+            if skip_completed and not force and state.get("status") == "completed" and plan["existing"]:
+                entry["message"] = "already completed (skipCompleted)"
+                continue
+            # completata prima delle varianti (parametri ignoti): senza nome e con i default vale come fatta
+            if (skip_completed and not force and state.get("status") == "completed" and not state.get("variant")
+                    and not run_params.get("variant")
+                    and plan["variant"] == variants.default_name(
+                        (_manifest(toolId) or {}).get("params") or {},
+                        lambda values: _generic_param_values(toolId, values))):
+                entry["code"] = "legacy_results"
+                entry["message"] = (f"already completed before variants (derivatives/{toolId}); "
+                                    "set a variant name or turn off skipCompleted to run it again")
+                continue
+            if dry_run and not force and state.get("status") in _ACTIVE_STATUSES:
+                entry["activeJobId"] = state.get("job_id")
+                entry["message"] = f"job already running (status: {state['status']}, job {state.get('job_id')})"
+                continue
+            if plan["existing"] and not replace:
+                entry["code"] = "results_exist"
+                entry["message"] = variants.replace_message(plan["folder"].split("/")[1], plan["existing"])
+                continue
+            if dry_run:
+                entry["dispatch"] = "would_queue"
                 continue
 
             claimed, current_status = _claim_session(folder, toolId, force)
@@ -2440,6 +2566,16 @@ class DiademaResource(Resource):
             entry["dispatch"] = DISPATCH_QUEUED
             entry["jobId"] = dispatched["job_id"]
 
+        if dry_run:
+            return {
+                "dryRun": True, "tool": toolId, "variant": variant, "targets": results,
+                "parameters": parameters, "variantExists": exists,
+                "wouldQueue": sum(e["dispatch"] == "would_queue" for e in results),
+                "wouldSkip": sum(e["dispatch"] == DISPATCH_SKIPPED for e in results),
+                "replaces": sum(e["dispatch"] == "would_queue" and bool(e.get("existing")) for e in results),
+                **({"warnings": warnings} if warnings else {}),
+            }
+
         batch = DiademaBatch().createBatch(
             creator=user,
             tool_id=toolId,
@@ -2467,6 +2603,7 @@ class DiademaResource(Resource):
             "skipped": counts.get(DISPATCH_SKIPPED, 0),
             "failed": counts.get(DISPATCH_FAILED, 0),
             "targets": results,
+            "variant": variant,
         }
         if warnings:
             out["warnings"] = warnings

@@ -134,7 +134,7 @@ def test_upload_and_results_in_bids_layout(server, owner, mri_session, approved)
     assert resp.status == "200 OK", resp.json
     items = {i["item_id"]: {"lesion_count": 0} for i in kwargs["inputs"]}
     assert _results(server, job_id, token, {"results": {"lesion_count": 0}, "items": items}).status == "200 OK"
-    root = ["derivatives", "lstai"]
+    root = ["derivatives", f"lstai-{kwargs['variant']}"]
     anat = _walk(_dataset_root(), root + ["sub-001", "ses-01", "anat"])
     assert _content(Item().findOne({"folderId": anat["_id"], "name": name})) == b"x"
     ignore = Item().findOne({"folderId": _walk(_dataset_root(), root)["_id"], "name": ".bidsignore"})
@@ -143,7 +143,7 @@ def test_upload_and_results_in_bids_layout(server, owner, mri_session, approved)
 
 def _job_run(server, owner, ses, names):
     """Un run completo: lancio, consegna, upload dei derivati in anat/ e risultati."""
-    assert _lst(server, owner, ses, force=True).status == "200 OK"
+    assert _lst(server, owner, ses, variant="v", replace=True).status == "200 OK"
     body = _claim(server, _key_token(_make_worker(f"worker{len(list(Job().find({})))}")), caps=("lstai",)).json
     job_id, token, kwargs = body["job"]["_id"], body["jobToken"], body["job"]["kwargs"]
     for name in names:
@@ -160,7 +160,7 @@ def test_rerun_removes_only_what_a_previous_run_wrote(server, owner, mri_session
     prefix = "sub-001_ses-01_space-FLAIR_"
     mask, annot = f"{prefix}label-lesion_mask.nii.gz", f"{prefix}desc-annotated_dseg.nii.gz"
     _job_run(server, owner, mri_session[0], [mask, annot])
-    anat = _walk(_dataset_root(), ["derivatives", "lstai", "sub-001", "ses-01", "anat"])
+    anat = _walk(_dataset_root(), ["derivatives", "lstai-v", "sub-001", "ses-01", "anat"])
     Item().createItem(f"{prefix}desc-manual_mask.nii.gz", owner, anat)  # fatto a mano
     _job_run(server, owner, mri_session[0], [mask])
     assert {i["name"] for i in Folder().childItems(anat)} == {mask, f"{prefix}desc-manual_mask.nii.gz"}
@@ -168,7 +168,7 @@ def test_rerun_removes_only_what_a_previous_run_wrote(server, owner, mri_session
 
 def test_existing_bidsignore_gets_the_stats_line(server, owner, mri_session, approved):
     pipeline = _dataset_root()
-    for name in ("derivatives", "lstai"):
+    for name in ("derivatives", "lstai-v"):
         pipeline = Folder().createFolder(pipeline, name, creator=owner, reuseExisting=True)
     text = b"mine/\n"
     Upload().uploadFromFile(io.BytesIO(text), len(text), ".bidsignore", "item",
@@ -179,7 +179,7 @@ def test_existing_bidsignore_gets_the_stats_line(server, owner, mri_session, app
 
 
 def _description():
-    pipeline = _walk(_dataset_root(), ["derivatives", "lstai"])
+    pipeline = _walk(_dataset_root(), ["derivatives", "lstai-v"])
     return json.loads(_content(Item().findOne({"folderId": pipeline["_id"], "name": "dataset_description.json"})))
 
 
@@ -195,9 +195,9 @@ def test_description_links_the_source_dataset(server, owner, mri_session, approv
 ])
 def test_existing_description_gets_the_link_without_losing_fields(
         server, owner, mri_session, approved, links, expected):
-    pipeline = _dataset_root()
-    for name in ("derivatives", "lstai"):
-        pipeline = Folder().createFolder(pipeline, name, creator=owner, reuseExisting=True)
+    _job_run(server, owner, mri_session[0], [])
+    pipeline = _walk(_dataset_root(), ["derivatives", "lstai-v"])
+    Item().remove(Item().findOne({"folderId": pipeline["_id"], "name": "dataset_description.json"}))
     old = {"Name": "mine", "License": "CC0", **({"DatasetLinks": links} if links else {})}
     text = json.dumps(old).encode()
     Upload().uploadFromFile(io.BytesIO(text), len(text), "dataset_description.json", "item",

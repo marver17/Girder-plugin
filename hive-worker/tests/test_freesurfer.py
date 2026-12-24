@@ -292,3 +292,25 @@ def test_clean_env_drops_the_worker_cwd(monkeypatch):
     monkeypatch.setenv("OLDPWD", "/")
     env = dw.clean_env()
     assert "PWD" not in env and "OLDPWD" not in env and "PATH" in env
+
+
+# ── varianti (F4) ────────────────────────────────────────────────────────────
+
+
+def test_each_variant_keeps_its_own_subject(fs, girder, tmp_path):
+    fs(params={"keep_subject_dir": True}, variant="a")
+    assert (tmp_path / "subjects" / f"{SESSION_ID}-a" / "sub-001_ses-01").is_dir()
+    log = fs("j2", params={"directive": "-autorecon2", "keep_subject_dir": True}, variant="b")
+    assert girder.final_statuses("j2") == [dw.ERROR], log  # niente soggetto di un'altra variante
+
+
+def test_tool_version_travels_with_every_derivative(fs, girder):
+    fs()
+    versions = {d.get("toolVersion") for d in girder.derivatives}
+    assert len(versions) == 1 and None not in versions
+
+
+def test_another_tool_version_stops_before_computing(fs, girder):
+    fs(tool_version="1.0.0")
+    assert girder.final_statuses("j1") == [dw.ERROR] and not girder.derivatives
+    assert any("new variant name" in str(p["params"].get("log")) for p in girder.puts)

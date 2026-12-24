@@ -18,8 +18,8 @@ import events from '@girder/core/events';
 import { TOOLS } from './tools/index';
 
 import { esc, sessionFileRowHtml, roleOptionsHtml, statusFallbackBadgeHtml } from './html';
-import { renderParamForm, buildParamFieldHTML } from './paramForm';
-import { fieldValue } from './manifest';
+import { renderParamForm, buildParamFieldHTML, applyParamValues } from './paramForm';
+import { fieldValue, launchParams, confirmText, variantFormValues } from './manifest';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
 import { makeCollapsible, refreshSummary } from './panelMode';
 
@@ -261,6 +261,24 @@ const DiademaPanel = {
                 $adv.slideDown(200);
                 $panel.find('.g-diadema-chevron').text('▴');
             }
+        });
+
+        // Nome di una variante esistente: il form mostra i suoi parametri
+        $panel.on('change', '[data-param="variant"]', (e) => {
+            const $input = $(e.currentTarget);
+            const variant = $input.val();
+            $input.removeData('prefilled');
+            if (!variant) return;
+            const tool = DiademaPanel._getSelectedTool($panel);
+            const id = $panel.data('diadema-id') || DiademaPanel._getViewModel(itemView)?.id;
+            restRequest({
+                method: 'POST', url: `bids_hive/session/${id}/run/${tool.id}`,
+                data: { variant, dryRun: true }, error: null,
+            }).done((plan) => {
+                if (!plan.variantExists || $input.val() !== variant) return;
+                applyParamValues($panel.find('.g-diadema-advanced-panel'), variantFormValues(tool, plan.parameters));
+                $input.data('prefilled', variant);
+            });
         });
 
         // Run
@@ -754,7 +772,7 @@ const DiademaPanel = {
         const tool = DiademaPanel._getSelectedTool($panel);
         const $runBtn = $panel.find('.g-diadema-run-btn');
 
-        const { status, results } = DiademaPanel._getToolMetaFromModel(DiademaPanel._getViewModel(view), tool, mode);
+        const { status } = DiademaPanel._getToolMetaFromModel(DiademaPanel._getViewModel(view), tool, mode);
 
         if (isPending(status)) {
             events.trigger('g:alert', {
@@ -766,26 +784,26 @@ const DiademaPanel = {
             return;
         }
 
-        if (results) {
-            // eslint-disable-next-line no-alert
-            if (!window.confirm(
-                `${tool.label} has already run on this session.\n\nRun it again and overwrite the existing results?`
-            )) return;
-        }
-
-        const params = DiademaPanel._collectParams(tool, $panel);
-        if (results) params.force = true;
+        const params = launchParams(tool, DiademaPanel._collectParams(tool, $panel),
+            $panel.find('[data-param="variant"]').data('prefilled'));
+        const url = `bids_hive/session/${id}/run/${tool.id}`;
+        const idle = () => $runBtn.prop('disabled', false).html('<i class="icon-play"></i> Run');
+        const failed = (err) => {
+            events.trigger('g:alert', {
+                icon: 'cancel',
+                text: `${tool.label} failed to start: ${err.responseJSON?.message || 'Unknown error'}`,
+                type: 'danger',
+                timeout: 12000,
+            });
+            idle();
+        };
 
         $runBtn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> Queued…');
 
-        restRequest({
-            method: 'POST',
-            url: `bids_hive/session/${id}/run/${tool.id}`,
-            data: params,
-        }).done(response => {
+        const launch = () => restRequest({ method: 'POST', url, data: params, error: null }).done(response => {
             events.trigger('g:alert', {
                 icon: 'ok',
-                text: `${tool.label} started (Job ID: ${response.job_id})`,
+                text: `${tool.label} started (Job ID: ${response.job_id}), results in ${response.folder}`,
                 type: 'success',
                 timeout: 5000,
             });
@@ -802,16 +820,19 @@ const DiademaPanel = {
             DiademaPanel._updateRunButtonState(view, $panel);  // mostra Cancel subito, non al prossimo reload
             DiademaPanel._pollForResults(view, $panel, id, tool.id, 15000, mode);
 
-        }).fail(err => {
-            const msg = err.responseJSON?.message || 'Unknown error';
-            events.trigger('g:alert', {
-                icon: 'cancel',
-                text: `${tool.label} failed to start: ${msg}`,
-                type: 'danger',
-                timeout: 6000,
-            });
-            $runBtn.prop('disabled', false).html('<i class="icon-play"></i> Run');
-        });
+        }).fail(failed);
+
+        // prima il dry-run: dice dove vanno i risultati e cosa verrebbe sovrascritto
+        restRequest({ method: 'POST', url, data: { ...params, dryRun: true }, error: null }).done(plan => {
+            const question = confirmText(plan, [plan], !!params.variant);
+            // eslint-disable-next-line no-alert
+            if (question && !window.confirm(question)) {
+                idle();
+                return;
+            }
+            if (plan.existing) params.replace = true;
+            launch();
+        }).fail(failed);
     },
 
     // ── Polling risultati ─────────────────────────────────────────────────────

@@ -81,6 +81,63 @@ export function fieldValue($el) {
     return value;
 }
 
+/** Campo comune a tutti i tool: nome della variante (derivatives/<tool>-<nome>/). */
+export const VARIANT_PARAM = {
+    name: 'variant', label: 'Variant name', type: 'text', default: '',
+    hint: 'Letters and digits. Empty: a fingerprint of the parameters. An existing name reuses its parameters.',
+};
+
+/** Con un nome di variante si mandano solo i parametri cambiati: gli altri li mette il server (quelli della
+ *  variante, se esiste gia'). Senza nome, tutti come prima. */
+export function launchParams(tool, params, prefilled) {
+    // form precompilato con la variante: si manda tutto, una modifica deve dare il 400 del server
+    if (!params.variant || params.variant === prefilled) return params;
+    const defaults = Object.fromEntries((tool.params || []).map(p => [p.name, p.default]));
+    return Object.fromEntries(Object.entries(params)
+        .filter(([name, value]) => name === 'variant' || String(value) !== String(defaults[name] ?? '')));
+}
+
+/** Valori da mettere nel form quando il nome e' di una variante esistente (`parameters` del dry-run): solo i
+ *  parametri che la definiscono; booleani e liste assenti sono falsi/vuoti. */
+export function variantFormValues(tool, parameters) {
+    const specs = (tool.manifest && tool.manifest.params) || {};
+    return Object.fromEntries(Object.entries(specs)
+        .filter(([name, spec]) => name !== 'modality' && name !== 'timeout' && spec.variant !== false)
+        .map(([name, spec]) => {
+            const value = parameters[name];
+            if (spec.type === 'boolean') return [name, value === true];
+            if (spec.type === 'flags') return [name, value && value.length ? JSON.stringify(value) : ''];
+            return [name, value ?? ''];
+        }));
+}
+
+/** Testo (per window.confirm) con i parametri effettivi (dry-run); null se non c'e' niente da confermare:
+ *  nessun nome di variante e niente da sovrascrivere. */
+export function confirmText(plan, replaced, named) {
+    const replacing = replaceText(replaced);
+    if (!replacing && !named) return null;
+    const list = Object.entries(plan.parameters || {})
+        .map(([name, value]) => `  ${name}: ${Array.isArray(value) ? value.join(' ') : value}`);
+    return `Variant ${plan.variant}${plan.variantExists ? ' (existing)' : ' (new)'}\n`
+        + `Parameters:\n${list.join('\n') || '  (tool defaults)'}\n\n`
+        + (replacing || 'Run?');
+}
+
+/** Testo (per window.confirm) di cio' che il lancio sovrascrive, dal piano del dry-run; null se niente.
+ *  `plans`: [{folder, existing}] (uno per sessione). */
+export function replaceText(plans) {
+    const hit = plans.filter(p => p.existing);
+    if (!hit.length) return null;
+    const jobs = hit.flatMap(p => p.existing.jobs);
+    const modified = hit.reduce((n, p) => n + p.existing.modified, 0);
+    const last = jobs.map(j => j.date).sort().pop();
+    return `${hit.length} session(s) already have results in ${hit[0].folder}`
+        + `${last ? ` (last run ${last.slice(0, 10)}, job ${jobs.find(j => j.date === last).jobId})` : ''}.\n`
+        + (modified ? `${modified} file(s) were added or changed outside a job (e.g. manual edits) and may be lost.\n`
+            : '')
+        + '\nOverwrite them?';
+}
+
 export function formatValue(value, field = {}) {
     if (typeof value !== 'number') return esc(value);
     const decimals = field.format ? (field.format.split('.')[1] || '').length : null;

@@ -13,7 +13,7 @@
 import $ from 'jquery';
 
 import { esc } from './html';
-import { fieldValue, flagsFieldHtml } from './manifest';
+import { fieldValue, flagsFieldHtml, VARIANT_PARAM } from './manifest';
 
 // Parametri intrinsecamente per-sessione: identificano un singolo file e non
 // hanno significato applicati a N sessioni diverse (participantLabel: il server
@@ -94,7 +94,7 @@ export function buildParamFieldHTML(param, currentValue, idPrefix = 'g-diadema-p
  */
 export function renderParamForm(tool, opts = {}) {
     const { values = {}, excludePerSession = false, idPrefix } = opts;
-    return (tool.params || [])
+    return [...(tool.params || []), VARIANT_PARAM]
         .filter(p => !(excludePerSession && PER_SESSION_PARAMS.includes(p.name)))
         .map(p => buildParamFieldHTML(
             p,
@@ -115,6 +115,16 @@ export function collectParamValues($container) {
         values[$el.data('param')] = fieldValue($el);
     });
     return values;
+}
+
+/** Scrive `values` nei controlli `[data-param]` del contenitore. */
+export function applyParamValues($container, values) {
+    Object.entries(values).forEach(([name, value]) => {
+        const $el = $container.find(`[data-param="${name}"]`);
+        if ($el.attr('type') === 'checkbox') $el.prop('checked', !!value);
+        else if ($el.prop('multiple')) $el.val(value ? JSON.parse(value) : []);
+        else $el.val(value);
+    });
 }
 
 /**

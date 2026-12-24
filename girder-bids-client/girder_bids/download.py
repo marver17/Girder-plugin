@@ -44,6 +44,27 @@ def _child(gc, parent_id, parent_type, name):
     return next(iter(gc.listFolder(parent_id, parentFolderType=parent_type, name=name)), None)
 
 
+def pick_pipeline(gc, root_id, root_type, tool, variant=None):
+    """Nome della cartella in derivatives/: `<tool>-<variant>` (`variant="-"`: `<tool>`); senza `variant`
+    l'unica scelta presente, altrimenti un errore che le elenca. Le varianti si riconoscono dal campo
+    `diademaVariant` della cartella, non dal nome."""
+    if variant:
+        return tool if variant == "-" else f"{tool}-{variant}"
+    choices = {}
+    with translate():
+        top = _child(gc, root_id, root_type, "derivatives")
+        for f in gc.listFolder(top["_id"], parentFolderType="folder") if top else ():
+            doc = f.get("diademaVariant") or {}
+            if doc.get("tool") == tool:
+                choices[doc["name"]] = f["name"]
+            elif f["name"] == tool:
+                choices["-"] = tool
+    if len(choices) > 1:
+        raise GirderBidsError(f"Several variants of {tool}: pass variant= ({', '.join(sorted(choices))}; "
+                              f"'-' is derivatives/{tool})")
+    return next(iter(choices.values()), tool)
+
+
 def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, written=None, tree_job=None,
                       keep=None):
     """`<root>/derivatives/<tool>/` in `dest`. Con `sub`/`ses` (nomi delle cartelle) solo quella sessione:

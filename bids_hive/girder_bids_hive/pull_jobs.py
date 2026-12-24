@@ -333,7 +333,10 @@ def _claim_for(name, tools, offered, key=None):
     if payload["job"]:
         kwargs = payload["job"]["kwargs"] or {}
         if kwargs.get("tool_id") in approved:  # alla consegna: vale anche per i job gia' in coda
-            kwargs["manifest_digest"] = approved[kwargs["tool_id"]]["digest"]
+            manifest = approved[kwargs["tool_id"]]
+            kwargs["manifest_digest"] = manifest["digest"]
+            Job().update({"_id": payload["job"]["_id"]}, {"$set": {"diademaManifest": {  # per la provenienza
+                "version": manifest.get("version"), "digest": manifest["digest"]}}}, multi=False)
     return payload
 
 

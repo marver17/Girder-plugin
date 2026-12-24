@@ -702,7 +702,7 @@ def _text_of(folder, name):
 
 def test_results_write_dataset_description_and_bidsignore_once(server, owner, worker, session):
     """Ai risultati: derivatives/mriqc/dataset_description.json (derivative, GeneratedBy) e .bidsignore;
-    nella descrizione scritta dal plugin segue la versione; quelle di altri non si toccano (test_fidelity)."""
+    una descrizione esistente non cambia versione."""
     folder, items = session
     job, body = _running(server, owner, worker, folder)
     payload = _payload(items[0])
@@ -715,9 +715,9 @@ def test_results_write_dataset_description_and_bidsignore_once(server, owner, wo
     assert desc["GeneratedBy"] == [{"Name": "mriqc", "Version": "24.0.2"}]
     assert _text_of(pipeline, ".bidsignore") == "logs/\n*.html\nfigures\n*+iqms.json\n*+iqms.parquet\ngroup_*.tsv\n*_stats.tsv\n"
 
-    # secondo job con un'altra versione: stesso file, versione aggiornata
+    # secondo job con un'altra versione: la versione scritta non cambia (F4: i vecchi output restano suoi)
     job2, body2 = _running(server, owner, worker, folder)
     payload["results"]["mriqc_version"] = "99"
     _results(server, job2["_id"], body2["jobToken"], payload)
-    assert json.loads(_text_of(pipeline, "dataset_description.json"))["GeneratedBy"][0]["Version"] == "99"
+    assert json.loads(_text_of(pipeline, "dataset_description.json"))["GeneratedBy"][0]["Version"] == "24.0.2"
     assert len(list(Item().find({"folderId": pipeline["_id"], "name": "dataset_description.json"}))) == 1

@@ -275,15 +275,23 @@ def test_batch_run_skip_completed(server, fsAssetstore, admin_user):
         params={"folderId": str(root["_id"]), "toolId": "mriqc"},
     ).json["targets"]
     targets = [{"folderId": t["folder_id"]} for t in listing]
-    _set_status(Folder().load(listing[0]["folder_id"], force=True)["_id"], "mriqc", "completed")
+    session = Folder().load(listing[0]["folder_id"], force=True)
+    _set_status(session["_id"], "mriqc", "completed")
+    # completata E con i risultati della variante richiesta
+    cur = root
+    for name in ("derivatives", "mriqc-done", "sub-001", "ses-01"):
+        cur = Folder().createFolder(cur, name, creator=admin_user, reuseExisting=True)
+    result = Item().createItem("sub-001_ses-01_T1w.json", admin_user, cur)
+    File().createLinkFile("x.json", result, "item", "http://example.invalid/x", admin_user)
 
-    resp = _run_batch(server, admin_user, "mriqc", root, targets, skipCompleted=True)
+    resp = _run_batch(server, admin_user, "mriqc", root, targets, skipCompleted=True,
+                      params={"variant": "done"})
     assert resp.json["skipped"] == 1
     assert resp.json["queued"] == 0
     assert len(_pull_jobs()) == 0
 
     resp = _run_batch(server, admin_user, "mriqc", root, targets,
-                      skipCompleted=True, force=True)
+                      skipCompleted=True, force=True, replace=True, params={"variant": "done"})
     assert resp.json["queued"] == 1
     assert len(_pull_jobs()) == 1
 

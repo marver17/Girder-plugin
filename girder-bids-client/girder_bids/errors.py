@@ -35,6 +35,11 @@ class JobAlreadyActive(Conflict):
     job_id = None
 
 
+class ResultsExist(Conflict):
+    """La variante ha gia' risultati per la sessione: `replace=True` li sovrascrive, `variant=` ne crea altri.
+    `extra["existing"]`: job, data e file (`modified`: cambiati a mano)."""
+
+
 class ToolNotAvailable(GirderBidsError, AttributeError):
     """Tool senza manifest approvato o non lanciabile (AttributeError: `hasattr(h, tool)` funziona)."""
 
@@ -105,6 +110,8 @@ def translate(conflict=Conflict):
         else:
             cls = {401: PermissionDenied, 403: PermissionDenied, 404: NotFound, 409: conflict}.get(
                 e.status, GirderBidsError)
+        if e.status == 409 and (extra or {}).get("code") == "results_exist":
+            cls = ResultsExist
         error = cls(f"Girder returned {e.status}: {message}", status=e.status)
         error.extra = extra or {}
         raise error from None

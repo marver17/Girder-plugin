@@ -1,10 +1,12 @@
+import json
 from pathlib import Path
 
 import pytest
 from fake import MANIFESTS, FakeGC, http_error
+from girder_client import HttpError
 
 import girder_bids
-from girder_bids import jobs
+from girder_bids import GirderBidsError, ResultsExist, jobs
 from girder_bids.client import Dataset, Session
 
 
@@ -380,3 +382,53 @@ def test_float_param(h, gc):
     for bad in (float("nan"), "0.5", 2.0):
         with pytest.raises(girder_bids.ParameterError):
             tool.check_params({"thr": bad})
+
+
+# ── varianti (F4) ────────────────────────────────────────────────────────────
+
+
+def test_variant_and_replace_reach_the_server(h, gc):
+    gc.folder("s" * 24, "ses-01", "sub")
+    path = f"bids_hive/session/{'s' * 24}/run/mriqc"
+    gc.routes[("POST", path)] = {"job_id": "j1"}
+    h.mriqc.run(Session(h, gc.folders["s" * 24]), variant="mine", replace=True)
+    assert gc.calls[-1][2] == {"force": False, "variant": "mine", "replace": True}
+
+
+def test_existing_results_raise_results_exist(h, gc):
+    gc.folder("s" * 24, "ses-01", "sub")
+    body = {"message": "Results already exist", "extra": {"code": "results_exist", "existing": {"files": 2}}}
+    gc.routes[("POST", f"bids_hive/session/{'s' * 24}/run/mriqc")] = HttpError(409, json.dumps(body), "u", "POST")
+    with pytest.raises(ResultsExist) as error:
+        h.mriqc.run(Session(h, gc.folders["s" * 24]))
+    assert error.value.extra["existing"] == {"files": 2}
+
+
+def test_download_derivatives_picks_the_variant(h, gc, tmp_path):
+    gc.folder("ds", "ds", "col", "collection")
+    gc.folder("der", "derivatives", "ds")
+    gc.folder("a", "mriqc-a", "der")
+    gc.item("a", "group.tsv")
+    gc.folders["a"]["diademaVariant"] = {"tool": "mriqc", "name": "a"}
+    dataset = Dataset(h, gc.folders["ds"])
+    assert [p.name for p in dataset.download_derivatives("mriqc", tmp_path)] == ["group.tsv"]
+    gc.folder("g", "mriqc-group", "der")  # nome con lo stesso prefisso, non e' una variante
+    assert [p.name for p in dataset.download_derivatives("mriqc", tmp_path / "g")] == ["group.tsv"]
+    gc.folder("b", "mriqc-b", "der")
+    gc.folders["b"]["diademaVariant"] = {"tool": "mriqc", "name": "b"}
+    with pytest.raises(GirderBidsError, match="a, b"):
+        dataset.download_derivatives("mriqc", tmp_path / "x")
+    assert dataset.download_derivatives("mriqc", tmp_path / "y", variant="b") == []
+    gc.folder("old", "mriqc", "der")
+    with pytest.raises(GirderBidsError, match="-, a, b"):
+        dataset.download_derivatives("mriqc", tmp_path / "z")
+    assert dataset.download_derivatives("mriqc", tmp_path / "w", variant="-") == []
+
+
+def test_batch_includes_sessions_completed_before_variants(h, gc):
+    gc.folder("s" * 24, "ses-01", "sub")
+    gc.routes[("GET", f"bids_hive/session/{'s' * 24}/results")] = {
+        "diadema": {"mriqc": {"status": "completed", "job_id": "old"}}}
+    target = {"folderId": "s" * 24, "jobId": None, "dispatch": "skipped", "message": "m", "code": "legacy_results"}
+    batch = girder_bids.jobs.Batch(h, "mriqc", {"batch_id": "b", "variant": "abc", "targets": [target]})
+    assert [r.job_id for r in batch._completed_earlier()] == ["old"]

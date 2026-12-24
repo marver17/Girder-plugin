@@ -203,3 +203,21 @@ def test_stack_di_deploy_con_worker_mriqc_push(stack):
     if stack == "full":  # HTTPS verso nginx: deve fidarsi della CA interna
         ca = push["environment"]["REQUESTS_CA_BUNDLE"]
         assert any(str(v).endswith(f"{ca.rsplit('/', 1)[0]}:ro") for v in push.get("volumes", [])), push.get("volumes")
+
+
+@pytest.mark.parametrize("derivative, found", [("mriqc-abc", True), ("../x", False), ("other", False)])
+def test_gruppo_legge_la_variante_scelta_da_girder(tmp_path, derivative, found):
+    stem = "sub-01_ses-01_T1w+iqms.parquet"
+    gc = FakeGC({"derivatives": {"mriqc-abc": {"sub-01": {"ses-01": {"anat": {"p": [(stem, b"PAR1")]}}}}}})
+    ctx = FakeCtx(tmp_path, gc)
+    ctx.cancelled, ctx.flush_tool_log = lambda: False, lambda: None
+    ctx.upload_target_file = lambda path, d: None
+    toy = {**runner.MANIFESTS["mriqc-group"], "version_command": None, "command": [
+        sys.executable, "-c", "import pathlib, sys; (pathlib.Path(sys.argv[1]) / 'group_T1w.tsv').touch()",
+        "{output_dir}"]}
+    params = {"target": {"folder_id": "root", "size": 0}, "derivative": derivative}
+    if found:
+        assert runner._run_dataset(ctx, params, toy)["results"]["report_uploaded"] is True
+    else:
+        with pytest.raises(ValueError, match="invalid derivative"):
+            runner._run_dataset(ctx, params, toy)

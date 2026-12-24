@@ -321,7 +321,7 @@ def test_tree_upload_and_results(approved, server, owner, mri_session):
     for name, path in (("aparc+aseg.mgz", "mri"), ("aseg.stats", "stats"), ("talairach.xfm", "mri/transforms")):
         resp = _tree(server, job_id, token, name, path)
         assert resp.status == "200 OK", resp.json
-    base = ["derivatives", "freesurfer", "sub-001_ses-01"]
+    base = ["derivatives", f"freesurfer-{kw['variant']}", "sub-001_ses-01"]
     mri = _walk(_dataset_root(), base + ["mri"])
     assert Item().findOne({"folderId": mri["_id"], "name": "aparc+aseg.mgz"})
     assert _walk(_dataset_root(), base + ["mri", "transforms"])
@@ -347,7 +347,7 @@ def test_tree_upload_and_results(approved, server, owner, mri_session):
 def test_tree_upload_rejects_unsafe_paths(approved, server, owner, mri_session, name, path, datatype):
     job_id, token, _ = _claimed(server, owner, mri_session[0])
     assert _tree(server, job_id, token, name, path, datatype).status.startswith("400")
-    assert _walk(_dataset_root(), ["derivatives"]) is None
+    assert not list(Item().find({"name": name}))
 
 
 def _run_tree_job(server, owner, ses, worker, uploads, tree_uploaded=True, finish=True, **params):
@@ -363,8 +363,15 @@ def _run_tree_job(server, owner, ses, worker, uploads, tree_uploaded=True, finis
         assert _results(server, job_id, token, {"results": out, "items": {t1: out}}).status == "200 OK"
 
 
+def _pipeline_name():
+    """L'unica variante creata dai lanci del test."""
+    top = _walk(_dataset_root(), ["derivatives"])
+    (name,) = [f["name"] for f in Folder().find({"parentId": top["_id"]})]
+    return name
+
+
 def _tree_content():
-    root = _walk(_dataset_root(), ["derivatives", "freesurfer", "sub-001_ses-01"])
+    root = _walk(_dataset_root(), ["derivatives", _pipeline_name(), "sub-001_ses-01"])
     out, todo = set(), [(root, "")]
     while todo:
         folder, rel = todo.pop()
@@ -386,12 +393,12 @@ def test_a_new_full_run_drops_the_previous_files(approved, server, owner, mri_se
     ses = mri_session[0]
     worker = _key_token(_make_worker("fsworker"))
     _run_tree_job(server, owner, ses, worker, FIRST)
-    _run_tree_job(server, owner, ses, worker, [("T1.mgz", "mri"), ("lh.white", "surf")], force=True, **second)
+    _run_tree_job(server, owner, ses, worker, [("T1.mgz", "mri"), ("lh.white", "surf")], replace=True, **second)
     assert _tree_content() == expected
 
 
 def _subject_folder(*names):
-    return _walk(_dataset_root(), ["derivatives", "freesurfer", "sub-001_ses-01", *names])
+    return _walk(_dataset_root(), ["derivatives", _pipeline_name(), "sub-001_ses-01", *names])
 
 
 def test_prune_keeps_hand_added_files_and_those_of_other_sessions(approved, server, owner, mri_session):
@@ -404,7 +411,7 @@ def test_prune_keeps_hand_added_files_and_those_of_other_sessions(approved, serv
     other, _ = _add_item(_subject_folder("mri"), owner, "other.mgz")
     Item().update({"_id": other["_id"]}, {"$set": {"diademaTree": {"tool": "freesurfer", "sessionId": "e" * 24,
                                                                    "jobId": "f" * 24}}})
-    _run_tree_job(server, owner, ses, worker, [("T1.mgz", "mri")], force=True)
+    _run_tree_job(server, owner, ses, worker, [("T1.mgz", "mri")], replace=True)
     assert _tree_content() == {"mri/T1.mgz", "mri/brainmask.edit", "mri/other.mgz", "label/hand.label"}
     last = list(Job().find({}, sort=[("created", -1)], limit=1))[0]
     text = "".join(Job().load(last["_id"], force=True, includeLog=True).get("log") or [])
@@ -421,7 +428,7 @@ def test_prune_needs_write_on_every_folder(approved, server, owner, mri_session)
     worker = _key_token(_make_worker("fsworker"))
     _run_tree_job(server, owner, ses, worker, FIRST)
     Folder().setUserAccess(_subject_folder("label"), owner, AccessType.READ, save=True)
-    _run_tree_job(server, owner, ses, worker, [("T1.mgz", "mri")], force=True)
+    _run_tree_job(server, owner, ses, worker, [("T1.mgz", "mri")], replace=True)
     assert _tree_content() == {"mri/T1.mgz", "label/gone.label"}
 
 

@@ -33,9 +33,9 @@ params:
   # MRIQC. --no-sub e' nel comando e non si puo' togliere.
   # limit: default e tetto dai limiti del contenitore del worker (in un pod MRIQC vedrebbe le CPU del nodo)
   nprocs: {type: integer, min: 1, max: 128, optional: true, flag: "--nprocs", label: CPUs, limit: cpus,
-           hint: "Parallel processes. Empty: all CPUs of the worker container (never more)."}
-  omp_nthreads: {type: integer, min: 1, max: 128, optional: true, flag: "--omp-nthreads", label: Threads per process}
-  mem_gb: {type: float, min: 1, max: 1024, optional: true, flag: "--mem-gb", label: Memory limit (GB), limit: memory_gb,
+           variant: false, hint: "Parallel processes. Empty: all CPUs of the worker container (never more)."}
+  omp_nthreads: {type: integer, min: 1, max: 128, optional: true, flag: "--omp-nthreads", label: Threads per process, variant: false}
+  mem_gb: {type: float, min: 1, max: 1024, optional: true, flag: "--mem-gb", label: Memory limit (GB), limit: memory_gb, variant: false,
            hint: "Empty: 90% of the worker container memory (never more)."}
   random_seed: {type: integer, min: 0, max: 2147483647, optional: true, flag: "--random-seed", label: Random seed,
                 hint: "Fix it to get repeatable results across runs."}
@@ -46,7 +46,7 @@ params:
   deoblique: {type: boolean, default: false, flag: "--deoblique", label: Deoblique (BOLD)}
   fft_spikes_detector: {type: boolean, default: false, flag: "--fft-spikes-detector", label: FFT spike detector (slow)}
   ants_float: {type: boolean, default: false, flag: "--ants-float", label: ANTs float precision}
-  verbose_reports: {type: boolean, default: true, flag: "--verbose-reports", label: Verbose reports}
+  verbose_reports: {type: boolean, default: true, flag: "--verbose-reports", label: Verbose reports, variant: false}
   start_idx: {type: integer, min: 0, max: 100000, optional: true, flag: "--start-idx", label: First volume (BOLD),
               hint: "Deprecated in MRIQC."}
   stop_idx: {type: integer, min: 0, max: 100000, optional: true, flag: "--stop-idx", label: Last volume (BOLD),

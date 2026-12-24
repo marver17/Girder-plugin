@@ -62,6 +62,20 @@ def clean_env():
     return {k: v for k, v in os.environ.items() if not _SECRET_NAME.search(k) and k not in ("PWD", "OLDPWD")}
 
 
+_VERSION = re.compile(r"\d+(?:\.\d+)+\S*")  # come Girder (variants.short_version)
+
+
+def check_version(ctx, params, raw):
+    """La versione del tool accompagna ogni derivato; se la variante ne ha gia' un'altra ci si ferma subito,
+    prima di ore di calcolo (F4). `params["tool_version"]` lo manda Girder."""
+    found = _VERSION.search(str(raw or ""))
+    ctx.tool_version = found.group(0)[:100] if found else None
+    wanted = params.get("tool_version")
+    if wanted and ctx.tool_version and ctx.tool_version != wanted:
+        raise RuntimeError(f"Tool version changed: the variant was produced with {wanted}, this worker runs "
+                           f"{ctx.tool_version}. Run again with a new variant name.")
+
+
 def register(tool_id):
     """Decoratore: registra `run(ctx, params)` come task di `tool_id`."""
 
@@ -84,6 +98,7 @@ class Context:
         self._jobgc = girder_client.GirderClient(apiUrl=api_url)
         self._jobgc.setToken(job_token)
         self.tmpdir = tmpdir
+        self.tool_version = None  # vedi `check_version`
         self._cancelled = False
         self._stop = threading.Event()
         self._thread = None
@@ -227,6 +242,8 @@ class Context:
         params = {"name": os.path.basename(file_path), "datatype": datatype}
         if path:
             params["path"] = path
+        if self.tool_version:
+            params["toolVersion"] = self.tool_version
         return self._upload("derivative", file_path, params)
 
     def upload_target_file(self, path, dir):

@@ -31,7 +31,8 @@ from .jobs import Batch, Validation
 OK, ERROR, USAGE, INVALID, INTERRUPTED = 0, 1, 2, 3, 130
 _SECRET_OPTION = re.compile(r"key|token|pass|secret|auth|cred", re.IGNORECASE)  # sul nome dell'opzione
 # opzioni di `run`: un parametro di manifest con lo stesso nome non si potrebbe passare
-_RESERVED = {"api_url", "json", "debug", "force", "no_skip_completed", "wait", "wait_timeout", "help"}
+_RESERVED = {"api_url", "json", "debug", "force", "no_skip_completed", "wait", "wait_timeout", "help",
+             "variant", "replace"}
 _LONG_WORD = re.compile(r"[A-Za-z0-9]{32,}")  # API key e token: mai ripetuti in un messaggio
 
 
@@ -100,6 +101,7 @@ def build_parser():
     sub.add_argument("dataset", metavar="DATASET")
     sub.add_argument("tool", metavar="TOOL")
     sub.add_argument("dest", metavar="DEST")
+    sub.add_argument("--variant", help="derivatives/TOOL-VARIANT (default: the only one)")
 
     sub = command("tools", _cmd_tools, "list the approved tools, or the parameters of one")
     sub.add_argument("tool", metavar="TOOL", nargs="?")
@@ -123,6 +125,8 @@ def build_parser():
                      "(see 'girder-bids tools TOOL')")
     sub.add_argument("--force", action="store_true", help="relaunch even if a job is active")
     sub.add_argument("--no-skip-completed", action="store_true", help="subject/dataset: redo completed sessions")
+    sub.add_argument("--variant", help="write to derivatives/TOOL-VARIANT (default: fingerprint of the parameters)")
+    sub.add_argument("--replace", action="store_true", help="overwrite the results the variant already has")
     waiting(sub)
     return parser
 
@@ -253,7 +257,7 @@ def _cmd_job(h, args):
 
 
 def _cmd_download(h, args):
-    paths = h.dataset(args.dataset).download_derivatives(args.tool, args.dest)
+    paths = h.dataset(args.dataset).download_derivatives(args.tool, args.dest, variant=args.variant)
     _emit(args, {"dest": args.dest, "files": [str(p) for p in paths]}, f"{len(paths)} file(s) in {args.dest}")
     return OK
 
@@ -350,7 +354,8 @@ def _target(h, ref):
 def _cmd_run(h, args):
     tool = _tool(h, args.tool)
     params = _tool_params(tool, args.extra, args.argv)
-    run = tool.run(_target(h, args.target), force=args.force, skip_completed=not args.no_skip_completed, **params)
+    run = tool.run(_target(h, args.target), force=args.force, skip_completed=not args.no_skip_completed,
+                   variant=args.variant, replace=args.replace, **params)
     if not isinstance(run, Batch):
         if not args.wait:
             _emit(args, {"job_id": run.job_id, "tool": run.tool, "folder_id": run.folder_id},

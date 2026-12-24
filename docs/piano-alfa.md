@@ -83,13 +83,13 @@ Scelte già prese:
 | F1.d FreeSurfer | recon-all sul worker a manifest | Committato (46678a6); manca la prova vera con l'immagine 8.1.0 |
 | F1.d LST-AI | Porting al worker a manifest | Porting fatto (fecaeb6); manca la prova con l'immagine `jqmcginnis/lst-ai:v1.2.0` |
 | F1.i | Worker remoti e scalabili in modo pull (Docker su altra macchina, K8s ScaledJob KEDA), senza VPN | Fatto, provato su minikube |
-| F1.f | Uscita dei tool da Celery (task, immagini e servizi dei worker, code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS e WireGuard) | Fatto (2026-12-24, da committare). Celery resta solo per le code `celery`/`local` di Girder |
+| F1.f | Uscita dei tool da Celery (task, immagini e servizi dei worker, code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS e WireGuard) | Committato (2251ea2). Celery resta solo per le code `celery`/`local` di Girder |
 | Client | `girder_bids` 0.4.0: comando `girder-bids`, tool con le opzioni del manifest, riaggancio, storico, download, upload, mount FUSE in sola lettura | Committato (0ad283e, f489c5f, f292357, 89bcfb4) |
 | I4 | Validazione dei dataset all'import (bids-validator) | Committato (0f74138) |
 | T0–T5 | App trame (shell + viewer trame-slicer) | **Sospesa** dal 2026-12-22 (T2a a metà nel working tree) |
 | F2 | Storage S3 (MinIO) | **Rinviato**: solo valutazione dei benefici e prova di compatibilità |
-| F3 ridotta | Catalogo e coorti su piccola scala, export, lancio sulla coorte col batch attuale, UI coorte | Lato server fatto (aa4d207); UI (F3.d) da fare. F3.c su migliaia di sessioni rinviata |
-| F4 | Provenienza e osservabilità | Da fare (dopo F1); già presenti versione e parametri sul job, `GeneratedBy` |
+| F3 ridotta | Catalogo e coorti su piccola scala, export, lancio sulla coorte col batch attuale, UI coorte | Committato: server (aa4d207), UI F3.d (30d0445). F3.c su migliaia di sessioni rinviata |
+| F4 | Provenienza e osservabilità | Passo 1 fatto (2026-12-24, da committare): provenienza, varianti, conferma di sostituzione, dry-run. Passo 2 da fare |
 | Nomi | Testi visibili e documentazione sulla suite, DIADEMA come caso d'uso | Da fare |
 | Fine | Documentazione, end-to-end su `deploy/testing` con pochi dataset, test dell'alfa con utenti (prove di carico rinviate) | Da fare |
 
@@ -549,8 +549,8 @@ Parametri generici nel manifest: `enum` (parole senza `-` iniziale), `integer`/`
 Valori in `kwargs.params`, ricontrollati dal worker (tipo, enum, limiti; float senza notazione scientifica).
 `GET /tools` riporta `level: session|dataset`. Cancel e reset accettano anche un tool con stato registrato su una
 cartella `ses-XX` (manifest revocato con job in coda). Client Python `girder-bids-client/` (`girder_bids`) sopra
-girder_client. Da fare: il web client non mostra ancora i tool nuovi (lista dei tool statica, boolean come campo
-numerico, `ResultsWidget` solo per i tre tool storici).
+girder_client. Il web client mostra anche i tool che hanno solo il manifest (boolean come checkbox, widget di
+display per tutti i tool); la nota "da fare" precedente è superata (verifica del 2026-12-24).
 
 **I1 fatto (2026-12-23):** plugin `bids_import/` (entry point `bids_import`, solo server).
 - `POST /bids_import/staging` (`name`, `destinationType`, `destinationId`): cartella privata in
@@ -821,6 +821,12 @@ Lato server in `girder_bids_hive/cohort.py`; UI (F3.d) dopo.
 - **Dry-run** del lancio: dove va (cartella, variante), quante sessioni sostituisce.
 - **Difetto da chiudere per primo:** `_update_generator_version` riscrive la versione nel
   `dataset_description.json` esistente, cosi' i vecchi output risultano prodotti dalla versione nuova.
+- **Stato del primo passo (2026-12-24): fatto.** Scelte dove la specifica non bastava: `modality` e `timeout` non
+  contano mai; booleani falsi e liste vuote non entrano nell'identita'; per i `flags` la chiave e' `variant_false`
+  (`-parallel`, `-debug`); la versione del tool si controlla al primo caricamento (server) e prima del calcolo (worker);
+  la variante resta prenotata sulla sua cartella anche se il primo job fallisce; `derivatives/<tool>/` precedenti
+  intatti e senza confronto; nel batch le sessioni con risultati si saltano senza `replace`.
+  Da segnalare: limiti di CPU/memoria applicati dal worker non sono nei parametri effettivi.
 - **Primo passo:** correzione di GeneratedBy, provenienza, varianti su disco, nome e rifiuto con spiegazione,
   conferma della sostituzione, dry-run, variante nel client (`run`/`download_derivatives(..., variant=)`), in
   `mriqc-group` e nell'export della coorte (colonna `variant`). **Secondo passo:** stato per variante nel pannello,
@@ -1019,6 +1025,34 @@ motore del viewer.
 - Fuori dall'alfa: submitter SLURM, scope token per sessione, libreria di import massivo,
   anonimizzazione e defacing in ingresso, accordi GDPR con gli enti esterni.
 
+## 6 bis. Federazione fra istituti (decisioni dell'utente, 2026-12-24)
+
+Analisi dell'agente architetto (strade B + C) del 2026-12-24; decisioni:
+
+1. **I dati restano nell'istituto.** Nessuna copia del grezzo, nemmeno pseudonimizzato. Escono solo
+   aggregati, righe pseudonime e derivati marcati come condivisibili, decisi dall'istituto che li ha.
+2. **Provider di identita' comune: probabilmente no.** Valutare entrambe le strade: un realm Keycloak di
+   progetto che fa da broker verso gli IdP degli istituti, oppure un IdP per istituto con account o API key
+   per istanza. Ogni istanza decide da se' sui propri gruppi (`proj-<P>`), mai sull'appartenenza dichiarata
+   da un'altra.
+3. **Servono entrambi i livelli:** aggregati con soglia minima di conteggio (L0) e righe per immagine
+   pseudonime (L1, id opachi, senza percorsi, nomi di dataset ne' `participant_id`), piu' un **catalogo
+   sfogliabile** dai ricercatori dei centri del progetto. Le righe pseudonime restano dati personali:
+   servono accordo fra gli istituti e DPIA prima di usarle con dati veri.
+4. **Calcolo sui dati di un altro istituto (C): approvazione entro regole di progetto.** L'istituto che ha i
+   dati fissa la politica (tool e varianti ammessi, numero massimo di sessioni, scadenza); dentro la politica
+   la richiesta parte in automatico con un account di servizio di progetto locale e i worker locali, fuori
+   serve il responsabile dei dati. I derivati restano dove sono i dati.
+
+Conseguenza sul codice di oggi: la route coorte filtra per READ, e READ in Girder permette di scaricare;
+il catalogo federato richiede route di progetto dedicate (L0/L1) e il lancio senza WRITE sul grezzo
+(registro #40). Passi nell'alfa: due istanze dev con un Keycloak di prova, #40, F4; il resto (livelli con
+soglia, audit, richieste di calcolo, id opachi, catalogo, hub) dopo l'alfa. Il catalogo comune lo gestisce il PI
+del progetto, o le persone che delega, che ne risponde ai fini GDPR (ruolo "project admin" sull'hub,
+deleghe registrate). Gli istituti accettano un account di servizio di progetto locale con READ sul grezzo,
+usato solo dai job approvati sui worker locali. Soglia minima k: la fissa il PI del progetto, predefinita
+5 (celle e totali sotto 5 non mostrati, con soppressione complementare).
+
 ## 7. Problemi e ridondanze aperti (registro del 2026-12-24)
 
 Priorita': **A** = correttezza o sicurezza, da chiudere nell'alfa; **B** = ridondanza o attrito, da pulire
@@ -1026,7 +1060,7 @@ quando si tocca la zona (assegnato); **C** = dopo l'alfa. Colonna "chi": agente 
 
 | # | Problema | Dove | Pr. | Chi / quando |
 |---|---|---|---|---|
-| 1 | `_update_generator_version` riscrive la versione nel `dataset_description.json` esistente: i vecchi output risultano prodotti dalla versione nuova | rest.py | A | F4 passo 1 |
+| 1 | `_update_generator_version` riscrive la versione nel `dataset_description.json` esistente: i vecchi output risultano prodotti dalla versione nuova | rest.py | A | fatto, da committare |
 | 2 | Revisione di sicurezza di `bids_import` e `nifti_viewer` mai fatta | plugin | A | code-reviewer, prima di Fine |
 | 3 | Girder rifiuta gli upload sotto 10 GB liberi (`GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES`): non documentato nei deploy | deploy/*/README | A | fatto, da committare |
 | 4 | Licenza FreeSurfer controllata solo quando un binario la verifica (dopo un'ora): controllo all'avvio del worker | freesurfer-worker, hive-worker | A | fatto, da committare |
@@ -1054,15 +1088,27 @@ quando si tocca la zona (assegnato); **C** = dopo l'alfa. Colonna "chi": agente 
 | 26 | Batch da coorte su un solo dataset (`rootFolderId` obbligatorio): batch su più dataset | rest.py | C | dopo F4 |
 | 27 | `MAX_BATCH`/`NUMERIC` nel client duplicano `_MAX_BATCH_TARGETS`/`_NUMERIC` del server | web client | C | pulizia |
 | 28 | `BatchPanel` chiama `batch/targets` per ogni tool, anche quelli rifiutati (400 LST-AI in console); `BatchLaunchDialog.maxTargets` inutilizzato | web client | B | fatto, da committare |
-| 29 | Colonna `variant` nella tabella coorte | cohort.py | B | F4 |
+| 29 | Colonna `variant` nella tabella coorte | cohort.py | B | fatto (`variant_<tool>`), da committare |
 | 30 | Viewer: due cache (`NiftiFileModel` e `volumeCache`), la base si scarica due volte; zoom duplicato; `_loadJsonMetadata` chiamato due volte; `dragMode: 3` fa zoom con la rotella | nifti_viewer | C | pulizia |
 | 31 | LUT FreeSurfer copiata nel bundle: verificare la licenza prima di distribuire | nifti_viewer | A | prima del rilascio |
 | 32 | Dev: coda `local` con ~1750 messaggi (un `nifti_ingest` per ogni NIfTI caricato, anche non valido: 2000 upload di prova bloccano per oltre un'ora cancellazioni e copie, che usano la stessa coda; valutare una coda separata per l'ingest); code `diadema_mriqc`/`freesurfer`/`lstai` senza consumer | dev | B | da indagare |
 | 33 | bids_hive non apre ancora `#nifti/compare` dai risultati | web client | B | widget `viewer` dopo F4 |
 | 34 | Client: riconoscimento del messaggio "una modalita' alla volta" ormai morto (`girder_bids/errors.py` ~103 e `tests/test_cli.py`) | girder-bids-client | C | pulizia |
-| 35 | FreeSurfer 8.1.0: `mris_volmask --parallel` dichiara invalida la licenza (race) | freesurfer-worker/Dockerfile.push | A | causa da verificare: ipotesi race con `--parallel` (messaggio ripetuto due volte); wrapper tolto dall'utente, recon-all completo da rifare |
+| 35 | FreeSurfer 8.1.0: `mris_volmask --parallel` dichiara invalida la licenza (race) | freesurfer-worker/Dockerfile.push | A | risolto con il wrapper `/opt/fs-fix/mris_volmask` che toglie `--parallel`: recon-all completo `-all` riuscito il 2026-12-24 (job 6b2cec8d…, 1,2 h, mris_volmask "serially", 283 file caricati, 1 oltre 100 MB saltato). Causa upstream non confermata (race nella lettura della licenza) |
 | 36 | Valutazione (utente, 2026-12-24): mount FUSE di una selezione da manifest con dati misti di piu' collection (vista virtuale, sola lettura) | girder-bids-client | C | da rivedere insieme al mount FUSE |
-| 37 | Valutazione (utente, 2026-12-24): federazione fra istituti con Girder + suite BIDS (lavoro sui dati altrui, pagina comune che aggrega piu' dataset) | architettura | C | analisi B+C dell'architetto (2026-12-24), in attesa delle risposte dell'utente |
+| 37 | Valutazione (utente, 2026-12-24): federazione fra istituti con Girder + suite BIDS (lavoro sui dati altrui, pagina comune che aggrega piu' dataset) | architettura | C | decisioni in §6 bis (2026-12-24) |
 | 38 | Coorte salvata come query: conservare i filtri come ricerca da rieseguire e condividerla col gruppo (oggi snapshot di id, solo del creatore) | cohort.py | B | rimandato |
 | 39 | Client: metodi `h.cohort(...)` (ricerca, `cohort/datasets`, export, coorti salvate) | girder-bids-client | B | rimandato |
 | 40 | Il lancio di sessione e il batch chiedono WRITE sulla sessione grezza anche se i derivati vanno altrove: separare in READ sulla sessione + WRITE sulla radice dei derivati (analisi federazione, passo 3) | rest.py | A | girder-plugin-developer, prossimo giro |
+| 41 | Strati richiesti ricordati fra i soggetti: uno strato assente torna nei soggetti successivi che lo hanno (decisione 2026-12-24). Viewer: cambio di soggetto/sessione (selettore, precedente/successivo, strati rimappati per nome BIDS) e vista affiancata (N istanze NiiVue, cursore mm o relativo con avviso, `panels=` nell'URL); rischio: stesso NVImage condiviso fra pannelli contamina le impostazioni (spike prima) | nifti_viewer | B | decisioni 2026-12-24: ordine delle cartelle del dataset; cursore relativo con avviso fra soggetti (mm se stesso soggetto o `space-`); max 4 pannelli e 16 strati; etichette `sub-*` pseudonime, selettore con ricerca. Passi 1-3 in corso |
+| 42 | QC nel viewer: preset "QC recon-all" (T1, brainmask, aparc+aseg, poi superfici) e esito pass/fail/review per sessione, tool e variante. Decisioni 2026-12-24: valuta il ricercatore responsabile del progetto e le persone che autorizza (gruppo di rater gestito da lui, con READ sulla sessione); piu' rater con storico (collection solo aggiunte, esito `conflict` se discordi); nuovo run → esito `stale`; nota facoltativa del rater, visibile ai rater del progetto e a chi il ricercatore autorizza (es. un clinico), mai in coorte, export, log o federazione; in coorte solo il valore chiuso `qc_<tool>`. Valutazione cieca: durante la valutazione un rater non vede gli esiti degli altri. Superfici white/pial (approvate 2026-12-24, dopo le correzioni del viewer): NiiVue `NVMesh.readMesh` + shader `Crosscut` 0,5 mm, white gialla e pial rossa, solo con base allineata agli assi (T1.mgz), solo dello stesso sub/ses; c_ras da orig.mgz se il footer non lo ha; spike in scratchpad/surface-spike. Route in bids_hive, slot `layers` nel registry di nifti_viewer | bids_hive, nifti_viewer | B | piano dell'architetto in 7 passi; dopo F4 passo 1 e le correzioni del viewer |
+| 43 | Rassegna QC di un batch (2026-12-24): modalità di LayerView (`#nifti/review`), non vista nuova; niente worker con viewer remoto. Piano dell'architetto R0-R8: R0 spike `setSliceMosaicString` e misura del cambio sul posto; R1 cambio soggetto sul posto (stessa istanza NiiVue, scansione candidati solo su richiesta); R2 cache sulla memoria decodificata; R3 = #42 (diadema_qc); R4 widget `layers` nel display del manifest (preset FreeSurfer, LST-AI); R5 `GET bids_hive/review/queue` (tool, variante, batch/coorte, solo il proprio esito, file per ruolo in una chiamata, fallite e senza output incluse, variante via diademaProvenance finché manca F4 passo 2); R6 rassegna (prefetch 2, tasti 1/2/3/Z/spazio, mosaico di triage, link da batch e coorte); R7 export TSV esiti senza note; R8 dopo l'alfa (snapshot dal worker solo se R0 fallisce, in derivatives/<tool>[-variante]/…/figures/). Esito cieco per i rater, il PI e i delegati (gestore QC) vedono tutto: consenso e `conflict` mai scritti sulla cartella (`getSessionResults` espone tutto `folder.diadema` a chi ha READ), calcolati alla lettura con controllo di ruolo; coda, coorte, export e stato del batch mostrano al rater solo i propri esiti e note; `view=all` 403 per i rater; test di permesso in `test_review.py` su tutte le route | nifti_viewer, bids_hive | B | dopo F4 passo 1 e #41 passi 1-3; decisioni aperte: fonte della coda, `qc_<tool>` in coorte visibile a chi, unità MRIQC |
+| 44 | BUG: `getBatchStatus` (rest.py ~2599-2635) non ricontrolla READ sulle cartelle dei target: dopo una revoca restituisce ancora `subjectLabel` e `path` | bids_hive | A | da correggere con test (girder-plugin-developer), dopo F4 passo 1 |
+| 45 | Ridondanze di F4 passo 1 da pulire: validazione del nome della variante in `_validate_run_params` e in `variants.resolve`; regex della versione ripetuta in rest.py, variants.py, hive_worker/__init__.py; `targets._kwargs` duplica `variants.job_kwargs` (e il parsing delle kwargs in `_prune_tree`) | bids_hive, hive-worker | C | pulizia dopo lo sviluppo |
+| 46 | Dicitura LST-AI "Research results, not a diagnosis" assente dal widget `metrics` generato dal manifest (c'è solo in `html.js` e nella coorte): con il manifest LST-AI approvato sparisce, F0.d non è più vero | bids_hive web client | A | dopo il commit di F4 (stesso `manifest.js`); meglio dichiararla nel manifest (display) e mostrarla sempre |
+| 47 | Configure offre ancora i campi del widget MRIQC/FreeSurfer (`widget_fields_*`), senza effetto con un manifest approvato | bids_hive | C | togliere o limitare ai tool senza manifest, alla pulizia |
+| 48 | Log di MRIQC e LST-AI non raggiungibili dal pannello (solo FreeSurfer `.log` come link); i widget sono solo `metrics` e `files` | bids_hive, manifest | B | widget/link al log del job nel display |
+| 49 | Defacing opzionale (I6) assente dalla UI di bids_import, senza stato nel piano | bids_import | B | da pianificare |
+| 50 | Legenda delle etichette e LUT personalizzata nel viewer (architetto 2026-12-24): L1 `utils/labels.js` `labelStats` per frame (sostituisce `presentLabels`, 4-7x più veloce; voxel, mm³, centroide); L2 `parseLut` dseg.tsv / FreeSurferColorLUT.txt / ITK-SNAP con validazione (1 MB, indici 0-65535, >16383 "not drawable", righe malformate segnalate); L3 legenda (ricerca, show/hide all filtrati, `unknown N` sempre visibili, clic → centroide agganciato al voxel più vicino, colore nero sostituito); L4 export TSV lato client (`index,name,voxels,volume_mm3`, avviso "voxel count, not aseg.stats", nome con sole entità sub-/ses-/desc-, nomi protetti da formule); L5 LUT da item Girder con BrowserWidget del core, `lutItemId` nell'URL, avviso se non accessibile, upload dal viewer rimandato (istruzioni nel selettore); L6 aggiornare docs/frontend-da-portare.md. Limiti NiiVue: alfa della LUT solo sì/no, niente opacità per etichetta; col contorno serve una copia mascherata per nascondere etichette. Default presi: etichette nascoste non nell'URL, dseg.tsv cercato anche risalendo (ereditarietà BIDS), VIS di ITK-SNAP ignorata. Decisioni dell'utente: clic sul nome = vai al centro e isola (secondo clic ripristina); isolare una sola etichetta o un gruppo dalla ricerca (es. "hippocampus" → sinistro e destro) con "Show only matches"; col contorno, copia mascherata per nascondere etichette | nifti_viewer | B | dopo il commit del viewer in revisione; spike sul contorno e misura su aparc+aseg vero prima di L3 |
+| 51 | Nessun linter nei web client: un `import` mancante ha rotto il caricamento di nifti_viewer senza che i test node lo vedessero. Aggiungere ESLint (`no-undef`, `no-unused-vars`) a `build-frontend.sh` o alla CI | tutti i web client | B | alla pulizia |
+| 52 | Revisione di sicurezza #2 (2026-12-24), nessun critico/alto. Medi: M1 NIfTI con pixdim/affine non finiti → 500 su tutta la cartella (nifti_viewer `__init__.py`); M2 participants.tsv con `1e999` o campo > 128 KB fa fallire la promozione a metà (bids_import `participants.py`, `promoteStaging`); M3 `parseNifti` legge il sidecar senza limiti e copia tutto il NIfTI su disco (anche nel task su `local`). Bassi: B1 percorso temporaneo nel messaggio d'errore, B2 `parseNifti` restituisce l'item non filtrato, B3 `ProtocolName`/`SeriesDescription` testo libero ricercabile, B4 promozione concorrente senza claim atomico | nifti_viewer, bids_import | A | correzioni in corso; `targets.py` (validazione) da includere nella revisione di sicurezza di bids_hive |

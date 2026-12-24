@@ -1,7 +1,7 @@
 // Test (node --test) di views/manifest.js: form e widget generati dal manifest approvato (F1.h).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toolFromManifest, metricsWidgetHtml, filesWidgetHtml, formatValue, flagsFieldHtml, fieldValue, staticTool } from '../views/manifest.js';
+import { toolFromManifest, metricsWidgetHtml, filesWidgetHtml, formatValue, flagsFieldHtml, fieldValue, staticTool, launchParams, replaceText, confirmText, variantFormValues } from '../views/manifest.js';
 
 const XSS = '<img src=x onerror=alert(1)>';
 
@@ -142,4 +142,37 @@ test('senza manifest approvato solo MRIQC e\' lanciabile', () => {
     const lst = { id: 'lstai', label: 'LST-AI', params: [] };
     assert.equal(staticTool(lst).unavailable, true);
     assert.equal(staticTool(lst, { ...M, tool: 'lstai' }).unavailable, undefined);
+});
+
+test('launchParams: con un nome di variante viaggiano solo i parametri cambiati', () => {
+    const tool = { params: [{ name: 'level', default: 'low' }, { name: 'n', default: 3 }] };
+    assert.deepEqual(launchParams(tool, { level: 'low', n: '3', variant: '' }), { level: 'low', n: '3', variant: '' });
+    assert.deepEqual(launchParams(tool, { level: 'high', n: '3', variant: 'mine' }), { level: 'high', variant: 'mine' });
+});
+
+test('replaceText: niente risultati, niente domanda; altrimenti job, data ed edit manuali', () => {
+    assert.equal(replaceText([{ folder: 'derivatives/t-a', existing: null }]), null);
+    const text = replaceText([{ folder: 'derivatives/t-a', existing: {
+        modified: 2, jobs: [{ jobId: 'j1', date: '2026-12-01T10:00:00' }] } }]);
+    assert.match(text, /derivatives\/t-a \(last run 2026-12-01, job j1\)/);
+    assert.match(text, /2 file\(s\).*may be lost/);
+});
+
+test('confirmText: con un nome si mostrano sempre i parametri effettivi', () => {
+    const plan = { variant: 'mine', variantExists: true, parameters: { level: 'low', flags: ['-a', '-b'] } };
+    assert.equal(confirmText(plan, [plan], false), null);
+    const text = confirmText(plan, [plan], true);
+    assert.match(text, /Variant mine \(existing\)/);
+    assert.match(text, /level: low\n {2}flags: -a -b/);
+    assert.match(confirmText(plan, [{ folder: 'derivatives/t-mine', existing: { modified: 0, jobs: [] } }], false),
+        /derivatives\/t-mine[\s\S]*Overwrite them/);
+});
+
+test('variantFormValues e launchParams: il form precompilato manda tutti i parametri', () => {
+    const tool = { manifest: { params: { level: { type: 'enum' }, verbose: { type: 'boolean' },
+        flags: { type: 'flags' }, timeout: { type: 'integer' }, threads: { type: 'integer', variant: false } } },
+    params: [{ name: 'level', default: 'low' }] };
+    assert.deepEqual(variantFormValues(tool, { level: 'high', flags: ['-a'], timeout: 5, threads: 2 }),
+        { level: 'high', verbose: false, flags: '["-a"]' });
+    assert.deepEqual(launchParams(tool, { level: 'low', variant: 'mine' }, 'mine'), { level: 'low', variant: 'mine' });
 });

@@ -218,7 +218,9 @@ class Run:
         with translate():
             session = gc.getFolder(self.folder_id)
             root_id, root_type, sub = derivatives_root(gc, session)
-            return download_pipeline(gc, root_id, root_type, self.tool, dest, sub, session["name"], _written,
+            variant = self._state().get("variant")
+            pipeline = f"{self.tool}-{variant}" if variant else self.tool
+            return download_pipeline(gc, root_id, root_type, pipeline, dest, sub, session["name"], _written,
                                      tree_job=self.job_id if tree else None)
 
 
@@ -263,9 +265,11 @@ class DatasetRun(Run):
         if derivative:
             keep = (lambda n: n == "dataset_description.json" or n.startswith("group_"),
                     lambda n: self.job_id in n)
+        variant = self._state().get("variant")
+        pipeline = derivative or self.tool
+        pipeline = f"{pipeline}-{variant}" if variant else pipeline
         with translate():
-            return download_pipeline(self.hive.gc, self.folder_id, "folder", derivative or self.tool, dest,
-                                     keep=keep)
+            return download_pipeline(self.hive.gc, self.folder_id, "folder", pipeline, dest, keep=keep)
 
 
 class Batch:
@@ -276,6 +280,7 @@ class Batch:
         self.tool = tool
         self.id = response["batch_id"]
         self.warnings = response.get("warnings") or []
+        self.variant = response.get("variant")
         targets = response["targets"]
         self._command = command
         self._root = root
@@ -283,7 +288,7 @@ class Batch:
         self.runs = [Run(hive, tool, t["folderId"], t["jobId"], command=command)
                      for t in targets if t.get("jobId")]
         self.skipped = [{"session": t.get("path"), "folderId": t["folderId"], "dispatch": t["dispatch"],
-                         "message": redact(t["message"]), "activeJobId": t.get("activeJobId")}
+                         "message": redact(t["message"]), "activeJobId": t.get("activeJobId"), "code": t.get("code")}
                         for t in targets if not t.get("jobId")]
 
     def __repr__(self):
@@ -352,7 +357,9 @@ class Batch:
                 state = run._folder_state()
             except (PermissionDenied, NotFound):
                 continue
-            if state.get("status") == "completed" and state.get("job_id"):
+            # di un'altra variante: non sono i risultati di questo lancio
+            if state.get("status") == "completed" and state.get("job_id") \
+                    and (state.get("variant") == self.variant or target.get("code") == "legacy_results"):
                 run.job_id = state["job_id"]
                 runs.append(run)
         if runs:
@@ -399,9 +406,10 @@ def already_active(error, run):
     return out
 
 
-def launch_run(hive, tool, session, params, force, command=""):
+def launch_run(hive, tool, session, params, force, command="", variant=None, replace=False):
     # query string: le liste (tipo `flags`) viaggiano come JSON; nel batch restano liste nel corpo
     query = {k: json.dumps(v) if isinstance(v, list) else v for k, v in params.items()}
+    query.update({k: v for k, v in (("variant", variant), ("replace", replace)) if v})
     try:
         with translate(conflict=JobAlreadyActive):
             out = hive.gc.post(f"bids_hive/session/{session.id}/run/{tool}", parameters={**query, "force": force})
@@ -412,8 +420,10 @@ def launch_run(hive, tool, session, params, force, command=""):
     return Run(hive, tool, session.id, out["job_id"], out.get("warnings") or (), command)
 
 
-def launch_dataset(hive, tool, dataset, timeout, force, command=""):
+def launch_dataset(hive, tool, dataset, timeout, force, command="", variant=None):
     query = {"force": force} if timeout is None else {"timeout": timeout, "force": force}
+    if variant:
+        query["variant"] = variant
     try:
         with translate(conflict=JobAlreadyActive):
             out = hive.gc.post(f"bids_hive/dataset/{dataset.id}/run/{tool}", parameters=query)
@@ -422,7 +432,7 @@ def launch_dataset(hive, tool, dataset, timeout, force, command=""):
     return DatasetRun(hive, tool, dataset.id, out["job_id"], command=command)
 
 
-def launch_batch(hive, tool, root, params, force, skip_completed, command=""):
+def launch_batch(hive, tool, root, params, force, skip_completed, command="", variant=None, replace=False):
     with translate():
         listing = hive.gc.get("bids_hive/batch/targets", parameters={"folderId": root.id, "toolId": tool})
     targets = listing["targets"]
@@ -439,7 +449,8 @@ def launch_batch(hive, tool, root, params, force, skip_completed, command=""):
         "rootFolderId": root.id,
         "targets": [{"folderId": t["folder_id"], "subjectLabel": t["subject_label"],
                      "sessionLabel": t["session_label"], "path": t["path"]} for t in targets],
-        "params": params,
+        "params": {**params, "variant": variant} if variant else params,
+        **({"replace": True} if replace else {}),
         "force": force,
         "skipCompleted": skip_completed,
     }

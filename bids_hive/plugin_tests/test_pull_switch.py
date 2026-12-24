@@ -169,6 +169,8 @@ def test_run_creates_pull_job(server, owner, mri_session):
         "session_folder_id": str(folder["_id"]),
         "tool": "mriqc",
         "status": "queued",
+        "variant": job["kwargs"]["variant"],  # F4
+        "folder": f"derivatives/mriqc-{job['kwargs']['variant']}",
     }
     assert job["handler"] == "diadema_pull"
     assert job["type"] == "diadema_mriqc"
@@ -184,7 +186,7 @@ def test_run_creates_pull_job(server, owner, mri_session):
 
     kwargs = job["kwargs"]
     assert set(kwargs) == {"tool_id", "participant_label", "session_label", "inputs", "timeout",
-                            "embed_report_figures"}
+                            "embed_report_figures", "variant", "variant_params", "requested"}
     assert kwargs["tool_id"] == "mriqc"
     assert kwargs["participant_label"] == "001"
     assert kwargs["session_label"] == "01"
@@ -232,7 +234,7 @@ def test_output_dir_and_keep_work_dir_never_in_kwargs(server, owner, mri_session
 
     kwargs = _only_job()["kwargs"]
     assert set(kwargs) == {"tool_id", "participant_label", "session_label", "inputs", "timeout",
-                            "embed_report_figures"}
+                            "embed_report_figures", "variant", "variant_params", "requested"}
     assert "/etc/custom" not in json.dumps(kwargs)
 
 

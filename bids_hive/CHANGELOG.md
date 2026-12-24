@@ -6,6 +6,37 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Derivative variants, provenance and replacement (F4, step 1)
+- **Changed:** session runs write to `derivatives/<tool>-<variant>/`, one BIDS derivative dataset per configuration
+  (`variant` parameter of the session route, `params.variant` in a batch; empty = fingerprint of the parameters).
+  A variant is identified by the parameters that change the command, without those marked `variant: false`, plus the
+  tool version: reusing a name with other parameters is a 400 that lists them and says who created it; with the name
+  alone the variant parameters are reused; another tool version is refused (409 at the first upload) and needs a new
+  name. Existing `derivatives/<tool>/` folders are left as they are.
+- **Changed:** a run over existing results is a 409 (`extra.code = results_exist`, with jobs, dates and number of
+  files changed by hand) unless `replace=true`; in a batch the session is skipped. `force` only cancels an active job.
+  `skipCompleted` skips a completed session only if that variant already has its results. Exception: with no
+  variant name and default parameters, sessions completed before variants (`derivatives/<tool>/`) count as done
+  (`code = legacy_results`, in `wouldSkip` on a dry run).
+- `dryRun=true` (session and batch): target folder, variant, parameters and what would be replaced; nothing is
+  written. A batch dry run also reports `wouldSkip` (existing results without `replace`, active job, already
+  completed); sessions skipped for existing results have `code = results_exist`.
+- **Older clients:** `force` is no longer enough to run again over results, `replace=true` is needed.
+- The variant identity depends on the manifest: a new parameter with a default value (other than a false flag or an
+  empty list) gives a new variant for the same request.
+- Variant names differing only in case collide.
+- Provenance: protected item field `diademaProvenance` (readable with READ) and, per job,
+  `logs/..._provenance.json` in the derivative dataset (ignored through `.bidsignore`): user id only, worker, times,
+  tool and manifest version, parameters, source files with sha512, `replaces`.
+- **Fixed:** `GeneratedBy.Version` of an existing session derivative is no longer rewritten by a later run with another
+  version.
+- `mriqc-group` reads one variant (`variant` parameter, `-` = `derivatives/mriqc` from before variants; required
+  only if the dataset has more than one of these).
+- Cohort: columns `variant_<tool>`, after the existing ones.
+- Manifests: new keys `variant: false` (parameter) and `variant_false` (flags). **MRIQC, FreeSurfer and LST-AI
+  manifests change digest: Test + Approve again**, after updating Girder first (an older Girder rejects the keys) and
+  rebuilding the worker images. FreeSurfer subjects kept on a worker before the upgrade cannot be resumed.
+
 ### Cleanup and cohort search (2026-12-24)
 - **Removed:** the `diadema.mriqc_output_dir`, `diadema.subjects_dir` and `diadema.lstai_output_dir` settings and
   their admin section (stored values are ignored, no migration; `PUT /bids_hive/settings` with them is a 400);

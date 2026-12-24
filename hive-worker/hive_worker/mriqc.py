@@ -18,7 +18,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from hive_worker import clean_env, register
+from hive_worker import check_version, clean_env, register
 from hive_worker.report import inline_html_reports, linked_images
 
 log = logging.getLogger("hive_worker")
@@ -180,6 +180,7 @@ def run(ctx, params):
     (inp / "dataset_description.json").write_text(
         json.dumps({"Name": "DIADEMA MRI QC", "BIDSVersion": "1.6.0", "DatasetType": "raw"}))
 
+    check_version(ctx, params, tool_version("mriqc"))
     ctx.progress(5, 100, "Downloading the inputs")
     done = []
     for it in inputs:

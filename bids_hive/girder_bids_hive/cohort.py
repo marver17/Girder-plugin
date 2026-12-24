@@ -36,6 +36,7 @@ from .rest import (
     _TOOL_CONFIG,
     _is_dataset_root,
 )
+from .variants import NAME_RE
 
 MAX_IMAGES = 20000
 _MAX_TSV_BYTES = 1024 * 1024
@@ -72,6 +73,7 @@ COLUMNS = (
     "dataset", "rootId", "sub", "ses", "datatype", "suffix", "itemId", "sessionFolderId",
     "participant_id", "path", *_ENTITIES,
     *(f"status_{t}" for t in _TOOLS), "age", *_PARTICIPANT_TEXT, *_NUMERIC[1:],
+    *(f"variant_{t}" for t in _TOOLS),  # in coda: l'ordine delle colonne gia' esportate non cambia
 )
 
 
@@ -230,6 +232,9 @@ def _rows(user, root, tools):
             "itemId": str(item["_id"]),
             "sessionFolderId": str(session["_id"]) if session else None,
             **{f"status_{t}": (state.get(t) or {}).get("status") or "none" for t in tools},
+            # variante dei risultati mostrati; il campo e' del server, ma esce solo se di forma chiusa
+            **{f"variant_{t}": v if NAME_RE.fullmatch(v := str((state.get(t) or {}).get("variant") or ""))
+               else None for t in tools},
             **dict.fromkeys(("age", *_PARTICIPANT_TEXT)),
             **tables.get(dataset["_id"] if dataset else None, {}).get(ctx["sub"], {}),
         }

@@ -30,6 +30,9 @@ jobs are delivered over HTTP(S), without a message broker. Each tool is describe
 | LST-AI (not yet verified on the real image) | `lst-worker/Dockerfile.push` | `jqmcginnis/lst-ai:v1.2.0` |
 | bids-validator | `bids-validator-worker/Dockerfile` | `python:3.12-slim` |
 
+Results go to `derivatives/<tool>-<variant>/` (BIDS-Derivatives, one dataset per parameter configuration and tool
+version, with per-item provenance); existing results are overwritten only with an explicit `replace`.
+
 Celery and RabbitMQ serve only Girder's own queues (`celery`, `local`), on the Girder node.
 
 ## Requirements

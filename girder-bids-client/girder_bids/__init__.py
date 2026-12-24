@@ -9,6 +9,7 @@ from .errors import (
     NotFound,
     ParameterError,
     PermissionDenied,
+    ResultsExist,
     ResultsNotAvailable,
     ToolNotAvailable,
     WaitTimeout,
@@ -18,5 +19,5 @@ from .jobs import Batch, DatasetRun, Run, Validation
 __all__ = [
     "connect", "Hive", "Dataset", "Subject", "Session", "Tool", "Run", "Batch", "Validation", "DatasetRun",
     "GirderBidsError", "PermissionDenied", "NotFound", "Conflict", "JobAlreadyActive", "ToolNotAvailable",
-    "ParameterError", "JobFailed", "BatchFailed", "WaitTimeout", "ResultsNotAvailable",
+    "ParameterError", "JobFailed", "BatchFailed", "WaitTimeout", "ResultsExist", "ResultsNotAvailable",
 ]

@@ -244,8 +244,8 @@ def _finish(server, job, token, version="MRIQC v26.1.1"):
     assert r.output_status.startswith(b"200"), r.json
 
 
-@pytest.mark.parametrize("generator,updated", [("MRIQC", True), ("altro", False)])
-def test_derivati_di_25_1_aggiornati_senza_togliere_righe(server, owner, worker, session, generator, updated):
+@pytest.mark.parametrize("generator", ["MRIQC", "altro"])
+def test_derivati_di_25_1_aggiornati_senza_togliere_righe(server, owner, worker, session, generator):
     folder, _ = session
     _approve("mriqc")
     old = {"Name": "mio", "GeneratedBy": [{"Name": generator, "Version": "25.1.0"}]}
@@ -256,7 +256,7 @@ def test_derivati_di_25_1_aggiornati_senza_togliere_righe(server, owner, worker,
     assert lines[:2] == ["logs/", "mine/"] and lines.count("logs/") == 1 and "*+iqms.parquet" in lines
     description = json.loads(_content(mriqc, "dataset_description.json"))
     assert description["Name"] == "mio"
-    assert description["GeneratedBy"][0]["Version"] == ("26.1.1" if updated else "25.1.0")
+    assert description["GeneratedBy"][0]["Version"] == "25.1.0"  # mai riscritta: i vecchi output restano suoi
 
 
 @pytest.mark.parametrize("ours", [True, False])

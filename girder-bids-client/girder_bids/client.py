@@ -7,7 +7,7 @@ import re
 
 import girder_client
 
-from .download import download_pipeline
+from .download import download_pipeline, pick_pipeline
 from .errors import (
     GirderBidsError,
     JobAlreadyActive,
@@ -107,14 +107,15 @@ class Dataset(_Folder):
     def _sessions(self):
         return [s for sub in self.subjects() for s in sub.sessions()]
 
-    def download_derivatives(self, tool, dest):
-        """Tutta `derivatives/<tool>/` del dataset in `dest`, con lo stesso layout. Ritorna i percorsi.
+    def download_derivatives(self, tool, dest, variant=None):
+        """Tutta `derivatives/<tool>-<variant>/` (senza `variant`: l'unica presente) del dataset in `dest`, con lo stesso layout. Ritorna i percorsi.
         Per mriqc-group, che scrive dentro quelli di MRIQC, e' `derivatives/mriqc/`."""
         tool = self.hive._tool_id(tool)
         found = self.hive.tools().get(tool)
         tool = (found and (found.manifest.get("inputs") or {}).get("derivative")) or tool
+        pipeline = pick_pipeline(self.hive.gc, self.id, "folder", tool, variant)
         with translate():
-            return download_pipeline(self.hive.gc, self.id, "folder", tool, dest)
+            return download_pipeline(self.hive.gc, self.id, "folder", pipeline, dest)
 
 
 class Subject(_Folder):
@@ -174,8 +175,9 @@ class Tool:
         if name.startswith("_") or name != self.__dict__.get("_method"):
             raise AttributeError(name)
 
-        def command(target, /, *, force=False, skip_completed=True, **params):
-            return self.run(target, force=force, skip_completed=skip_completed, **params)
+        def command(target, /, *, force=False, skip_completed=True, variant=None, replace=False, **params):
+            return self.run(target, force=force, skip_completed=skip_completed, variant=variant,
+                            replace=replace, **params)
 
         command.__name__ = command.__qualname__ = name
         command.__doc__ = self._usage()  # help(h.<tool>.<comando>) fa da --help
@@ -209,8 +211,9 @@ class Tool:
     def _usage(self):
         call = f"h.{self.id.replace('-', '_')}.{self._method or 'run'}"
         lines = [f"{self.cli or self.id}: {self.manifest.get('description') or ''}",
-                 f"usage: {call}(dataset, force=False, **params)" if self._dataset_level() else
-                 f"usage: {call}(session | subject | dataset, force=False, skip_completed=True, **params)",
+                 f"usage: {call}(dataset, force=False, variant=None, **params)" if self._dataset_level() else
+                 f"usage: {call}(session | subject | dataset, force=False, skip_completed=True, variant=None, "
+                 "replace=False, **params)",
                  "", "parameters (Python name, CLI flag, type, default, accepted values):"]
         for name, spec in self._specs.items():
             if "values" in spec or "allowed" in spec:
@@ -361,11 +364,13 @@ class Tool:
             raise ParameterError(f"{role}: item {ref} does not have exactly one NIfTI file, pass the file id")
         return nifti[0]
 
-    def run(self, target, /, *, force=False, skip_completed=True, **params):
+    def run(self, target, /, *, force=False, skip_completed=True, variant=None, replace=False, **params):
         """`Session` -> `Run`; `Subject`/`Dataset` -> `Batch` sulle loro sessioni. I tool di livello dataset
         (es. mriqc-group) vogliono un `Dataset` e ritornano una `DatasetRun` (bids-validator: `Validation`).
 
-        `force` rilancia anche con un job attivo; `skip_completed` vale solo per il batch.
+        `force` rilancia anche con un job attivo; `skip_completed` vale solo per il batch. `variant`: nome della
+        variante (`derivatives/<tool>-<variant>/`; col solo nome di una esistente si riusano i suoi parametri);
+        `replace` sovrascrive i risultati che la variante ha gia' (altrimenti `ResultsExist`).
         """
         if self._dataset_level():
             if not isinstance(target, Dataset):
@@ -376,7 +381,8 @@ class Tool:
                     raise ParameterError("bids-validator accepts no parameters: the server uses the defaults")
                 return self.hive.validate(target, force)
             # la route del dataset accetta solo timeout (unico parametro ammesso in un manifest dataset)
-            return launch_dataset(self.hive, self.id, target, params.get("timeout"), force, self.command(params))
+            return launch_dataset(self.hive, self.id, target, params.get("timeout"), force, self.command(params),
+                                  variant)
         files = self._role_files(params)
         if files and not isinstance(target, Session):
             raise ParameterError(f"Input files ({', '.join(files)}) can be chosen only when launching one session")
@@ -385,9 +391,10 @@ class Tool:
         if isinstance(target, Session):
             # override della route di sessione (t1wFileId...), piu' file di un ruolo separati da virgole
             chosen = {f"{role}FileId": ",".join(ids) for role, ids in files.items()}
-            return launch_run(self.hive, self.id, target, {**params, **chosen}, force, command)
+            return launch_run(self.hive, self.id, target, {**params, **chosen}, force, command, variant, replace)
         if isinstance(target, (Subject, Dataset)):
-            return launch_batch(self.hive, self.id, target, params, force, skip_completed, command)
+            return launch_batch(self.hive, self.id, target, params, force, skip_completed, command, variant,
+                                replace)
         raise TypeError("target must be a Session, Subject or Dataset")
 
 

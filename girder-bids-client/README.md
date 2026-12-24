@@ -232,6 +232,20 @@ venire da lanci con parametri diversi (`batch.skipped` dice quali).
 che l'hanno registrata. Lo storico di un dataset comprende anche i job sull'intero dataset (validazione,
 mriqc-group), con `session` = percorso del dataset; quello di un soggetto o di una sessione no.
 
+## Varianti e sostituzione
+
+Ogni configurazione scrive in un dataset derivato suo, `derivatives/<tool>-<variante>/`:
+
+```python
+run = h.freesurfer.recon_all(ses, variant="t3", three_t=True)   # senza variant: impronta dei parametri
+h.freesurfer.recon_all(ses, variant="t3", replace=True)          # solo il nome: stessi parametri
+ds.download_derivatives("freesurfer", "./out", variant="t3")     # variant obbligatoria se ce n'e' piu' d'una
+```
+
+Se la variante ha gia' risultati per la sessione il lancio solleva `ResultsExist` (`e.extra["existing"]`: job,
+date, file cambiati a mano); `replace=True` li sovrascrive. Da riga di comando: `--variant`, `--replace`.
+Vale anche per `h.mriqc_group.run(ds, variant=...)`; `variant="-"` e' `derivatives/mriqc` di prima delle varianti.
+
 ## Usare un tool come da riga di comando
 
 Se il manifest dichiara il nome del comando (`cli`), il tool ha un metodo con quel nome (`-` e `.` diventano
@@ -266,7 +280,7 @@ ma decide il server.
 
 I comandi `h.<tool>` sono i manifest approvati dall'admin (`h.tools()`; `-` diventa `_`). `h.mriqc` in un
 notebook mostra i parametri. `force=True` rilancia anche con un job attivo; nel batch le sessioni gia'
-completate si saltano (`skip_completed=False` per rifarle).
+completate che hanno gia' i risultati di quella variante si saltano (`skip_completed=False` e `replace=True` per rifarle). Senza `variant` e con i parametri di default si saltano anche quelle completate prima delle varianti.
 
 Con un URL `http://` non locale l'API key e il token viaggiano in chiaro: fuori dal proprio PC usare `https`.
 

@@ -9,11 +9,13 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
 import girder_client
 
+from . import fuse_os
 from .client import Dataset, Hive, Session, Subject, connect
 from .errors import (
     BatchFailed,
@@ -101,6 +103,18 @@ def build_parser():
 
     sub = command("tools", _cmd_tools, "list the approved tools, or the parameters of one")
     sub.add_argument("tool", metavar="TOOL", nargs="?")
+
+    sub = command("mount", _cmd_mount, "mount a Girder folder, read-only (needs the [mount] extra)")
+    sub.add_argument("folder", metavar="FOLDER", help="Girder path or folder id")
+    sub.add_argument("mountpoint", metavar="MOUNTPOINT", help="existing empty directory")
+    sub.add_argument("--foreground", action="store_true", help="stay attached; Ctrl-C unmounts")
+    sub.add_argument("--cache-dir", metavar="DIR", help="cache the data on disk (default: memory only)")
+    sub.add_argument("--cache-size", default="2G", metavar="SIZE", help="disk cache limit, e.g. 500M (default 2G)")
+    sub.add_argument("--keep-cache", action="store_true", help="do not delete the cache when unmounting")
+
+    sub = command("umount", _cmd_umount, "unmount a mounted folder")
+    sub.add_argument("mountpoint", metavar="MOUNTPOINT")
+    sub.set_defaults(offline=True)  # nessuna connessione ne' credenziali
 
     sub = command("run", _cmd_run, "launch a tool on a session, subject or dataset")
     sub.add_argument("tool", metavar="TOOL")
@@ -244,6 +258,34 @@ def _cmd_download(h, args):
     return OK
 
 
+def _cmd_mount(h, args):
+    from . import mount  # qui: `python -m girder_bids.mount` importa il pacchetto
+
+    folder_id = h.dataset(args.folder).id
+    options = {"cache_dir": args.cache_dir, "cache_size": args.cache_size, "keep_cache": args.keep_cache,
+               "debug": getattr(args, "debug", False)}
+
+    def ready():
+        _emit(args, {"folder_id": folder_id, "mountpoint": os.path.abspath(args.mountpoint)},
+              f"folder {folder_id} mounted read-only; unmount with: girder-bids umount MOUNTPOINT")
+        sys.stdout.flush()
+
+    if args.foreground:
+        mount.serve(h.gc, folder_id, args.mountpoint, on_ready=ready, **options)
+        return OK
+    # staccato: i messaggi restano sul terminale; una pipe ereditata terrebbe in attesa chi la legge
+    stderr = None if sys.stderr.isatty() else subprocess.DEVNULL
+    mount.start(h.gc, folder_id, args.mountpoint, stderr=stderr, **options)
+    ready()
+    return OK
+
+
+def _cmd_umount(h, args):
+    fuse_os.unmount(args.mountpoint)
+    _emit(args, {"mountpoint": os.path.abspath(args.mountpoint)}, "unmounted")
+    return OK
+
+
 def _tool(h, name):
     tool = h.tools().get(h._tool_id(name))
     if not tool:
@@ -355,7 +397,7 @@ def main(argv=None):
     args.extra, args.argv = extra, argv
     logging.basicConfig(format="warning: %(message)s")
     try:
-        return args.func(_connect(args), args)
+        return args.func(None if getattr(args, "offline", False) else _connect(args), args)
     except KeyboardInterrupt:
         return _fail(args, "Interrupted; jobs already launched keep running", INTERRUPTED)
     except Exception as e:

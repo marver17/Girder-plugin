@@ -12,7 +12,8 @@ _WINDOWS_RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re
 def safe_name(name):
     """Un solo componente di percorso: i nomi arrivano da Girder e non sono affidabili."""
     # ':' e gli altri, i nomi riservati e il punto/spazio finale: Windows li rifiuta o li riscrive
-    return (bool(name) and not name.endswith((".", " ")) and not any(c in name for c in '/\\\0:<>"|?*')
+    return (bool(name) and not name.endswith((".", " "))
+            and not any(c < " " or c == "\x7f" or c in '/\\:<>"|?*' for c in name)
             and not _WINDOWS_RESERVED.fullmatch(name))
 
 

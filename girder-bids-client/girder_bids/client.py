@@ -1,4 +1,5 @@
 """Connessione, oggetti BIDS (dataset/soggetto/sessione) e catalogo dei tool."""
+import atexit
 import difflib
 import math
 import os
@@ -492,6 +493,23 @@ class Hive:
         with translate():
             docs = list(self.gc.listResource("bids_import/datasets", params=filters))
         return [Dataset(self, d) for d in docs]
+
+    def mount(self, folder, mountpoint, cache_dir=None, cache_size="2G", keep_cache=False, debug=False):
+        """Monta una cartella Girder in sola lettura (FUSE, extra `[mount]`) e ritorna un `Mount`:
+
+            with h.mount("/collection/X/ds001", "./ds001") as m: ...
+
+        `folder`: percorso, id o oggetto (`Dataset`, `Subject`, `Session`). `mountpoint`: cartella vuota.
+        Si smonta con `close()`, all'uscita di Python e anche se il processo viene ucciso (kernel Jupyter).
+        Con `cache_dir` i blocchi letti si salvano su disco (al massimo `cache_size`) e si cancellano allo
+        smontaggio, salvo `keep_cache`."""
+        from .mount import start  # qui: `python -m girder_bids.mount` importa questo pacchetto
+
+        folder_id = folder.id if isinstance(folder, _Folder) else self._folder(Dataset, folder).id
+        mount = start(self.gc, folder_id, mountpoint, cache_dir, cache_size, keep_cache, debug,
+                      follow_parent=True)
+        atexit.register(mount.close)
+        return mount
 
     def validate(self, dataset, force=False):
         """Lancia bids-validator sull'intero dataset; ritorna una `Validation`."""

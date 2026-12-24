@@ -71,6 +71,81 @@ questi nomi, o con il nome di un'opzione di `girder-bids` (`force`, `wait`, `jso
 `REQUESTS_CA_BUNDLE`. Nei messaggi d'errore le etichette sub-/ses- sono oscurate; `job --log`, gli avvisi di
 struttura di `upload` e l'elenco dei file in `--json` non lo sono.
 
+## Montare una cartella (sola lettura)
+
+Per aprire i dati con ITK-SNAP o altri programmi come se fossero sul disco, senza scaricare tutto.
+
+```bash
+pip install './girder-bids-client[mount]'          # aggiunge mfusepy
+mkdir ~/ds001
+girder-bids mount /collection/X/ds001 ~/ds001      # torna subito; --foreground per restare (Ctrl-C smonta)
+itksnap -g ~/ds001/sub-01/ses-01/anat/sub-01_ses-01_T1w.nii.gz
+girder-bids umount ~/ds001                         # oppure fusermount3 -u ~/ds001
+```
+
+```python
+with h.mount("/collection/X/ds001", "./ds001") as m:    # anche h.mount(ses, ...); m.close() senza `with`
+    ...                                                 # smontato anche se Python esce o viene ucciso
+```
+
+Opzioni: `--cache-dir DIR`, `--cache-size 2G`, `--keep-cache` (in Python `cache_dir=`, `cache_size=`,
+`keep_cache=`), `--debug`.
+
+**Cosa si vede.** La radice e' la cartella indicata (non si risale ai genitori, nessun link simbolico), con i
+soli contenuti che l'utente puo' leggere. Le cartelle restano cartelle; i file di ogni item stanno direttamente
+nella cartella, col nome del file (il nome dell'item non conta): NIfTI e sidecar raggruppati in un item appaiono
+affiancati, come in BIDS. Con due voci omonime la cartella vince sui file; tra file vince quello il cui item ha
+lo stesso nome, poi il piu' vecchio; gli altri diventano `nome~<id file>.estensione`. Non si mostrano i nomi non
+sicuri, con le stesse regole su ogni sistema (`..`, `/ \\ : < > " | ? *`, caratteri di controllo, punto o spazio
+finale, nomi riservati di Windows come `CON`, oltre 255 byte), i file-link di Girder e i file di
+dimensione ignota (in quei casi un avviso con l'id).
+
+**Letture.** Blocchi da 4 MiB con HTTP Range su `GET file/:id/download`; di base restano in memoria (al massimo
+32 MiB), con `--cache-dir` su disco fino a `--cache-size` (si scarta il meno usato; il limite vale per ogni mount,
+anche se piu' mount condividono la stessa `--keep-cache`). La cartella di cache non deve essere scrivibile da
+altri utenti (non `/tmp`). Ogni apertura richiede il
+documento del file al server: permesso ricontrollato e versione nuova se il file e' cambiato. L'elenco di una
+cartella vale 30 secondi. Ogni scrittura da' `EROFS`; token scaduto o permesso tolto danno `EACCES` (con un
+avviso), rete, server o nessuna risposta per 60 secondi `EIO`. Un file cambiato sul server mentre e' elencato da'
+`EIO` una volta: riaprirlo.
+
+**Smontaggio.** `girder-bids umount` su Linux smonta solo i mount `girder-bids` (lo verifica in
+`/proc/self/mountinfo`); su macOS non c'e' il controllo e smonta qualunque cosa sia in quel punto. Un mount fatto
+da Python si chiude anche se il processo muore (kernel Jupyter ucciso, `kill -9`); quello della CLI in background
+resta finche' non si smonta.
+
+**Requisiti.** Provato solo su Linux, e li' solo senza mount vero (vedi sotto).
+
+| Sistema | Serve | Smontare | Stato |
+|---|---|---|---|
+| Linux | `/dev/fuse`, libfuse, `fusermount3` (pacchetto `fuse3`) | `girder-bids umount` | logica e letture provate |
+| macOS | macFUSE o FUSE-T | `girder-bids umount` (`umount`) | non provato |
+| Windows | WinFsp; il mountpoint **non** deve esistere | fermare il processo (`--foreground` e Ctrl-C) | non provato |
+
+Su Ubuntu recente AppArmor permette il mount solo sotto la propria home, `/tmp`, `/mnt`, `/media` e
+`/run/user`, e puo' bloccarlo se si lancia dal terminale di un'applicazione snap (es. VS Code): usare un
+terminale normale. Senza driver FUSE (PC gestito, niente diritti) il ripiego e' scaricare solo cio' che serve:
+`ds.download_derivatives(tool, dest)` o `h.gc.downloadFolderRecursive(folder_id, dest, sync=True)` (che pero' mette
+i file di un item con piu' file in una cartella col nome dell'item).
+
+**Limiti.** Un solo thread: una richiesta lenta blocca le altre (al massimo 60 secondi senza risposta); la
+prima apertura di una cartella costa una richiesta per item; il token e' quello del lancio (scaduto: smontare e
+rimontare). In background i messaggi vanno sul terminale da cui si e' lanciato, se lo e'; altrimenti si perdono
+(usare `--foreground`). Se e' il processo del mount a essere ucciso con `kill -9` restano il mountpoint morto
+(`girder-bids umount`) e la cache su disco, rimossa dal mount successivo con la stessa `--cache-dir` (quella di
+`--keep-cache` resta).
+
+**Dati clinici.** Cio' che si legge dal mount sono dati di pazienti: lo vede solo l'utente che ha montato
+(niente `allow_other`), ma i programmi che aprono i file possono farne copie (file recenti, miniature,
+indicizzatori). Di base il client non scrive nulla su disco; con `--cache-dir` usa una sottocartella privata
+(0700, file 0600; su Windows valgono i permessi del profilo), cancellata allo smontaggio salvo `--keep-cache`.
+Su Windows fermare un mount in background non cancella la cache (lo fa il mount successivo). Nei log del mount solo id, mai nomi, anche con
+`--debug` (che aggiunge id file e intervalli letti).
+
+## Cambiamenti in 0.4.0
+
+- `girder-bids mount` / `umount` e `h.mount(...)`: cartella Girder montata in sola lettura (extra `[mount]`).
+
 ## Cambiamenti in 0.3.0
 
 - **corretto un errore che perdeva file alla ripresa di un upload** (0.2.0): un file cambiato in locale, gia'
@@ -210,5 +285,5 @@ Limiti:
 
 ```bash
 uv run --extra dev pytest -q                                    # unitari; integrazione saltata
-GIRDER_TEST_TOKEN=... uv run --extra dev pytest -q              # anche contro lo stack dev (:8080), token admin
+GIRDER_TEST_TOKEN=... uv run --extra dev pytest -q -rs          # anche contro lo stack dev (:8080), token admin
 ```

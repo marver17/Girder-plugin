@@ -12,6 +12,8 @@ import { restRequest } from '@girder/core/rest';
 import { wrap } from '@girder/core/utilities/PluginUtils';
 import ItemView from '@girder/core/views/body/ItemView';
 import HierarchyWidget from '@girder/core/views/widgets/HierarchyWidget';
+import GlobalNavView from '@girder/core/views/layout/GlobalNavView';
+import { getCurrentUser } from '@girder/core/auth';
 
 import './routes';
 
@@ -207,6 +209,8 @@ function _mountBatchPanel(folder, cfg, mode) {
     });
     $anchor.before(_batchPanel.$el);
     _batchPanel.render();
+    _batchPanel.$el.children('.panel-heading').append(
+        `<a class="pull-right" href="#bids_hive/cohort/${folder._id}">Cohort view</a>`);
     if (mode === 'collapsed') makeCollapsible(_batchPanel.$el);
 }
 
@@ -236,6 +240,17 @@ function _findSessionAncestor(folderId, levels = 3) {
     }
     return checkFolder(folderId, levels).catch(() => ({ sessionId: null, sessionName: null }));
 }
+
+// voce di menu per la pagina coorte (serve un utente: la ricerca non e' anonima)
+wrap(GlobalNavView, 'render', function (render) {
+    render.call(this);
+    if (getCurrentUser()) {
+        this.$('.g-global-nav').append(`<li class="g-global-nav-li">
+            <a class="g-nav-link" g-target="bids_hive/cohort" g-name="Cohort" href="#bids_hive/cohort">
+            <i class="icon-search"></i><span>Cohort</span></a></li>`);
+    }
+    return this;
+});
 
 // ── 2. Registra il widget con nifti_viewer ─────────────────────────────────────
 

@@ -2,20 +2,24 @@ import $ from 'jquery';
 import View from '@girder/core/views/View';
 import events from '@girder/core/events';
 import router from '@girder/core/router';
-import { Niivue } from '@niivue/niivue';
+import { Niivue, NVMesh } from '@niivue/niivue';
 
 import FreeSurferColorLUT from '../constants/FreeSurferColorLUT.json';
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
-import { loadVolume } from '../models/volumeCache';
+import { loadSurfaceBytes, loadVolume } from '../models/volumeCache';
 import {
-    findCandidates, itemContext, sessionCandidates, sidecarText, volumeFile,
+    findCandidates, itemContext, sessionCandidates, sidecarText, surfaceFile, volumeFile,
 } from '../models/layerSources';
 import {
     COLORMAPS, KINDS, MAX_LAYERS, bidsEntities, boundingBox, boxesOverlap, buildLabelLut, compareRoute,
-    fileVoxel, freesurferPreset, keyStep, moveLayer, parseDsegTsv, parseTriple, relPath, round4,
-    segmentationKind, sharedSpace, shortcutKey, sidecarTsvName, switchLayers, addVolumes, toLabel16, voxelToMm,
-    voxelValue,
+    fileVoxel, freesurferPreset, isSoftwareRenderer, keyStep, moveLayer, parseDsegTsv, parseTriple, relPath,
+    remapLayers, round4, segmentationKind, sharedSpace, shortcutKey, sidecarTsvName, surfacesForUrl, switchLayers,
+    addVolumes, toLabel16, voxelToMm, voxelValue,
 } from '../utils/layers';
+import {
+    SURFACE_COLORS, assertSurfaceSize, canShowSurfaces, centerRas, hideFooterCras, readSurfaceHeader,
+    surfaceFolderOf, surfacesOfBase,
+} from '../utils/surfaces';
 import SubjectPicker from './SubjectPicker';
 import LayerViewTemplate from '../templates/layerView.pug';
 import LayerListTemplate from '../templates/layerList.pug';
@@ -56,6 +60,12 @@ function presentLabels(volume) {
         volume.presentLabels = [...values];
     }
     return volume.presentLabels;
+}
+
+/** Nome del renderer WebGL (con SwiftShader o llvmpipe non c'e' accelerazione). */
+function rendererName(gl) {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
 }
 
 // Strati richiesti che la sessione a video non ha: id degli item mostrati -> {missing, label}. Contengono nomi
@@ -127,6 +137,15 @@ const LayerView = View.extend({
                 this._addLayer(id);
             }
         },
+        'change .g-surface': function (e) {
+            const surface = (this.surfaces || []).find((s) => s.id === e.currentTarget.dataset.id);
+            if (surface) {
+                surface.visible = e.currentTarget.checked;
+                this._surfacesChosen = true;
+                this._applySurfaces();
+                this._syncUrl();
+            }
+        },
         'change .g-visible': function (e) {
             this._layerOf(e).visible = e.currentTarget.checked;
             this._refresh();
@@ -171,6 +190,8 @@ const LayerView = View.extend({
         this.viewState = settings.viewState;
         this.layers = [];
         this.candidates = [];
+        this.surfaces = null; // superfici della sessione, da findCandidates: stato di ciascuna
+        this._surfaceErrors = new Map(); // id -> messaggio, per le superfici che non si caricano
         this.nv = null;
         this.render();
     },
@@ -201,6 +222,8 @@ const LayerView = View.extend({
         const canvas = this.$('canvas')[0];
         canvas.addEventListener('contextmenu', (e) => e.preventDefault());
         this.nv.attachToCanvas(canvas);
+        this._software = isSoftwareRenderer(rendererName(this.nv.gl));
+        this.$('.g-nifti-layers-software').toggle(this._software);
         this._perLayerOutline();
         this._bindInput(canvas);
         this._keys = (e) => this._shortcut(e);
@@ -244,7 +267,7 @@ const LayerView = View.extend({
         let dataset = null;
         try {
             dataset = await findCandidates(this.layers[this.layers.length - 1].context);
-        } catch (e) {
+        } catch {
             if (!this._destroyed) {
                 this._status('Could not list the other volumes of this session.');
             }
@@ -254,6 +277,7 @@ const LayerView = View.extend({
         }
         this._searched = true;
         this.candidates = dataset?.candidates || [];
+        this._setSurfaces(dataset);
         this._renderCandidates();
         this._addPicker(dataset);
     },
@@ -281,7 +305,7 @@ const LayerView = View.extend({
     /** Stessi strati nella sessione `target` ({sub, ses}): nuovo URL, "Indietro" torna a quella attuale. */
     _switchTo: async function (target) {
         const bottomUp = [...this.layers].reverse();
-        const candidates = await sessionCandidates(this.dataset, target.sub, target.ses);
+        const { candidates, surfaces } = await sessionCandidates(this.dataset, target.sub, target.ses);
         if (this._destroyed) {
             return;
         }
@@ -307,10 +331,181 @@ const LayerView = View.extend({
             at: newBase && sharedSpace(base.name, newBase.name) ? this._mm?.map((v) => Number(v.toFixed(2))) : null,
             // window/level dipendono dal volume: si ricalcolano (i preset FreeSurfer tornano da soli)
             layers: kept.map(({ state }) => state),
+            // le superfici accese restano se la nuova sessione ha lo stesso file (nome BIDS)
+            surfaces: surfacesForUrl({
+                // solo una scelta (casella o link) passa al soggetto successivo: altrimenti li' valgono i default
+                found: surfaces.length > 0 && this._surfacesChosen,
+                visible: remapLayers((this.surfaces || []).filter((s) => s.visible), this.current, target, surfaces)
+                    .filter(Boolean),
+                fromLink: undefined, // il link era di un altro soggetto
+                software: this._software,
+            }),
         });
         remembered.set(itemsKey(kept), { missing, label });
         this._writeUrl(); // la voce di cronologia che si lascia deve avere lo stato attuale
+        this._clearSurfaces();
         router.navigate(route, { trigger: true });
+    },
+
+    /** `surfaces=` dell'URL: le superfici viste dopo la ricerca, altrimenti quelle del link (vedi surfacesForUrl). */
+    _surfaceIds: function () {
+        return surfacesForUrl({
+            found: !!this.surfaces?.length && this._surfacesChosen,
+            visible: (this.surfaces || []).filter((s) => s.visible).map((s) => s.id),
+            fromLink: this.viewState.surfaces,
+            software: this._software,
+        });
+    },
+
+    /** Cartella della base nel dataset (es. `derivatives/freesurfer/sub-x/mri`), o null. */
+    _baseFolder: function () {
+        const base = this.layers[this.layers.length - 1];
+        return base && this._dataset ? relPath(base.context.chain, this._dataset) : null;
+    },
+
+    /** Superfici della cartella `<recon>/surf` della base: le sole che si possono mostrare su di essa. */
+    _ownSurfaces: function () {
+        return surfacesOfBase(this.surfaces || [], this._baseFolder());
+    },
+
+    /** Base utilizzabile: volume FreeSurfer allineato agli assi e nella sua cartella di soggetto. */
+    _surfacesUsable: function () {
+        const base = this.layers[this.layers.length - 1];
+        return !!base && canShowSurfaces(base.name, base.volume.hdr.affine) && surfaceFolderOf(this._baseFolder()) !== null;
+    },
+
+    /** Stato di tutte le superfici della sessione. Accese se il link le elenca; altrimenti, con la GPU, quelle della base. */
+    _setSurfaces: function (dataset) {
+        this._dataset = dataset || null;
+        const listed = this.viewState.surfaces;
+        const list = dataset?.surfaces || [];
+        this._surfacesChosen = !!listed;
+        this.surfaces = list.map((s) => ({
+            ...s,
+            visible: !!listed?.includes(s.id),
+            mesh: null,
+            baseId: null,
+            loading: false,
+        }));
+        this._applySurfaces();
+    },
+
+    /**
+     * Gruppo "Surfaces": una casella colorata per superficie della cartella della base. Le caselle esistenti
+     * si aggiornano sul posto (niente ricreazione: il focus da tastiera resta).
+     */
+    _renderSurfaces: function () {
+        const usable = this._surfacesUsable();
+        const own = this._ownSurfaces();
+        // con una base usabile senza `surf` proprio il gruppo vuoto non direbbe nulla: si nasconde
+        this.$('.g-nifti-surfaces').toggle((this.surfaces || []).length > 0 && (!usable || own.length > 0));
+        const $list = this.$('.g-surface-list');
+        const ids = new Set(own.map((s) => s.id));
+        $list.children('label').filter((_, el) => !ids.has($(el).find('input').attr('data-id'))).remove();
+        for (const s of own) {
+            let $input = $list.find('input.g-surface').filter((_, el) => el.dataset.id === s.id);
+            if (!$input.length) {
+                const [r, g, b] = SURFACE_COLORS[s.name.split('.')[1]];
+                const $label = $('<label class="checkbox-inline">').attr('title', s.path)
+                    .append($('<input class="g-surface" type="checkbox">').attr('data-id', s.id))
+                    .append($('<span class="g-surface-swatch">').css('background', `rgb(${r}, ${g}, ${b})`))
+                    .append($('<span>').text(s.name))
+                    .appendTo($list);
+                $input = $label.find('input');
+            }
+            $input.prop({ checked: s.visible, disabled: !usable });
+        }
+        const errors = [...this._surfaceErrors].filter(([id]) => ids.has(id)).map(([, text]) => text).join(' ');
+        this.$('.g-surface-note').text(usable ? errors
+            : 'Surfaces need a FreeSurfer volume from the same subject folder as base layer');
+    },
+
+    /** Accende, spegne e carica le superfici accese della cartella della base. Il mesh dipende dalla base (c_ras). */
+    _applySurfaces: function () {
+        const base = this.layers[this.layers.length - 1];
+        // prima della ricerca (this.surfaces null) non c'e' nulla da fare: e il volume di base puo' non essere ancora impostato
+        if (!this.nv || !base || !this.surfaces) {
+            return;
+        }
+        const usable = this._surfacesUsable();
+        const own = new Set(this._ownSurfaces().map((s) => s.id));
+        for (const s of this.surfaces || []) {
+            if (!this._surfacesChosen) {
+                // finche' nessuno sceglie, con la GPU si accendono quelle della base attuale (anche dopo un cambio di base)
+                s.visible = !this._software && usable && own.has(s.id);
+            }
+            const show = usable && own.has(s.id) && s.visible;
+            if (show && s.baseId !== base.id && !s.loading) {
+                this._loadSurface(s, base);
+            }
+            if (s.mesh) {
+                s.mesh.visible = show && s.baseId === base.id;
+            }
+        }
+        this._renderSurfaces();
+        if (this.surfaces.length) {
+            this.nv.drawScene();
+        }
+    },
+
+    /** Carica una superficie e la aggiunge alla vista; un errore la spegne e resta nell'elenco degli errori. */
+    _loadSurface: async function (s, base) {
+        s.loading = true;
+        try {
+            const file = await surfaceFile(s.id, s.name);
+            if (!file) {
+                throw new Error('no file in the item');
+            }
+            assertSurfaceSize(file.size); // prima del download
+            const original = await loadSurfaceBytes(file);
+            const { hasCras } = readSurfaceHeader(original); // lancia se il file non e' una superficie
+            // NiiVue applica il cras del footer: se il footer non vale (assente o valid 0) lo si nasconde e si usa la base
+            const buffer = hasCras ? original : hideFooterCras(original);
+            const [r, g, b] = SURFACE_COLORS[s.name.split('.')[1]];
+            const mesh = await NVMesh.readMesh(buffer, s.name, this.nv.gl, 1, new Uint8Array([r, g, b, 255]));
+            if (this._destroyed) {
+                return;
+            }
+            if (!hasCras) {
+                const c = centerRas(base.volume.hdr.affine, base.volume.hdr.dims);
+                for (let i = 0; i < mesh.pts.length; i++) {
+                    mesh.pts[i] += c[i % 3];
+                }
+                mesh.updateMesh(this.nv.gl);
+            }
+            this._clearSurface(s);
+            this.nv.addMesh(mesh);
+            this.nv.setMeshShader(mesh.id, 'Crosscut');
+            this.nv.setMeshThicknessOn2D(0.5); // fetta di 0,5 mm attorno al piano
+            Object.assign(s, { mesh, baseId: base.id });
+            this._surfaceErrors.delete(s.id);
+        } catch (e) {
+            if (!this._destroyed) {
+                s.visible = false;
+                this._surfaceErrors.set(s.id, `Could not show ${s.name} (${e.message || 'request failed'}).`);
+            }
+        } finally {
+            s.loading = false;
+        }
+        if (!this._destroyed) {
+            this._applySurfaces();
+        }
+    },
+
+    _clearSurface: function (s) {
+        if (s.mesh) {
+            this.nv.removeMesh(s.mesh);
+            Object.assign(s, { mesh: null, baseId: null });
+        }
+    },
+
+    /** Toglie i mesh dalla vista (cambio soggetto o chiusura). */
+    _clearSurfaces: function () {
+        if (this.nv) {
+            for (const s of this.surfaces || []) {
+                this._clearSurface(s);
+            }
+        }
     },
 
     _notify: function (text) {
@@ -421,6 +616,7 @@ const LayerView = View.extend({
         this._renderCandidates();
         this._refresh();
         this._warnOverlap();
+        this._applySurfaces(); // la base puo' essere cambiata
     },
 
     /** URL condivisibile: id e soli parametri di visualizzazione. Ritardato: il cursore cambia di continuo. */
@@ -446,6 +642,7 @@ const LayerView = View.extend({
             view: this.nv.opts.sliceType,
             at: this._mm?.map((v) => Number(v.toFixed(2))),
             layers: bottomUp,
+            surfaces: this._surfaceIds(),
         }), { replace: true });
     },
 
@@ -715,6 +912,7 @@ const LayerView = View.extend({
         document.removeEventListener('keydown', this._keys, true);
         clearTimeout(this._urlTimer); // un navigate in ritardo riscriverebbe l'URL della pagina successiva
         this._stopDrag?.();
+        this._clearSurfaces();
         if (this.nv) {
             this.nv.cleanup();
             this.nv.gl?.getExtension('WEBGL_lose_context')?.loseContext();

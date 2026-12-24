@@ -54,6 +54,9 @@ The plugin offers a dedicated "**NIfTI metadata search**" mode accessible from G
 
 Search is **case-insensitive** and supports **partial matches** (substring).
 
+`ProtocolName` and `SeriesDescription` are free text: anyone with READ access to an item can see and search
+them, so make sure they contain no patient identifiers.
+
 ## Requirements
 
 - **Girder**: >= 4.0.0
@@ -181,6 +184,15 @@ and outline are kept; window/level is recomputed; the cursor is kept only betwee
 "Go to" takes `x y z` in mm (RAS) or voxel indices of the base file. The address bar keeps view, cursor
 and per-layer display settings (item ids only, no patient data), so it can be shared.
 `constants/FreeSurferColorLUT.json` is extracted from FreeSurfer's `FreeSurferColorLUT.txt`.
+
+**FreeSurfer surfaces.** The `lh.white`, `rh.white` (yellow) and `lh.pial`, `rh.pial` (red) files in a `surf/`
+folder under `derivatives/<tool>/` of the same subject and session appear in a **Surfaces** group, drawn as
+outlines on the slices. Only the surfaces in the `surf/` folder of the base's own `mri/` folder (same pipeline and variant) are
+offered, and only when the base is one of `T1`, `orig`, `orig_nu`, `nu`, `norm`, `brain`, `brainmask`,
+`brain.finalsurfs` or `wm` (`.mgz`), aligned to the axes; otherwise the group says so. The file header is
+checked before drawing and files over 200 MB are refused before download. If the footer has no `cras` line, or
+its `valid` is 0, the offset is computed from the base volume's centre. With software WebGL (SwiftShader, llvmpipe) a
+warning appears and the surfaces start off. The URL keeps the visible surfaces in `surfaces=<id>,...`.
 
 ## REST API
 

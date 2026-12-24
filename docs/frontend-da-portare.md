@@ -54,7 +54,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 
 | Funzione | Stato | Note per il porting |
 |---|---|---|
-| `lh/rh.white` gialle e `lh/rh.pial` rosse come contorno sulle fette | pianificato | `NVMesh.readMesh` + shader `Crosscut` 0,5 mm; solo con base allineata agli assi (`T1.mgz`), solo stesso sub/ses; `c_ras` da `orig.mgz` se manca nel footer; controllo del magic del file |
+| `lh/rh.white` gialle e `lh/rh.pial` rosse come contorno sulle fette | in corso | `NVMesh.readMesh` + shader `Crosscut` 0,5 mm; solo con base allineata agli assi (`T1.mgz`), solo stesso sub/ses; `c_ras` da `orig.mgz` se manca nel footer; controllo del magic del file |
 
 ## QC e rassegna (#42, #43)
 

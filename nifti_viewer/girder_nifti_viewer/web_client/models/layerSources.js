@@ -2,6 +2,7 @@
 import { restRequest } from '@girder/core/rest';
 
 import { VOLUME_RE, bidsEntities, findDataset, relPath } from '../utils/layers';
+import { inSession, isSurface } from '../utils/surfaces';
 
 const MAX_DEPTH = 4;
 const MAX_FOLDERS = 100;
@@ -17,7 +18,7 @@ async function ancestors(folderId) {
         let doc;
         try {
             doc = await get(`${type}/${id}`);
-        } catch (e) {
+        } catch {
             break; // genitore non leggibile: ci si ferma qui
         }
         chain.push({ _id: doc._id, name: doc.name || '', type });
@@ -41,9 +42,10 @@ export async function itemContext(itemId) {
     return { item, chain, isDerivative: chain.some((c) => c.name === 'derivatives') };
 }
 
-/** Accumulatore di volumi: `scan(cartella, percorso, profondita')`. */
+/** Accumulatore di volumi e superfici: `scan(cartella, percorso, profondita')`. */
 function collector() {
     const found = new Map();
+    const surfaces = new Map();
     const visited = new Set();
 
     async function scan(folder, path, depth = 0) {
@@ -55,6 +57,8 @@ function collector() {
         for (const it of items) {
             if (VOLUME_RE.test(it.name)) {
                 found.set(it._id, { id: it._id, name: it.name, path });
+            } else if (isSurface(it.name, path)) {
+                surfaces.set(it._id, { id: it._id, name: it.name, path });
             }
         }
         if (depth < MAX_DEPTH) {
@@ -64,7 +68,7 @@ function collector() {
         }
     }
 
-    return { found, scan };
+    return { found, surfaces, scan };
 }
 
 /** Volumi di una sessione: dati di partenza e `derivatives/<tool>/`. */
@@ -97,21 +101,25 @@ async function scanSession({ root, derivatives }, sub, ses, scan) {
     }
 }
 
+/** Volumi e superfici di una sessione ({sub, ses}); le superfici solo della stessa sessione. */
 export async function sessionCandidates(dataset, sub, ses) {
-    const { found, scan } = collector();
+    const { found, surfaces, scan } = collector();
     await scanSession(dataset, sub, ses, scan);
-    return [...found.values()];
+    return {
+        candidates: [...found.values()],
+        surfaces: [...surfaces.values()].filter((s) => inSession(s.path, { sub, ses })),
+    };
 }
 
 /**
  * Volumi nella cartella dell'item, nella sessione BIDS (o soggetto) e nelle cartelle della stessa
- * sessione dentro `derivatives/<tool>/`. Ritorna {candidates: [{id, name, path}], root, derivatives, base},
- * con `path` relativo alla radice del dataset.
+ * sessione dentro `derivatives/<tool>/`. Ritorna {candidates: [{id, name, path}], surfaces, root, derivatives,
+ * base}, con `path` relativo alla radice del dataset. Le `surfaces` sono le superfici FreeSurfer della sessione.
  */
 export async function findCandidates({ item, chain }) {
     const { sub, ses } = bidsEntities([item.name, ...chain.map((c) => c.name)]);
     const dataset = await findDataset(chain, childFolders);
-    const { found, scan } = collector();
+    const { found, surfaces, scan } = collector();
     if (sub && dataset.root) {
         await scanSession(dataset, sub, ses, scan);
     } else {
@@ -121,7 +129,8 @@ export async function findCandidates({ item, chain }) {
         }
     }
     await scan({ _id: item.folderId }, relPath(chain, dataset), MAX_DEPTH);
-    return { candidates: [...found.values()], ...dataset };
+    const inside = [...surfaces.values()].filter((s) => inSession(s.path, { sub, ses }));
+    return { candidates: [...found.values()], surfaces: inside, ...dataset };
 }
 
 /** Sessioni (`ses-*`) di una cartella di soggetto, in ordine. */
@@ -179,6 +188,12 @@ export function subjectSearch(root) {
         }
         return matches.slice(0, limit);
     };
+}
+
+/** File di una superficie: quello che ha il nome dell'item (come scrive FreeSurfer), o il primo. */
+export async function surfaceFile(itemId, name) {
+    const files = await get(`item/${itemId}/files`, { limit: 0 });
+    return files.find((f) => f.name === name) || files[0] || null;
 }
 
 /** Primo file volume dell'item. */

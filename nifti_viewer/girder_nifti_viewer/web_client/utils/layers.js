@@ -82,15 +82,35 @@ export function round4(value) {
     return Number(value.toPrecision(4));
 }
 
-/** Route del confronto; `state` (solo parametri di visualizzazione) e' {view, at, layers[]} nell'ordine di itemIds. */
+/**
+ * Route del confronto; `state` (solo parametri di visualizzazione) e' {view, at, layers[], surfaces?} nell'ordine
+ * di itemIds. `surfaces` sono gli id delle superfici accese: anche `[]` (tutte spente) va scritto.
+ */
 export function compareRoute(itemIds, state) {
     let route = `nifti/compare?items=${itemIds.join(',')}`;
     if (state) {
         const layers = state.layers.map((l) => [l.colormap, l.window, l.level, l.opacity, l.kind,
             Number(l.outline), Number(l.visible), ...(l.frame ? [l.frame] : [])].join(','));
         route += `&view=${state.view}${state.at ? `&at=${state.at.join(',')}` : ''}&layers=${layers.join('~')}`;
+        if (state.surfaces) {
+            route += `&surfaces=${state.surfaces.join(',')}`;
+        }
     }
     return route;
+}
+
+/**
+ * Valore di `surfaces=` per l'URL. `found`: la ricerca ha trovato superfici (allora conta `visible`); altrimenti
+ * restano quelle del link. Con il rendering software una lista vuota non si scrive, per chi apre con la GPU.
+ */
+export function surfacesForUrl({ found, visible, fromLink, software }) {
+    const ids = found ? visible : fromLink;
+    return ids && !(software && !ids.length) ? ids : undefined;
+}
+
+/** Renderer WebGL senza accelerazione hardware (SwiftShader, llvmpipe): il viewer e' lento. */
+export function isSoftwareRenderer(renderer) {
+    return /swiftshader|llvmpipe/i.test(String(renderer || ''));
 }
 
 /** Tre numeri separati da spazi o virgole, altrimenti null. */
@@ -129,6 +149,8 @@ export function parseViewState(params) {
         view: /^[0-4]$/.test(params.view) ? Number(params.view) : null,
         at: parseTriple(params.at),
         layers,
+        // assente = scelta di default (accese se la GPU c'e'); presente anche vuoto = tutte spente
+        ...(params.surfaces !== undefined && { surfaces: parseCompareItems(params.surfaces) }),
     };
 }
 

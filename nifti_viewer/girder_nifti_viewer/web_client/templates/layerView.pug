@@ -3,6 +3,7 @@
     i.icon-doc-text
     |  Layer viewer
   p.g-nifti-layers-disclaimer.alert.alert-warning(style="display:none") research results, not a diagnosis
+  p.g-nifti-layers-software.alert.alert-warning(style="display:none") Hardware acceleration is off: display will be slow
   .g-nifti-layers-warnings(role="alert")
   .g-nifti-layers-notice.alert.alert-info(role="status", style="display:none")
   .g-nifti-layers-main
@@ -47,4 +48,9 @@
         span.input-group-btn
           button.g-add.btn.btn-primary(type="button", disabled) Add layer
       p.g-nifti-layers-status(role="status")
+      //- superfici FreeSurfer: fuori dalla lista degli strati e dal limite MAX_LAYERS
+      .g-nifti-surfaces(style="display:none")
+        strong Surfaces
+        .g-surface-list
+        p.g-surface-note.text-muted(role="status")
       ul.g-layer-list

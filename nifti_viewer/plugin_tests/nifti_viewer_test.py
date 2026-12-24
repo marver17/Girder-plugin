@@ -571,3 +571,84 @@ def test_ingest_does_not_duplicate_legacy_file_entry(server, admin, folder, samp
         {'id': str(f['_id']), 'name': 'l.nii.gz', 'size': 1, 'created': '2020-01-01T00:00:00.123456'}]}}})
     _ingestNiftiFile(dict(f))
     assert len(Item().load(item['_id'], force=True)['nifti']['files']) == 1
+
+
+# --- revisione di sicurezza: valori non finiti, limiti di lettura, risposte filtrate ---
+
+def _nii(affine=None, klass=nib.Nifti1Image):
+    img = klass(np.zeros((4, 4, 4), np.float32), np.eye(4) if affine is None else affine)
+    return io.BytesIO(gzip.compress(img.to_bytes()))
+
+
+def _parse(server, item, user):
+    return server.request(path=f'/item/{item["_id"]}/parseNifti', method='POST', user=user)
+
+
+def test_non_finite_values_do_not_break_item_listing(server, admin, folder):
+    item = Item().createItem('huge', admin, folder)
+    _upload(_nii(np.diag([1e30, 1e30, 1e30, 1])), item, admin, 'h.nii.gz')
+    _upload(io.BytesIO(b'{"EchoTime": NaN, "SliceTiming": [0, 1e999]}'), item, admin, 'h.json')
+    assertStatusOk(_parse(server, item, admin))
+
+    resp = server.request(path='/item', params={'folderId': str(folder['_id'])}, user=admin)
+    assertStatusOk(resp)
+    meta = resp.json[0]['nifti']['meta']
+    assert meta['voxelSize'] is None and meta['voxel_volume'] is None
+    assert meta['json_metadata'] == {'EchoTime': None, 'SliceTiming': [0, None]}
+
+
+def test_oversized_sidecar_is_ignored(server, admin, folder, plugin_log):
+    item = Item().createItem('bigjson', admin, folder)
+    _upload(_nii(), item, admin, 'b.nii.gz')
+    _upload(io.BytesIO(b'{"EchoTime": 1}' + b' ' * (1024 * 1024)), item, admin, 'b.json')
+    assertStatusOk(_parse(server, item, admin))
+
+    assert 'json_metadata' not in Item().load(item['_id'], force=True)['nifti']['meta']
+    assert 'SidecarTooLarge' in _log_text(plugin_log)
+
+
+def test_parse_reads_only_the_header(server, admin, folder, monkeypatch):
+    """Niente copia su disco: dal file si legge solo quanto serve all'header (NIfTI-2 compreso)."""
+    import shutil
+
+    item = Item().createItem('n2', admin, folder)
+    _upload(_nii(np.diag([2, 3, 4, 1]), nib.Nifti2Image), item, admin, 'n.nii.gz')
+
+    def no_copy(*a, **k):
+        raise AssertionError('il file non va copiato per intero')
+
+    monkeypatch.setattr(shutil, 'copyfileobj', no_copy)
+    resp = _parse(server, item, admin)
+    monkeypatch.undo()
+    assertStatusOk(resp)
+    meta = resp.json['nifti']['meta']
+    assert meta['file_type'] == 'NIfTI-2' and meta['pixdim'] == [2.0, 3.0, 4.0] and meta['dims'] == [4, 4, 4]
+
+
+def test_parse_error_does_not_leak_temporary_path(server, admin, folder):
+    item = Item().createItem('broken', admin, folder)
+    _upload(io.BytesIO(b'not a nifti'), item, admin, 'x.nii')
+    resp = _parse(server, item, admin)
+    assert resp.status == '400 Bad Request'
+    assert '/' not in resp.json['message']
+
+
+def test_parse_response_is_filtered(server, admin, folder):
+    item = Item().createItem('filtered', admin, folder)
+    Item().update({'_id': item['_id']}, {'$set': {'internalOnly': 'x'}})
+    _upload(_nii(), item, admin, 'f.nii.gz')
+    resp = _parse(server, item, admin)
+    assertStatusOk(resp)
+    assert 'nifti' in resp.json and 'internalOnly' not in resp.json
+
+
+@pytest.mark.parametrize("sidecar", [
+    {"ImageType": json.loads("[" * 700 + "]" * 700)},
+    {"EchoTime": 10 ** 30},
+    {"ProtocolName": "\ud800"},
+    {"ImageType": {"a\u0000": 1}},
+])
+def test_hostile_sidecar_is_dropped_not_500(server, sidecar):
+    from girder_nifti_viewer import _filterSidecar
+
+    assert _filterSidecar(sidecar) == {}

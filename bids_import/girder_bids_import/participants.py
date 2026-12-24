@@ -16,6 +16,7 @@ re-identificare le persone. Regole:
 """
 import csv
 import io
+import math
 import re
 import statistics
 
@@ -71,7 +72,10 @@ def summarize(tsv_text, sidecar=None):
     :returns: {"count", "columns": [...], "droppedColumns"} oppure None se il file non ha l'intestazione BIDS.
     """
     # BIDS non usa il quoting: con le virgolette attive una cella aperta assorbirebbe le righe seguenti
-    rows = list(csv.reader(io.StringIO(tsv_text.lstrip("\ufeff")), delimiter="\t", quoting=csv.QUOTE_NONE))
+    try:
+        rows = list(csv.reader(io.StringIO(tsv_text.lstrip("\ufeff")), delimiter="\t", quoting=csv.QUOTE_NONE))
+    except csv.Error:  # es. cella oltre il limite di campo di csv (128 KiB): nessun aggregato
+        return None
     if not rows or not rows[0] or rows[0][0].strip() != "participant_id":
         return None
     header = [h.strip() for h in rows[0]]
@@ -85,7 +89,9 @@ def summarize(tsv_text, sidecar=None):
         if count < K:
             continue  # troppo pochi partecipanti: nessun aggregato per colonna
         cells = [(r[i].strip() if i < len(r) else "") for r in body]
-        values = [c for c in cells if c not in MISSING]
+        # numeri non finiti (1e999): contati fra i mancanti
+        values = [c for c in cells if c not in MISSING
+                  and not (_NUMBER.fullmatch(c) and not math.isfinite(float(c)))]
         missing = count - len(values)
         numbers = [float(v) for v in values if _NUMBER.fullmatch(v)]
         textual = len(numbers) < len(values) and not labels  # i Levels del sidecar dichiarano categorie
@@ -101,7 +107,8 @@ def summarize(tsv_text, sidecar=None):
             if len(numbers) >= MIN_QUANTILES:
                 digits = 0 if all(x == int(x) for x in numbers) else 1
                 q1, med, q3 = statistics.quantiles(numbers, n=4, method="inclusive")
-                col.update(median=round(med, digits), q1=round(q1, digits), q3=round(q3, digits))
+                if all(map(math.isfinite, (q1, med, q3))):  # valori enormi: l'interpolazione trabocca
+                    col.update(median=round(med, digits), q1=round(q1, digits), q3=round(q3, digits))
         else:
             col["kind"] = "categorical"
             counts = {}

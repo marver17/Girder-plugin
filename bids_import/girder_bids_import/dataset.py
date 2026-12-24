@@ -51,7 +51,7 @@ def _read_json(folder, name, max_bytes, **exclude):
         return text
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: annidamento estremo
         return False
 
 

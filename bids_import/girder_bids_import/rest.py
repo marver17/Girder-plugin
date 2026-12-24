@@ -19,7 +19,7 @@ from girder.models.folder import Folder
 from girder.models.item import Item
 
 from .check import check_paths
-from .dataset import index_dataset, read_description
+from .dataset import _reindex, index_dataset, read_description
 
 logger = logging.getLogger("girder.plugins.bids_import")
 
@@ -32,6 +32,7 @@ TARGET_KIND = "bids_import.dataset"
 MAX_VALIDATION_BYTES = 200 * 1024**3
 _DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _NIFTI = (".nii.gz", ".nii")
+CLAIM_TIMEOUT = datetime.timedelta(minutes=30)
 
 
 def _destination(user, dest_type, dest_id, level=AccessType.WRITE):
@@ -266,6 +267,25 @@ class BidsImportResource(Resource):
         _check_free_name(dest, info["destinationType"], info["name"], own_id=folder["_id"])
         _require_admin_subtree(folder, user)
 
+        # claim atomico: una sola promozione alla volta, rilasciato se fallisce; scade dopo CLAIM_TIMEOUT,
+        # cosi' un processo morto a meta' non blocca lo staging
+        now = datetime.datetime.now(datetime.timezone.utc)
+        claim = Folder().update({"_id": folder["_id"], "bidsImport.promoted": {"$exists": False},
+                                 "$or": [{"bidsImport.promoting": {"$exists": False}},
+                                         {"bidsImport.promoting": {"$lt": now - CLAIM_TIMEOUT}}]},
+                                {"$set": {"bidsImport.promoting": now}})
+        if not claim.matched_count:
+            raise RestException("A promotion of this dataset is already running.", 409)
+        try:
+            return self._promote(folder, info, dest, user)
+        except Exception:
+            # solo il proprio claim: se un'altra richiesta e' subentrata dopo la scadenza, non lo tocca
+            # shortcut: senza heartbeat oltre CLAIM_TIMEOUT due promozioni possono girare insieme; heartbeat se servono dataset molto lenti
+            Folder().update({"_id": folder["_id"], "bidsImport.promoting": now},
+                            {"$unset": {"bidsImport.promoting": ""}})
+            raise
+
+    def _promote(self, folder, info, dest, user):
         report = _check(folder)
         grouped = _group_sidecars(folder)
 
@@ -274,11 +294,13 @@ class BidsImportResource(Resource):
         folder = Folder().move(folder, dest, info["destinationType"])
         # i permessi della destinazione, su tutto il sottoalbero: come se il dataset fosse nato li'
         folder = _apply_access(folder, dest.get("access", {}), bool(dest.get("public")))
-        folder["bidsImport"] = {**info, "promoted": datetime.datetime.now(datetime.timezone.utc),
+        folder["bidsImport"] = {**{k: v for k, v in info.items() if k != "promoting"}, "promoted": datetime.datetime.now(datetime.timezone.utc),
                                 "warnings": len(report["warnings"]), "subjects": report["subjects"],
                                 "sessions": report["sessions"], "files": report["files"]}
         folder = Folder().save(folder)
-        index_dataset(folder)  # dopo il save: il documento caricato prima non deve sovrascrivere `bids`
+        # dopo il save: il documento caricato prima non deve sovrascrivere `bids`. Se l'indice fallisce la
+        # promozione e l'ingest vanno avanti (si rifa' con POST .../index)
+        _reindex(folder["_id"])
         folder = Folder().load(folder["_id"], force=True)
 
         # ingest dei NIfTI che ora hanno il sidecar nello stesso item (nifti_viewer ascolta data.process).

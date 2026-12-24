@@ -1,9 +1,12 @@
 import datetime
+import gzip
 import io
 import json
 import logging
+import math
 from pathlib import Path
 
+import bson
 import nibabel as nib
 import numpy as np
 from girder import events
@@ -16,6 +19,9 @@ from girder.models.file import File
 from girder.models.item import Item
 from girder.plugin import GirderPlugin, registerPluginStaticContent
 from girder.utility import search
+
+# come MAX_DESCRIPTION_BYTES di bids_import
+MAX_SIDECAR_BYTES = 1024 * 1024
 
 
 
@@ -79,13 +85,14 @@ class NiftiItem(Resource):
 
         if not niftiFile:
             # No NIfTI file found, just return the item unchanged
-            return item
+            return Item().filter(item, self.getCurrentUser())
 
         # Parse NIfTI header metadata
         try:
             niftiMeta = _parseNiftiFile(niftiFile)
         except Exception as e:
-            raise RestException(f"Failed to parse NIfTI file: {str(e)}")
+            # niente str(e): puo' contenere percorsi del server
+            raise RestException(f"Failed to parse NIfTI file ({type(e).__name__}).")
 
         # Parse JSON metadata if present (optional)
         jsonMeta = {}
@@ -115,7 +122,21 @@ class NiftiItem(Resource):
 
         # Scrive solo `nifti`: save() sovrascriverebbe campi concorrenti (es. `diadema`)
         Item().update({"_id": item["_id"]}, {"$set": {"nifti": item["nifti"]}})
-        return item
+        return Item().filter(item, self.getCurrentUser())
+
+
+def _readNiftiHeader(file):
+    """
+    Header NIfTI-1/2 di un file Girder, senza extension ne' voxel: si leggono solo i primi 540 byte
+    (decompressi in streaming per .nii.gz).
+    """
+    with File().open(file) as f:
+        stream = gzip.GzipFile(fileobj=f) if file["name"].lower().endswith(".gz") else f
+        raw = stream.read(540)
+    # sizeof_hdr (primi 4 byte, in uno dei due endianness) distingue le versioni
+    isNifti2 = 540 in (int.from_bytes(raw[:4], "little"), int.from_bytes(raw[:4], "big"))
+    cls = nib.Nifti2Header if isNifti2 else nib.Nifti1Header
+    return cls(raw[:cls.template_dtype.itemsize])
 
 
 def _parseNiftiFile(file):
@@ -126,97 +147,76 @@ def _parseNiftiFile(file):
     :param file: Girder file document
     :returns: Dictionary with NIfTI metadata
     """
-    import os
-    import shutil
-    import tempfile
+    header = _readNiftiHeader(file)
+    affine = header.get_best_affine()
 
-    # Determine the correct file extension based on the original file name
-    filename = file["name"].lower()
-    if filename.endswith(".nii.gz"):
-        suffix = ".nii.gz"
-    elif filename.endswith(".nii"):
-        suffix = ".nii"
-    else:
-        # Fallback - try both extensions
-        suffix = ".nii.gz"
+    # Extract key metadata
+    # Use field names that match frontend expectations
+    dims = list(header.get_data_shape())
+    pixdim = [float(x) for x in header.get_zooms()]
 
-    # Save to temporary file (nibabel needs a file path)
-    # Use streaming to avoid loading entire file in memory
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp_path = tmp.name
-        with File().open(file) as f:
-            # Stream the file in chunks to avoid memory issues
-            shutil.copyfileobj(f, tmp, length=1024 * 1024)  # 1MB chunks
-        # Ensure all data is written to disk before reading
-        tmp.flush()
+    meta = {
+        # Frontend-compatible field names
+        "dimensions": dims,  # Frontend expects 'dimensions'
+        "pixelSpacing": pixdim,  # Frontend expects 'pixelSpacing'
+        "dataType": str(header.get_data_dtype()),  # Frontend expects 'dataType'
+        "units": _get_space_units(header),  # Frontend expects just the string
+        # Keep legacy field names for backward compatibility
+        "dims": dims,
+        "pixdim": pixdim,
+        "datatype": str(header.get_data_dtype()),
+        # Additional metadata
+        "qform_code": int(header["qform_code"]),
+        "sform_code": int(header["sform_code"]),
+        "time_units": _get_time_units(header),
+        "file_type": "NIfTI-1" if header["sizeof_hdr"] == 348 else "NIfTI-2",
+    }
 
+    # Add orientation if available
     try:
-        # Load with nibabel
-        img = nib.load(tmp_path)
-        header = img.header
+        orientation = nib.aff2axcodes(affine)
+        meta["orientation"] = "".join(orientation)
+    except Exception:
+        meta["orientation"] = "Unknown"
 
-        # Extract key metadata
-        # Use field names that match frontend expectations
-        dims = list(header.get_data_shape())
-        pixdim = [float(x) for x in header.get_zooms()]
+    # Add affine matrix
+    try:
+        meta["affine"] = affine.tolist()
+    except Exception:
+        meta["affine"] = None
 
-        meta = {
-            # Frontend-compatible field names
-            "dimensions": dims,  # Frontend expects 'dimensions'
-            "pixelSpacing": pixdim,  # Frontend expects 'pixelSpacing'
-            "dataType": str(header.get_data_dtype()),  # Frontend expects 'dataType'
-            "units": _get_space_units(header),  # Frontend expects just the string
-            # Keep legacy field names for backward compatibility
-            "dims": dims,
-            "pixdim": pixdim,
-            "datatype": str(header.get_data_dtype()),
-            # Additional metadata
-            "qform_code": int(header["qform_code"]),
-            "sform_code": int(header["sform_code"]),
-            "time_units": _get_time_units(header),
-            "file_type": "NIfTI-1" if header["sizeof_hdr"] == 348 else "NIfTI-2",
-        }
+    # Add voxel volume (frontend expects 'voxelSize')
+    try:
+        voxel_volume = np.prod(header.get_zooms()[:3])
+        meta["voxelSize"] = float(voxel_volume)  # Frontend field name
+        meta["voxel_volume"] = float(voxel_volume)  # Legacy field name
+    except Exception:
+        meta["voxelSize"] = None
+        meta["voxel_volume"] = None
 
-        # Add orientation if available
-        try:
-            orientation = nib.aff2axcodes(img.affine)
-            meta["orientation"] = "".join(orientation)
-        except Exception:
-            meta["orientation"] = "Unknown"
+    # Add image size in bytes (frontend expects 'imageSize')
+    try:
+        # Calculate total image size (dimensions × bytes per voxel)
+        bytes_per_voxel = header.get_data_dtype().itemsize
+        total_voxels = np.prod(dims)
+        image_size_bytes = total_voxels * bytes_per_voxel
+        # Frontend expects [width, height, depth] format
+        meta["imageSize"] = dims  # Same as dimensions for 3D images
+    except Exception:
+        meta["imageSize"] = dims
 
-        # Add affine matrix
-        try:
-            meta["affine"] = img.affine.tolist()
-        except Exception:
-            meta["affine"] = None
+    return _finite(meta)
 
-        # Add voxel volume (frontend expects 'voxelSize')
-        try:
-            voxel_volume = np.prod(header.get_zooms()[:3])
-            meta["voxelSize"] = float(voxel_volume)  # Frontend field name
-            meta["voxel_volume"] = float(voxel_volume)  # Legacy field name
-        except Exception:
-            meta["voxelSize"] = None
-            meta["voxel_volume"] = None
 
-        # Add image size in bytes (frontend expects 'imageSize')
-        try:
-            # Calculate total image size (dimensions × bytes per voxel)
-            bytes_per_voxel = header.get_data_dtype().itemsize
-            total_voxels = np.prod(dims)
-            image_size_bytes = total_voxels * bytes_per_voxel
-            # Frontend expects [width, height, depth] format
-            meta["imageSize"] = dims  # Same as dimensions for 3D images
-        except Exception:
-            meta["imageSize"] = dims
-
-        return meta
-    finally:
-        # Clean up temporary file
-        try:
-            os.unlink(tmp_path)
-        except Exception:
-            pass
+def _finite(value):
+    """None al posto dei float non finiti: Girder serializza con allow_nan=False e risponderebbe 500."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return value
 
 
 def _get_space_units(header):
@@ -266,7 +266,12 @@ def _filterSidecar(meta):
     """Tiene solo i campi di SIDECAR_FIELDS; un sidecar che non e' un oggetto JSON diventa {}."""
     if not isinstance(meta, dict):
         return {}
-    return {k: v for k, v in meta.items() if k in SIDECAR_FIELDS}
+    try:
+        kept = _finite({k: v for k, v in meta.items() if k in SIDECAR_FIELDS})
+        bson.encode(kept)  # interi oltre 8 byte, surrogati, NUL nelle chiavi: Mongo li rifiuterebbe al salvataggio
+    except Exception:  # sidecar ostile (anche annidamento estremo): si perde il sidecar, non i metadati dell'header
+        return {}
+    return kept
 
 
 # chiavi che _parseNiftiFile ricava dall'header: tutto il resto in nifti.meta viene dal sidecar
@@ -302,6 +307,10 @@ def scrubStoredSidecars():
     return changed
 
 
+class SidecarTooLarge(ValueError):
+    """Sidecar oltre MAX_SIDECAR_BYTES (o di dimensione ignota): ignorato."""
+
+
 def _parseJsonFile(file):
     """
     Parse JSON sidecar file (e.g., BIDS-style metadata).
@@ -309,6 +318,8 @@ def _parseJsonFile(file):
     :param file: Girder file document
     :returns: Dictionary with JSON content
     """
+    if file.get("size") is None or file["size"] > MAX_SIDECAR_BYTES:
+        raise SidecarTooLarge()
     with File().open(file) as f:
         content = f.read()
         if isinstance(content, bytes):
@@ -335,7 +346,7 @@ def _uploadHandler(event):
     """
     Event handler to automatically parse NIfTI files on upload.
 
-    Il parse scarica l'intero file e invoca nibabel: lavoro pesante che non deve girare nel processo
+    Il parse legge dall'assetstore (e decomprime): non deve girare nel processo
     di Girder. L'handler accoda solo il task `nifti_ingest` sulla coda `local` (F1.e), servita dal
     worker accanto a Girder; l'upload non fallisce se l'accodamento non riesce.
     """

@@ -259,3 +259,91 @@ def test_staging_does_not_inherit_a_shared_staging_root(server, people):
     Folder().setUserAccess(root, people["stranger"], AccessType.READ, save=True)
     resp = _create(server, people["uploader"], people["collection"], name="ds-010")
     assert server.request(path=f"/folder/{resp.json['_id']}", user=people["stranger"]).status == "403 Forbidden"
+
+
+# --- revisione di sicurezza: indice che fallisce e promozioni concorrenti ---
+
+def test_promote_survives_a_failing_index_and_still_ingests(server, people, monkeypatch):
+    import girder_bids_import.dataset as dataset
+
+    staging = _staged(server, people)
+    _put(staging, people["uploader"], "participants.tsv",
+         b"participant_id\tnote\nsub-01\t" + b"x" * 200_000 + b"\n")
+
+    def boom(*a, **k):
+        raise OverflowError("hostile")
+
+    monkeypatch.setattr(dataset, "summarize", boom)
+    ingested = []
+    events.bind("data.process", "test_bids_import", lambda e: ingested.append(e.info["file"]["name"]))
+    try:
+        resp = _promote(server, people["uploader"], staging)
+    finally:
+        events.unbind("data.process", "test_bids_import")
+    assert resp.status == "200 OK", resp.json
+    assert ingested == ["sub-01_ses-01_T1w.nii.gz"]
+
+
+def test_promotion_already_running_is_refused(server, people):
+    import datetime
+
+    staging = _staged(server, people)
+    Folder().update({"_id": staging["_id"]}, {"$set": {"bidsImport.promoting": datetime.datetime.now(datetime.timezone.utc)}})
+    assert _promote(server, people["uploader"], staging).status == "409 Conflict"
+    assert Folder().load(staging["_id"], force=True)["parentId"] == staging["parentId"]  # non spostato
+
+
+def test_failed_promotion_releases_the_claim(server, people, monkeypatch):
+    import girder_bids_import.rest as rest
+
+    staging = _staged(server, people)
+
+    def boom(folder):
+        raise OSError("disco")
+
+    monkeypatch.setattr(rest, "_group_sidecars", boom)
+    with pytest.raises(AssertionError, match="disco"):  # pytest-girder trasforma il 500 in AssertionError
+        _promote(server, people["uploader"], staging)
+    assert "promoting" not in Folder().load(staging["_id"], force=True)["bidsImport"]
+    monkeypatch.undo()
+    resp = _promote(server, people["uploader"], staging)
+    assert resp.status == "200 OK", resp.json
+    assert "promoting" not in resp.json["folder"]["bidsImport"]
+
+
+def test_stale_promotion_claim_is_taken_over(server, people):
+    import datetime
+
+    staging = _staged(server, people)
+    old = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=31)
+    Folder().update({"_id": staging["_id"]}, {"$set": {"bidsImport.promoting": old}})
+    resp = _promote(server, people["uploader"], staging)
+    assert resp.status == "200 OK", resp.json
+    assert "promoting" not in Folder().load(staging["_id"], force=True)["bidsImport"]
+
+
+def test_failed_promotion_does_not_release_a_claim_taken_over(server, people, monkeypatch):
+    import datetime
+    from girder_bids_import import rest
+
+    staging = _staged(server, people)
+    newer = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5)
+
+    def boom(self, folder, *args):
+        # un'altra richiesta subentra (claim piu' recente) mentre questa fallisce
+        Folder().update({"_id": folder["_id"]}, {"$set": {"bidsImport.promoting": newer}})
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(rest.BidsImportResource, "_promote", boom)
+    with pytest.raises(AssertionError, match="boom"):  # pytest-girder trasforma il 500 in AssertionError
+        _promote(server, people["uploader"], staging)
+    stored = Folder().load(staging["_id"], force=True)["bidsImport"]["promoting"]
+    assert abs((stored.replace(tzinfo=datetime.timezone.utc) - newer).total_seconds()) < 1
+
+
+def test_deeply_nested_description_does_not_break_promotion(server, people):
+    staging = _staged(server, people, ["sub-01/anat/sub-01_T1w.nii.gz"])
+    _put(staging, people["uploader"], "dataset_description.json", b"[" * 100_000 + b"]" * 100_000)
+    resp = _promote(server, people["uploader"], staging)
+    assert resp.status == "200 OK", resp.json
+    assert [w["code"] for w in resp.json["warnings"]] == ["INVALID_DATASET_DESCRIPTION"]

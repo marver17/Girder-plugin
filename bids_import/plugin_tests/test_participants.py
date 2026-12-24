@@ -124,3 +124,16 @@ def test_missing_hidden_when_nothing_is_shown(threshold):
     out = summarize(_rows(["participant_id", "pathology"],
                           [[f"s{i}", "yes" if i < 2 else "n/a"] for i in range(25)]))
     assert _col(out, "pathology") == {"name": "pathology", "kind": "categorical"}
+
+
+def test_non_finite_values_are_discarded():
+    rows = [[f"s{i}", "1e999" if i == 0 else str(20 + i), "1e308"] for i in range(15)]
+    out = summarize(_rows(["participant_id", "age", "big"], rows))
+    assert out is not None
+    age = _col(out, "age")
+    assert age["kind"] == "numeric" and age["n"] == 14
+    json.dumps(out, allow_nan=False)  # quello che fa Girder nelle risposte
+
+
+def test_oversized_field_gives_no_summary():
+    assert summarize(_rows(["participant_id", "note"], [["s1", "x" * 200_000]])) is None

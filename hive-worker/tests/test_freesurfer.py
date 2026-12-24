@@ -118,6 +118,13 @@ def test_tree_upload_summary_and_cleanup(fs, girder):
     assert any(d["datatype"] == "logs" for d in girder.derivatives)
 
 
+def test_skipped_files_are_counted_by_reason(fs, girder, monkeypatch):
+    monkeypatch.setattr(runner, "MAX_FILE_BYTES", 2000)  # solo i due file col dump dell'ambiente lo superano
+    log = fs()
+    assert "files not uploaded (link broken or outside the folder: 1, over 0 MB: " in log, log
+    assert "outside" not in "".join(d["name"] for d in girder.derivatives)
+
+
 def test_resume_reuses_the_kept_subject_without_t1w(fs, girder):
     fs(params={"directive": "-autorecon1", "keep_subject_dir": True})
     assert fs.kept.is_dir()

@@ -18,8 +18,7 @@ Girder (HTTP API)
         ├── POST /session/:folderId/run|cancel|reset/:toolId  → lancio, cancel e reset a livello sessione
         ├── POST /job/:jobId/force_cancelled  → forza status=CANCELLED via MongoDB
         ├── PUT  /:id/processing/:toolId      → aggiorna metadati elaborazione
-        ├── GET  /:id/derivatives_root        → radice cartella BIDS derivatives
-        ├── GET  /:id/participant_label       → rileva automaticamente participant label
+        ├── GET  /cohort, /cohort/datasets    → ricerca coorte e dataset leggibili
         ├── POST /cleanup_stuck_jobs          → pulisce job bloccati
         ├── GET  /settings                    → legge settings del plugin
         └── PUT  /settings                    → aggiorna settings del plugin
@@ -124,7 +123,7 @@ Valori possibili di `status`: `inactive`, `queued`, `running`, `success`, `error
 
 ### `POST /api/v1/bids_hive/session/:folderId/run/:toolId`
 
-Avvia un'elaborazione su una sessione BIDS (accesso WRITE sulla cartella). Cancel e reset: `.../session/:folderId/cancel|reset/:toolId`.
+Avvia un'elaborazione su una sessione BIDS (accesso WRITE sulla cartella). Cancel e reset: `.../session/:folderId/cancel|reset/:toolId`; con `jobId` il cancel annulla solo se quel job e' ancora il corrente (409 altrimenti).
 `toolId` ∈ `{mriqc, freesurfer, lstai}`
 
 **Risposta:** `{job_id, session_folder_id, tool, status}`. FreeSurfer e LST-AI richiedono il manifest approvato (400 altrimenti).
@@ -134,26 +133,6 @@ Avvia un'elaborazione su una sessione BIDS (accesso WRITE sulla cartella). Cance
 ### `POST /api/v1/bids_hive/job/:jobId/force_cancelled`
 
 Solo per i job delle vecchie run Celery: forza lo stato a `CANCELLED (5)` con un aggiornamento diretto MongoDB.
-
----
-
-### `GET /api/v1/bids_hive/:itemId/participant_label`
-
-Rileva automaticamente il participant label BIDS per l'item.
-
-**Query params:** `hint` (opzionale, suggerimento manuale)
-
-**Risposta:**
-```json
-{ "label": "001", "source": "filename" }
-```
-
-Strategie di risoluzione (ordine di priorità):
-1. `hint` esplicito (sorgente: `manual`)
-2. Pattern `sub-XXX` nel nome del file (sorgente: `filename`)
-3. Pattern `sub-XXX` nella gerarchia di cartelle, fino a 8 livelli (sorgente: `folder`)
-4. Stem del filename senza estensioni (sorgente: `stem`)
-5. `"001"` come fallback (sorgente: `fallback`)
 
 ---
 

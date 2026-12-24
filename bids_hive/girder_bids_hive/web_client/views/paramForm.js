@@ -16,10 +16,10 @@ import { esc } from './html';
 import { fieldValue, flagsFieldHtml } from './manifest';
 
 // Parametri intrinsecamente per-sessione: identificano un singolo file e non
-// hanno significato applicati a N sessioni diverse. In batch la risoluzione
-// resta l'auto-detect BIDS lato task.
+// hanno significato applicati a N sessioni diverse (participantLabel: il server
+// lo rifiuta in batch). In batch la risoluzione resta l'auto-detect BIDS.
 export const PER_SESSION_PARAMS = [
-    't1wFileId', 't2wFileId', 'flairFileId', 'selectedFileIds', 'fileId',
+    't1wFileId', 't2wFileId', 'flairFileId', 'selectedFileIds', 'fileId', 'participantLabel',
 ];
 
 /**

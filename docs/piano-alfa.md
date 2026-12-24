@@ -368,7 +368,7 @@ push solo col manifest approvato, altrimenti resta su Celery.
   con le stesse etichette sotto la stessa radice dei derivati si sovrascrivono i file omonimi.
 - Segreti: ogni sottoprocesso del worker parte senza `WORKER_SECRET`, `GIRDER_*` e variabili con
   SECRET/TOKEN/KEY/PASSWORD nel nome; `scripts/*.env` non si carica.
-- Sul push `extraFlags`, `subjectsDir` e `outputBaseDir` non vuoti danno 400; `keepSubjectsDir` diventa
+- Sul push `extraFlags` non vuoto da' 400 (`subjectsDir` e `outputBaseDir` dal 2026-12-24 sono ignorati); `keepSubjectsDir` diventa
   `keep_subject_dir` (cartella tenuta sul worker, non piu' un percorso condiviso).
 - Fasi successive: `keep_subject_dir` tiene la cartella nel volume del worker (per sessione Girder); le
   direttive in `inputs.resume` la riusano senza `-i`. Vale solo sullo stesso worker. Scadenza:
@@ -1028,19 +1028,19 @@ quando si tocca la zona (assegnato); **C** = dopo l'alfa. Colonna "chi": agente 
 |---|---|---|---|---|
 | 1 | `_update_generator_version` riscrive la versione nel `dataset_description.json` esistente: i vecchi output risultano prodotti dalla versione nuova | rest.py | A | F4 passo 1 |
 | 2 | Revisione di sicurezza di `bids_import` e `nifti_viewer` mai fatta | plugin | A | code-reviewer, prima di Fine |
-| 3 | Girder rifiuta gli upload sotto 10 GB liberi (`GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES`): non documentato nei deploy | deploy/*/README | A | girder-plugin-developer (ora) |
-| 4 | Licenza FreeSurfer controllata solo quando un binario la verifica (dopo un'ora): controllo all'avvio del worker | freesurfer-worker, hive-worker | A | girder-data-bridge (ora) |
-| 5 | Versione minima dello strumento nel manifest (`min_version`) | manifest.py, runner | B | girder-data-bridge (ora) |
-| 6 | Il worker conta i file non caricati ma non dice il motivo per categoria (link, nome, dimensione) | runner.py | B | girder-data-bridge (ora) |
-| 7 | `upload_derivative` e `upload_target_file` ripetono lo stesso blocco | hive_worker/__init__.py | B | girder-data-bridge (ora) |
-| 8 | Dopo F1.f servono solo ai job Celery residui: route PUT processing, propagazione item → sessione, `forceJobCancelled`, `cleanupStuckJobs`; `_superseded_caller` irraggiungibile | rest.py | B | girder-plugin-developer (ora; tenere finche' esistono job Celery aperti, poi rimuovere) |
-| 9 | Impostazioni `mriqc_output_dir`, `subjects_dir`, `lstai_output_dir` e sezione admin senza effetto; parametri di route `outputBaseDir`, `keepWorkDir`, `subjectsDir`, `useGpu` morti | settings.py, rest.py, ConfigView.js | B | girder-plugin-developer (ora) |
-| 10 | Moduli statici di FreeSurfer e LST-AI visibili senza manifest approvato (il lancio da' 400) | web_client tools/ | B | girder-plugin-developer (ora) |
-| 11 | Elenco fisso dei tool in `_tool_config` (`freesurfer`, `lstai`); `threshold` ammesso solo per lstai | rest.py, manifest.py | B | girder-plugin-developer (ora) |
-| 12 | Doppione `STATUS_LABELS` in `html.js` | web_client | B | girder-plugin-developer (ora) |
-| 13 | Route item-level `derivatives_root`/`participant_label` rimaste da P0 | rest.py | B | girder-plugin-developer (ora) |
-| 14 | `config-*.toml` di MRIQC non distinti per sessione; "una modalita' alla volta" riconosciuto dal testo del messaggio | runner/manifest mriqc | B | girder-data-bridge (ora) |
-| 15 | Nessun timeout sulla validazione del dataset; Cancel non per `job_id`; lo storico non mostra i job senza bersaglio | rest.py, targets.py, client | B | girder-plugin-developer (ora) / girder-bids-client (storico) |
+| 3 | Girder rifiuta gli upload sotto 10 GB liberi (`GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES`): non documentato nei deploy | deploy/*/README | A | fatto, da committare |
+| 4 | Licenza FreeSurfer controllata solo quando un binario la verifica (dopo un'ora): controllo all'avvio del worker | freesurfer-worker, hive-worker | A | fatto, da committare |
+| 5 | Versione minima dello strumento nel manifest (`min_version`) | manifest.py, runner | B | fatto, da committare |
+| 6 | Il worker conta i file non caricati ma non dice il motivo per categoria (link, nome, dimensione) | runner.py | B | fatto, da committare |
+| 7 | `upload_derivative` e `upload_target_file` ripetono lo stesso blocco | hive_worker/__init__.py | B | fatto, da committare |
+| 8 | Dopo F1.f servono solo ai job Celery residui: route PUT processing, propagazione item → sessione, `forceJobCancelled`, `cleanupStuckJobs`; `_superseded_caller` irraggiungibile | rest.py | B | `_superseded_caller` rimosso, da committare; il resto resta finche' esistono job Celery aperti |
+| 9 | Impostazioni `mriqc_output_dir`, `subjects_dir`, `lstai_output_dir` e sezione admin senza effetto; parametri di route `outputBaseDir`, `keepWorkDir`, `subjectsDir`, `useGpu` morti | settings.py, rest.py, ConfigView.js | B | fatto, da committare |
+| 10 | Moduli statici di FreeSurfer e LST-AI visibili senza manifest approvato (il lancio da' 400) | web_client tools/ | B | fatto, da committare |
+| 11 | Elenco fisso dei tool in `_tool_config` (`freesurfer`, `lstai`); `threshold` ammesso solo per lstai | rest.py, manifest.py | B | fatto, da committare; per `threshold` in manifest di altri tool va tolto da `_RESERVED_PARAMS` (manifest.py) |
+| 12 | Doppione `STATUS_LABELS` in `html.js` | web_client | B | fatto, da committare |
+| 13 | Route item-level `derivatives_root`/`participant_label` rimaste da P0 | rest.py | B | fatto, da committare |
+| 14 | `config-*.toml` di MRIQC non distinti per sessione; "una modalita' alla volta" riconosciuto dal testo del messaggio | runner/manifest mriqc | B | config: fatto, da committare; il messaggio non è più emesso dal server, resta codice morto in girder-bids-client/errors.py |
+| 15 | Nessun timeout sulla validazione del dataset; Cancel non per `job_id`; lo storico non mostra i job senza bersaglio | rest.py, targets.py, client | B | timeout (server, job sui bersagli) e cancel per `jobId` fatti, storico fatto, da committare; il client non manda ancora `jobId` |
 | 16 | Cache delle impostazioni per processo in `_pull_worker`; una `/tmp` per worker (pulizia all'avvio) | pull_jobs.py, hive_worker | C | shortcut documentati |
 | 17 | Un solo processo Girder consegna ai worker push; presa del job non atomica fra piu' dispatcher | pull_jobs.py | C | F1.j PoC (P1) |
 | 18 | Nessuna priorita' ne' equita' fra utenti nella coda; tetto di job in corso per utente | pull_jobs.py | C | dopo l'alfa |
@@ -1050,12 +1050,19 @@ quando si tocca la zona (assegnato); **C** = dopo l'alfa. Colonna "chi": agente 
 | 22 | Alias `/diadema_pipeline` | rest.py | C | voluto, fino ai nomi |
 | 23 | FreeSurfer: recon-all completo non provato (licenza); LST-AI non provato con l'immagine vera | worker | C | sospeso per decisione del 2026-12-24 |
 | 24 | Mount FUSE reale non provato (AppArmor dal terminale snap) | girder-bids-client | A | utente, da terminale normale |
-| 25 | Pannello coorte: il menu "Dataset" si ricava da `cohort?limit=0` (vuoto oltre 20.000 immagini); serve `GET cohort/datasets` | cohort.py | B | girder-plugin-developer |
+| 25 | Pannello coorte: il menu "Dataset" si ricava da `cohort?limit=0` (vuoto oltre 20.000 immagini); serve `GET cohort/datasets` | cohort.py | B | fatto, da committare |
 | 26 | Batch da coorte su un solo dataset (`rootFolderId` obbligatorio): batch su più dataset | rest.py | C | dopo F4 |
 | 27 | `MAX_BATCH`/`NUMERIC` nel client duplicano `_MAX_BATCH_TARGETS`/`_NUMERIC` del server | web client | C | pulizia |
-| 28 | `BatchPanel` chiama `batch/targets` per ogni tool, anche quelli rifiutati (400 LST-AI in console); `BatchLaunchDialog.maxTargets` inutilizzato | web client | B | girder-plugin-developer, con #10 |
+| 28 | `BatchPanel` chiama `batch/targets` per ogni tool, anche quelli rifiutati (400 LST-AI in console); `BatchLaunchDialog.maxTargets` inutilizzato | web client | B | fatto, da committare |
 | 29 | Colonna `variant` nella tabella coorte | cohort.py | B | F4 |
 | 30 | Viewer: due cache (`NiftiFileModel` e `volumeCache`), la base si scarica due volte; zoom duplicato; `_loadJsonMetadata` chiamato due volte; `dragMode: 3` fa zoom con la rotella | nifti_viewer | C | pulizia |
 | 31 | LUT FreeSurfer copiata nel bundle: verificare la licenza prima di distribuire | nifti_viewer | A | prima del rilascio |
-| 32 | Dev: coda `local` con ~1750 messaggi (`nifti_ingest` su file non validi, origine da capire, forse test sul broker dev); code `diadema_mriqc`/`freesurfer`/`lstai` senza consumer | dev | B | da indagare |
+| 32 | Dev: coda `local` con ~1750 messaggi (un `nifti_ingest` per ogni NIfTI caricato, anche non valido: 2000 upload di prova bloccano per oltre un'ora cancellazioni e copie, che usano la stessa coda; valutare una coda separata per l'ingest); code `diadema_mriqc`/`freesurfer`/`lstai` senza consumer | dev | B | da indagare |
 | 33 | bids_hive non apre ancora `#nifti/compare` dai risultati | web client | B | widget `viewer` dopo F4 |
+| 34 | Client: riconoscimento del messaggio "una modalita' alla volta" ormai morto (`girder_bids/errors.py` ~103 e `tests/test_cli.py`) | girder-bids-client | C | pulizia |
+| 35 | FreeSurfer 8.1.0: `mris_volmask --parallel` dichiara invalida la licenza (race) | freesurfer-worker/Dockerfile.push | A | causa da verificare: ipotesi race con `--parallel` (messaggio ripetuto due volte); wrapper tolto dall'utente, recon-all completo da rifare |
+| 36 | Valutazione (utente, 2026-12-24): mount FUSE di una selezione da manifest con dati misti di piu' collection (vista virtuale, sola lettura) | girder-bids-client | C | da rivedere insieme al mount FUSE |
+| 37 | Valutazione (utente, 2026-12-24): federazione fra istituti con Girder + suite BIDS (lavoro sui dati altrui, pagina comune che aggrega piu' dataset) | architettura | C | analisi B+C dell'architetto (2026-12-24), in attesa delle risposte dell'utente |
+| 38 | Coorte salvata come query: conservare i filtri come ricerca da rieseguire e condividerla col gruppo (oggi snapshot di id, solo del creatore) | cohort.py | B | rimandato |
+| 39 | Client: metodi `h.cohort(...)` (ricerca, `cohort/datasets`, export, coorti salvate) | girder-bids-client | B | rimandato |
+| 40 | Il lancio di sessione e il batch chiedono WRITE sulla sessione grezza anche se i derivati vanno altrove: separare in READ sulla sessione + WRITE sulla radice dei derivati (analisi federazione, passo 3) | rest.py | A | girder-plugin-developer, prossimo giro |

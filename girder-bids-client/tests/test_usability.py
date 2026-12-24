@@ -140,6 +140,19 @@ def test_history(h, gc):
     assert not [c for c in gc.calls if c[1].startswith("job")]
 
 
+def test_history_dataset_jobs(h, gc, caplog):
+    """Validazione e mriqc-group: niente sessione, la cartella e' in `target_folder_id`."""
+    gc.routes[("GET", "bids_hive/folder/ds/jobs")] = [
+        {"job_id": job_id, "tool": tool, "status": "completed", "session_folder_id": None, "target_folder_id": "ds",
+         "created": "c", "updated": "u", "params": params}
+        for job_id, tool, params in (("j4", "mriqc-group", {"timeout": 600}), ("j3", "bids-validator", {}))]
+    rows = Dataset(h, gc.folders["ds"]).history()
+    assert [(r["job_id"], r["tool"], r["status"], r["created"], r["updated"], r["session"], r["folder_id"])
+            for r in rows] == [("j4", "mriqc-group", "completed", "c", "u", "ds001", "ds"),
+                               ("j3", "bids-validator", "completed", "c", "u", "ds001", "ds")]
+    assert not caplog.records
+
+
 # upload
 
 @pytest.fixture

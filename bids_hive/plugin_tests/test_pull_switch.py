@@ -225,16 +225,15 @@ def test_only_mriqc_modalities_are_inputs_and_queued(server, owner, mri_session)
 
 
 def test_output_dir_and_keep_work_dir_never_in_kwargs(server, owner, mri_session):
-    """2: outputBaseDir + Setting + keepWorkDir non finiscono nei kwargs (il worker non scrive su disco)."""
+    """2: i vecchi outputBaseDir/keepWorkDir/useGpu sono ignorati, anche con un percorso qualsiasi."""
     folder, _ = mri_session
-    Setting().set("diadema.mriqc_output_dir", f"{DATA_ROOT}/mriqc-out")
-    resp = _run(server, owner, folder, outputBaseDir=f"{DATA_ROOT}/custom", keepWorkDir=True)
+    resp = _run(server, owner, folder, outputBaseDir="/etc/custom", keepWorkDir=True, useGpu=True)
     assert resp.status == "200 OK", resp.json
 
     kwargs = _only_job()["kwargs"]
     assert set(kwargs) == {"tool_id", "participant_label", "session_label", "inputs", "timeout",
                             "embed_report_figures"}
-    assert DATA_ROOT not in json.dumps(kwargs)
+    assert "/etc/custom" not in json.dumps(kwargs)
 
 
 # ── 3: modality / selectedFileIds / participantLabel ─────────────────────────

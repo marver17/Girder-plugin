@@ -34,6 +34,7 @@ import requests
 log = logging.getLogger("hive_worker")
 
 TASKS = {}  # tool_id -> run(ctx, params)
+DISABLED = {}  # tool_id -> motivo per cui non si offre (vedi checks.py)
 
 QUEUED, RUNNING, SUCCESS, ERROR, CANCELED = 1, 2, 3, 4, 5
 SECRET_HEADER = "X-Diadema-Worker-Secret"
@@ -226,21 +227,19 @@ class Context:
         params = {"name": os.path.basename(file_path), "datatype": datatype}
         if path:
             params["path"] = path
+        return self._upload("derivative", file_path, params)
+
+    def upload_target_file(self, path, dir):
+        """Job su un bersaglio: file in derivatives/<tool>/<dir>/ della cartella (dir: reports | logs)."""
+        return self._upload("target/file", path, {"name": os.path.basename(path), "dir": dir})
+
+    def _upload(self, route, file_path, params):
         size = os.path.getsize(file_path)
         with open(file_path, "rb") as f:
             # file vuoto: requests manderebbe anche Transfer-Encoding: chunked accanto a Content-Length: 0 e
             # uvicorn rifiuta la richiesta ("Invalid HTTP request received", es. stats/synthseg.tiv.dat)
-            res = self._post("derivative", parameters=params, data=f if size else b"",
+            res = self._post(route, parameters=params, data=f if size else b"",
                              headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)})
-        return res["item_id"]
-
-    def upload_target_file(self, path, dir):
-        """Job su un bersaglio: file in derivatives/<tool>/<dir>/ della cartella (dir: reports | logs)."""
-        size = os.path.getsize(path)
-        with open(path, "rb") as f:  # file vuoto: vedi upload_derivative
-            res = self._post("target/file", parameters={"name": os.path.basename(path), "dir": dir},
-                             data=f if size else b"", headers={"Content-Type": "application/octet-stream",
-                                                                "Content-Length": str(size)})
         return res["item_id"]
 
     def post_results(self, payload):
@@ -301,7 +300,7 @@ def _handle(api_url, claim):
     try:
         ctx.tmpdir = tempfile.mkdtemp(prefix="diadema-")
         if tool not in TASKS:
-            raise LookupError(f"unknown tool {tool!r}")
+            raise LookupError(DISABLED.get(tool) or f"unknown tool {tool!r}")
         ctx.start_heartbeat(claim.get("leaseSeconds", 300) / 3)
         try:
             out = TASKS[tool](ctx, job["kwargs"])
@@ -438,7 +437,8 @@ def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
                 return self._reply(200, offered)
             # impronte dei manifest: Girder consegna un tool solo se coincide con quella approvata
             self._reply(200, {"status": "busy" if busy.locked() else "idle", "tools": sorted(TASKS),
-                              "manifests": {t: digest(m) for t, m in offered.items()}})
+                              "manifests": {t: digest(m) for t, m in offered.items()},
+                              **({"disabled": DISABLED} if DISABLED else {})})
 
         def do_POST(self):
             if self.path != "/jobs":

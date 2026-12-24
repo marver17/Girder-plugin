@@ -33,13 +33,14 @@ _FORMATS = ("0", "0.0", "0.00", "0.000", "0.0000")
 _PUBLIC = ("tool", "version", "cli", "name", "title", "description", "inputs", "params", "resources", "display")
 SESSION_MODES = ("all_matching", "roles")
 _CLI_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+_MIN_VERSION_RE = re.compile(r"\d{1,9}(\.\d{1,9}){0,3}")  # come hive_worker.runner
 _FLAG_RE = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
 _ROLE_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 # nomi delle route di lancio che il server sa ricondurre al manifest di freesurfer (vedi rest._push_params);
 # per gli altri tool restano riservati: il default della route coprirebbe quello del manifest
 _FREESURFER_ROUTE_PARAMS = {"directive", "hemi", "mprage", "wsatlas", "deface"}
 _MAX_TREE_MB = 10240
-# come sopra, per LST-AI: la soglia e' un parametro storico della route (default 0.5, uguale al manifest)
+# come sopra, per LST-AI: `threshold` resta riservato agli altri tool (registro §7, #11)
 _ROUTE_PARAMS = {"freesurfer": _FREESURFER_ROUTE_PARAMS, "lstai": {"threshold"}}
 # results.files: nome BIDS in coda a `sub-<pl>_ses-<sl>_`
 _OUTPUT_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,100}\.(nii\.gz|tsv)")
@@ -231,8 +232,9 @@ def _params(tool, params, dataset=False):
         _keys(tool, p, ("type", "default", "min", "max", "label", "hint"), "params.timeout")
         lo, hi, default = (_number(tool, p.get(k), f"params.timeout.{k}", False, True)
                            for k in ("min", "max", "default"))
-        if p.get("type") != "integer" or not 0 < lo <= default <= hi:
-            _fail(tool, "params.timeout must be an integer with 0 < min <= default <= max")
+        if p.get("type") != "integer" or not 0 < lo <= default <= hi <= 7 * 86400:
+            # tetto di 7 giorni: la scadenza del job (timeout + 1 h) resta calcolabile
+            _fail(tool, "params.timeout must be an integer with 0 < min <= default <= max <= 604800")
         out["timeout"] = {"type": "integer", "default": default, "min": lo, "max": hi,
                           "label": _text(tool, p.get("label"), "label", 64),
                           "hint": _text(tool, p.get("hint"), "hint", optional=True)}
@@ -283,8 +285,13 @@ def validate_manifest(m, tool=None):
     name = m.get("tool") if isinstance(m, dict) else None
     if not isinstance(name, str) or not _TOOL_RE.match(name) or (tool and name != tool):
         raise ValidationException(f"Manifest {tool or '?'}: tool must be {tool or 'a valid tool name'}", "value")
-    _keys(name, m, (*_PUBLIC, "runner", "command", "version_command", "exit_codes", "results", "digest"),
+    _keys(name, m, (*_PUBLIC, "runner", "command", "version_command", "min_version", "exit_codes", "results",
+                  "digest"),
           "the manifest")
+    minimum = m.get("min_version")  # il confronto lo fa il worker all'avvio
+    if minimum is not None and not (isinstance(minimum, str) and _MIN_VERSION_RE.fullmatch(minimum)
+                                    and m.get("version_command")):
+        _fail(name, "min_version must be a version such as 8.1.0 (a quoted string) and needs version_command")
     cli = m.get("cli")
     if cli is not None and not (isinstance(cli, str) and _CLI_RE.fullmatch(cli)):
         _fail(name, "cli must be a command name such as recon-all")
@@ -381,6 +388,7 @@ def validate_manifest(m, tool=None):
     return {
         "tool": name, "version": version, "runner": m.get("runner", "generic"),
         **({"cli": cli} if cli else {}),
+        **({"min_version": minimum} if minimum else {}),
         "name": _text(name, m.get("name") or name, "name", 64),
         "title": _text(name, m.get("title"), "title", 64),
         "description": _text(name, m.get("description"), "description", 300, True),

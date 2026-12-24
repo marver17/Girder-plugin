@@ -97,3 +97,12 @@ def test_cancel(server, people, approved):
                           user=people["uploader"])
     assert resp.status == "200 OK", resp.json
     assert _state(server, people["uploader"], staging)["status"] == "cancelled"
+
+
+def test_cancel_by_job_id(server, people, approved):
+    staging = _staged(server, people)
+    _validate(server, people["uploader"], staging)
+    resp = server.request(path=f"/bids_import/dataset/{staging['_id']}/validate/cancel", method="POST",
+                          user=people["uploader"], params={"jobId": "0" * 24})
+    assert resp.status.startswith("409"), resp.json
+    assert _state(server, people["uploader"], staging)["status"] == "queued"

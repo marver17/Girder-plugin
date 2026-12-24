@@ -187,10 +187,12 @@ class BidsImportResource(Resource):
     @autoDescribeRoute(
         Description("Cancels the running validation of a dataset.")
         .modelParam("id", "The dataset folder.", model=Folder, level=AccessType.WRITE)
+        .param("jobId", "Cancel only if this is still the current validation job", required=False)
         .errorResponse("No validation running.", 400)
+        .errorResponse("The job is not the current one", 409)
     )
-    def cancelValidation(self, folder):
-        return _targets().cancel(TARGET_KIND, folder, VALIDATOR, self.getCurrentUser())
+    def cancelValidation(self, folder, jobId):
+        return _targets().cancel(TARGET_KIND, folder, VALIDATOR, self.getCurrentUser(), job_id=jobId)
 
     @access.public(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(

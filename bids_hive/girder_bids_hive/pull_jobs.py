@@ -43,6 +43,7 @@ LEASE_SECONDS = 300
 DISPATCH_SECONDS = 5  # giro a vuoto economico: /health solo se c'e' un job compatibile in coda
 SECRET_HEADER = "X-Diadema-Worker-Secret"
 MAX_ATTEMPTS = 3
+TARGET_GRACE_SECONDS = 3600  # download e upload, oltre al timeout del tool sul dataset
 # Backstop di scadenza dei token: la revoca vera avviene a fine job o al requeue
 TOKEN_DAYS = 1
 
@@ -137,8 +138,23 @@ def bind(info):
 # ── reaper, claim e consegna ───────────────────────────────────────────────────────────
 
 
+def _deadline(job):
+    """Solo job su un bersaglio (es. validazione): il heartbeat rinnova la lease anche se il worker e' fermo
+    fuori dal comando (l'unico tratto col suo timeout), quindi il limite lo mette il server."""
+    if not job.get("diademaTarget"):
+        return {}
+    kwargs = job.get("kwargs") or {}
+    timeout = (json.loads(kwargs) if isinstance(kwargs, str) else kwargs).get("timeout")
+    if not timeout:
+        return {}
+    return {"diademaDeadline": _now() + datetime.timedelta(seconds=timeout + TARGET_GRACE_SECONDS)}
+
+
 def reap_expired():
-    """RUNNING con lease scaduta: QUEUED (tentativi < MAX_ATTEMPTS) oppure ERROR."""
+    """RUNNING oltre la scadenza del bersaglio: ERROR. Con lease scaduta: QUEUED (tentativi < MAX_ATTEMPTS)
+    oppure ERROR."""
+    for job in Job().find({"handler": HANDLER, "status": JobStatus.RUNNING, "diademaDeadline": {"$lt": _now()}}):
+        _requeue(job, "Time limit exceeded.", diademaAttempts=MAX_ATTEMPTS)
     expired = Job().find(
         {"handler": HANDLER, "status": JobStatus.RUNNING, "diademaLeaseUntil": {"$not": {"$gte": _now()}}}  # anche senza lease
     )
@@ -216,6 +232,7 @@ def claim_job(caps, worker=None, key=None):
                     "diademaWorker": worker,
                     "diademaWorkerKey": key,  # solo i claim pull (vedi revoke_orphans)
                     "diademaTreeItems": [],  # un tentativo nuovo riparte da zero (rest._prune_tree)
+                    **_deadline(job),
                     "meta": {**(job.get("meta") or {}), "worker": worker},
                 },
             )
@@ -478,6 +495,9 @@ class PullJobs(Resource):
                 "digest": digest(m), "command": _str_list(m.get("command"))}
             for t, m in offered.items() if t in worker["tools"] and isinstance(m, dict)
         }
+        why = body.get("disabled")  # {tool: motivo}: testo del worker, si mostra solo se stringa e troncato
+        why = why if isinstance(why, dict) else {}
+        missing = [f"{t} ({why[t][:200]})" if isinstance(why.get(t), str) else t for t in missing]
         out = {
             "ok": not missing,
             "status": body.get("status"),

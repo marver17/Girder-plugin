@@ -19,6 +19,7 @@ import shutil
 import string
 import subprocess
 import time
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
@@ -51,6 +52,7 @@ DATASET_PLACEHOLDERS = {"input_dir", "output_dir", "work_dir"}  # mode dataset: 
 MAX_ISSUES = 50  # problemi elencati nel riassunto (il report completo e' tra i derivati)
 MAX_CODES = 100
 _LABEL = re.compile(r"[A-Za-z0-9]+")
+_MIN_VERSION = re.compile(r"\d{1,9}(\.\d{1,9}){0,3}")  # come Girder (manifest._MIN_VERSION_RE)
 _CLI = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _FLAG = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*")
 _TREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # come Girder (rest._TREE_NAME_RE)
@@ -199,6 +201,10 @@ def load_manifests(directory=MANIFEST_DIR):
         if cli is not None and not (isinstance(cli, str) and _CLI.fullmatch(cli)):
             raise ValueError(f"{path.name}: invalid cli name")
         _check_flags(path, m)
+        minimum = m.get("min_version")
+        if minimum is not None and not (isinstance(minimum, str) and _MIN_VERSION.fullmatch(minimum)
+                                        and m.get("version_command")):
+            raise ValueError(f"{path.name}: min_version must be a quoted version and needs version_command")
         for arg in m["command"]:
             if _fields(arg) - allowed:
                 raise ValueError(f"{path.name}: unknown placeholders {sorted(_fields(arg) - allowed)}")
@@ -246,9 +252,9 @@ def install(manifests=None):
             TASKS[tool] = functools.partial(run_manifest, manifest=m, fallback=TASKS.get(tool))
 
 
-def tool_version(cmd):
+def tool_version(cmd, timeout=10):
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=clean_env())
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=clean_env())
         return (r.stdout.strip() or r.stderr.strip()) if r.returncode == 0 else "unknown"
     except Exception:
         return "unknown"
@@ -458,9 +464,10 @@ def purge_subjects(current_session=None):
 
 
 def _tree_files(root, exclude):
-    """(file, percorso relativo) della cartella prodotta, piu' il numero di quelli saltati. I link a file
-    si seguono solo se restano dentro la cartella (mai portare fuori, per esempio, la licenza)."""
-    out, skipped, real_root = [], 0, root.resolve()
+    """(file, percorso relativo) della cartella prodotta, piu' quanti saltati per categoria (link, name, size,
+    other). I link a file si seguono solo se restano dentro la cartella (mai portare fuori, per esempio, la
+    licenza)."""
+    out, skipped, real_root = [], Counter(), root.resolve()
     for folder, _, names in os.walk(root):  # non segue i link a cartelle
         for name in sorted(names):
             path = Path(folder) / name
@@ -468,12 +475,16 @@ def _tree_files(root, exclude):
             if _excluded(rel.as_posix(), exclude):
                 continue
             real = path.resolve()
-            if (not real.is_file() or real_root not in real.parents or len(rel.parts) > TREE_MAX_DEPTH + 1
-                    or not all(_TREE_NAME.fullmatch(p) for p in rel.parts)
-                    or real.stat().st_size > MAX_FILE_BYTES):
-                skipped += 1
-                continue
-            out.append((path, rel))
+            if not real.is_file() or real_root not in real.parents:
+                skipped["link" if path.is_symlink() else "other"] += 1
+            elif not all(_TREE_NAME.fullmatch(p) for p in rel.parts):
+                skipped["name"] += 1
+            elif real.stat().st_size > MAX_FILE_BYTES:
+                skipped["size"] += 1
+            elif len(rel.parts) > TREE_MAX_DEPTH + 1:  # cartelle troppo annidate
+                skipped["other"] += 1
+            else:
+                out.append((path, rel))
     return out, skipped
 
 
@@ -577,11 +588,14 @@ def _run_tree(ctx, params, manifest, timeout):
                 ctx.progress(80 + 15 * n // len(files), 100, "Uploading the results")
                 if ctx.cancelled():
                     return None
-        if skipped:
-            ctx.log(f"{skipped} files not uploaded (link outside the folder, unusual name or too large)\n")
+        if skipped:  # solo conteggi: i nomi dei file non vanno nel log
+            why = {"link": "link broken or outside the folder", "name": "unusual name",
+                   "size": f"over {MAX_FILE_BYTES // 1024 ** 2} MB", "other": "other"}
+            ctx.log(f"{sum(skipped.values())} files not uploaded ("
+                    + ", ".join(f"{why[k]}: {skipped[k]}" for k in why if skipped[k]) + ")\n")
         ctx.log(f"{len(files)} files uploaded\n")
         results = {**summary, "timestamp": now_iso(), f"{tool}_version": version, "files_count": passed,
-                   "tree_files": len(files), "skipped_files": skipped, "tree_uploaded": not oversize,
+                   "tree_files": len(files), "skipped_files": sum(skipped.values()), "tree_uploaded": not oversize,
                    "derivative_item_ids": report_ids}
         if "directive" in manifest["params"]:
             results["directive"] = sent.get("directive", manifest["params"]["directive"].get("default"))
@@ -733,7 +747,7 @@ def run_manifest(ctx, params, manifest, fallback=None):
         modalities[mod] = metrics
         items[it["item_id"]] = {"metrics": metrics, "modality": mod, "timestamp": now_iso(),
                                 vkey: version, "derivative_item_ids": ids}
-    upload_run_config(ctx, out)
+    upload_run_config(ctx, out, pl, sl)
     ctx.log(f"{len(all_ids)} derivatives uploaded\n")
     ctx.progress(95, 100, "Results uploaded")
     return {"results": {"modalities": modalities, "timestamp": now_iso(), vkey: version,

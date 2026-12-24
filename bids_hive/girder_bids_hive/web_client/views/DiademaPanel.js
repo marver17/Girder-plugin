@@ -135,7 +135,11 @@ const DiademaPanel = {
         const $btn = $panel.find('.g-diadema-run-btn');
         const $cancelBtn = $panel.find('.g-diadema-cancel-btn');
         const $resetBtn = $panel.find('.g-diadema-reset-btn');
-        if (ACTIVE.includes(status)) {
+        if (tool.unavailable && !ACTIVE.includes(status)) {  // resta solo lo stato di run precedenti
+            $btn.prop('disabled', true).html('<i class="icon-play"></i> Run');
+            $cancelBtn.hide();
+            $resetBtn.hide();
+        } else if (ACTIVE.includes(status)) {
             $btn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> Running…');
             if (status === 'cancelling') {
                 $cancelBtn.hide();
@@ -195,7 +199,7 @@ const DiademaPanel = {
 
     _buildToolRadioHTML(tool, checked) {
         return `
-            <div class="g-diadema-tool-item" style="margin-bottom: 6px; padding: 8px; border-radius: 4px; cursor: pointer; transition: background 0.15s;"
+            <div class="g-diadema-tool-item" style="${tool.unavailable ? 'display: none; ' : ''}margin-bottom: 6px; padding: 8px; border-radius: 4px; cursor: pointer; transition: background 0.15s;"
                  data-tool-id="${tool.id}">
                 <label style="display: flex; align-items: flex-start; gap: 10px; cursor: pointer; margin: 0; font-weight: normal;">
                     <input type="radio" name="diadema-tool" value="${tool.id}"
@@ -899,6 +903,8 @@ const DiademaPanel = {
     },
 
     _setBadge($panel, toolId, status) {
+        const tool = TOOLS.find(t => t.id === toolId);
+        $panel.find(`.g-diadema-tool-item[data-tool-id="${toolId}"]`).toggle(!(tool && tool.unavailable) || !!status);
         const $badge = $panel.find(`.g-diadema-tool-badge[data-tool="${toolId}"]`);
         if (!status) {
             $badge.html('');

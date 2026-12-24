@@ -59,6 +59,12 @@ export function toolFromManifest(m, base = {}) {
     };
 }
 
+/** Tool storico: dal manifest se approvato; senza, solo MRIQC si lancia (gli altri `unavailable`). */
+export function staticTool(tool, manifest) {
+    if (manifest) return toolFromManifest(manifest, tool);
+    return tool.id === 'mriqc' ? tool : { ...tool, unavailable: true };
+}
+
 /** Controllo del tipo `flags`: select multiplo sulle sole voci ammesse; `value` e' la lista in JSON. */
 export function flagsFieldHtml(id, param, value) {
     const selected = value ? JSON.parse(value) : [];

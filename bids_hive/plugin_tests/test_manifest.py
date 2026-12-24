@@ -119,6 +119,12 @@ def test_container_limits_are_kept_in_the_normalized_manifest():
     assert "limit" not in params["omp_nthreads"]
 
 
+def test_min_version_is_kept_and_only_when_present():
+    assert "min_version" not in validate_manifest(copy.deepcopy(MANIFEST), "mriqc")
+    m = validate_manifest(_broken(["min_version"], "26.0"), "mriqc")
+    assert m["min_version"] == "26.0" and validate_manifest(m, "mriqc") == m  # il setting si rivalida
+
+
 @pytest.mark.parametrize("m", [
     _broken(["extra"], 1),
     _broken(["tool"], "other"),
@@ -128,6 +134,7 @@ def test_container_limits_are_kept_in_the_normalized_manifest():
     _broken(["results", "per_input", "derivatives"], ["../../etc/*"]),
     _broken(["params", "threads"], {"type": "integer"}),
     _broken(["params", "timeout", "min"], 99999),
+    _broken(["params", "timeout", "max"], 10 ** 12),  # oltre 7 giorni: scadenza non calcolabile
     _broken(["display"], [{"widget": "html", "body": "<script>"}]),
     _broken(["display", 0, "title"], "<img src=x onerror=alert(1)>"),
     _broken(["display", 0, "fields", 0, "format"], "%.2f"),
@@ -135,6 +142,8 @@ def test_container_limits_are_kept_in_the_normalized_manifest():
     _broken(["params", "nprocs", "limit"], "memory_gb"),  # tipo sbagliato per un intero
     _broken(["params", "mem_gb", "limit"], "disk"),
     _broken(["params", "random_seed", "limit"], ["cpus"]),
+    _broken(["min_version"], 26.0),
+    _broken(["min_version"], "26.x"),
 ])
 def test_invalid_manifests_are_rejected(m):
     with pytest.raises(ValidationException):

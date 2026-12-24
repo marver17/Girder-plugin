@@ -3,7 +3,7 @@
 # vanno rilanciate. Tool a parte e non un parametro di
 # mriqc: lavora sul dataset (mode dataset), non sulla sessione. Va su un worker con l'immagine di MRIQC.
 tool: mriqc-group
-version: 2
+version: 3
 runner: generic
 name: MRIQC
 title: MRIQC group report
@@ -24,6 +24,7 @@ params:
 
 command: ["mriqc", "{input_dir}", "{output_dir}", "group", "--no-sub", "--notrack", "-w", "{work_dir}"]
 version_command: ["mriqc", "--version"]
+min_version: "26.0"   # legge i +iqms.parquet, scritti da MRIQC 26
 
 resources: {cpu: 2, memory_gb: 4, gpu: false}
 

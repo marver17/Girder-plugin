@@ -7,7 +7,7 @@
 # Niente testo libero in argv: un'opzione nuova di recon-all va aggiunta qui e il manifest riapprovato.
 # Flag verificati sul sorgente di recon-all dell'immagine freesurfer/freesurfer:8.1.0 (build 20250718-f30dfed).
 tool: freesurfer
-version: 2
+version: 3
 runner: generic
 cli: recon-all
 name: FreeSurfer
@@ -71,6 +71,7 @@ params:
 
 command: ["recon-all", "-s", "{subject}", "-sd", "{work_dir}"]
 version_command: ["recon-all", "--version"]
+min_version: "8.1.0"   # i flag qui sopra sono verificati su questa versione
 
 resources: {cpu: 4, memory_gb: 8, gpu: false}
 

@@ -6,7 +6,7 @@
  * sono scelti dall'utente o dal worker e non vanno mai trattati come HTML).
  */
 
-import { badgeHtml } from './status.js';
+import { badgeHtml, STATUS_LABELS } from './status.js';
 
 /** Escape minimale per i valori interpolati in testo e attributi HTML. */
 export function esc(value) {
@@ -33,17 +33,6 @@ const FS_LABELS = {
     'Right-Lateral-Ventricle':         'Lateral ventricle (R)',
     'BrainSegVol':                     'Brain segmentation vol.',
     'EstimatedTotalIntraCranialVol':   'eTIV',
-};
-
-const STATUS_LABELS = {
-    completed:  { cls: 'success', text: 'Completed' },
-    uploading:  { cls: 'info',    text: 'Uploading' },
-    processing: { cls: 'warning', text: 'Processing' },
-    running:    { cls: 'warning', text: 'Running' },
-    queued:     { cls: 'info',    text: 'Queued' },
-    error:      { cls: 'danger',  text: 'Error' },
-    cancelled:  { cls: 'default', text: 'Cancelled' },
-    not_implemented: { cls: 'muted', text: 'Not available' },
 };
 
 export function statusBadgeHtml(status) {

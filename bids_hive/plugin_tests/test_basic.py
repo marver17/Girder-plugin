@@ -11,6 +11,10 @@ Esecuzione:
 import json
 
 import pytest
+from girder.exceptions import ValidationException
+from girder.models.item import Item
+from girder.models.folder import Folder
+from girder.models.setting import Setting
 
 from girder_jobs.models.job import Job
 
@@ -167,22 +171,41 @@ def test_settings_get_defaults(server, fsAssetstore, admin_user):
 
 def test_settings_update_and_read(server, fsAssetstore, admin_user):
     """PUT /settings aggiorna un valore, GET lo ritorna aggiornato."""
+    modes = {"dataset": "hidden", "subject": "open", "session": "open", "item": "hidden"}
     resp = server.request(
-        path="/bids_hive/settings",
-        method="PUT",
-        user=admin_user,
-        type="application/json",
-        body='{"diadema.mriqc_output_dir": "/tmp/mriqc-out"}',
+        path="/bids_hive/settings", method="PUT", user=admin_user, type="application/json",
+        body=json.dumps({"diadema.panel_modes": modes}),
     )
     assert resp.status == "200 OK"
-    assert resp.json["updated"]["diadema.mriqc_output_dir"] == "/tmp/mriqc-out"
+    assert resp.json["updated"]["diadema.panel_modes"] == modes
+    assert server.request(path="/bids_hive/settings", user=admin_user).json["diadema.panel_modes"] == modes
 
-    resp2 = server.request(
-        path="/bids_hive/settings",
-        method="GET",
-        user=admin_user,
-    )
-    assert resp2.json["diadema.mriqc_output_dir"] == "/tmp/mriqc-out"
+
+def test_removed_dir_settings_stored_in_db_are_ignored(server, admin_user):
+    """Valori salvati prima della rimozione: nessun errore, non escono e non si possono riscrivere."""
+    for key in ("diadema.mriqc_output_dir", "diadema.subjects_dir", "diadema.lstai_output_dir"):
+        Setting().collection.insert_one({"key": key, "value": "/old"})
+    out = server.request(path="/bids_hive/settings", user=admin_user)
+    assert out.status == "200 OK" and "/old" not in out.json.values()
+    resp = server.request(path="/bids_hive/settings", method="PUT", user=admin_user, type="application/json",
+                          body=json.dumps({"diadema.subjects_dir": "/x"}))
+    assert resp.status == "400 Bad Request"
+
+
+def test_widget_enabled_accepts_tools_from_approved_manifests(server, admin_user):
+    Setting().set("diadema.widget_enabled", {"mriqc": True})
+    with pytest.raises(ValidationException):
+        Setting().set("diadema.widget_enabled", {"mytool": False})
+    Setting().collection.insert_one({"key": "diadema.tool_manifests", "value": {"mytool": {}}})
+    Setting()._cache = None
+    Setting().set("diadema.widget_enabled", {"mytool": False})
+
+
+@pytest.mark.parametrize("route", ["derivatives_root", "participant_label"])
+def test_item_level_routes_are_gone(server, user, route):
+    folder = Folder().createFolder(user, "mia", parentType="user", creator=user)
+    item = Item().createItem("a.nii.gz", user, folder)
+    assert server.request(path=f"/bids_hive/{item['_id']}/{route}", user=user).status == "400 Bad Request"
 
 
 def test_settings_output_storage_rejected(server, fsAssetstore, admin_user):

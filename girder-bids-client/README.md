@@ -229,7 +229,8 @@ etichette dei soggetti e log **non oscurati**: controllare prima di incollarli i
 venire da lanci con parametri diversi (`batch.skipped` dice quali).
 
 `history` richiede READ sulla cartella e mostra i job di chiunque li abbia lanciati; `version` c'e' per i job
-che l'hanno registrata.
+che l'hanno registrata. Lo storico di un dataset comprende anche i job sull'intero dataset (validazione,
+mriqc-group), con `session` = percorso del dataset; quello di un soggetto o di una sessione no.
 
 ## Usare un tool come da riga di comando
 

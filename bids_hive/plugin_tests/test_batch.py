@@ -475,3 +475,13 @@ def test_session_run_still_returns_409_on_active_job(
         method="POST", user=admin_user,
     )
     assert resp.status.startswith("409")
+
+
+def test_batch_run_rejects_participant_label(server, fsAssetstore, admin_user):
+    """Varrebbe per tutte le sessioni: ogni soggetto avrebbe lo stesso sub-XXX."""
+    root = _make_dataset(admin_user, with_files=True)
+    ses = list(Folder().find({"name": "ses-01"}))
+    resp = _run_batch(server, admin_user, "mriqc", root, [{"folderId": str(s["_id"])} for s in ses],
+                      params={"participantLabel": "001"})
+    assert resp.status == "400 Bad Request" and "participantLabel" in resp.json["message"]
+    assert _pull_jobs() == []

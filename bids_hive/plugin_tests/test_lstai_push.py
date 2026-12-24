@@ -212,3 +212,26 @@ def test_outside_the_source_dataset_there_is_no_raw_uri(server, owner, mri_sessi
     resp = _lst(server, owner, mri_session[0], derivativesRootId=str(elsewhere["_id"]))
     assert resp.status == "200 OK", resp.json
     assert not any("source" in i for i in _only_job()["kwargs"]["inputs"])
+
+
+def test_threshold_default_comes_from_the_manifest(server, owner, mri_session):
+    m = _manifest()
+    m["params"]["threshold"]["default"] = 0.3
+    Setting().set(PluginSettings.TOOL_MANIFESTS, {"lstai": m})
+    assert _lst(server, owner, mri_session[0]).status == "200 OK"
+    assert _only_job()["kwargs"]["params"]["threshold"] == 0.3
+
+
+def test_threshold_is_ignored_by_tools_that_do_not_declare_it(server, owner, mri_session):
+    assert _run(server, owner, mri_session[0], threshold="7").status == "200 OK"
+    assert "params" not in _only_job()["kwargs"]
+
+
+def test_cancel_by_job_id(server, owner, mri_session, approved):
+    ses = mri_session[0]
+    job_id = _lst(server, owner, ses).json["job_id"]
+    path = f"/bids_hive/session/{ses['_id']}/cancel/lstai"
+    stale = server.request(path=path, method="POST", user=owner, params={"jobId": "0" * 24})
+    assert stale.status == "409 Conflict"
+    resp = server.request(path=path, method="POST", user=owner, params={"jobId": job_id})
+    assert resp.status == "200 OK" and resp.json["job_id"] == job_id

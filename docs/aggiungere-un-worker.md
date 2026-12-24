@@ -41,6 +41,10 @@ tentativi sono esauriti). Per un worker push i job gia' consegnati finiscono: an
 Aggiornamento: Girder e le immagini dei worker vanno aggiornati insieme. Un worker precedente rifiuta i job
 (aspetta un token che non viene piu' inviato) e i job restano in coda.
 
+**Spazio su Girder.** Se i job falliscono al caricamento dei risultati con `insufficient free space`, il disco
+dell'assetstore ha meno di 10 GB liberi: vedi "Spazio libero riservato dall'assetstore" nei README di
+`deploy/testing` e `deploy/full`.
+
 ## (a) Docker sulla stessa rete (push)
 
 ```bash

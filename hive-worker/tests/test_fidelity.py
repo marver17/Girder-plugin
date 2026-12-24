@@ -66,7 +66,7 @@ def test_i_link_relativi_del_report_si_risolvono_tra_i_file_caricati(girder, run
     html = up["sub-001_ses-01_T1w.html"].decode()
     refs = [r for r in re.findall(r'(?:src|href)="([^"#]+)"', html) if not r.startswith(("data:", "http"))]
     assert refs and all(r.removeprefix("./") in up for r in refs), (refs, sorted(up))
-    assert f"logs/{CONFIG}" in up  # il config di MRIQC, col suo nome
+    assert f"logs/sub-001_ses-01_{CONFIG}" in up  # il config di MRIQC, distinto per sessione
 
 
 def test_figure_non_caricate_fuori_dal_dataset(girder, run_worker, registry, monkeypatch):

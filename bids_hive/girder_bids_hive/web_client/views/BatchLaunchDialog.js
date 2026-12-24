@@ -82,7 +82,6 @@ const BatchLaunchDialog = View.extend({
             data: { folderId: this.rootFolderId, toolId: this.tool.id },
         }).done((resp) => {
             this.targets = resp.targets || [];
-            this.maxTargets = resp.max_targets;
             // Preselezione: tutto ciò che non ha già un job in volo. È il caso
             // d'uso normale (lanciare su tutto il dataset) e resta modificabile.
             this.targets.forEach(t => {

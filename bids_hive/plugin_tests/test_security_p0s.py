@@ -95,43 +95,6 @@ def test_session_processing_anonymous_is_401(server, folder_of_owner):
     assert resp.status == "401 Unauthorized"
 
 
-# ── 2. derivatives_root con overrideId ───────────────────────────────────────
-
-
-def _derivatives_root(server, user, item, override):
-    return server.request(
-        path=f"/bids_hive/{item['_id']}/derivatives_root",
-        method="GET",
-        user=user,
-        params={"overrideId": str(override)},
-    )
-
-
-@pytest.fixture
-def own_item(user):
-    folder = Folder().createFolder(user, "mia", parentType="user", creator=user)
-    return Item().createItem("a.nii.gz", user, folder)
-
-
-def test_derivatives_root_override_unreadable_folder_is_403(server, own_item, user, admin_user):
-    secret = Folder().createFolder(
-        admin_user, "SEGRETO-paziente", parentType="user", creator=admin_user
-    )
-    resp = _derivatives_root(server, user, own_item, secret["_id"])
-    assert resp.status == "403 Forbidden"
-    assert "SEGRETO" not in json.dumps(resp.json)
-
-
-def test_derivatives_root_override_missing_folder_is_not_500(server, own_item, user):
-    resp = _derivatives_root(server, user, own_item, "5f0000000000000000000000")
-    assert resp.status in ("400 Bad Request", "404 Not Found")
-
-
-def test_derivatives_root_override_malformed_id_is_not_500(server, own_item, user):
-    resp = _derivatives_root(server, user, own_item, "non-un-id")
-    assert resp.status in ("400 Bad Request", "404 Not Found")
-
-
 # ── 4. cancelBatch con target non scrivibile ─────────────────────────────────
 
 
@@ -230,37 +193,3 @@ def _assert_no_leak(resp):
     body = json.dumps(resp.json)
     assert "COLL-riservata-xyz" not in body
     assert "sub-RISERVATO-777" not in body
-
-
-def test_derivatives_root_override_does_not_leak_ancestor_names(
-    server, user, admin_user, private_chain
-):
-    _, _, ses = private_chain
-    item = Item().createItem("a.nii.gz", admin_user, ses)
-    resp = _derivatives_root(server, user, item, ses["_id"])
-    assert resp.status == "200 OK"
-    _assert_no_leak(resp)
-
-
-def test_derivatives_root_auto_does_not_leak_ancestor_names(
-    server, user, admin_user, private_chain
-):
-    _, sub, ses = private_chain
-    Item().createItem("dataset_description.json", admin_user, sub)
-    item = Item().createItem("a.nii.gz", admin_user, ses)
-    resp = server.request(
-        path=f"/bids_hive/{item['_id']}/derivatives_root", method="GET", user=user
-    )
-    assert resp.status == "200 OK"
-    _assert_no_leak(resp)
-
-
-def test_derivatives_root_auto_collection_fallback_does_not_leak_names(
-    server, user, admin_user, private_chain
-):
-    _, _, ses = private_chain
-    item = Item().createItem("a.nii.gz", admin_user, ses)
-    resp = server.request(
-        path=f"/bids_hive/{item['_id']}/derivatives_root", method="GET", user=user
-    )
-    _assert_no_leak(resp)

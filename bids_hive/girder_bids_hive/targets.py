@@ -200,10 +200,13 @@ def _check_dataset(folder, user):
         raise RestException("The folder is not the root of a BIDS dataset (no dataset_description.json).", 400)
 
 
-def cancel(kind, folder, tool, user):
-    """Annulla il job attivo del tool sulla cartella; {"job_id"}. 400 se non c'e' un job attivo."""
+def cancel(kind, folder, tool, user, *, job_id=None):
+    """Annulla il job attivo del tool sulla cartella; {"job_id"}. 400 se non c'e' un job attivo,
+    409 se `job_id` e' dato e il job corrente e' un altro."""
     _target(kind, folder, tool, user)
     state = ((folder.get("diadema") or {}).get(tool)) or {}
+    if job_id and job_id != state.get("job_id"):
+        raise RestException(f"Job {job_id} is not the current '{tool}' job of this folder.", 409)
     job_id = state.get("job_id")
     if state.get("status") not in _ACTIVE or not job_id:
         raise RestException(f"No active '{tool}' job on this folder.", 400)
@@ -361,10 +364,12 @@ class DatasetTools(Resource):
         Description("Cancels the active dataset level job.")
         .modelParam("folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path")
         .param("toolId", "Tool: mriqc-group", paramType="path")
+        .param("jobId", "Cancel only if this is still the current job of the folder", required=False)
+        .errorResponse("The job is not the current one", 409)
     )
-    def cancelRun(self, folder, toolId):
+    def cancelRun(self, folder, toolId, jobId):
         _require_launcher(self.getCurrentUser())
-        return cancel(DATASET_KIND, folder, toolId, self.getCurrentUser())
+        return cancel(DATASET_KIND, folder, toolId, self.getCurrentUser(), job_id=jobId)
 
 
 def bind_routes(resource):

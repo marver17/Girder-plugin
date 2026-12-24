@@ -30,7 +30,7 @@ export const STATUS_CLASSES = {
 // Badge esteso (widget risultati, monitor batch): stato per esteso.
 export const STATUS_LABELS = {
     completed:  { cls: 'success', text: 'Completed' },
-    uploading:  { cls: 'info',    text: 'Upload' },
+    uploading:  { cls: 'info',    text: 'Uploading' },
     processing: { cls: 'warning', text: 'Processing' },
     running:    { cls: 'warning', text: 'Running' },
     queued:     { cls: 'info',    text: 'Queued' },

@@ -194,6 +194,8 @@ def test_validate_and_download_report(h, data, tmp_path):
     data["jobs"].append(v)
     v.wait(timeout=240, poll=2)
     assert "valid" in v.results()
+    assert [(r["tool"], r["status"]) for r in ds.history() if r["job_id"] == v.job_id] == [
+        ("bids-validator", "completed")]
     paths = {str(p.relative_to(tmp_path)) for p in v.download(tmp_path)}
     assert any(p.startswith("reports/") for p in paths), paths
     whole = ds.download_derivatives("bids_validator", tmp_path / "all")

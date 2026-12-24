@@ -263,6 +263,21 @@ def test_worker_test_button(server, owner, monkeypatch, fake, ok, message):
     assert fake.calls[0] == ("http://w1:8000/health", {pull_jobs.SECRET_HEADER: SECRET})
 
 
+@pytest.mark.parametrize("disabled,message", [
+    ({"freesurfer": "invalid license"}, "Missing tools on the worker: freesurfer (invalid license), lstai"),
+    ({"freesurfer": "x" * 500}, f"Missing tools on the worker: freesurfer ({'x' * 200}), lstai"),
+    ({"freesurfer": {"a": 1}}, "Missing tools on the worker: freesurfer, lstai"),
+    ("freesurfer", "Missing tools on the worker: freesurfer, lstai"),
+])
+def test_worker_test_button_says_why_a_tool_is_disabled(server, owner, monkeypatch, disabled, message):
+    _workers(("w1", ["freesurfer", "lstai"], {}))
+    monkeypatch.setattr(pull_jobs.requests, "get",
+                        _FakeGet(body={"status": "idle", "tools": [], "disabled": disabled}))
+    resp = server.request(path="/bids_hive/workers/test", method="POST", user=owner,
+                          params={"name": "w1"}, exception=True)
+    assert resp.json["message"] == message
+
+
 def test_worker_test_button_unknown_and_admin_only(server, owner):
     from girder.models.user import User
 

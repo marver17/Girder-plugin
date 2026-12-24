@@ -12,6 +12,15 @@ COPY hive-worker /opt/hive-worker
 # fuori dal PATH: gli script di FreeSurfer devono continuare a trovare i propri interpreti
 RUN /opt/conda/bin/pip install --no-cache-dir /opt/hive-worker
 
+# mris_volmask 8.1.0: con --parallel (recon-all lo passa sempre) i due thread leggono la licenza insieme,
+# la dichiarano invalida e poi va in segfault (fix upstream ad53c019, non in 8.1.0). Il wrapper, prima nel
+# PATH, toglie --parallel: il ribbon dei due emisferi in serie costa pochi minuti.
+RUN mkdir -p /opt/fs-fix && printf '%s\n' '#!/bin/bash' 'args=()' \
+        'for a in "$@"; do [ "$a" = --parallel ] || args+=("$a"); done' \
+        'exec "$FREESURFER_HOME/bin/mris_volmask" "${args[@]}"' > /opt/fs-fix/mris_volmask \
+    && chmod 755 /opt/fs-fix/mris_volmask
+ENV PATH=/opt/fs-fix:$PATH
+
 # utente non root; /data/subjects: cartelle dei soggetti tenute fra una fase e l'altra (volume)
 RUN useradd --system --create-home --home-dir /home/worker worker \
     && mkdir -p /data/subjects && chown worker /data/subjects

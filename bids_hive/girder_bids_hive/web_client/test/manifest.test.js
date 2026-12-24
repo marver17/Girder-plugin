@@ -1,7 +1,7 @@
 // Test (node --test) di views/manifest.js: form e widget generati dal manifest approvato (F1.h).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toolFromManifest, metricsWidgetHtml, filesWidgetHtml, formatValue, flagsFieldHtml, fieldValue } from '../views/manifest.js';
+import { toolFromManifest, metricsWidgetHtml, filesWidgetHtml, formatValue, flagsFieldHtml, fieldValue, staticTool } from '../views/manifest.js';
 
 const XSS = '<img src=x onerror=alert(1)>';
 
@@ -135,4 +135,11 @@ test('modality multiple: select multiplo sui soli valori del manifest, vuoto = t
         {},
     );
     assert.deepEqual([t.params[0].type, t.params[0].options, t.params[0].default], ['flags', ['T1w', 'bold'], '']);
+});
+
+test('senza manifest approvato solo MRIQC e\' lanciabile', () => {
+    assert.equal(staticTool(BASE).unavailable, undefined);
+    const lst = { id: 'lstai', label: 'LST-AI', params: [] };
+    assert.equal(staticTool(lst).unavailable, true);
+    assert.equal(staticTool(lst, { ...M, tool: 'lstai' }).unavailable, undefined);
 });

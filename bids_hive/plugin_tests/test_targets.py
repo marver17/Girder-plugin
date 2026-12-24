@@ -10,6 +10,7 @@ Solo dati sintetici.
 """
 
 import copy
+import datetime
 import json
 
 import pytest
@@ -451,3 +452,29 @@ def test_normalized_manifest_validates_again(tool):
                           / f"hive-worker/hive_worker/manifests/{tool}.yaml").read_text())
     once = validate_manifest(raw, tool)
     assert validate_manifest(copy.deepcopy(once), tool) == once
+
+
+def test_cancel_by_job_id(target, owner):
+    folder = _dataset(owner)
+    out = targets.launch(KIND, folder, TOOL, owner)
+    folder = Folder().load(folder["_id"], force=True)
+    with pytest.raises(RestException, match="not the current"):
+        targets.cancel(KIND, folder, TOOL, owner, job_id="0" * 24)
+    assert _job(out)["status"] == JobStatus.QUEUED
+    assert targets.cancel(KIND, folder, TOOL, owner, job_id=out["job_id"]) == {"job_id": out["job_id"]}
+
+
+def test_target_job_over_its_time_limit_is_an_error(target, owner):
+    """La lease e' rinnovata dal heartbeat: il limite di tempo lo mette il server, senza altri tentativi."""
+    folder = _dataset(owner)
+    out = targets.launch(KIND, folder, TOOL, owner)
+    pull_jobs.claim_job([TOOL], worker="w1")
+    limit = _job(out)["diademaDeadline"]
+    seconds = (limit - _job(out)["diademaLeaseUntil"]).total_seconds() + pull_jobs.LEASE_SECONDS
+    assert abs(seconds - (600 + pull_jobs.TARGET_GRACE_SECONDS)) < 30
+    pull_jobs.reap_expired()
+    assert _job(out)["status"] == JobStatus.RUNNING
+    Job().update({"_id": _job(out)["_id"]},
+                 {"$set": {"diademaDeadline": limit - datetime.timedelta(days=1)}}, multi=False)
+    pull_jobs.reap_expired()
+    assert _job(out)["status"] == JobStatus.ERROR and _state(folder)["status"] == "error"

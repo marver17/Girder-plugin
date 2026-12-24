@@ -21,12 +21,21 @@ from girder.api.describe import Description, autoDescribeRoute
 from girder.api.rest import Resource, filtermodel, setContentDisposition, setResponseHeader
 from girder.constants import AccessType, SortDir, TokenScope
 from girder.exceptions import RestException
+from girder.models.collection import Collection
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
+from girder.models.setting import Setting
+from girder.models.user import User
 
+from .manifest import SESSION_MODES
 from .models.cohort import DiademaCohort
-from .rest import _SESSION_FOLDER_NAME_RE, _SUBJECT_FOLDER_NAME_RE, _is_dataset_root
+from .rest import (
+    _SESSION_FOLDER_NAME_RE,
+    _SUBJECT_FOLDER_NAME_RE,
+    _TOOL_CONFIG,
+    _is_dataset_root,
+)
 
 MAX_IMAGES = 20000
 _MAX_TSV_BYTES = 1024 * 1024
@@ -38,7 +47,14 @@ _SUFFIXES = frozenset((
     "asl", "m0scan", "epi", "magnitude", "magnitude1", "magnitude2", "phasediff", "phase1", "phase2",
     "fieldmap", "pet",
 ))
-_TOOLS = ("mriqc", "freesurfer", "lstai")
+_TOOLS = tuple(_TOOL_CONFIG)
+_STATUSES = ("none", "queued", "running", "processing", "uploading", "cancelling", "completed", "error",
+             "cancelled")
+# entita' BIDS esposte come colonne; _BIDS_NAME e' il formato chiuso di un nome di file che puo' uscire in `path`
+_ENTITIES = ("run", "acq", "task", "echo")
+_BIDS_NAME = re.compile(
+    r"sub-[A-Za-z0-9]{1,64}(_(ses|task|acq|ce|trc|stx|rec|dir|run|mod|echo|flip|inv|mt|part|proc|recording|"
+    r"space|split|chunk|desc)-[A-Za-z0-9]{1,32})*_(?P<suffix>[A-Za-z0-9]{1,32})\.nii(\.gz)?")
 # participants.tsv: solo colonne non identificative, e solo valori di forma chiusa
 _PARTICIPANT_TEXT = ("sex", "group", "handedness")
 _CODE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_+-]{0,31}")
@@ -54,6 +70,7 @@ _NUMERIC = ("age", *(f"mriqc_{k}" for k in _MRIQC), *_LSTAI)
 
 COLUMNS = (
     "dataset", "rootId", "sub", "ses", "datatype", "suffix", "itemId", "sessionFolderId",
+    "participant_id", "path", *_ENTITIES,
     *(f"status_{t}" for t in _TOOLS), "age", *_PARTICIPANT_TEXT, *_NUMERIC[1:],
 )
 
@@ -79,6 +96,16 @@ def _dataset_roots(user):
     return [r for r in roots
             if r["name"] not in _SKIP_DIRS and parents.get(r["parentId"]) not in _SKIP_DIRS
             and ("bidsImport" not in r or "promoted" in r["bidsImport"])]
+
+
+def _parent_name(root, user):
+    """Nome di collection, cartella o utente che contiene il dataset (distingue due omonimi); None senza READ."""
+    kind = root["parentCollection"]
+    model = {"folder": Folder, "collection": Collection, "user": User}[kind]()
+    parent = model.load(root["parentId"], force=True, exc=False)
+    if not parent or not model.hasAccess(parent, user=user, level=AccessType.READ):
+        return None
+    return parent["login" if kind == "user" else "name"]
 
 
 def _start_context(folder, user):
@@ -183,7 +210,17 @@ def _rows(user, root, tools):
         # lo stato e' quello della sessione (fonte di verita'); senza sessione, quello dell'immagine
         state = (session.get("diadema") or {}) if session else own
         suffix = item["name"].split(".")[0].rsplit("_", 1)[-1]
+        name = _BIDS_NAME.fullmatch(item["name"])
+        entities = dict(p.split("-", 1) for p in item["name"].split(".")[0].split("_")[:-1]) if name else {}
+        parts = (ctx["sub"], session["name"] if session else None, ctx["datatype"])
         row = {
+            "participant_id": ctx["sub"],
+            # solo se dataset, cartelle e nome del file sono BIDS e coerenti fra loro
+            "path": "/".join([p for p in parts if p] + [item["name"]])
+            if name and dataset and ctx["datatype"] and name["suffix"] in _SUFFIXES
+            and entities.get("sub") == ctx["sub"][4:]
+            and entities.get("ses") == (session["name"][4:] if session else None) else None,
+            **{e: entities.get(e) for e in _ENTITIES},
             "dataset": dataset["name"] if dataset else None,
             "rootId": str(dataset["_id"]) if dataset else None,
             "sub": ctx["sub"],
@@ -208,12 +245,21 @@ def _split(value):
     return [v.strip() for v in (value or "").split(",") if v.strip()]
 
 
+def _session_tools():
+    """Tool che scrivono uno stato sulle sessioni: quelli storici e quelli dei manifest di sessione approvati."""
+    from .settings import PluginSettings
+
+    approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
+    return list(dict.fromkeys((*_TOOLS, *(t for t, m in approved.items() if m["inputs"]["mode"] in SESSION_MODES))))
+
+
 def _parse_status(value):
-    out = []
+    out, tools = [], _session_tools()
     for part in _split(value):
-        tool, _, status = part.partition(":")
-        if not re.fullmatch(r"[a-z0-9-]{1,32}", tool) or not re.fullmatch(r"[a-z]{1,16}", status):
-            raise RestException("status must be tool:status[,tool:status]", 400)
+        tool, _, status = part.lower().partition(":")
+        if tool not in tools or status not in _STATUSES:
+            raise RestException(f"status must be tool:status[,tool:status]. Tools: {', '.join(tools)}. "
+                                f"Statuses: {', '.join(_STATUSES)}", 400)
         out.append((tool, status))
     return out
 
@@ -233,15 +279,31 @@ def _parse_ranges(value):
     return out
 
 
+def _match_subjects(wanted, existing):
+    """`sub-1` vale `sub-001` se non esiste cosi' com'e' e un solo soggetto ha quel numero."""
+    out = set()
+    for value in wanted:
+        label = value[4:]
+        if len(label) > 64:  # int() su migliaia di cifre solleva ValueError (limite di Python)
+            out.add(value)
+            continue
+        same = [s for s in existing if label.isdecimal() and s[4:].isdecimal() and int(s[4:]) == int(label)]
+        out.add(same[0] if value not in existing and len(same) == 1 else value)
+    return out
+
+
 def search(user, f, sort="sub", direction=SortDir.ASCENDING):
     """(colonne, righe) filtrate e ordinate. `f`: i parametri di filtro della richiesta."""
     if sort not in COLUMNS:
         raise RestException(f"sort must be one of: {', '.join(COLUMNS)}", 400)
     statuses, ranges = _parse_status(f.get("status")), _parse_ranges(f.get("range"))
     tools = list(dict.fromkeys((*_TOOLS, *(t for t, _ in statuses))))
-    wanted = {c: set(_split(f.get(c))) for c in ("datatype", "suffix", *_PARTICIPANT_TEXT)}
+    # filtri testuali senza distinzione di maiuscole
+    wanted = {c: set(_split((f.get(c) or "").lower())) for c in ("datatype", "suffix", *_ENTITIES,
+                                                                 *_PARTICIPANT_TEXT)}
     for column in ("sub", "ses"):  # "01" e "sub-01" sono la stessa cosa
-        wanted[column] = {v if v.startswith(column) else f"{column}-{v}" for v in _split(f.get(column))}
+        wanted[column] = {v if v.startswith(column) else f"{column}-{v}"
+                          for v in _split((f.get(column) or "").lower())}
 
     ids = None
     if f.get("cohortId"):
@@ -250,12 +312,14 @@ def search(user, f, sort="sub", direction=SortDir.ASCENDING):
 
     def _keep(row):
         return ((ids is None or row["itemId"] in ids)
-                and all(not values or row[c] in values for c, values in wanted.items())
+                and all(not values or (row[c] or "").lower() in values for c, values in wanted.items())
                 and all(row[f"status_{t}"] == s for t, s in statuses)
                 and all(row[c] is not None and (low is None or row[c] >= low) and (high is None or row[c] <= high)
                         for c, low, high in ranges))
 
-    rows = [r for r in _rows(user, f.get("rootFolder"), tools) if _keep(r)]
+    scanned = _rows(user, f.get("rootFolder"), tools)
+    wanted["sub"] = _match_subjects(wanted["sub"], {r["sub"].lower() for r in scanned})
+    rows = [r for r in scanned if _keep(r)]
     rows.sort(key=lambda r: (r["sub"], r["ses"] or "", r["suffix"] or "", r["itemId"]))
     present = [r for r in rows if r.get(sort) is not None]
     present.sort(key=lambda r: r[sort], reverse=direction == SortDir.DESCENDING)
@@ -285,6 +349,10 @@ def _filters(description):
             .param("ses", "Sessions, comma separated.", required=False)
             .param("datatype", "anat, func, dwi, fmap, perf, pet (comma separated).", required=False)
             .param("suffix", "BIDS suffix / modality, e.g. T1w,FLAIR.", required=False)
+            .param("run", "BIDS run entity, comma separated.", required=False)
+            .param("acq", "BIDS acq entity, comma separated.", required=False)
+            .param("task", "BIDS task entity, comma separated.", required=False)
+            .param("echo", "BIDS echo entity, comma separated.", required=False)
             .param("status", "tool:status[,...], all must match. 'none' = never run.", required=False)
             .param("sex", "participants.tsv sex, comma separated.", required=False)
             .param("group", "participants.tsv group, comma separated.", required=False)
@@ -312,6 +380,23 @@ class CohortResource(Resource):
             "limit": limit,
             "columns": columns,
             "rows": rows[offset:offset + limit if limit else None],
+        }
+
+    @access.user(scope=TokenScope.DATA_READ)
+    @autoDescribeRoute(
+        Description("Lists the readable BIDS datasets of the cohort search (dataset menu).")
+        .pagingParams(defaultSort="name")
+    )
+    def datasets(self, limit, offset, sort):
+        user = self.getCurrentUser()
+        roots = sorted(_dataset_roots(user), key=lambda r: (r["name"].lower(), r["_id"]),
+                       reverse=sort[0][1] == SortDir.DESCENDING)
+        return {
+            "total": len(roots),
+            "offset": offset,
+            "limit": limit,
+            "datasets": [{"id": str(r["_id"]), "name": r["name"], "parent": _parent_name(r, user)}
+                         for r in roots[offset:offset + limit if limit else None]],
         }
 
     @access.user(scope=TokenScope.DATA_READ, cookie=True)
@@ -379,6 +464,7 @@ def bind_routes(resource):
     DiademaCohort()  # indici ed exposeFields al load
     cohort = CohortResource()
     resource.route("GET", ("cohort",), cohort.find)
+    resource.route("GET", ("cohort", "datasets"), cohort.datasets)
     resource.route("GET", ("cohort", "export"), cohort.export)
     resource.route("POST", ("cohort", "saved"), cohort.save)
     resource.route("GET", ("cohort", "saved"), cohort.listSaved)

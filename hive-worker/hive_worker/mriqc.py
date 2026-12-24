@@ -142,13 +142,16 @@ def report_figures(htmls, out, pl, sl):
     return [p for p in linked_images(htmls, out) if p.parent == folder and p.name.startswith(prefix)]
 
 
-def upload_run_config(ctx, out):
-    """config-<run>.toml di MRIQC in logs/, come in locale: i parametri effettivi del run."""
+def upload_run_config(ctx, out, pl=None, sl=None):
+    """config-<run>.toml di MRIQC in logs/: i parametri effettivi del run. logs/ e' una sola per tutto il
+    dataset: per una sessione il nome prende sub/ses in testa (come il log del tool), il gruppo tiene il suo."""
     for path in sorted(Path(out).glob("logs/config-*.toml")):
         if ctx.target:
             ctx.upload_target_file(str(path), "logs")
-        else:
-            ctx.upload_derivative(str(path), "logs")
+            continue
+        named = path.with_name(f"sub-{pl}_" + (f"ses-{sl}_" if sl else "") + path.name)
+        os.replace(path, named)
+        ctx.upload_derivative(str(named), "logs")
 
 
 @register("mriqc")
@@ -253,7 +256,7 @@ def run(ctx, params):
         modalities[mod] = metrics
         items[it["item_id"]] = {"metrics": metrics, "modality": mod, "timestamp": now_iso(),
                                 "mriqc_version": version, "derivative_item_ids": ids}
-    upload_run_config(ctx, out)
+    upload_run_config(ctx, out, pl, sl)
     ctx.log(f"{len(all_ids)} derivatives uploaded\n")
     ctx.progress(95, 100, "Results uploaded")
     return {"results": {"modalities": modalities, "timestamp": now_iso(), "mriqc_version": version,

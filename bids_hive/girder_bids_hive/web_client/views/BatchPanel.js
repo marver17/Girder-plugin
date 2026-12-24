@@ -26,6 +26,9 @@ import { batchPanelHeadingHtml, esc } from './html';
 // l'equivalente batch di DiademaPanel._resumeActiveJobs.
 const lastBatchKey = (rootFolderId) => `diadema.batch.${rootFolderId}`;
 
+// senza manifest approvato il server rifiuta batch/targets: niente richiesta ne' riga
+const launchable = () => TOOLS.filter(t => !t.unavailable);
+
 const BatchPanel = View.extend({
 
     className: 'g-diadema-panel g-diadema-batch-panel panel panel-default',
@@ -68,7 +71,7 @@ const BatchPanel = View.extend({
      * riepilogo sia la modale, così aprire il wizard non rifà la scansione.
      */
     _loadSummary() {
-        const requests = TOOLS.map(tool =>
+        const requests = launchable().map(tool =>
             restRequest({
                 method: 'GET',
                 url: 'bids_hive/batch/targets',
@@ -87,7 +90,7 @@ const BatchPanel = View.extend({
     },
 
     _renderSummary() {
-        const anyTargets = TOOLS.some(t => (this.targetsByTool[t.id] || []).length);
+        const anyTargets = launchable().some(t => (this.targetsByTool[t.id] || []).length);
         if (!anyTargets) {
             this.$('.g-batch-summary').html(
                 '<span class="text-muted">No BIDS session with NIfTI files under this folder.</span>'
@@ -95,7 +98,7 @@ const BatchPanel = View.extend({
             return;
         }
 
-        const rows = TOOLS.map(tool => {
+        const rows = launchable().map(tool => {
             const targets = this.targetsByTool[tool.id] || [];
             const done = targets.filter(t => t.status === 'completed').length;
             const active = targets.filter(t => isPending(t.status)).length;

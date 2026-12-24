@@ -6,6 +6,27 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Cleanup and cohort search (2026-12-24)
+- **Removed:** the `diadema.mriqc_output_dir`, `diadema.subjects_dir` and `diadema.lstai_output_dir` settings and
+  their admin section (stored values are ignored, no migration; `PUT /bids_hive/settings` with them is a 400);
+  the launch parameters `outputBaseDir`, `keepWorkDir`, `subjectsDir` and `useGpu` (now ignored, also for
+  FreeSurfer, which used to reject the two folders); the item routes `GET /:id/derivatives_root` and
+  `/:id/participant_label`.
+- `threshold` is no longer a route parameter with default 0.5: it reaches the tool only if its manifest declares it,
+  and an empty value takes the manifest default.
+- `participantLabel` in `POST /batch/run` is a 400: it gave every session the same subject label.
+- FreeSurfer and LST-AI are shown in the panels only with an approved manifest (or if the session already has a
+  state for them); `diadema.widget_enabled` accepts the tools with an approved manifest.
+- Jobs on a whole dataset (validation, group analysis) end in error after their timeout plus one hour.
+- Optional `jobId` on session and dataset cancel (and on `bids_import` validation cancel): 409 if it is not the
+  current job.
+- Workers, Test: a missing tool shows the reason the worker gives in `/health` (`disabled`). Push workers only:
+  a pull worker does not send it with the claim, the reason is in its log.
+- Cohort: columns `participant_id`, `path` (inside the dataset, BIDS names only), `run`, `acq`, `task`, `echo`, with
+  filters; text filters ignore case; `sub=1` finds `sub-001` when it is the only match; an unknown tool or status in
+  `status=` is a 400 listing the allowed values; `GET /bids_hive/cohort/datasets` (paged, with the name of the
+  containing collection, folder or user).
+
 ### Removed
 - **The compute tools no longer use Celery** (F1.f): the MRIQC, FreeSurfer and LST-AI tasks, their worker images,
   compose services and queues, `deploy/k8s-remote-worker/` (replaced by `deploy/remote-worker/`), and in
@@ -14,6 +35,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   response no longer has `celery_task_id`.
 
 ### Upgrade notes
+- **Manifest changes, Test + Approve again**: FreeSurfer v3 and MRIQC group report v3 add `min_version`. Update
+  Girder before the workers (an older Girder rejects a manifest with `min_version`) and rebuild the worker images.
 - **Before upgrading** register the workers and **approve the manifests** of FreeSurfer and LST-AI: without an
   approved manifest the launch is a 400. MRIQC still works without one.
 - Wait for the running Celery jobs to finish, or cancel them: the old worker containers are no longer defined
@@ -30,6 +53,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - A Celery job left `cancelling` is closed by *Cancel* too.
 
 ### Added
+- Worker start-up checks: FreeSurfer is offered only if its license is present, well formed and accepted by
+  `mris_volmask`; a manifest may declare `min_version` and the worker does not offer a tool whose detected version
+  is older or unknown. The reason is in the worker log and in `GET /health` (`disabled`). After replacing the
+  license, restart the worker.
+- The job log says how many output files were not uploaded and why (link, name, size, other). MRIQC run
+  configurations are uploaded as `logs/sub-<label>_ses-<label>_config-*.toml`.
 - Manifest parameters can declare `limit: cpus` or `limit: memory_gb`: the worker reads the container limits
   (cgroup) and uses them as default and ceiling (MRIQC `nprocs`/`mem_gb` v5, FreeSurfer `openmp` v2, LST-AI
   `threads`); both manifests need a new approval. Pull workers write `WORKER_READY_FILE` at claim, used by the

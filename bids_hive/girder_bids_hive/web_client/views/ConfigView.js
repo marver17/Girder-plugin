@@ -4,10 +4,9 @@
  * Accessibile da: Amministrazione → Plugin → BIDS Hive → Configure
  *
  * Sezioni:
- *   1. Directory – percorsi per ogni worker
- *   2. Widget – visibilità per tool e campi da mostrare
- *   3. Pannelli e lancio – comparsa per livello BIDS, utenti abilitati al lancio
- *   4. Worker – URL dove è ospitato ogni worker (rete Docker, Kubernetes, ...), tool, secret
+ *   1. Widget – visibilità per tool e campi da mostrare
+ *   2. Pannelli e lancio – comparsa per livello BIDS, utenti abilitati al lancio
+ *   3. Worker – URL dove è ospitato ogni worker (rete Docker, Kubernetes, ...), tool, secret
  */
 
 import $ from 'jquery';
@@ -91,9 +90,6 @@ function _renderCheckboxList(items, selectedKeys, prefix) {
 }
 
 function buildTemplate(settings) {
-    const mriqcDir = settings['diadema.mriqc_output_dir'] || '';
-    const subjectsDir = settings['diadema.subjects_dir'] || '';
-    const lstaiDir = settings['diadema.lstai_output_dir'] || '';
     const widgetEnabled = settings['diadema.widget_enabled'] || {};
     const fieldsMriqc = settings['diadema.widget_fields_mriqc'] || [];
     const fieldsFs = settings['diadema.widget_fields_freesurfer'] || [];
@@ -113,38 +109,7 @@ function buildTemplate(settings) {
     These settings are global for all users of the instance.
   </p>
 
-  <!-- ── 1. Directory worker ─────────────────────────────────────────── -->
-  <div class="panel panel-default">
-    <div class="panel-heading"><strong>Worker directories</strong></div>
-    <div class="panel-body">
-      <p class="text-muted">
-        Not used: the workers choose their own folders.
-      </p>
-
-      <div class="form-group">
-        <label>MRIQC output directory</label>
-        <input id="g-diadema-mriqc-dir" type="text"
-               class="form-control input-sm" placeholder="/data/diadema/mriqc"
-               value="${_escAttr(mriqcDir)}">
-      </div>
-
-      <div class="form-group">
-        <label>FreeSurfer subjects directory</label>
-        <input id="g-diadema-subjects-dir" type="text"
-               class="form-control input-sm" placeholder="/data/diadema/subjects"
-               value="${_escAttr(subjectsDir)}">
-      </div>
-
-      <div class="form-group">
-        <label>LST-AI output directory</label>
-        <input id="g-diadema-lstai-dir" type="text"
-               class="form-control input-sm" placeholder="/data/diadema/lstai"
-               value="${_escAttr(lstaiDir)}">
-      </div>
-    </div>
-  </div>
-
-  <!-- ── 2. Widget ───────────────────────────────────────────────────── -->
+  <!-- ── 1. Widget ───────────────────────────────────────────────────── -->
   <div class="panel panel-default">
     <div class="panel-heading"><strong>Results widget</strong></div>
     <div class="panel-body">
@@ -221,7 +186,7 @@ function buildTemplate(settings) {
     </div>
   </div>
 
-  <!-- ── 3. Pannelli e lancio ───────────────────────────────────────── -->
+  <!-- ── 2. Pannelli e lancio ───────────────────────────────────────── -->
   <div class="panel panel-default">
     <div class="panel-heading"><strong>Panels and launch</strong></div>
     <div class="panel-body">
@@ -249,7 +214,7 @@ function buildTemplate(settings) {
     </div>
   </div>
 
-  <!-- ── 4. Worker ──────────────────────────────────────────────────── -->
+  <!-- ── 3. Worker ──────────────────────────────────────────────────── -->
   <div class="panel panel-default">
     <div class="panel-heading"><strong>Workers</strong></div>
     <div class="panel-body">
@@ -500,9 +465,6 @@ var ConfigView = View.extend({
         });
 
         return {
-            'diadema.mriqc_output_dir':        this.$('#g-diadema-mriqc-dir').val().trim(),
-            'diadema.subjects_dir':            this.$('#g-diadema-subjects-dir').val().trim(),
-            'diadema.lstai_output_dir':        this.$('#g-diadema-lstai-dir').val().trim(),
             'diadema.widget_enabled':          widgetEnabled,
             'diadema.widget_fields_mriqc':     fieldsMriqc,
             'diadema.widget_fields_freesurfer': fieldsFs,

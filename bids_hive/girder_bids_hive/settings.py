@@ -3,11 +3,6 @@ Configurazione BIDS Hive.
 
 Le impostazioni sono accessibili dall'Admin UI di Girder:
   Impostazioni → (sezione BIDS Hive)
-
-Ordine di priorità per le directory:
-  1. Valore in Settings (questa configurazione)
-  2. Variabile d'ambiente nel container (DIADEMA_MRIQC_OUTPUT_DIR, ecc.)
-  3. Default hardcoded (/data/diadema/...)
 """
 
 import logging
@@ -19,12 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 class PluginSettings:
-    # ── Directory di output per ogni tool ───────────────────────────────────
-    # Se vuoto, viene usata la variabile d'ambiente o il default hardcoded.
-    MRIQC_OUTPUT_DIR = "diadema.mriqc_output_dir"
-    SUBJECTS_DIR = "diadema.subjects_dir"
-    LSTAI_OUTPUT_DIR = "diadema.lstai_output_dir"
-
     # ── Visibilità tool nel widget ───────────────────────────────────────────
     # Dict {"mriqc": bool, "freesurfer": bool, "lstai": bool}
     WIDGET_ENABLED = "diadema.widget_enabled"
@@ -93,21 +82,6 @@ _DEFAULT_PANEL_MODES = {
 }
 
 
-@setting_utilities.default(PluginSettings.MRIQC_OUTPUT_DIR)
-def _default_mriqc_output_dir():
-    return ""
-
-
-@setting_utilities.default(PluginSettings.SUBJECTS_DIR)
-def _default_subjects_dir():
-    return ""
-
-
-@setting_utilities.default(PluginSettings.LSTAI_OUTPUT_DIR)
-def _default_lstai_output_dir():
-    return ""
-
-
 @setting_utilities.default(PluginSettings.WIDGET_ENABLED)
 def _default_widget_enabled():
     return dict(_DEFAULT_WIDGET_ENABLED)
@@ -146,33 +120,15 @@ def _default_tool_manifests():
 # ── Validatori ───────────────────────────────────────────────────────────────
 
 
-@setting_utilities.validator(PluginSettings.MRIQC_OUTPUT_DIR)
-def _validate_mriqc_output_dir(doc):
-    if not isinstance(doc["value"], str):
-        raise ValidationException("mriqc_output_dir must be a string", "value")
-
-
-@setting_utilities.validator(PluginSettings.SUBJECTS_DIR)
-def _validate_subjects_dir(doc):
-    if not isinstance(doc["value"], str):
-        raise ValidationException("subjects_dir must be a string", "value")
-
-
-@setting_utilities.validator(PluginSettings.LSTAI_OUTPUT_DIR)
-def _validate_lstai_output_dir(doc):
-    if not isinstance(doc["value"], str):
-        raise ValidationException("lstai_output_dir must be a string", "value")
-
-
 @setting_utilities.validator(PluginSettings.WIDGET_ENABLED)
 def _validate_widget_enabled(doc):
+    from girder.models.setting import Setting
+
+    from .rest import _TOOL_CONFIG
+
     if not isinstance(doc["value"], dict):
-        raise ValidationException(
-            "widget_enabled must be a JSON object "
-            '{"mriqc": bool, "freesurfer": bool, "lstai": bool}',
-            "value",
-        )
-    known_tools = {"mriqc", "freesurfer", "lstai"}
+        raise ValidationException("widget_enabled must be a JSON object {tool: bool}", "value")
+    known_tools = set(_TOOL_CONFIG) | set(Setting().get(PluginSettings.TOOL_MANIFESTS) or {})
     for k, v in doc["value"].items():
         if k not in known_tools:
             raise ValidationException(

@@ -255,9 +255,10 @@ def test_more_selected_files_than_a_role_takes_is_400(approved, server, owner, m
 
 
 @pytest.mark.parametrize("params", [{"subjectsDir": "/data/diadema/x"}, {"outputBaseDir": "/data/diadema/x"}])
-def test_server_side_folders_are_400_on_push(approved, server, owner, mri_session, params):
+def test_removed_folder_params_are_ignored(approved, server, owner, mri_session, params):
     resp = _fs(server, owner, mri_session[0], **params)
-    assert resp.status.startswith("400") and next(iter(params)) in resp.json["message"]
+    assert resp.status == "200 OK", resp.json
+    assert "/data/diadema" not in json.dumps(_only_job()["kwargs"])
 
 
 def test_route_defaults_do_not_override_the_manifest(server, owner, mri_session):

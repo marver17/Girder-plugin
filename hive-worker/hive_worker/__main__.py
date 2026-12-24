@@ -4,7 +4,7 @@ import sys
 
 from hive_worker import TASKS, main
 import hive_worker.mriqc  # noqa: F401  (registra il tool)
-from hive_worker import runner
+from hive_worker import checks, runner
 
 runner.install()  # i tool con `runner: generic` nel manifest passano al runner generico
 # WORKER_TOOLS: i soli tool che questa immagine sa eseguire (es. bids-validator senza mriqc); vuoto = tutti
@@ -14,5 +14,6 @@ for _tool in [t for t in TASKS if _only and t not in _only]:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    checks.disable_unusable()
     runner.purge_subjects()
     sys.exit(main())

@@ -30,23 +30,6 @@ const LstaiTool = {
                 { value: 'T1 only',  label: 'T1 only' },
             ],
         },
-        {
-            name: 'threshold',
-            label: 'Lesion threshold',
-            type: 'number',
-            default: 0.5,
-            min: 0.1,
-            max: 0.9,
-            step: 0.05,
-            hint: 'Lower values = more sensitive, higher values = more specific.',
-        },
-        {
-            name: 'useGpu',
-            label: 'Use GPU (if available)',
-            type: 'checkbox',
-            default: true,
-            hint: "Speeds up processing. Disable it if no GPU is available.",
-        },
     ],
 };
 

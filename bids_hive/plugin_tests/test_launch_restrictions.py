@@ -186,7 +186,7 @@ def test_deleted_user_dropped_from_launch_users(server, fsAssetstore, admin, oth
     User().remove(gone)
     # ConfigView rimanda la lista intera: non deve diventare un 400 permanente
     resp = _put_settings(server, admin, {LAUNCH: [str(other["_id"]), str(gone["_id"])],
-                                         "diadema.mriqc_output_dir": "/tmp/x"})
+                                         "diadema.panel_modes": Setting().get("diadema.panel_modes")})
     assert resp.status == "200 OK", resp.json
     assert Setting().get(LAUNCH) == [str(other["_id"])]
 
@@ -203,6 +203,7 @@ def test_all_users_deleted_does_not_lift_restriction(server, fsAssetstore, admin
 
 
 def test_invalid_key_does_not_save_others(server, fsAssetstore, admin):
-    resp = _put_settings(server, admin, {"diadema.mriqc_output_dir": "/tmp/nuovo", LAUNCH: ["non-un-id"]})
+    modes = {"dataset": "hidden", "subject": "hidden", "session": "hidden", "item": "hidden"}
+    resp = _put_settings(server, admin, {"diadema.panel_modes": modes, LAUNCH: ["non-un-id"]})
     assert resp.status == "400 Bad Request"
-    assert Setting().get("diadema.mriqc_output_dir") != "/tmp/nuovo"
+    assert Setting().get("diadema.panel_modes") != modes

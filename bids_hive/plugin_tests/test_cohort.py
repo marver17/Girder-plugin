@@ -4,6 +4,7 @@ import io
 
 import pytest
 from girder.constants import AccessType
+from girder.models.collection import Collection
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.upload import Upload
@@ -217,3 +218,67 @@ def test_export_accepts_the_cookie(server, admin, fsAssetstore):
     resp = server.request(path="/bids_hive/cohort/export", cookie=f"girderToken={token['_id']}", isJson=False)
     assertStatusOk(resp)
     assert getResponseBody(resp).startswith("dataset,")
+
+
+def test_participant_id_path_and_entities(server, admin, fsAssetstore):
+    _, sessions, items = _dataset(admin)
+    func = _folder(sessions["sub-01"], "func", admin)
+    bold = Item().createItem("sub-01_ses-01_task-rest_acq-mb_run-02_echo-1_bold.nii.gz", admin, func)
+    odd = [Item().createItem(n, admin, func) for n in ("Mario Rossi.nii.gz", "sub-02_ses-01_bold.nii.gz")]
+    rows = {r["itemId"]: r for r in _get(server, admin)["rows"]}
+    row = rows[str(bold["_id"])]
+    assert row["participant_id"] == "sub-01"
+    assert row["path"] == "sub-01/ses-01/func/" + bold["name"]
+    assert (row["run"], row["acq"], row["task"], row["echo"]) == ("02", "mb", "rest", "1")
+    # nome non BIDS o di un altro soggetto: niente percorso, il testo libero non esce
+    assert all(rows[str(i["_id"])]["path"] is None for i in odd)
+    assert "Mario" not in str(rows) + _export(server, admin)
+    assert rows[str(items["sub-01", "T1w"]["_id"])]["run"] is None
+    assert _get(server, admin, task="REST", run="02", acq="mb", echo="1")["total"] == 1
+    assert _get(server, admin, run="03")["total"] == 0
+
+
+def test_text_filters_ignore_case_and_short_subject(server, admin, fsAssetstore):
+    root, _, _ = _dataset(admin)
+
+    def total(**p):
+        return _get(server, admin, **p)["total"]
+
+    assert total(sex="f", suffix="t1w", datatype="ANAT", group="PATIENT") == 1
+    assert total(sub="SUB-01", ses="SES-01") == 2
+    assert total(sub="1") == 2
+    assert total(status="MRIQC:Completed") == 2
+    # due etichette con lo stesso numero: non si indovina
+    _folder(_folder(_folder(root, "sub-001", admin), "ses-01", admin), "anat", admin)
+    anat = Folder().findOne({"parentId": Folder().findOne({"parentId": Folder().findOne(
+        {"parentId": root["_id"], "name": "sub-001"})["_id"]})["_id"]})
+    Item().createItem("sub-001_ses-01_T1w.nii.gz", admin, anat)
+    assert total(sub="1") == 0
+    assert total(sub="001") == 1
+    assert total(sub="1" * 5000) == 0  # int() su migliaia di cifre: niente 500
+
+
+def test_unknown_status_filter_lists_the_allowed_values(server, admin):
+    for value, expected in (("nope:completed", "freesurfer"), ("mriqc:done", "completed")):
+        resp = server.request(path="/bids_hive/cohort", user=admin, params={"status": value})
+        assertStatus(resp, 400)
+        assert expected in resp.json["message"]
+
+
+def test_datasets(server, admin, user, fsAssetstore):
+    assertStatus(server.request(path="/bids_hive/cohort/datasets"), 401)
+    roots = [_dataset(admin, name)[0] for name in ("ds001", "Alpha")]
+    coll = Collection().createCollection("Study", creator=admin, public=False)
+    other = _folder(coll, "ds001", admin, "collection")
+    Item().createItem("dataset_description.json", admin, other)
+    out = _get(server, admin, path="/bids_hive/cohort/datasets")
+    assert out["total"] == 3
+    assert [(d["name"], d["parent"]) for d in out["datasets"]] == [
+        ("Alpha", "admin"), ("ds001", "admin"), ("ds001", "Study")]
+    page = _get(server, admin, path="/bids_hive/cohort/datasets", limit=1, offset=1)
+    assert page["total"] == 3 and [d["id"] for d in page["datasets"]] == [str(roots[0]["_id"])]
+    assert _get(server, user, path="/bids_hive/cohort/datasets")["datasets"] == []
+    # READ sul dataset ma non su cio' che lo contiene: il nome del contenitore non esce
+    Folder().setUserAccess(Folder().load(other["_id"], force=True), user, AccessType.READ, save=True)
+    assert _get(server, user, path="/bids_hive/cohort/datasets")["datasets"] == [
+        {"id": str(other["_id"]), "name": "ds001", "parent": None}]

@@ -126,7 +126,6 @@ _ALLOWED_DIRECTIVES = (
 )
 _ALLOWED_HEMI = ("both", "lh", "rh")
 _ALLOWED_MODALITIES = ("T1w", "T2w", "bold", "dwi")
-_ALLOWED_DIR_ROOT = os.environ.get("DIADEMA_DATA_ROOT", "/data/diadema")
 
 
 def _validate_choice(value, allowed, name):
@@ -155,27 +154,6 @@ def _validate_participant_label(label):
         raise RestException(
             "invalid participantLabel: only alphanumeric characters are allowed "
             "(BIDS, max 64)", 400
-        )
-
-
-def _validate_output_dir(path_str, name):
-    """Le directory esplicite devono essere assolute e sotto la radice dati."""
-    if not path_str:
-        return
-    if ".." in path_str.split(os.sep) or not os.path.isabs(path_str):
-        raise RestException(f"{name} must be an absolute path without '..'", 400)
-    resolved = os.path.realpath(path_str)
-    if not (resolved == _ALLOWED_DIR_ROOT
-            or resolved.startswith(_ALLOWED_DIR_ROOT + os.sep)):
-        raise RestException(
-            f"{name} must be under {_ALLOWED_DIR_ROOT}", 400
-        )
-
-
-def _validate_threshold(threshold):
-    if threshold is not None and not (0.0 <= threshold <= 1.0):
-        raise RestException(
-            f"threshold must be in [0.0, 1.0], got: {threshold}", 400
         )
 
 
@@ -476,20 +454,17 @@ def _is_dataset_root(folder):
 
 # Tipi dei parametri di run. Nella route di sessione la coercizione la fa
 # autoDescribeRoute (dataType=...); il batch riceve invece un JSON grezzo, dove
-# i valori provenienti dagli <input> sono stringhe. Senza questa tabella
-# _validate_threshold confronterebbe un float con una stringa.
+# i valori provenienti dagli <input> sono stringhe. I parametri generici dei
+# manifest li converte param_value.
 _RUN_PARAM_TYPES = {
     "timeout": int,
     "fsTimeout": int,
     "openmpThreads": int,
-    "threshold": float,
-    "keepWorkDir": bool,
     "mprage": bool,
     "wsatlas": bool,
     "deface": bool,
     "noIsrunning": bool,
     "keepSubjectsDir": bool,
-    "useGpu": bool,
 }
 
 _TRUTHY = ("true", "1", "yes", "on")
@@ -561,15 +536,9 @@ def _validate_run_params(user, tool_id, p):
     if push and str(p.get("extraFlags") or "").strip():
         raise RestException("extraFlags is not supported by the FreeSurfer worker: use the parameter 'flags' "
                             "(values allowed by the manifest)", 400)
-    for name in ("subjectsDir", "outputBaseDir"):
-        if push and p.get(name):
-            raise RestException(f"{name} is not supported by the FreeSurfer worker: it chooses its own folders", 400)
     if not push:  # col manifest le direttive ammesse le dice il manifest
         _validate_choice(p.get("directive"), _ALLOWED_DIRECTIVES, "directive")
     _validate_choice(p.get("hemi"), _ALLOWED_HEMI, "hemi")
-    _validate_output_dir(p.get("outputBaseDir"), "outputBaseDir")
-    _validate_output_dir(p.get("subjectsDir"), "subjectsDir")
-    _validate_threshold(p.get("threshold"))
     root_id = p.get("derivativesRootId")
     if root_id:
         # radice dei derivati: l'utente deve poterci scrivere (il worker carica con i suoi permessi)
@@ -968,7 +937,7 @@ def _active_job_id(folder_id, tool_id):
 
 def _cancel_superseded(folder, tool_id):
     """Rilancio forzato: il job attivo si annulla (non deve girare fino in fondo per poi fallire) e si marca
-    subito come superato, cosi' un vecchio task Celery in chiusura non scrive piu' sulla sessione."""
+    subito come superato (lo storico dice da quale job)."""
     state = (folder.get("diadema") or {}).get(tool_id) or {}
     if state.get("status") not in _ACTIVE_STATUSES or not state.get("job_id"):
         return
@@ -987,16 +956,6 @@ def _mark_superseded(old_id, new_id):
         message = f"Superseded by job {new_id}"
         Job().updateJob(job, log=message + "\n", progressMessage=message,
                         otherFields={"diademaSupersededBy": new_id})
-
-
-def _superseded_caller():
-    """True se il token della richiesta e' quello di un job superato da un rilancio forzato."""
-    for scope in (getCurrentToken() or {}).get("scope") or []:
-        if scope.startswith("jobs.job_") and ObjectId.is_valid(scope[9:]):
-            job = Job().load(scope[9:], force=True, exc=False)
-            if job and "diademaSupersededBy" in job:
-                return True
-    return False
 
 
 def _record_version(job_id, tool, results):
@@ -1519,8 +1478,6 @@ class DiademaResource(Resource):
         self.route("GET", ("job", ":jobId", "file", ":fileId"), self.downloadJobFile)
         self.route("POST", ("job", ":jobId", "release"), self.releaseJob)
         self.route("PUT", (":id", "processing", ":toolId"), self.updateProcessing)
-        self.route("GET", (":id", "derivatives_root"), self.resolveDerivativesRoot)
-        self.route("GET", (":id", "participant_label"), self.resolveParticipantLabel)
         self.route("POST", ("cleanup_stuck_jobs",), self.cleanupStuckJobs)
         self.route("GET", ("settings",), self.getSettings)
         self.route("GET", ("widget_settings",), self.getWidgetSettings)
@@ -1539,192 +1496,6 @@ class DiademaResource(Resource):
         self.route("GET", ("batch", ":batchId", "status"), self.getBatchStatus)
         self.route("POST", ("batch", ":batchId", "cancel"), self.cancelBatch)
         self.route("GET", ("batch",), self.listBatches)
-
-    @access.user(scope=TokenScope.DATA_READ)
-    @autoDescribeRoute(
-        Description(
-            "Preview of the BIDS participant label that would be auto-detected for this item."
-        )
-        .modelParam("id", model=Item, level=AccessType.READ, destName="item")
-        .param(
-            "hint",
-            "Explicit value (as in the form). Empty = pure auto-detect.",
-            required=False,
-            default="",
-        )
-    )
-    def resolveParticipantLabel(self, item, hint, params):
-        from girder_client import GirderClient, HttpError
-
-        from .bids import bids_resolve_participant_label
-
-        token = getCurrentToken()
-        gc = GirderClient(apiUrl=_internal_api_url())
-        gc.token = str(token["_id"])
-
-        item_id = str(item["_id"])
-        resolved = bids_resolve_participant_label(gc, item_id, hint or None)
-
-        # Determina la sorgente per l'UI
-        hint_clean = (hint or "").strip().lstrip("sub-").lstrip("sub_")
-        import re
-
-        item_name = item.get("name", "")
-        m_file = re.search(
-            r"(?:^|[_\-.])sub[-_]([a-zA-Z0-9]+)", item_name, re.IGNORECASE
-        )
-
-        if hint_clean and re.sub(r"[^a-zA-Z0-9]", "", hint_clean):
-            source = "manual"
-        elif m_file and m_file.group(1) == resolved:
-            source = "filename"
-        elif resolved != "001":
-            source = "folder"
-        else:
-            source = "fallback"
-
-        return {
-            "label": resolved,
-            "subject_id": f"sub-{resolved}",
-            "source": source,
-            "item_name": item_name,
-        }
-
-    @access.user(scope=TokenScope.DATA_READ)
-    @autoDescribeRoute(
-        Description(
-            "Estimates the BIDS dataset root folder for the derivatives of an item. "
-            "Walks up the hierarchy looking for dataset_description.json; falls back to the collection."
-        )
-        .modelParam("id", model=Item, level=AccessType.READ, destName="item")
-        .param(
-            "overrideId",
-            "Folder ID to use as the root (override, optional)",
-            required=False,
-            default="",
-        )
-    )
-    def resolveDerivativesRoot(self, item, overrideId, params):
-        """Restituisce il path breadcrumb della radice BIDS stimata (o dell'override)."""
-
-        user = self.getCurrentUser()
-
-        def _folder_path(folder_id):
-            """Costruisce il breadcrumb folder/sottofolder/../nome.
-
-            Si ferma al primo antenato non leggibile dall'utente: né il suo nome
-            né quello di ciò che sta sopra entrano nel breadcrumb.
-            """
-            parts = []
-            fid = folder_id
-            for _ in range(15):
-                try:
-                    f = Folder().load(fid, user=user, level=AccessType.READ)
-                    if not f:
-                        break
-                    parts.append(f["name"])
-                    parent_type = f.get("parentCollection", "folder")
-                    fid = str(f.get("parentId", ""))
-                    if parent_type == "collection" or not fid:
-                        # aggiungi il nome collection
-                        from girder.models.collection import Collection
-
-                        try:
-                            col = Collection().load(f.get("parentId"), user=user, level=AccessType.READ)
-                            if col:
-                                parts.append(col["name"])
-                        except Exception:
-                            pass  # collection non leggibile: nome omesso
-                        break
-                except Exception:
-                    break
-            parts.reverse()
-            return " / ".join(parts) if parts else "(root)"
-
-        if overrideId:
-            # Verifica che la folder esista e restituisce il suo path
-            # Permessi dell'utente corrente: niente force, per non rivelare nomi
-            # di cartelle non leggibili. Id malformato -> 400, assente -> 404,
-            # esistente ma non leggibile -> 403 (AccessException di Girder).
-            try:
-                oid = ObjectId(overrideId)
-            except Exception:
-                raise RestException(f"invalid overrideId: {overrideId}", 400)
-            folder = Folder().load(oid, user=self.getCurrentUser(), level=AccessType.READ, exc=False)
-            if not folder:
-                raise RestException("Folder not found", 404)
-            path = _folder_path(overrideId)
-            return {
-                "resolved": True,
-                "root_id": overrideId,
-                "root_type": "folder",
-                "breadcrumb": path,
-                "derivatives_path": f"{path} / derivatives / mriqc / sub-xxx / anat",
-                "source": "override",
-            }
-
-        # Stima automatica: risale la gerarchia
-        folder_id = str(item.get("folderId", ""))
-        if not folder_id:
-            return {"resolved": False, "error": "Item without folderId"}
-
-        current_id = folder_id
-        for _ in range(10):
-            # Antenato non leggibile: la ricerca si ferma qui, senza usarlo.
-            try:
-                f = Folder().load(current_id, user=user, level=AccessType.READ)
-            except AccessException:
-                break
-            if not f:
-                break
-            # Cerca dataset_description.json nella folder corrente
-            desc = list(
-                Item().find(
-                    {"folderId": f["_id"], "name": "dataset_description.json"},
-                    limit=1,
-                )
-            )
-            if desc:
-                path = _folder_path(current_id)
-                return {
-                    "resolved": True,
-                    "root_id": current_id,
-                    "root_type": "folder",
-                    "breadcrumb": path,
-                    "derivatives_path": f"{path} / derivatives / mriqc / sub-xxx / anat",
-                    "source": "auto",
-                }
-            parent_type = f.get("parentCollection", "folder")
-            parent_id = str(f.get("parentId", ""))
-            if not parent_id or parent_type == "collection":
-                # Fallback: radice collection
-                from girder.models.collection import Collection
-
-                try:
-                    col = Collection().load(f.get("parentId"), user=user, level=AccessType.READ)
-                    col_name = col["name"] if col else "collection"
-                    folder_path = _folder_path(folder_id)
-                    return {
-                        "resolved": True,
-                        "root_id": parent_id,
-                        "root_type": "collection",
-                        "breadcrumb": col_name,
-                        "derivatives_path": f"{col_name} / derivatives / mriqc / sub-xxx / anat",
-                        "source": "fallback_collection",
-                        "warning": (
-                            "dataset_description.json not found in the hierarchy. "
-                            "The derivatives will be saved in the collection root. "
-                            "Consider setting the Dataset root ID manually."
-                        ),
-                    }
-                except Exception:
-                    break
-            current_id = parent_id
-
-        return {
-            "resolved": False,
-            "error": "Cannot determine the dataset root",
-        }
 
     # access.token: il chiamante e' un worker col job token (nessun utente); l'autorizzazione
     # vera e' in _registered_pull_job.
@@ -1987,7 +1758,7 @@ class DiademaResource(Resource):
             destName="item",
             description="Girder item ID",
         )
-        .param("toolId", "Tool: mriqc | freesurfer | lstai", paramType="path")
+        .param("toolId", "Tool ID (see GET bids_hive/tools)", paramType="path")
         .jsonParam(
             "data",
             "Fields to update: status, results, error, job_id",
@@ -2002,8 +1773,6 @@ class DiademaResource(Resource):
         _require_tool_or_state(session or {}, toolId)
         if _processing_forbidden(session, toolId):
             raise RestException("The status of this tool is written only by the server", 403)
-        if _superseded_caller():
-            return {"updated": False, "superseded": True}
         _require_processing_writer(self.getCurrentUser(), session or item, toolId)
         Item().update(
             {"_id": item["_id"]},
@@ -2092,7 +1861,7 @@ class DiademaResource(Resource):
             paramType="path",
             description="BIDS session folder ID (ses-XX)",
         )
-        .param("toolId", "Tool to run: mriqc | freesurfer | lstai", paramType="path")
+        .param("toolId", "Tool to run (session tool, see GET bids_hive/tools)", paramType="path")
         .param(
             "participantLabel",
             "BIDS participant label (e.g. 003). Empty = auto-detect",
@@ -2107,8 +1876,6 @@ class DiademaResource(Resource):
         )
         .param("timeout", "Timeout in seconds. Empty: 1800, or the manifest default", required=False,
                dataType="integer")
-        .param("outputBaseDir", "MRIQC persistent output directory", required=False, default="")
-        .param("keepWorkDir", "Keep the MRIQC work dir", required=False, dataType="boolean", default=False)
         .param("directive", "recon-all directive. Empty: -all, or the manifest default", required=False)
         .param("hemi", "Hemisphere: both | lh | rh. Empty: both", required=False)
         .param("openmpThreads", "OpenMP threads. Empty: 4, or the manifest default", required=False,
@@ -2119,14 +1886,11 @@ class DiademaResource(Resource):
         .param("noIsrunning", "Skip the already-running check. Empty: true", required=False, dataType="boolean")
         .param("extraFlags", "Not supported by the FreeSurfer worker: use 'flags'",
                required=False, default="")
-        .param("subjectsDir", "Directory SUBJECTS_DIR FreeSurfer", required=False, default="")
         .param("keepSubjectsDir", "Keep the subject folder (FreeSurfer worker: on the worker, for "
                                   "FREESURFER_KEEP_DAYS, to run later stages)", required=False, dataType="boolean",
                default=False)
         .param("fsTimeout", "FreeSurfer timeout in seconds. Empty: 14400, or the manifest default",
                required=False, dataType="integer")
-        .param("threshold", "LST-AI lesion threshold (0.0-1.0)", required=False, dataType="float", default=0.5)
-        .param("useGpu", "Use GPU (LST-AI)", required=False, dataType="boolean", default=True)
         .param(
             "derivativesRootId",
             "BIDS dataset root folder ID for the derivatives",
@@ -2152,8 +1916,6 @@ class DiademaResource(Resource):
         participantLabel,
         modality,
         timeout,
-        outputBaseDir,
-        keepWorkDir,
         directive,
         hemi,
         openmpThreads,
@@ -2162,11 +1924,8 @@ class DiademaResource(Resource):
         deface,
         noIsrunning,
         extraFlags,
-        subjectsDir,
         keepSubjectsDir,
         fsTimeout,
-        threshold,
-        useGpu,
         derivativesRootId,
         force,
         t1wFileId,
@@ -2181,8 +1940,6 @@ class DiademaResource(Resource):
             participantLabel=participantLabel,
             modality=modality,
             timeout=timeout,
-            outputBaseDir=outputBaseDir,
-            keepWorkDir=keepWorkDir,
             directive=directive,
             hemi=hemi,
             openmpThreads=openmpThreads,
@@ -2191,11 +1948,8 @@ class DiademaResource(Resource):
             deface=deface,
             noIsrunning=noIsrunning,
             extraFlags=extraFlags,
-            subjectsDir=subjectsDir,
             keepSubjectsDir=keepSubjectsDir,
             fsTimeout=fsTimeout,
-            threshold=threshold,
-            useGpu=useGpu,
             derivativesRootId=derivativesRootId,
             t1wFileId=t1wFileId,
             t2wFileId=t2wFileId,
@@ -2303,15 +2057,13 @@ class DiademaResource(Resource):
     @autoDescribeRoute(
         Description("Updates the DIADEMA processing data of a tool at session level (used by the workers)")
         .modelParam("folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path")
-        .param("toolId", "Tool: mriqc | freesurfer | lstai", paramType="path")
+        .param("toolId", "Tool ID (see GET bids_hive/tools)", paramType="path")
         .jsonParam("data", "Fields to update", requireObject=True, paramType="body")
     )
     def updateSessionProcessing(self, folder, toolId, data, params):
         _require_tool_or_state(folder, toolId)
         if _processing_forbidden(folder, toolId):
             raise RestException("The status of this tool is written only by the server", 403)
-        if _superseded_caller():
-            return {"updated": False, "superseded": True}
         _require_processing_writer(self.getCurrentUser(), folder, toolId)
         oid = folder["_id"]
         if isinstance(data.get("results"), dict):
@@ -2438,11 +2190,16 @@ class DiademaResource(Resource):
     @autoDescribeRoute(
         Description("Cancels a running DIADEMA job on a BIDS session").modelParam(
             "folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path"
-        ).param("toolId", "Tool: mriqc | freesurfer | lstai", paramType="path")
+        ).param("toolId", "Tool ID (see GET bids_hive/tools)", paramType="path")
+        .param("jobId", "Cancel only if this is still the current job of the folder", required=False)
+        .errorResponse("The job is not the current one", 409)
     )
-    def cancelSessionJob(self, folder, toolId, params):
+    def cancelSessionJob(self, folder, toolId, jobId, params):
         _require_launcher(self.getCurrentUser())
         _require_tool_or_state(folder, toolId)
+        # si annulla l'id letto da questo documento: un rilancio successivo al load non viene toccato
+        if jobId and jobId != ((folder.get("diadema") or {}).get(toolId) or {}).get("job_id"):
+            raise RestException(f"Job {jobId} is not the current '{toolId}' job of this folder.", 409)
 
         cancelled, detail, code = _cancel_session_job(folder, toolId)
         if not cancelled:
@@ -2453,7 +2210,7 @@ class DiademaResource(Resource):
     @autoDescribeRoute(
         Description("Resets a stuck DIADEMA tool on a BIDS session").modelParam(
             "folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path"
-        ).param("toolId", "Tool: mriqc | freesurfer | lstai", paramType="path")
+        ).param("toolId", "Tool ID (see GET bids_hive/tools)", paramType="path")
     )
     def resetSessionJob(self, folder, toolId, params):
         _require_launcher(self.getCurrentUser())
@@ -2550,7 +2307,7 @@ class DiademaResource(Resource):
             "Runs a DIADEMA tool on several BIDS sessions with a single request. "
             "Creates N independent jobs (one per session) on the tool queue."
         )
-        .param("toolId", "Tool to run: mriqc | freesurfer | lstai", paramType="path")
+        .param("toolId", "Tool to run (session tool, see GET bids_hive/tools)", paramType="path")
         .jsonParam(
             "body",
             "Payload batch: {rootFolderId, targets:[{folderId}], params:{...}, "
@@ -2578,6 +2335,9 @@ class DiademaResource(Resource):
         run_params = body.get("params") or {}
         if not isinstance(run_params, dict):
             raise RestException("params must be an object", 400)
+        if str(run_params.get("participantLabel") or "").strip():  # varrebbe per tutte le sessioni
+            raise RestException("participantLabel is not allowed in a batch: each session takes the label "
+                                "of its own subject folder", 400)
 
         # I parametri sono comuni a tutti i target: si coercono e validano una
         # volta sola, prima di mettere qualsiasi cosa in coda (nessun batch
@@ -2909,9 +2669,6 @@ class DiademaResource(Resource):
         from .settings import PluginSettings
 
         keys = [
-            PluginSettings.MRIQC_OUTPUT_DIR,
-            PluginSettings.SUBJECTS_DIR,
-            PluginSettings.LSTAI_OUTPUT_DIR,
             PluginSettings.WIDGET_ENABLED,
             PluginSettings.WIDGET_FIELDS_MRIQC,
             PluginSettings.WIDGET_FIELDS_FREESURFER,
@@ -2936,9 +2693,6 @@ class DiademaResource(Resource):
         from .settings import PluginSettings
 
         allowed_keys = {
-            PluginSettings.MRIQC_OUTPUT_DIR,
-            PluginSettings.SUBJECTS_DIR,
-            PluginSettings.LSTAI_OUTPUT_DIR,
             PluginSettings.WIDGET_ENABLED,
             PluginSettings.WIDGET_FIELDS_MRIQC,
             PluginSettings.WIDGET_FIELDS_FREESURFER,

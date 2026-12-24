@@ -53,6 +53,14 @@ def test_upload_derivative_usa_job_token_e_corpo_grezzo(girder, ctx, tmp_path):
     assert item_id == f"{1:024x}"
 
 
+def test_upload_derivative_file_vuoto_senza_chunked(girder, ctx, tmp_path):
+    f = tmp_path / "synthseg.tiv.dat"
+    f.write_bytes(b"")
+    ctx.upload_derivative(str(f), "tree", path="stats")
+    (d,) = girder.derivatives
+    assert d["body"] == b"" and d["content_length"] == "0" and d["transfer_encoding"] is None
+
+
 def test_post_results_usa_job_token(girder, ctx):
     ctx.post_results({"results": {"a": 1}, "items": {"x" * 24: {"b": 2}}})
     (r,) = girder.results_posts
@@ -197,7 +205,8 @@ def test_job_su_bersaglio_usa_le_rotte_target(girder, tmp_path):
     calls = []
 
     def _cb(request):
-        calls.append((request.url.split("/bids_hive/job/t1/")[1], request.headers.get("Girder-Token"), request.body))
+        calls.append((request.url.split("/bids_hive/job/t1/")[1], request.headers.get("Girder-Token"), request.body,
+                      request.headers.get("Transfer-Encoding")))
         return 200, {}, json.dumps({"item_id": "i1"})
 
     girder.rsps.add_callback(responses.POST, re.compile(r".*/bids_hive/job/t1/target/.*"), _cb)
@@ -215,6 +224,10 @@ def test_job_su_bersaglio_usa_le_rotte_target(girder, tmp_path):
     assert paths[1] == "target/results"
     assert paths[-1] == "target/file?name=bids-validator-t1.log&dir=logs"
     assert all(c[1] == f"{JOB_TOKEN}-t1" for c in calls)
+    empty = tmp_path / "empty.log"
+    empty.write_bytes(b"")
+    ctx.upload_target_file(str(empty), "logs")  # tool log vuoto: niente chunked accanto a Content-Length
+    assert calls[-1][2] in (None, b"") and calls[-1][3] is None
     assert json.loads(calls[1][2]) == {"results": {"errors": 0}}
 
 

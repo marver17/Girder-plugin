@@ -219,18 +219,21 @@ class Context:
         params = {"name": os.path.basename(file_path), "datatype": datatype}
         if path:
             params["path"] = path
+        size = os.path.getsize(file_path)
         with open(file_path, "rb") as f:
-            res = self._post("derivative", parameters=params, data=f,
-                             headers={"Content-Type": "application/octet-stream",
-                                      "Content-Length": str(os.path.getsize(file_path))})
+            # file vuoto: requests manderebbe anche Transfer-Encoding: chunked accanto a Content-Length: 0 e
+            # uvicorn rifiuta la richiesta ("Invalid HTTP request received", es. stats/synthseg.tiv.dat)
+            res = self._post("derivative", parameters=params, data=f if size else b"",
+                             headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)})
         return res["item_id"]
 
     def upload_target_file(self, path, dir):
         """Job su un bersaglio: file in derivatives/<tool>/<dir>/ della cartella (dir: reports | logs)."""
-        with open(path, "rb") as f:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:  # file vuoto: vedi upload_derivative
             res = self._post("target/file", parameters={"name": os.path.basename(path), "dir": dir},
-                             data=f, headers={"Content-Type": "application/octet-stream",
-                                              "Content-Length": str(os.path.getsize(path))})
+                             data=f if size else b"", headers={"Content-Type": "application/octet-stream",
+                                                                "Content-Length": str(size)})
         return res["item_id"]
 
     def post_results(self, payload):

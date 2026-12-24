@@ -136,7 +136,8 @@ class FakeGirder:
             "job": jid, "token": request.headers.get("Girder-Token"), "name": q.get("name"),
             "datatype": q.get("datatype"), "path": q.get("path"), "body": body,
             "content_length": request.headers.get("Content-Length"),
-            "content_type": request.headers.get("Content-Type")})
+            "content_type": request.headers.get("Content-Type"),
+            "transfer_encoding": request.headers.get("Transfer-Encoding")})
         if jid in self.derivative_status:
             if self.derivative_status[jid] == 409 and jid in self.cancel_on_409:
                 self.status[jid] = CANCELED

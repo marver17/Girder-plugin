@@ -199,6 +199,7 @@ export function metricsWidgetHtml(w, results, status) {
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
             <strong><i class="icon-chart-bar"></i> ${esc(w.title)}</strong>${statusBadgeHtml(status)}
         </div>
+        ${w.disclaimer ? `<p class="text-muted" style="margin: 0 0 6px; font-size: 11px;"><em>${esc(w.disclaimer)}</em></p>` : ''}
         ${results && results.modality ? `<p style="margin: 0 0 6px; font-size: 12px; color: #666;">Modality: <strong>${esc(results.modality)}</strong></p>` : ''}
         ${results && results.message ? `<div class="alert alert-warning" style="font-size: 12px;">${esc(results.message)}</div>` : ''}
         ${rows ? table(rows) : ''}

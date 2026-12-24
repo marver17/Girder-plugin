@@ -408,8 +408,8 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
     cartelle 'ses-XX'. Una sessione è un target valido solo se contiene almeno
     un item NIfTI: il nome da solo non basta, una ses-XX vuota non ha nulla su
     cui far girare una pipeline (stessa regola di _folderHasNiftiItems lato
-    client). Vengono considerate solo le cartelle su cui l'utente ha permesso
-    di scrittura, perché è quello che il lancio richiederà poi davvero.
+    client). Vengono considerate le cartelle leggibili dall'utente: il WRITE
+    che il lancio richiede è sulla radice dei derivati, verificato al lancio.
 
     Ritorna una lista di dict ordinata per (subject_label, session_label).
     """
@@ -423,7 +423,7 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
 
         if _SESSION_FOLDER_NAME_RE.match(name):
             # Sessione: non si scende oltre, gli item interni sono il payload.
-            if Folder().hasAccess(folder, user, AccessType.WRITE):
+            if Folder().hasAccess(folder, user, AccessType.READ):
                 nifti_count = Item().collection.count_documents(_session_nifti_query(folder))
                 if nifti_count:
                     targets.append({
@@ -557,9 +557,12 @@ def _csv(value):
     return list(dict.fromkeys(v.strip() for v in str(value or "").split(",") if v.strip()))
 
 
+_OVERRIDE_KEYS = ("t1wFileId", "t2wFileId", "flairFileId", "selectedFileIds")
+
+
 def _override_file_ids(p):
     """Id file di override presenti in `p` (CSV per selectedFileIds)."""
-    return [i for name in ("t1wFileId", "t2wFileId", "flairFileId", "selectedFileIds") for i in _csv(p.get(name))]
+    return [i for name in _OVERRIDE_KEYS for i in _csv(p.get(name))]
 
 
 def _validate_override_file_format(p):
@@ -887,15 +890,33 @@ def _bids_stem(name, pl, sl, modality):
     return stem if re.fullmatch(pattern, stem) else None
 
 
-def _check_pull_root(user, folder, p):
+def _can_write_derivatives(model, root, root_type, pipeline, user):
+    """WRITE sulla cartella piu' profonda gia' esistente di <radice>/derivatives/<pipeline>: i derivati
+    finiscono li', sul grezzo basta READ."""
+    for names in (("derivatives", pipeline), ("derivatives",)):
+        found = variants.find_path(root, root_type, names)
+        if found:
+            return Folder().hasAccess(found, user=user, level=AccessType.WRITE)
+    return model.hasAccess(root, user=user, level=AccessType.WRITE)
+
+
+def _check_pull_root(user, folder, p, pipeline, force=False):
     """La radice effettiva dei derivati (esplicita o implicita) deve esistere e
     essere scrivibile dall'utente, cosi' l'errore emerge al lancio e non dopo l'esecuzione.
     Ritorna un avviso (o None) se la radice e' la collection: nessun dataset BIDS trovato."""
     model, root, root_type = _derivatives_root(
         {"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder
     )
-    if not model.hasAccess(root, user=user, level=AccessType.WRITE):
+    if not _can_write_derivatives(model, root, root_type, pipeline, user):
         raise RestException("No write permission on the derivatives root", 403)
+    # Lo stato diadema.<tool> su sessione e item grezzi lo scrive il server. Senza WRITE sulla sessione
+    # non si annulla il job di un altro (force), ne' si porta lo stato altrove: una cartella propria
+    # come radice basterebbe a chiunque abbia READ.
+    if not Folder().hasAccess(folder, user=user, level=AccessType.WRITE):
+        if force:
+            raise RestException("force requires WRITE permission on the session", 403)
+        if root["_id"] != _derivatives_root({}, folder)[1]["_id"]:
+            raise RestException("Another derivatives root requires WRITE permission on the session", 403)
     if root_type == "collection":
         # nessun dataset_description.json fra gli antenati: si lancia lo stesso, ma lo si dice
         return ("No BIDS dataset root (dataset_description.json) found: the derivatives will be written "
@@ -1114,12 +1135,29 @@ def _release_session_claim(folder_id, tool_id):
     _propagate_session_status_to_items(folder_id, tool_id, {"status": "error"})
 
 
-def _load_writable_folder(folder_id, user):
-    """Carica la cartella con WRITE; None se assente, id malformato o senza permessi (exc=False non copre AccessException)."""
+def _load_folder(folder_id, user, level=AccessType.WRITE):
+    """Carica la cartella con `level`; None se assente, id malformato o senza permessi (exc=False non copre AccessException)."""
     try:
-        return Folder().load(folder_id, user=user, level=AccessType.WRITE, exc=False)
+        return Folder().load(folder_id, user=user, level=level, exc=False)
     except (AccessException, ValidationException):
         return None
+
+
+def _own_job_folder(folder_id, tool_id, user):
+    """La cartella, anche senza WRITE, se il suo job corrente e' di `user` (ed e' di questa cartella)."""
+    folder = Folder().load(folder_id, force=True, exc=False) if ObjectId.is_valid(folder_id) else None
+    job_id = (((folder or {}).get("diadema") or {}).get(tool_id) or {}).get("job_id")
+    job = Job().load(job_id, force=True, exc=False) if job_id and ObjectId.is_valid(job_id) else None
+    # solo un job ancora vivo: fra claim e dispatch di un rilancio altrui il vecchio job chiuso risulta "corrente"
+    own = (job and job.get("userId") == user["_id"] and job.get("sessionFolderId") == str(folder["_id"])
+           and job.get("status") in (JobStatus.INACTIVE, JobStatus.QUEUED, JobStatus.RUNNING))
+    return folder if own else None
+
+
+def _batch_root_name(batch, user):
+    """Nome della radice del batch, solo a chi la legge ancora."""
+    root = _load_folder(batch["rootFolderId"], user, AccessType.READ)
+    return batch.get("rootFolderName", "") if root else ""
 
 
 def _cancel_session_job(folder, tool_id):
@@ -1508,9 +1546,9 @@ def _prune_tree(job, folder, tool):
 
     owner = User().load(job["userId"], force=True)
     model, root, root_type = _derivatives_root(job, folder)
-    if not model.hasAccess(root, user=owner, level=AccessType.WRITE):
-        return
     kwargs = json.loads(job["kwargs"]) if isinstance(job.get("kwargs"), str) else job["kwargs"]
+    if not _can_write_derivatives(model, root, root_type, variants.pipeline_name(tool, kwargs), owner):
+        return
     parent, parent_type = root, root_type
     for name in ("derivatives", variants.pipeline_name(tool, kwargs), *_session_parts(kwargs)):
         parent = Folder().findOne({"parentId": parent["_id"], "parentCollection": parent_type, "name": name})
@@ -1637,7 +1675,7 @@ class DiademaResource(Resource):
         owner = User().load(job["userId"], force=True)
         model, root, root_type = _derivatives_root(job, folder)
         # Permesso verificato al momento dell'upload: il proprietario puo' averlo perso dopo il lancio
-        if not model.hasAccess(root, user=owner, level=AccessType.WRITE):
+        if not _can_write_derivatives(model, root, root_type, variants.pipeline_name(tool, kwargs), owner):
             raise RestException("The owner no longer has WRITE on the derivatives root", 403)
 
         parent = _pipeline_folder(root, root_type, variants.pipeline_name(tool, kwargs), owner)
@@ -1979,7 +2017,7 @@ class DiademaResource(Resource):
         .modelParam(
             "folderId",
             model=Folder,
-            level=AccessType.WRITE,
+            level=AccessType.READ,  # WRITE serve sui derivati (_check_pull_root)
             destName="folder",
             paramType="path",
             description="BIDS session folder ID (ses-XX)",
@@ -2103,8 +2141,9 @@ class DiademaResource(Resource):
         _validate_override_files(current_user, folder, run_params)
 
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
-        warning = _check_pull_root(current_user, folder, run_params)
         task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, current_user)
+        warning = _check_pull_root(current_user, folder, run_params,
+                                   variants.pipeline_name(toolId, task_kwargs), force)
         plan = _plan_run(folder, toolId, task_kwargs, derivativesRootId or None, variant)
         if dryRun:
             return {"dryRun": True, **plan, **({"warnings": [warning]} if warning else {})}
@@ -2519,7 +2558,7 @@ class DiademaResource(Resource):
 
             # Permessi verificati per singolo target: un id fuori dal proprio
             # perimetro non deve far fallire l'intero batch, va solo saltato.
-            folder = _load_writable_folder(folder_id, user)
+            folder = _load_folder(folder_id, user, AccessType.READ)
             if not folder:
                 entry["message"] = "folder not found or insufficient permissions"
                 continue
@@ -2542,14 +2581,15 @@ class DiademaResource(Resource):
 
             # kwargs PRIMA del claim: un target senza input o con kwargs non costruibili resta intatto
             try:
-                warning = _check_pull_root(user, folder, run_params)
+                task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, user)
+                warning = _check_pull_root(user, folder, run_params,
+                                           variants.pipeline_name(toolId, task_kwargs), force)
                 if warning and warning not in warnings:
                     warnings.append(warning)
-                task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, user)
                 plan = _plan_run(folder, toolId, task_kwargs, run_params.get("derivativesRootId") or None,
                                  run_params.get("variant"))
-            except RestException as exc:
-                entry["message"] = exc.message
+            except (RestException, AccessException) as exc:  # variants.resolve: WRITE mancante sulla variante
+                entry["message"] = str(exc)
                 continue
             except Exception as exc:
                 logger.exception(
@@ -2681,24 +2721,30 @@ class DiademaResource(Resource):
         targets = batch.get("targets") or []
 
         # Letture in blocco: una query per le folder e una per i job, non N+N.
-        folder_ids = [ObjectId(t["folderId"]) for t in targets if t.get("folderId")]
+        folder_ids = [ObjectId(t["folderId"]) for t in targets if ObjectId.is_valid(t.get("folderId") or "")]
         folders = {
             str(f["_id"]): f
             for f in Folder().find({"_id": {"$in": folder_ids}})
         }
-        job_ids = [ObjectId(t["jobId"]) for t in targets if t.get("jobId")]
+        job_ids = [ObjectId(t["jobId"]) for t in targets if ObjectId.is_valid(t.get("jobId") or "")]
         jobs = {
             str(j["_id"]): j
             for j in (Job().find({"_id": {"$in": job_ids}}) if job_ids else [])
         }
 
-        out_targets = []
+        user = self.getCurrentUser()
+        out_targets, hidden, hidden_active = [], 0, False
         for target in targets:
             folder = folders.get(target["folderId"])
-            status = (
-                ((folder.get("diadema") or {}).get(tool_id) or {}).get("status")
-                if folder else None
-            )
+            # READ ricontrollato a ogni richiesta: dopo una revoca niente etichette, percorso o stato
+            if not folder or not Folder().hasAccess(folder, user=user, level=AccessType.READ):
+                hidden += 1
+                # il job di questo batch, non lo stato della cartella: un rilancio altrui non deve trasparire
+                own_job = jobs.get(target.get("jobId") or "")
+                hidden_active = hidden_active or (own_job or {}).get("status") in (
+                    JobStatus.INACTIVE, JobStatus.QUEUED, JobStatus.RUNNING, 824)
+                continue
+            status = ((folder.get("diadema") or {}).get(tool_id) or {}).get("status")
             if not status:
                 # Target mai lanciato (skipped/failed): l'esito del dispatch è
                 # l'unico stato che abbia senso mostrare.
@@ -2719,21 +2765,25 @@ class DiademaResource(Resource):
 
         summary = _count_by(out_targets, "status")
         summary["total"] = len(out_targets)
-        done = not any(
+        done = not hidden_active and not any(
             t["status"] in _ACTIVE_STATUSES
             for t in out_targets
         )
+        params_out = batch.get("params") or {}
+        if hidden:  # gli id dei file di override possono stare in una sessione non piu' leggibile
+            params_out = {k: v for k, v in params_out.items() if k not in _OVERRIDE_KEYS}
 
         return {
             "batch_id": str(batch["_id"]),
             "tool": tool_id,
             "root_folder_id": str(batch["rootFolderId"]),
-            "root_folder_name": batch.get("rootFolderName", ""),
+            "root_folder_name": _batch_root_name(batch, user),
             "created": batch.get("created"),
-            "params": batch.get("params") or {},
+            "params": params_out,
             "summary": summary,
             "done": done,
             "targets": out_targets,
+            "notAccessible": hidden,
         }
 
     @access.user(scope=TokenScope.DATA_WRITE)
@@ -2753,7 +2803,7 @@ class DiademaResource(Resource):
         cancelled, skipped = [], []
 
         for target in batch.get("targets") or []:
-            folder = _load_writable_folder(target["folderId"], user)
+            folder = _load_folder(target["folderId"], user) or _own_job_folder(target["folderId"], tool_id, user)
             if not folder:
                 skipped.append({"folderId": target["folderId"], "reason": "insufficient permissions"})
                 continue
@@ -2793,7 +2843,7 @@ class DiademaResource(Resource):
                 "batch_id": str(b["_id"]),
                 "tool": b["toolId"],
                 "root_folder_id": str(b["rootFolderId"]),
-                "root_folder_name": b.get("rootFolderName", ""),
+                "root_folder_name": _batch_root_name(b, user),
                 "created": b.get("created"),
                 "targets_count": len(b.get("targets") or []),
             }

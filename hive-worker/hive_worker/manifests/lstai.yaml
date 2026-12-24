@@ -76,6 +76,7 @@ results:
 display:
   - widget: metrics
     title: "Lesions (research result, not a diagnosis)"
+    disclaimer: "Research results, not a diagnosis."
     fields:
       - {key: lesion_count, label: Lesion count, format: "0"}
       - {key: total_volume_ml, label: Total lesion volume, format: "0.00", unit: mL}

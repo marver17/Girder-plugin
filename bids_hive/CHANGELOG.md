@@ -6,6 +6,21 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Access rights and research disclaimer
+- **Changed:** session runs and batches need READ on the session and WRITE on the derivatives (the deepest existing
+  folder of `<root>/derivatives/<tool>-<variant>/`), no longer WRITE on the raw session. The `diadema.<tool>` status
+  on the session and its images is written by the server, so it changes also for a user who cannot write there. Without
+  WRITE on the session: `force` and a different `derivativesRootId` are a 403, and the session cancel/reset routes are
+  not available (the owner can cancel from the Girder Jobs page, or with the batch cancel, which also cancels the
+  caller's own jobs).
+- **Note:** a run by a user with WRITE only on the derivatives replaces the status and results shown on the session
+  and on its images, even if they belonged to another variant. The files of the other variants are kept.
+- **Fixed:** the batch status no longer returns sessions the user cannot read any more (only their number,
+  `notAccessible`), nor the root folder name (also in the batch list), nor the file override parameters when some
+  session is hidden; `done` still waits for the jobs of the hidden sessions.
+- Manifest: `display.metrics.disclaimer`, always shown in the results panel; LST-AI declares it (its digest changes:
+  Test and Approve again).
+
 ### Launch safety (after browser testing of F4 step 1)
 - **Fixed:** a request body the route would not read (e.g. a JSON body on a session run, or sent as
   `application/octet-stream`) is a 400 and nothing is done; before, `dryRun` and `variant` were silently ignored and a

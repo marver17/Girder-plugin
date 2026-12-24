@@ -257,7 +257,7 @@ def _display(tool, display):
     for w in display:
         kind = w.get("widget") if isinstance(w, dict) else None
         if kind == "metrics":
-            _keys(tool, w, ("widget", "title", "fields", "others"), "display.metrics")
+            _keys(tool, w, ("widget", "title", "fields", "others", "disclaimer"), "display.metrics")
             fields = []
             for f in w.get("fields") or []:
                 _keys(tool, f, ("key", "label", "format", "unit", "better", "warn_above", "warn_below"),
@@ -275,8 +275,10 @@ def _display(tool, display):
                     "warn_above": _number(tool, f.get("warn_above"), "warn_above"),
                     "warn_below": _number(tool, f.get("warn_below"), "warn_below"),
                 })
+            disclaimer = _text(tool, w.get("disclaimer"), "disclaimer", optional=True)
             out.append({"widget": "metrics", "title": _text(tool, w.get("title"), "title", 64),
-                        "fields": fields, "others": w.get("others") is True})
+                        "fields": fields, "others": w.get("others") is True,
+                        **({"disclaimer": disclaimer} if disclaimer else {})})
         elif kind == "files":
             _keys(tool, w, ("widget", "label", "suffix"), "display.files")
             suffix = w.get("suffix")

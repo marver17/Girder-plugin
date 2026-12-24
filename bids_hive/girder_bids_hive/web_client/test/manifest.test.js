@@ -201,3 +201,10 @@ test('variantFormValues e launchParams: il form precompilato manda tutti i param
         { level: 'high', verbose: false, flags: '["-a"]' });
     assert.deepEqual(launchParams(tool, { level: 'low', variant: 'mine' }, 'mine'), { level: 'low', variant: 'mine' });
 });
+
+test('metrics: il disclaimer del manifest c\'e\' anche senza metriche, escapato', () => {
+    const w = { widget: 'metrics', title: 'T', fields: [], disclaimer: 'Research only & "x"' };
+    const html = metricsWidgetHtml(w, {}, 'completed');
+    assert.match(html, /Research only &amp; /);
+    assert.doesNotMatch(metricsWidgetHtml({ ...w, disclaimer: undefined }, {}, 'completed'), /<em>/);
+});

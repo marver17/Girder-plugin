@@ -157,6 +157,9 @@ const BatchMonitor = View.extend({
               ${this._summaryChips(s)}
             </div>
 
+            ${d.notAccessible ? `<p class="text-muted" style="font-size:11px;margin-bottom:8px;">
+              ${Number(d.notAccessible)} session(s) not shown: not accessible.</p>` : ''}
+
             <table class="table table-condensed" style="font-size:12px;margin-bottom:0;">
               <thead><tr>
                 <th>Subject</th><th>Session</th><th>Status</th><th>Progress</th>

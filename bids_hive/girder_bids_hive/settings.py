@@ -31,7 +31,7 @@ class PluginSettings:
     PANEL_MODES = "diadema.panel_modes"
 
     # ── Utenti abilitati a lanciare, annullare e resettare i tool ─────────────
-    # Lista di id utente; vuota = chiunque abbia WRITE sulla sessione. Gli admin sempre.
+    # Lista di id utente; vuota = chiunque abbia READ sulla sessione e WRITE sui derivati. Gli admin sempre.
     LAUNCH_USERS = "diadema.launch_users"
 
     # ── Worker di calcolo (F1.g): Girder consegna i job a questi URL ──────────

@@ -166,7 +166,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 |---|---|---|
 | Widget dei risultati: tool mostrati e campi MRIQC/FreeSurfer | fatto | `diadema.widget_enabled`, `widget_fields_*`; con un manifest approvato i campi li decide il manifest |
 | Modo dei pannelli per livello | fatto | |
-| Utenti abilitati al lancio (ricerca per login, aggiungi, togli) | fatto | Lista vuota = chiunque abbia WRITE sulla sessione; admin sempre |
+| Utenti abilitati al lancio (ricerca per login, aggiungi, togli) | fatto | Lista vuota = chiunque abbia READ sulla sessione e WRITE sui derivati; admin sempre |
 | Worker: nome, modo push/pull, URL, tool, abilitato, secret | fatto | `GET|PUT bids_hive/settings`; secret generato al salvataggio e mostrato per la copia; rigenerare + salvare per revocare; `http` solo per host interni |
 | Test del worker: stato o ultimo contatto (pull, automatico), versione, tool | fatto | `POST bids_hive/workers/test` |
 | Manifest offerti: versione, comando, digest; Approve se nuovo o cambiato | fatto | `POST bids_hive/workers/manifest/approve` (name, tool, digest); senza approvazione FreeSurfer/LST-AI non si lanciano, MRIQC usa il task interno |

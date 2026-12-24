@@ -84,7 +84,9 @@ export function fieldValue($el) {
 /** Campo comune a tutti i tool: nome della variante (derivatives/<tool>-<nome>/). */
 export const VARIANT_PARAM = {
     name: 'variant', label: 'Variant name', type: 'text', default: '',
-    hint: 'Letters and digits. Empty: a fingerprint of the parameters. An existing name reuses its parameters.',
+    placeholder: 'letters and digits',
+    hint: '1-32 letters and digits (no - or _: the folder is <tool>-<name>). '
+        + 'Empty: a fingerprint of the parameters. An existing name reuses its parameters.',
 };
 
 /** Con un nome di variante si mandano solo i parametri cambiati: gli altri li mette il server (quelli della
@@ -111,16 +113,41 @@ export function variantFormValues(tool, parameters) {
         }));
 }
 
-/** Testo (per window.confirm) con i parametri effettivi (dry-run); null se non c'e' niente da confermare:
- *  nessun nome di variante e niente da sovrascrivere. */
-export function confirmText(plan, replaced, named) {
-    const replacing = replaceText(replaced);
-    if (!replacing && !named) return null;
-    const list = Object.entries(plan.parameters || {})
+/** Testo (per window.confirm) mostrato prima di ogni lancio, dal dry-run. `sessions`: il piano stesso (lancio di
+ *  sessione) o i `targets` del batch; `named`: il nome di variante scritto dall'utente. */
+export function confirmText(plan, sessions, named) {
+    const folders = [...new Set(sessions.map(t => t.folder).filter(Boolean))];
+    const variant = named
+        ? `${plan.variant || named}${plan.variantExists ? ' (existing)' : ' (new)'}`
+        : `automatic (from parameters)${plan.variant ? `: ${plan.variant}` : ''}`;
+    const list = Object.entries(plan.effective || {})
         .map(([name, value]) => `  ${name}: ${Array.isArray(value) ? value.join(' ') : value}`);
-    return `Variant ${plan.variant}${plan.variantExists ? ' (existing)' : ' (new)'}\n`
-        + `Parameters:\n${list.join('\n') || '  (tool defaults)'}\n\n`
-        + (replacing || 'Run?');
+    const out = [`Destination: ${folders.join(', ') || '-'}`, `Variant: ${variant}`, 'Parameters:', ...list];
+
+    const replaced = sessions.filter(t => t.existing);
+    const legacy = sessions.filter(t => t.legacy && t.code !== 'legacy_results');
+    if (plan.wouldQueue !== undefined) {
+        // i target con results_exist partono dopo la conferma (replace=true)
+        const overwritten = sessions.filter(t => t.code === 'results_exist').length;
+        out.push('', `Sessions to run: ${plan.wouldQueue + overwritten}, skipped: ${plan.wouldSkip - overwritten}`);
+        const reasons = new Map();
+        sessions.filter(t => t.dispatch !== 'would_queue' && t.code !== 'results_exist').forEach((t) => {
+            const reason = (t.code === 'legacy_results' && 'completed before variants (set a variant name to run)')
+                || (t.activeJobId && 'job already running') || t.message;
+            reasons.set(reason, [...(reasons.get(reason) || []), t.path || t.sessionLabel || t.folderId]);
+        });
+        reasons.forEach((names, reason) => out.push(`  ${reason} (${names.length}): ${names.slice(0, 10).join(', ')}`
+            + (names.length > 10 ? `, +${names.length - 10} more` : '')));
+    }
+    if (legacy.length) {
+        const { folder, jobId, finished } = legacy[0].legacy;
+        const when = [jobId && `job ${jobId}`, finished && finished.slice(0, 10)].filter(Boolean).join(', ');
+        out.push('', `${legacy.length} session(s) have results from before variants in ${folder}`
+            + `${when ? ` (${when})` : ''}: they stay there, this run writes to the destination above.`);
+    }
+    const replacing = replaceText(replaced);
+    out.push('', replacing || (legacy.length ? 'Run anyway?' : 'Run?'));
+    return out.join('\n');
 }
 
 /** Testo (per window.confirm) di cio' che il lancio sovrascrive, dal piano del dry-run; null se niente.

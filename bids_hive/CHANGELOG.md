@@ -6,6 +6,24 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Launch safety (after browser testing of F4 step 1)
+- **Fixed:** a request body the route would not read (e.g. a JSON body on a session run, or sent as
+  `application/octet-stream`) is a 400 and nothing is done; before, `dryRun` and `variant` were silently ignored and a
+  real job started. Session, dataset, cancel and the other form routes take query string or
+  `application/x-www-form-urlencoded` parameters only.
+- **Changed for API scripts:** routes with a JSON body (batch run, processing, settings, job results) require
+  `Content-Type: application/json`; the same data sent as a form field (`data=...`), which Girder used to accept,
+  is now a 400.
+- **Known limit:** a misspelt parameter in the query string (e.g. `dry_run=true`) is still ignored like any unknown
+  parameter, and the job starts.
+- **Note:** a batch with non-default parameters, or with `skipCompleted=false`, still queues sessions completed before
+  variants without `replace` (into the variant folder: old results are not overwritten); the web dialog warns,
+  `girder_bids` does not.
+- **Changed:** a session run without a variant name on a session completed before variants is a 409 `results_exist`
+  (`extra.legacy`) unless `replace=true`; the dry run reports `legacy` and `effective` parameters.
+- Web client: every launch asks for confirmation, with destination, variant, effective parameters, what is replaced
+  and, in a batch, how many sessions run or are skipped and why.
+
 ### Derivative variants, provenance and replacement (F4, step 1)
 - **Changed:** session runs write to `derivatives/<tool>-<variant>/`, one BIDS derivative dataset per configuration
   (`variant` parameter of the session route, `params.variant` in a batch; empty = fingerprint of the parameters).

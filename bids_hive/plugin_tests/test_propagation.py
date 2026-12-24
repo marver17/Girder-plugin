@@ -158,7 +158,7 @@ def test_item_update_after_completed_session_does_not_block_next_run(
     _set_item(t2, "uploading")
     _set_session(ses, "completed")
     _put_item(server, admin_user, t1, {"status": "completed"})
-    resp = _post(server, admin_user, ses, "run")
+    resp = _post(server, admin_user, ses, "run", params={"replace": "true"})  # completata senza variante
     assert resp.status == "200 OK", resp.json
 
 
@@ -370,7 +370,7 @@ def test_forced_run_requeues_completed_items_and_item_completed_keeps_session_op
         _set_item(i, "completed", results={"old": 1})
     _set_session(ses, "completed")
 
-    resp = _post(server, admin_user, ses, "run", params={"force": "true"})
+    resp = _post(server, admin_user, ses, "run", params={"force": "true", "replace": "true"})
     assert resp.status == "200 OK", resp.json
     assert [_item(i)["status"] for i in items] == ["queued"] * 3
 

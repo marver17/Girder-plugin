@@ -410,7 +410,8 @@ def _put_processing(server, item, user=None):
         path=f"/bids_hive/{item['_id']}/processing/freesurfer",
         method="PUT",
         user=user,
-        params={"data": json.dumps({"status": "running"})},
+        type="application/json",
+        body=json.dumps({"status": "running"}),
     )
 
 

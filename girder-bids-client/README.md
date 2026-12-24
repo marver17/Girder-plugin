@@ -244,6 +244,8 @@ ds.download_derivatives("freesurfer", "./out", variant="t3")     # variant obbli
 
 Se la variante ha gia' risultati per la sessione il lancio solleva `ResultsExist` (`e.extra["existing"]`: job,
 date, file cambiati a mano); `replace=True` li sovrascrive. Da riga di comando: `--variant`, `--replace`.
+Lo stesso per una sessione con risultati di prima delle varianti (`derivatives/<tool>/`) se `variant` manca:
+`e.extra["existing"]` e' `None` e i dettagli sono in `e.extra["legacy"]` (`jobId`, `finished`, `folder`).
 Vale anche per `h.mriqc_group.run(ds, variant=...)`; `variant="-"` e' `derivatives/mriqc` di prima delle varianti.
 
 ## Usare un tool come da riga di comando

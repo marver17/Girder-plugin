@@ -7,7 +7,7 @@
  *
  * Lo schema è quello dichiarato in views/tools/*.js:
  *   { name, label, type: 'text'|'number'|'select'|'checkbox',
- *     default, options, min, max, step, hint }
+ *     default, options, min, max, step, hint, placeholder }
  */
 
 import $ from 'jquery';
@@ -67,7 +67,7 @@ export function buildParamFieldHTML(param, currentValue, idPrefix = 'g-diadema-p
             : '';
         inputHtml = `<input type="${param.type}" class="form-control input-sm"
                             id="${id}" data-param="${param.name}"
-                            value="${esc(currentValue)}" ${extras}>`;
+                            value="${esc(currentValue)}" placeholder="${esc(param.placeholder ?? '')}" ${extras}>`;
     }
 
     return `

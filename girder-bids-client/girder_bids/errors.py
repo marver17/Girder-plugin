@@ -37,7 +37,8 @@ class JobAlreadyActive(Conflict):
 
 class ResultsExist(Conflict):
     """La variante ha gia' risultati per la sessione: `replace=True` li sovrascrive, `variant=` ne crea altri.
-    `extra["existing"]`: job, data e file (`modified`: cambiati a mano)."""
+    `extra["existing"]`: job, data e file (`modified`: cambiati a mano). Risultati di prima delle varianti
+    (`derivatives/<tool>/`): `existing` e' None e c'e' `extra["legacy"]`."""
 
 
 class ToolNotAvailable(GirderBidsError, AttributeError):

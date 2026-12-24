@@ -824,13 +824,12 @@ const DiademaPanel = {
 
         // prima il dry-run: dice dove vanno i risultati e cosa verrebbe sovrascritto
         restRequest({ method: 'POST', url, data: { ...params, dryRun: true }, error: null }).done(plan => {
-            const question = confirmText(plan, [plan], !!params.variant);
             // eslint-disable-next-line no-alert
-            if (question && !window.confirm(question)) {
+            if (!window.confirm(confirmText(plan, [plan], params.variant))) {
                 idle();
                 return;
             }
-            if (plan.existing) params.replace = true;
+            if (plan.existing || plan.legacy) params.replace = true;
             launch();
         }).fail(failed);
     },

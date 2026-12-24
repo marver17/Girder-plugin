@@ -22,6 +22,7 @@ from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 NAME_RE = re.compile(r"[A-Za-z0-9]{1,32}")
+NAME_HELP = "Variant name: 1-32 letters and digits (no - or _: the folder is <tool>-<name>)"
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+\S*")  # come hive_worker.runner.short_version
 
 
@@ -33,7 +34,7 @@ def short_version(raw):
 
 def validate_name(name):
     if name and not (isinstance(name, str) and NAME_RE.fullmatch(name)):
-        raise RestException("variant must be 1-32 letters and digits", 400)
+        raise RestException(NAME_HELP, 400)
 
 
 def pipeline_name(tool, kwargs):

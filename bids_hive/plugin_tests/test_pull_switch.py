@@ -522,7 +522,7 @@ def test_processing_put_for_mriqc_is_403_and_changes_nothing(
 
     resp = server.request(
         path=f"/bids_hive/{item['_id']}/processing/mriqc",
-        method="PUT", user=user, params={"data": json.dumps({"status": "running"})},
+        method="PUT", user=user, type="application/json", body=json.dumps({"status": "running"}),
     )
     assert resp.status == "403 Forbidden"
     resp = server.request(
@@ -607,7 +607,7 @@ def test_processing_put_allowed_for_inflight_celery_job(server, owner, mri_sessi
     assert _put_session_processing(server, owner, folder).status == "200 OK"
     resp = server.request(
         path=f"/bids_hive/{files['T1w'][0]['_id']}/processing/mriqc",
-        method="PUT", user=owner, params={"data": json.dumps({"status": "running"})},
+        method="PUT", user=owner, type="application/json", body=json.dumps({"status": "running"}),
     )
     assert resp.status == "200 OK"
 
@@ -622,7 +622,7 @@ def test_processing_put_forbidden_for_pull_job(server, owner, mri_session):
     assert _put_session_processing(server, owner, folder).status == "403 Forbidden"
     resp = server.request(
         path=f"/bids_hive/{files['T1w'][0]['_id']}/processing/mriqc",
-        method="PUT", user=owner, params={"data": json.dumps({"status": "running"})},
+        method="PUT", user=owner, type="application/json", body=json.dumps({"status": "running"}),
     )
     assert resp.status == "403 Forbidden"
 

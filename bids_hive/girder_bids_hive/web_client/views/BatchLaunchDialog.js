@@ -399,9 +399,8 @@ const BatchLaunchDialog = View.extend({
 
         post({ ...payload, dryRun: true }).done((plan) => {
             const existing = plan.targets.filter(t => t.code === 'results_exist');
-            const question = confirmText(plan, existing, !!params.variant);
             // eslint-disable-next-line no-alert
-            if (question && !window.confirm(question)) {
+            if (!window.confirm(confirmText(plan, plan.targets, params.variant))) {
                 idle();
                 return;
             }

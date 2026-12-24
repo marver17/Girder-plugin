@@ -8,6 +8,7 @@ import logging
 import os
 import re
 
+import cherrypy
 from bson import ObjectId
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
@@ -908,7 +909,18 @@ def _session_parts(kwargs):
     return (f"sub-{pl}_ses-{sl}",) if kwargs.get("tree") else (f"sub-{pl}", f"ses-{sl}")
 
 
-def _plan_run(folder, tool_id, kwargs, root_id):
+def _legacy_results(folder, tool_id, named):
+    """Sessione completata prima delle varianti (derivatives/<tool>/), con nome di variante vuoto; altrimenti None."""
+    state = (folder.get("diadema") or {}).get(tool_id) or {}
+    if named or state.get("status") != "completed" or state.get("variant"):
+        return None
+    job_id = state.get("job_id")
+    job = Job().load(job_id, force=True, exc=False) if job_id and ObjectId.is_valid(job_id) else None
+    updated = (job or {}).get("updated")
+    return {"jobId": job_id, "finished": updated.isoformat() if updated else None, "folder": f"derivatives/{tool_id}"}
+
+
+def _plan_run(folder, tool_id, kwargs, root_id, named):
     """Dove va il run e cosa sostituisce (lancio, dry-run, batch): nessuna scrittura."""
     _, root, root_type = _derivatives_root({"diademaDerivativesRootId": root_id}, folder)
     pipeline = variants.pipeline_name(tool_id, kwargs)
@@ -920,6 +932,10 @@ def _plan_run(folder, tool_id, kwargs, root_id):
         "rootId": str(root["_id"]),
         "rootName": root.get("name", ""),
         "parameters": kwargs["variant_params"],
+        # quello che il run usa davvero, anche cio' che non definisce la variante (timeout, thread)
+        "effective": {**{k: v for k, v in kwargs["requested"].items() if k == "modality"},
+                      **(kwargs.get("params") or {}), "timeout": kwargs["timeout"]},
+        "legacy": _legacy_results(folder, tool_id, named),
         "existing": variants.existing_results(root, root_type, pipeline, _session_parts(kwargs)),
     }
 
@@ -934,6 +950,29 @@ def _processing_forbidden(folder, tool_id):
     job = Job().load(job_id, force=True, exc=False) if job_id and ObjectId.is_valid(job_id) else None
     return not job or job.get("handler") == HANDLER or job["status"] in (
         JobStatus.SUCCESS, JobStatus.ERROR, JobStatus.CANCELED)
+
+
+_JSON_BODY_ERROR = "Request body must be JSON (Content-Type: application/json)"
+_FORM_BODY_ERROR = ("Request body not read by this route, which takes its parameters in the query string or as "
+                    "application/x-www-form-urlencoded: nothing was done")
+# leggono il corpo da se': file grezzi, e il claim dei worker (lo valida `_claim_body`)
+_OWN_BODY = {"uploadDerivative", "uploadFile", "claimJob"}
+
+
+def _check_request_body(handler, params):
+    """400 se la route ignorerebbe il corpo: un `dryRun` non letto farebbe partire un job vero."""
+    headers = cherrypy.request.headers
+    if handler.__name__ in _OWN_BODY or (
+            headers.get("Content-Length", "0") == "0" and not headers.get("Transfer-Encoding")):
+        return
+    content_type = headers.get("Content-Type", "").split(";")[0].strip().lower()
+    if any(p["in"] == "body" for p in handler.description.params):
+        # solo il Content-Type: il corpo si legge dopo il controllo di accesso (autoDescribeRoute da' 400 se non e' JSON)
+        if content_type != "application/json":
+            raise RestException(_JSON_BODY_ERROR)
+    # JSON spedito come form (default di `curl -d`): cherrypy ne fa un nome di parametro, ignorato
+    elif content_type != "application/x-www-form-urlencoded" or any(k.lstrip().startswith(("{", "[")) for k in params):
+        raise RestException(_FORM_BODY_ERROR)
 
 
 def _claim_session(folder, tool_id, force):
@@ -1515,6 +1554,11 @@ def _is_foreign_job(job, folder):
 
 
 class DiademaResource(Resource):
+    def handleRoute(self, method, path, params):
+        if method.upper() in ("POST", "PUT"):
+            _check_request_body(self._matchRoute(method.lower(), path)[1], params)
+        return super().handleRoute(method, path, params)
+
     def __init__(self):
         super().__init__()
         self.resourceName = "bids_hive"
@@ -2061,13 +2105,19 @@ class DiademaResource(Resource):
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
         warning = _check_pull_root(current_user, folder, run_params)
         task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, current_user)
-        plan = _plan_run(folder, toolId, task_kwargs, derivativesRootId or None)
+        plan = _plan_run(folder, toolId, task_kwargs, derivativesRootId or None, variant)
         if dryRun:
             return {"dryRun": True, **plan, **({"warnings": [warning]} if warning else {})}
         if plan["existing"] and not replace:
             raise RestException(variants.replace_message(plan["folder"].split("/")[1], plan["existing"]), 409,
                                 extra={"code": "results_exist", "existing": plan["existing"],
                                        "variant": plan["variant"], "folder": plan["folder"]})
+        if plan["legacy"] and not replace:
+            raise RestException(
+                f"Results from before variants already exist in {plan['legacy']['folder']}: run with a variant "
+                "name, or send replace=true to run anyway.", 409,
+                extra={"code": "results_exist", "existing": None, "legacy": plan["legacy"],
+                       "variant": plan["variant"], "folder": plan["folder"]})
 
         # ── Controllo double-run: claim atomico dello stato 'queued' ──────────
         claimed, current_status = _claim_session(folder, toolId, force)
@@ -2453,7 +2503,7 @@ class DiademaResource(Resource):
         skip_completed = bool(body.get("skipCompleted", True))
         replace, dry_run = body.get("replace") is True, body.get("dryRun") is True
 
-        results, warnings, variant, parameters, exists = [], [], None, None, False
+        results, warnings, variant, parameters, exists, effective = [], [], None, None, False, None
         for raw in raw_targets:
             folder_id = raw.get("folderId") if isinstance(raw, dict) else raw
             entry = {
@@ -2496,7 +2546,8 @@ class DiademaResource(Resource):
                 if warning and warning not in warnings:
                     warnings.append(warning)
                 task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, user)
-                plan = _plan_run(folder, toolId, task_kwargs, run_params.get("derivativesRootId") or None)
+                plan = _plan_run(folder, toolId, task_kwargs, run_params.get("derivativesRootId") or None,
+                                 run_params.get("variant"))
             except RestException as exc:
                 entry["message"] = exc.message
                 continue
@@ -2510,6 +2561,9 @@ class DiademaResource(Resource):
 
             variant = entry["variant"] = plan["variant"]
             parameters, exists = plan["parameters"], exists or plan["variantExists"]
+            effective = plan["effective"]
+            if plan["legacy"]:
+                entry["legacy"] = plan["legacy"]
             entry["folder"], entry["existing"] = plan["folder"], plan["existing"]
             state = (folder.get("diadema") or {}).get(toolId) or {}
             # si salta solo se questa variante ha gia' i risultati della sessione
@@ -2569,7 +2623,7 @@ class DiademaResource(Resource):
         if dry_run:
             return {
                 "dryRun": True, "tool": toolId, "variant": variant, "targets": results,
-                "parameters": parameters, "variantExists": exists,
+                "parameters": parameters, "effective": effective, "variantExists": exists,
                 "wouldQueue": sum(e["dispatch"] == "would_queue" for e in results),
                 "wouldSkip": sum(e["dispatch"] == DISPATCH_SKIPPED for e in results),
                 "replaces": sum(e["dispatch"] == "would_queue" and bool(e.get("existing")) for e in results),

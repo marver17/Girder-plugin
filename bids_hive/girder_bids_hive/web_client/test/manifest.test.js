@@ -158,14 +158,39 @@ test('replaceText: niente risultati, niente domanda; altrimenti job, data ed edi
     assert.match(text, /2 file\(s\).*may be lost/);
 });
 
-test('confirmText: con un nome si mostrano sempre i parametri effettivi', () => {
-    const plan = { variant: 'mine', variantExists: true, parameters: { level: 'low', flags: ['-a', '-b'] } };
-    assert.equal(confirmText(plan, [plan], false), null);
-    const text = confirmText(plan, [plan], true);
-    assert.match(text, /Variant mine \(existing\)/);
-    assert.match(text, /level: low\n {2}flags: -a -b/);
-    assert.match(confirmText(plan, [{ folder: 'derivatives/t-mine', existing: { modified: 0, jobs: [] } }], false),
-        /derivatives\/t-mine[\s\S]*Overwrite them/);
+test('confirmText: sempre, con cartella, nome, parametri effettivi e cosa si sostituisce', () => {
+    const plan = { variant: '44136fa3', variantExists: false, folder: 'derivatives/t-44136fa3', existing: null,
+        legacy: null, effective: { level: 'low', flags: ['-a', '-b'], timeout: 1800 } };
+    const fresh = confirmText(plan, [plan], '');
+    assert.match(fresh, /Destination: derivatives\/t-44136fa3\nVariant: automatic \(from parameters\)/);
+    assert.match(fresh, /level: low\n {2}flags: -a -b\n {2}timeout: 1800/);
+    assert.match(fresh, /Run\?$/);
+    const named = { ...plan, variant: 'mine', variantExists: true, folder: 'derivatives/t-mine',
+        existing: { modified: 2, jobs: [{ jobId: 'j1', date: '2026-12-01T10:00:00' }] } };
+    const over = confirmText(named, [named], 'mine');
+    assert.match(over, /Variant: mine \(existing\)/);
+    assert.match(over, /job j1[\s\S]*2 file\(s\).*may be lost[\s\S]*Overwrite them\?$/);
+    const old = { ...plan, legacy: { jobId: 'j0', finished: '2026-11-02T08:00:00', folder: 'derivatives/t' } };
+    assert.match(confirmText(old, [old], ''), /derivatives\/t \(job j0, 2026-11-02\)[\s\S]*Run anyway\?$/);
+});
+
+test("confirmText nel batch: quante partono, quante no e perche'", () => {
+    const skipped = Array.from({ length: 12 }, (_, i) => ({ dispatch: 'skipped', path: `sub-${i}/ses-1`,
+        message: 'already completed (skipCompleted)' }));
+    const plan = { variant: 'v', effective: { level: 'low' }, wouldQueue: 1, wouldSkip: 14 };
+    const text = confirmText(plan, [
+        { dispatch: 'would_queue', folder: 'derivatives/t-v', path: 'sub-a/ses-1' },
+        { dispatch: 'skipped', code: 'results_exist', folder: 'derivatives/t-v', path: 'sub-b/ses-1',
+            existing: { modified: 0, jobs: [] } },
+        { dispatch: 'skipped', activeJobId: 'j9', message: 'job already running (status: queued, job j9)',
+            path: 'sub-c/ses-1' },
+        ...skipped,
+    ], 'v');
+    assert.match(text, /Destination: derivatives\/t-v/);
+    assert.match(text, /Sessions to run: 2, skipped: 13/);
+    assert.match(text, /already completed \(skipCompleted\) \(12\): sub-0\/ses-1.*\+2 more/);
+    assert.match(text, /job already running \(1\): sub-c\/ses-1/);
+    assert.match(text, /Overwrite them\?$/);
 });
 
 test('variantFormValues e launchParams: il form precompilato manda tutti i parametri', () => {

@@ -7,6 +7,13 @@
 #   2. cd ../../  &&  bash build-frontend.sh  (o manualmente npm run build)
 # ═══════════════════════════════════════════════════════════════════
 
+# Log dei container ruotati: senza limite il json-file cresce senza fine (mongod in dev arrivava a ~10 GB)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 # ── Variabili di build per YAML anchors ─────────────────────────────────────
 x-celery-env: &celery-env
   CELERY_BROKER_URL: "amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672//"
@@ -38,6 +45,7 @@ services:
   # ── Infrastruttura ──────────────────────────────────────────────────────────
 
   mongodb:
+    logging: *logging
     image: mongo:7.0
     container_name: diadema-test-mongodb
     networks: [diadema-test-net]
@@ -54,6 +62,7 @@ services:
       start_period: 10s
 
   redis:
+    logging: *logging
     image: redis:7-alpine
     container_name: diadema-test-redis
     networks: [diadema-test-net]
@@ -66,6 +75,7 @@ services:
       start_period: 5s
 
   rabbitmq:
+    logging: *logging
     image: rabbitmq:3-management-alpine
     container_name: diadema-test-rabbitmq
     networks: [diadema-test-net]
@@ -104,6 +114,7 @@ services:
   # ── Girder server ───────────────────────────────────────────────────────────
 
   girder:
+    logging: *logging
     build:
       context: ../../
       dockerfile: Dockerfile
@@ -159,6 +170,7 @@ services:
   #    interne di Girder 5 su DB/assetstore: per questo monta l'assetstore)
 
   celery-worker:
+    logging: *logging
     image: girder:testing
     container_name: diadema-test-celery-worker
     networks: [diadema-test-net]
@@ -181,6 +193,7 @@ services:
   # DIADEMA_WORKER_SECRET (.env), `docker compose up -d diadema-pull-worker`, poi Test e Approve dei manifest.
 
   diadema-pull-worker:
+    logging: *logging
     build:
       context: ../../
       dockerfile: hive-worker/mriqc.Dockerfile

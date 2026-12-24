@@ -3,8 +3,16 @@
 #
 #   GIRDER_API_URL=https://girder.example.org/api/v1 WORKER_SECRET=... \
 #       docker compose -f deploy/remote-worker/compose.pull.yml up -d --build
+# Log dei container ruotati: senza limite il json-file cresce senza fine (mongod in dev arrivava a ~10 GB)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   hive-mriqc-pull:
+    logging: *logging
     build:
       context: ../..
       dockerfile: hive-worker/mriqc.Dockerfile

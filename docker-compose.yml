@@ -15,6 +15,12 @@ services:
       nofile:
         soft: 64000
         hard: 64000
+    # i plugin_tests creano e cancellano un DB per test: senza limite il log di mongod arrivava a ~10 GB
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     ports:
       - "127.0.0.1:27017:27017" # solo localhost in produzione

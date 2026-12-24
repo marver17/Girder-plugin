@@ -6,6 +6,13 @@
 #   1. cp .env.example .env  (e personalizza i valori)
 # ═══════════════════════════════════════════════════════════════════
 
+# Log dei container ruotati: senza limite il json-file cresce senza fine (mongod in dev arrivava a ~10 GB)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-celery-env: &celery-env
   CELERY_BROKER_URL: "amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672//"
   CELERY_RESULT_BACKEND: "mongodb://mongodb:27017/${MONGO_DB:-girder}"
@@ -45,6 +52,7 @@ services:
   # ── Infrastruttura ──────────────────────────────────────────────────────────
 
   mongodb:
+    logging: *logging
     image: mongo:7.0
     container_name: diadema-full-mongodb
     networks: [diadema-full-net]
@@ -61,6 +69,7 @@ services:
       start_period: 10s
 
   redis:
+    logging: *logging
     image: redis:7-alpine
     container_name: diadema-full-redis
     networks: [diadema-full-net]
@@ -73,6 +82,7 @@ services:
       start_period: 5s
 
   rabbitmq:
+    logging: *logging
     image: rabbitmq:3-management-alpine
     container_name: diadema-full-rabbitmq
     networks: [diadema-full-net]
@@ -168,6 +178,7 @@ services:
   # ── Girder server ───────────────────────────────────────────────────────────
 
   girder:
+    logging: *logging
     build:
       context: ../../
       dockerfile: Dockerfile
@@ -220,6 +231,7 @@ services:
   # ── Nginx reverse proxy ─────────────────────────────────────────────────────
 
   nginx:
+    logging: *logging
     image: nginx:1.27-alpine
     container_name: diadema-full-nginx
     networks: [diadema-full-net]
@@ -240,6 +252,7 @@ services:
   #    su DB/assetstore: per questo monta l'assetstore) ─────────────────────────
 
   celery-worker:
+    logging: *logging
     image: diadema-girder:latest
     container_name: diadema-full-celery-worker
     networks: [diadema-full-net]
@@ -262,6 +275,7 @@ services:
   # DIADEMA_WORKER_SECRET (.env), `docker compose up -d diadema-pull-worker`, poi Test e Approve dei manifest.
 
   diadema-pull-worker:
+    logging: *logging
     build:
       context: ../../
       dockerfile: hive-worker/mriqc.Dockerfile

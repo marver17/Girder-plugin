@@ -6,6 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- QC review mode (`#nifti/review?set=&case=`): the cases of a BIDS Hive QC set, one at a time, with an outcome panel
+  (1/2/3 pass/fail/review, reasons, note, Save with Ctrl+Enter), file names and the radiological convention always
+  visible, the outcome locked until the required layers are loaded, flicker of the overlays (F), Space/Z for the
+  next/previous case. Other images, subjects, drag and drop and LUT items cannot be opened while reviewing. The data
+  come from a source registered by another plugin (`registerReviewSource`).
+
 ### Changed
 - Layer viewer: one **Open image** dialog (key O, or the button in the layer panel or in the side-by-side toolbar)
   replaces the subject pickers and the "Add layer" menus of the panels. In the side-by-side view it offers

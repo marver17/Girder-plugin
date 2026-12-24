@@ -65,8 +65,12 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Funzione | Stato | Note per il porting |
 |---|---|---|
 | Preset "QC recon-all" in un clic (T1, brainmask, aparc+aseg, superfici) | pianificato | Preset dichiarati dal manifest (widget `layers`), disegnati dal viewer |
-| Pannello QC: pass / fail / review, nota facoltativa, storico | pianificato | Valutazione cieca: il rater vede solo i propri esiti; PI e delegati vedono consenso e `conflict` |
-| Modalità rassegna `#nifti/review`: coda da batch o coorte, prefetch di 2 sessioni, cambio soggetto sul posto, mosaico di triage | pianificato | Tasti 1/2/3 salvano e avanzano, Z annulla, spazio passa da mosaico a piani; obiettivo < 300 ms a soggetto |
+| Insiemi QC (`#bids_hive/qc`, voce "QC" del menu): elenco (nome, stato, casi, non visibili, miei esiti), Start review sul primo caso da fare | fatto (v1) | `GET bids_hive/qc`, `GET qc/:id`, `GET qc/:id/cases`; i casi non leggibili spariscono (solo il conteggio `hidden`) |
+| Creazione da regola BIDS: dataset, suffisso base, overlay (suffisso, pipeline, entità, ruolo), nome, motivi extra; Preview obbligatoria prima di Create | fatto (v1) | `POST bids_hive/qc` con `dryRun`; mancanti e ambigui elencati col motivo, mai indovinati; max 2000 casi |
+| Gestione del creatore: valutatori (login), Close set con conferma in pagina | fatto (v1) | `PUT qc/:id/raters`, `PUT qc/:id/close`; chiusura irreversibile; la lista attuale dei valutatori non è ancora restituita |
+| Pannello QC: pass / fail / review, motivi multipli (fail ne richiede uno), nota, Save (Ctrl+Invio) per nota e motivi, storico | fatto (v1) | `POST qc/:id/case/:caseId/outcome` con `revision` (409 se i file sono cambiati: Reload case che conserva la nota); insieme chiuso 400; cieca: il valutatore vede solo i propri esiti finché l'insieme è aperto, il creatore tutti |
+| Modalità rassegna `#nifti/review?set=&case=`: caso n di N, nomi file e convenzione radiologica visibili, esito bloccato finché gli strati obbligatori non sono caricati, flicker A/B (F) | fatto (v1) | Tasti 1/2/3 salvano senza avanzare, spazio successivo, Z precedente; niente altri file, soggetti, drag and drop né LUT; dati da una sorgente registrata da bids_hive nel registry (`registerReviewSource`) |
+| Rassegna: prefetch, superfici, report, export CSV e `derivatives/qc/`, insiemi da TSV e da batch, preset dal manifest, mosaico di triage | pianificato | Passi S2-S5 e V2 del QC v1 |
 
 ## Etichette e LUT personalizzata
 

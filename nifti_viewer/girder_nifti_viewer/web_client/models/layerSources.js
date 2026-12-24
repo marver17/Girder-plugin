@@ -266,16 +266,17 @@ async function inheritedSidecar(chain, tsvName) {
 
 /**
  * Contesto, volume e tabella di un item, per uno strato. Lancia se non si carica (file mancante, permessi, rete).
+ * `cacheTag` (la revisione del caso in revisione, vuoto altrove) entra nella chiave della cache dei volumi.
  * Il tsv dei nomi si legge solo per le segmentazioni BIDS (`*_dseg`): una richiesta in meno per gli altri.
  * `tsvError` dice perche' il tsv non si e' letto (file presente ma illeggibile), altrimenti null.
  */
-export async function loadLayer(itemId) {
+export async function loadLayer(itemId, cacheTag = '') {
     const context = await itemContext(itemId);
     const file = await volumeFile(itemId);
     if (!file) {
         throw new Error('no NIfTI/MGZ file in the item');
     }
-    const volume = await loadVolume(file);
+    const volume = await loadVolume(file, cacheTag);
     const { text: tsv, error: tsvError } = /_dseg\./.test(file.name)
         ? await inheritedSidecar(context.chain, sidecarTsvName(file.name)) : { text: null, error: null };
     return { id: itemId, context, file, volume, tsv, tsvError };

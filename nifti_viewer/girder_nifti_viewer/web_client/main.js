@@ -12,9 +12,11 @@ import router from '@girder/core/router';
 
 import NiftiView from './views/NiftiView';
 import LayerView from './views/LayerView';
+import ReviewView from './views/ReviewView';
 import PanelGridView from './views/PanelGridView';
 import { VOLUME_RE, compareRoute, parseCompareItems, parseViewState } from './utils/layers';
 import { panelsFromParams } from './utils/panels';
+import { parseReviewParams } from './utils/review';
 import ParseNiftiItemTemplate from './templates/parseNiftiItem.pug';
 
 wrap(ItemView, 'render', function (render) {
@@ -66,6 +68,11 @@ router.route('nifti/compare', 'niftiCompare', (params) => {
         itemIds: parseCompareItems(params.items),
         viewState: parseViewState(params),
     });
+});
+
+// `#nifti/review?set=&case=`: revisione QC di un caso; i dati li dà la sorgente registrata (vedi registerReviewSource)
+router.route('nifti/review', 'niftiReview', (params) => {
+    events.trigger('g:navigateTo', ReviewView, parseReviewParams(params));
 });
 
 ItemView.prototype.events['click .g-nifti-parse-item'] = function () {
@@ -121,6 +128,28 @@ SearchFieldWidget.addMode(
 class NiftiWidgetRegistry {
     constructor() {
         this.widgets = new Map();
+        this.reviewSource = null;
+    }
+
+    /**
+     * Sorgente della revisione QC, tutte Promise: `cases(setId)` -> [{id, order, myOutcome, sub?, ses?}];
+     * `case(setId, caseId)` -> {id, order, sub, ses, unit, revision, setStatus ('open'|'closed'), layers: [{role, itemId,
+     * name, contour, opacity, optional}], reasons?: [{id, label}], outcomes?, myOutcome}; `save(setId, caseId, body)` con
+     * body {outcome, reasons, note, revision} -> myOutcome. La registra bids_hive; il viewer non fa REST verso bids_hive.
+     * Un errore si rifiuta con {status, message}: 409 = i file del caso sono cambiati (revision), 400 = insieme chiuso;
+     * la vista mostra il message del server.
+     */
+    registerReviewSource(source) {
+        if (!source || !['cases', 'case', 'save'].every((key) => typeof source[key] === 'function')) {
+            throw new Error('Review source must have cases, case and save functions');
+        }
+        this.reviewSource = source;
+        console.log('[NIfTI Viewer] Registered review source');
+    }
+
+    /** La sorgente della revisione, o null se nessun plugin l'ha registrata. */
+    getReviewSource() {
+        return this.reviewSource;
     }
     
     /**

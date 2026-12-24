@@ -73,6 +73,10 @@ class DiademaPlugin(GirderPlugin):
         from . import cohort  # ricerca coorte ed export (F3 ridotta)
 
         cohort.bind_routes(resource)
+
+        from . import qc  # revisione QC v1
+
+        qc.bind_routes(resource)
         info["apiRoot"].bids_hive = resource
         # vecchio percorso (prima del nome BIDS Hive): lo usano worker e immagini gia' distribuiti.
         # shortcut: alias senza scadenza, da togliere quando nessun worker chiama piu' /diadema_pipeline

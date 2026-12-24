@@ -22,6 +22,7 @@ import DiademaResultsWidget from './views/ResultsWidget';
 import BatchPanel        from './views/BatchPanel';
 import { uiConfig as _uiConfig, modeFor, makeCollapsible } from './views/panelMode';
 import { loadToolManifests } from './views/tools/index';
+import { reviewSource } from './views/qcApi';
 
 // i pannelli si montano dopo i manifest approvati: form e widget nascono gia' da quelli
 const uiConfig = () => loadToolManifests().then(() => _uiConfig());
@@ -241,13 +242,16 @@ function _findSessionAncestor(folderId, levels = 3) {
     return checkFolder(folderId, levels).catch(() => ({ sessionId: null, sessionName: null }));
 }
 
-// voce di menu per la pagina coorte (serve un utente: la ricerca non e' anonima)
+// voci di menu per coorte e QC (servono un utente: ricerca e revisione non sono anonime)
 wrap(GlobalNavView, 'render', function (render) {
     render.call(this);
     if (getCurrentUser()) {
         this.$('.g-global-nav').append(`<li class="g-global-nav-li">
             <a class="g-nav-link" g-target="bids_hive/cohort" g-name="Cohort" href="#bids_hive/cohort">
             <i class="icon-search"></i><span>Cohort</span></a></li>`);
+        this.$('.g-global-nav').append(`<li class="g-global-nav-li">
+            <a class="g-nav-link" g-target="bids_hive/qc" g-name="QC" href="#bids_hive/qc">
+            <i class="icon-ok"></i><span>QC</span></a></li>`);
     }
     return this;
 });
@@ -268,14 +272,21 @@ function _registerWidget(registry) {
     console.log('[bids_hive] Widget registered with nifti_viewer');
 }
 
+// La sorgente della revisione QC: il viewer legge casi ed esiti da qui, senza REST propria
+function _registerReviewSource(registry) {
+    registry.registerReviewSource(reviewSource);
+}
+
 // Caso A: nifti_viewer già caricato
 const _existingRegistry = window.GirderPlugins?.NiftiWidgetRegistry;
 if (window.GirderPlugins?._niftiWidgetRegistryReady && _existingRegistry) {
     _registerWidget(_existingRegistry);
+    _registerReviewSource(_existingRegistry);
 } else {
     // Caso B: nifti_viewer caricato dopo questo plugin
     events.on('nifti_viewer:widgets:register', ({ registry }) => {
         _registerWidget(registry);
+        _registerReviewSource(registry);
     });
 }
 

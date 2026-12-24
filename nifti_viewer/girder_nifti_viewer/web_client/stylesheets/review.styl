@@ -1,0 +1,65 @@
+// Revisione QC: il pannello esiti e i comandi del viewer a strati che in revisione non servono.
+
+.g-review
+  margin-bottom 10px
+
+.g-review-head
+  display flex
+  align-items center
+  justify-content space-between
+  gap 8px
+  margin-bottom 6px
+
+.g-review-layers-title
+  font-size 13px
+  margin 6px 0 2px
+
+.g-review-layers
+  list-style none
+  padding 0
+  margin 0 0 6px
+  font-size 12px
+  li
+    padding 2px 0
+    word-break break-all
+
+.g-review-role
+  display inline-block
+  min-width 60px
+  font-weight 600
+
+.g-review-flicker
+  margin-bottom 6px
+
+.g-review-outcomes, .g-review-reasons
+  margin 8px 0
+  border 0
+  legend
+    font-size 13px
+    margin-bottom 4px
+
+.g-review-reason-list
+  display flex
+  flex-wrap wrap
+  gap 2px 12px
+  label
+    font-weight normal
+
+.g-review-note-label
+  display block
+  font-weight normal
+  width 100%
+
+.g-review-note
+  resize vertical
+  margin-top 2px
+
+.g-review-saved
+  font-size 12px
+  min-height 1.5em
+  margin 6px 0
+
+// in revisione l'insieme dei casi non si cambia dal viewer: niente selettori, apertura, superfici, riordino o rimozione
+.g-review-mode
+  .g-side, .g-open-image, .g-subject-picker, .g-nifti-surfaces, .g-up, .g-down, .g-remove, .g-lut-choose
+    display none

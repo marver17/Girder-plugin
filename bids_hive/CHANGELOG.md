@@ -6,6 +6,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### QC review sets (v1)
+- **Added:** generic human quality control. A review set is a list of cases (a base image plus overlays for one
+  subject and session), created from a BIDS rule on a dataset (base suffix, overlays by suffix, pipeline, entities):
+  missing or ambiguous overlays are listed, never guessed. Routes under `/bids_hive/qc` (create with `dryRun`, list,
+  cases, case, outcome, raters, close, delete); READ on every file is checked again on each read, unreadable cases
+  disappear (only their number is returned). Outcomes are pass/fail/review with reasons and a note, appended to a
+  history and tied to the files seen (`revision`: 409 if they changed). Blind review: a rater sees only their own
+  outcomes while the set is open; the creator sees all of them. A closed set cannot be reopened.
+- **Added:** "QC" page in the navigation: list of the sets, creation with a mandatory preview, raters and closing for
+  the creator. It registers the review source used by the nifti_viewer review mode.
+
 ### Access rights and research disclaimer
 - **Changed:** session runs and batches need READ on the session and WRITE on the derivatives (the deepest existing
   folder of `<root>/derivatives/<tool>-<variant>/`), no longer WRITE on the raw session. The `diadema.<tool>` status

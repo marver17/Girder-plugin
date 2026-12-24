@@ -1,0 +1,34 @@
+//- Pannello esiti della revisione QC (ReviewView): posizione, esito, motivi, nota, poi strati con i nomi dei file.
+//- Il contenuto variabile lo riempie ReviewView con .text(): nessun dato entra come HTML.
+.g-review
+  .g-review-head
+    strong.g-review-position(aria-live="polite") Case
+    .btn-group.btn-group-sm
+      button.g-review-prev.btn.btn-default(type="button", aria-keyshortcuts="Z", title="Previous case (Z)") Previous (Z)
+      button.g-review-next.btn.btn-default(type="button", aria-keyshortcuts="Space", title="Next case (Space)") Next (Space)
+  p.g-review-ids.text-muted(style="display:none")
+  p.g-review-lock.alert.alert-warning(role="status", style="display:none")
+  fieldset.g-review-outcomes
+    legend Outcome
+    .btn-group
+      button.g-review-outcome.btn.btn-default(type="button", data-outcome="pass", aria-keyshortcuts="1") 1 Pass
+      button.g-review-outcome.btn.btn-default(type="button", data-outcome="fail", aria-keyshortcuts="2") 2 Fail
+      button.g-review-outcome.btn.btn-default(type="button", data-outcome="review", aria-keyshortcuts="3") 3 Review
+  fieldset.g-review-reasons
+    legend Reasons (at least one for a fail)
+    .g-review-reason-list
+  label.g-review-note-label
+    | Note (optional)
+    textarea.g-review-note.form-control(rows="2", aria-label="Note for this case")
+  button.g-review-save.btn.btn-sm.btn-primary(type="button", aria-keyshortcuts="Control+Enter") Save (Ctrl+Enter)
+  p.g-review-saved(role="status")
+  .g-review-error.alert.alert-danger(role="alert", style="display:none")
+    p.g-review-error-text
+    button.g-review-reload.btn.btn-sm.btn-warning(type="button", style="display:none") Reload case (keeps your note)
+  h5.g-review-layers-title Layers (file names)
+  ul.g-review-layers
+  ul.g-review-others(aria-label="Outcomes of other raters, read only")
+  p.g-review-convention.text-muted
+    | Radiological convention: the patient's right is on the left of the image.
+  .g-review-flicker
+    button.g-review-flip.btn.btn-sm.btn-default(type="button", aria-pressed="false", aria-keyshortcuts="F", title="Hide the overlays, then show them again (F)") Flicker overlays (F)

@@ -41,10 +41,10 @@ async function download(fileId) {
     return response.arrayBuffer();
 }
 
-/** NVImage del file. */
-export function loadVolume({ _id: fileId, name: fileName, size = 0 }) {
+/** NVImage del file. `tag` (vuoto di default) separa i caricamenti della revisione: vedi loadLayer. */
+export function loadVolume({ _id: fileId, name: fileName, size = 0 }, tag = '') {
     // la dimensione nella chiave: un PUT /file/:id/contents cambia il contenuto ma non l'id
-    return remember(`${fileId}:${size}`, async () => {
+    return remember(`${fileId}:${size}${tag ? `:${tag}` : ''}`, async () => {
         const start = performance.now();
         const buffer = await download(fileId);
         const downloaded = performance.now();

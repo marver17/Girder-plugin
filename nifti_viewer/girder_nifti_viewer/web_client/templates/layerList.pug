@@ -1,0 +1,39 @@
+each layer, i in layers
+  li.g-layer(data-index=i)
+    .g-layer-title
+      label
+        input.g-visible(type="checkbox", checked=layer.visible)
+        |  #{layer.name}
+      small #{layer.path}
+      .btn-group.btn-group-xs.g-layer-buttons
+        button.g-up.btn.btn-default(type="button", title="Move up", aria-label="Move up", disabled=i === 0)
+          i.icon-up-open
+        button.g-down.btn.btn-default(type="button", title="Move down (bottom is the base)", aria-label="Move down", disabled=i === layers.length - 1)
+          i.icon-down-open
+        button.g-remove.btn.btn-default(type="button", title="Remove layer", aria-label="Remove layer", disabled=layers.length === 1)
+          i.icon-cancel
+    label.g-row
+      span Opacity
+      input.g-opacity(type="range", min=0, max=1, step=0.05, value=layer.opacity)
+    label.g-row
+      span Type
+      select.g-kind.form-control.input-sm
+        each text, value in kinds
+          option(value=value, selected=value === layer.kind) #{text}
+    if layer.kind !== 'image'
+      label.g-row
+        span Outline
+        input.g-outline(type="checkbox", checked=layer.outline)
+    else
+      label.g-row
+        span Colormap
+        select.g-colormap.form-control.input-sm
+          each name in colormaps
+            option(value=name, selected=name === layer.colormap) #{name}
+      .g-row
+        label
+          | Window
+          input.g-window.form-control.input-sm(type="number", step="any", value=layer.window)
+        label
+          | Level
+          input.g-level.form-control.input-sm(type="number", step="any", value=layer.level)

@@ -140,6 +140,26 @@ If a file is not automatically processed:
 3. Enter your query (e.g., "T1", "MPRAGE", "Siemens")
 4. Results will appear in real-time
 
+### Layer viewer
+
+Use **Add layer** in the NIfTI viewer of an item (or **Open in layer viewer** for `.mgz` items), or open
+`#nifti/compare?items=<itemId>,<itemId>` (first item is the base, at most 8). Volumes offered are those of
+the same folder, BIDS session and `derivatives/*/` folders that the current user can read.
+Controls on the canvas:
+
+| Input | Action |
+|---|---|
+| Left click / drag | Move the cursor |
+| Wheel | Scroll slices |
+| Right drag | Pan (zoom with the toolbar buttons) |
+| Shift + drag, or middle drag | Window (horizontal) and level (vertical) of the base image |
+| Arrow keys | Move the cursor in the plane under the pointer |
+| PageUp / PageDown | Next / previous slice of that plane |
+
+"Go to" takes `x y z` in mm (RAS) or voxel indices of the base file. The address bar keeps view, cursor
+and per-layer display settings (item ids only, no patient data), so it can be shared.
+`constants/FreeSurferColorLUT.json` is extracted from FreeSurfer's `FreeSurferColorLUT.txt`.
+
 ## REST API
 
 ### `POST /api/v1/item/{id}/parseNifti`

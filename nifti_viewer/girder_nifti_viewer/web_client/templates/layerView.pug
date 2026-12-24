@@ -1,0 +1,39 @@
+.g-nifti-layers
+  .g-item-info-header
+    i.icon-doc-text
+    |  Layer viewer
+  p.g-nifti-layers-disclaimer.alert.alert-warning(style="display:none") research results, not a diagnosis
+  .g-nifti-layers-warnings(role="alert")
+  .g-nifti-layers-main
+    .g-nifti-layers-stage
+      .g-nifti-layers-toolbar
+        .btn-group.btn-group-sm(role="group", aria-label="View")
+          button.g-view.btn.btn-default.active(type="button", data-view="3") 4 views
+          button.g-view.btn.btn-default(type="button", data-view="0") Axial
+          button.g-view.btn.btn-default(type="button", data-view="1") Coronal
+          button.g-view.btn.btn-default(type="button", data-view="2") Sagittal
+          button.g-view.btn.btn-default(type="button", data-view="4") 3D
+        .btn-group.btn-group-sm
+          button.g-zoom.btn.btn-default(type="button", data-zoom="1.2", title="Zoom in", aria-label="Zoom in")
+            i.icon-zoom-in
+          button.g-zoom.btn.btn-default(type="button", data-zoom="0.8", title="Zoom out", aria-label="Zoom out")
+            i.icon-zoom-out
+          button.g-zoom.btn.btn-default(type="button", data-zoom="0", title="Reset zoom", aria-label="Reset zoom")
+            i.icon-search
+        form.g-goto.form-inline
+          input.g-goto-value.form-control.input-sm(type="text", placeholder="x y z", aria-label="Go to coordinates")
+          select.g-goto-unit.form-control.input-sm(aria-label="Coordinate system")
+            option(value="mm") mm
+            option(value="voxel") voxel
+          button.btn.btn-sm.btn-default(type="submit") Go to
+      .g-nifti-layers-cursor(aria-live="polite")
+      .g-nifti-layers-canvas(title="Shift+drag: window/level. Arrows: move cursor. PageUp/PageDown: slices.")
+        canvas(aria-label="Volume viewer")
+    .g-nifti-layers-panel
+      .g-nifti-layers-add.input-group.input-group-sm
+        select.g-candidates.form-control(aria-label="Add layer", disabled)
+          option(value="") Searching volumes…
+        span.input-group-btn
+          button.g-add.btn.btn-primary(type="button", disabled) Add layer
+      p.g-nifti-layers-status(role="status")
+      ul.g-layer-list

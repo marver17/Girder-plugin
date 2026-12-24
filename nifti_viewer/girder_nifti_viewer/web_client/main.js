@@ -1,3 +1,4 @@
+import $ from 'jquery';
 import { getCurrentUser } from '@girder/core/auth';
 import { AccessType } from '@girder/core/constants';
 import events from '@girder/core/events';
@@ -7,7 +8,11 @@ import { wrap } from '@girder/core/utilities/PluginUtils';
 import ItemView from '@girder/core/views/body/ItemView';
 import SearchFieldWidget from '@girder/core/views/widgets/SearchFieldWidget';
 
+import router from '@girder/core/router';
+
 import NiftiView from './views/NiftiView';
+import LayerView from './views/LayerView';
+import { VOLUME_RE, compareRoute, parseCompareItems, parseViewState } from './utils/layers';
 import ParseNiftiItemTemplate from './templates/parseNiftiItem.pug';
 
 wrap(ItemView, 'render', function (render) {
@@ -36,9 +41,23 @@ wrap(ItemView, 'render', function (render) {
             this._niftiViewer
                 .render()
                 .$el.insertAfter(this.$('.g-item-info'));
+        } else if (VOLUME_RE.test(this.model.get('name'))) {
+            // volumi senza metadati NIfTI (es. .mgz di FreeSurfer): solo il viewer a strati
+            $('<a class="btn btn-sm btn-default g-nifti-open-layers">')
+                .attr('href', `#${compareRoute([this.model.id])}`)
+                .text('Open in layer viewer')
+                .insertAfter(this.$('.g-item-info'));
         }
     });
     return render.call(this);
+});
+
+// `#nifti/compare?items=id1,id2`: nell'URL solo id di item, i permessi li applica il server
+router.route('nifti/compare', 'niftiCompare', (params) => {
+    events.trigger('g:navigateTo', LayerView, {
+        itemIds: parseCompareItems(params.items),
+        viewState: parseViewState(params),
+    });
 });
 
 ItemView.prototype.events['click .g-nifti-parse-item'] = function () {

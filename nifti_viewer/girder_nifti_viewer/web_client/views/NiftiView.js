@@ -3,6 +3,7 @@ import { restRequest } from '@girder/core/rest';
 import events from '@girder/core/events';
 
 import { esc, errorAlertHtml } from '../utils/html';
+import { compareRoute } from '../utils/layers';
 import NiftiFileModel from '../models/NiftiFileModel';
 import NiftiSliceImageWidget from './NiftiSliceImageWidget';
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
@@ -208,7 +209,8 @@ const NiftiView = View.extend({
 
         this.$el.html(NiftiItemTemplate({
             files: files,
-            nifti: this.niftiInfo
+            nifti: this.niftiInfo,
+            compareHref: `#${compareRoute([this.item.id])}`
         }));
 
         // Initialize metadata widget

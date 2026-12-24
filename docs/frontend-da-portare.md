@@ -1,0 +1,194 @@
+# Front end da portare: inventario delle funzioni per componente
+
+I web client attuali dei plugin (`nifti_viewer`, `bids_hive`, `bids_import`, `oauth2`) sono il banco di prova. Quando si
+passerà al front-end definitivo, **ogni funzione di questo elenco va riportata così com'è**, con lo stesso
+comportamento, gli stessi tasti, gli stessi messaggi e le stesse route REST. Le decisioni sono in `docs/piano-alfa.md`
+(registro §7 e sezioni F1-F4, I1-I6, D1-D5). Aggiornare questo file a ogni funzione aggiunta o cambiata.
+
+Stato: **fatto** = committato (in HEAD); **in corso** = non committato o in lavorazione; **pianificato** = deciso, non scritto.
+Regole comuni a tutti i componenti: ogni valore nel DOM passa da escape; errori mostrati con il `message` del server;
+negli URL solo id, mai nomi; testi dell'interfaccia in inglese.
+
+# nifti_viewer: viewer a strati
+
+Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
+
+## Visualizzazione
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Base + strati sovrapposti (colormap, opacità, window/level numerico) | fatto | Limite deciso: 4 pannelli, 16 strati (oggi `MAX_LAYERS` = 8) |
+| Window/level con Shift+trascina | fatto | |
+| Vista singola o 4 viste 2x2 stile ITK-SNAP (`multiplanarLayout` GRID) | fatto | Ordine ITK-SNAP ancora da allineare (assiale in alto a sinistra, sagittale in alto a destra, 3D in basso a sinistra, coronale in basso a destra) |
+| Lettura del voxel del file (affine inversa, non la griglia della base) e "outside" | fatto | Verificata su griglie oblique, permutate, non cubiche |
+| Vai a voxel o mm | fatto | Accetta numeri separati da virgole |
+| Stato completo nell'URL (strati, colormap, W/L, vista, cursore) | fatto | Solo id e parametri di visualizzazione, mai nomi. Zoom e pan non salvati |
+| Preset FreeSurfer (T1/norm/brain W/L; brainmask hot 40%) | fatto | |
+| LUT FreeSurfer per aseg/aparc; nomi e colori da `*_dseg.tsv` BIDS | fatto | Il nome dell'etichetta compare nella lettura |
+| Contorno per strato | fatto, bug in corso | Label int32/float32 (aparc+aseg) vanno convertite a 16 bit, anche per il riempimento |
+| Flicker dello strato con V; tasti C, I | fatto | |
+| Cache dei volumi con LRU | fatto, in corso | Il tetto deve contare la memoria decodificata (~1,5 GB), non i byte compressi |
+| Indicatore "frame 1/N" per i 4D | in corso | |
+| Refresh al massimo una volta per frame; caricamento degli strati in parallelo | in corso | Misure: slider con 8 strati 211 ms, apertura da URL 5,8 s |
+| Doppio clic per ingrandire un riquadro; 3D disattivabile; zoom sul cursore | in corso | |
+| Mirino nascondibile (tasto); interpolazione nearest/linear | in corso | |
+| Schede degli strati comprimibili, pannello con scorrimento, riquadro letture che cresce | in corso | |
+| Tasto per accendere/spegnere lo strato in cima (prima/dopo) | in corso | |
+| URL non riscritto se uno strato non si carica | in corso | Il link deve restare ricaricabile dopo aver ottenuto l'accesso |
+| Avviso di rendering software (SwiftShader, llvmpipe) e superfici spente di default | pianificato | Senza GPU NiiVue è inutilizzabile; rilevante per VDI senza GPU |
+| Legenda delle etichette presenti e LUT personalizzata | pianificato | Vedi sotto |
+
+## Navigazione fra soggetti (#41)
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Selettore del soggetto con ricerca (anche oltre la prima pagina) e menu delle sessioni | in corso | Etichette `sub-*` pseudonime; cambio solo con Invio o scelta da elenco |
+| Precedente/successivo nell'ordine delle cartelle del dataset, tasti P/N | in corso | `e.key`, non `e.code` |
+| Rimappatura degli strati sul nuovo soggetto (sub/ses, FreeSurfer piatto, varianti `<tool>-<variante>`) | in corso | Strati mancanti elencati in un avviso |
+| Indietro del browser riporta al soggetto precedente con i suoi strati | in corso | |
+| Strati richiesti ricordati: uno strato assente in una sessione non si perde, torna appena un soggetto successivo lo ha | pianificato | Decisione dell'utente 2026-12-24; serve alla rassegna QC |
+| Cursore relativo fra soggetti con avviso; in mm solo per lo stesso soggetto o uno `space-` comune | deciso | |
+| Vista affiancata (pannelli con immagini diverse e cursore comune) | pianificato | Passi 4-7 di #41; un NVImage per pannello con `Object.create(vol)` + `hdr` proprio |
+
+## Superfici FreeSurfer
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| `lh/rh.white` gialle e `lh/rh.pial` rosse come contorno sulle fette | pianificato | `NVMesh.readMesh` + shader `Crosscut` 0,5 mm; solo con base allineata agli assi (`T1.mgz`), solo stesso sub/ses; `c_ras` da `orig.mgz` se manca nel footer; controllo del magic del file |
+
+## QC e rassegna (#42, #43)
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Preset "QC recon-all" in un clic (T1, brainmask, aparc+aseg, superfici) | pianificato | Preset dichiarati dal manifest (widget `layers`), disegnati dal viewer |
+| Pannello QC: pass / fail / review, nota facoltativa, storico | pianificato | Valutazione cieca: il rater vede solo i propri esiti; PI e delegati vedono consenso e `conflict` |
+| Modalità rassegna `#nifti/review`: coda da batch o coorte, prefetch di 2 sessioni, cambio soggetto sul posto, mosaico di triage | pianificato | Tasti 1/2/3 salvano e avanzano, Z annulla, spazio passa da mosaico a piani; obiettivo < 300 ms a soggetto |
+
+## Etichette e LUT personalizzata
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Legenda delle etichette presenti nello strato: colore, indice, nome, volume in mm³; ricerca per nome; clic sul nome = vai al centro e mostra solo quell'etichetta (secondo clic ripristina); "Show only matches" isola i risultati della ricerca (es. i due ippocampi); casella per nasconderla | pianificato | I dati ci sono già (`presentLabels`, `buildLabelLut`); visibilità per etichetta = alfa della LUT |
+| LUT personalizzata scelta da un item Girder: `*_dseg.tsv` BIDS, `FreeSurferColorLUT.txt`, descrizione etichette ITK-SNAP | pianificato | Riconoscimento del formato dal contenuto; id della LUT nell'URL (link condivisibile); priorità: LUT scelta > `dseg.tsv` accanto > FreeSurfer; editor dei colori nel viewer non previsto |
+
+# nifti_viewer: pagina dell'item
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Viewer 2D a fette sulla pagina dell'item (solo item con campo `nifti`) | fatto | Slider, prima/precedente/successiva/ultima, rotella sullo slider, play/pausa con intervallo che accelera |
+| Orientamento assiale/coronale/sagittale, contatore "Axial: n / N" | fatto | |
+| Zoom +/-, reset, auto-levels; pannello Window/Level richiudibile con slider | fatto | |
+| Tabella metadati: header NIfTI (dimensioni, voxel mm), metadati dell'item, sidecar JSON BIDS | fatto | Sidecar letto con `file/:id/download`; #30: `_loadJsonMetadata` chiamato due volte |
+| Pulsante "Add layer" verso `#nifti/compare?items=<id>` | fatto | |
+| "Open in layer viewer" per volumi senza metadati NIfTI (`.mgz`) | fatto | Riconoscimento con `VOLUME_RE` sul nome |
+| "Parse NIfTI" nel menu azioni dell'item (solo WRITE) | fatto | `POST item/:id/parseNifti`; errore = `message` del server |
+| Modalità di ricerca "NIfTI metadata search" nel campo di ricerca di Girder | fatto | `SearchFieldWidget.addMode('nifti', ['item'])` |
+| `NiftiWidgetRegistry`: slot per widget di altri plugin (id, title, component, priority, `shouldRender(item)`) | fatto | `window.GirderPlugins.NiftiWidgetRegistry` + evento `nifti_viewer:widgets:register` (plugin caricati prima o dopo); unico aggancio fra plugin, da conservare come API |
+
+# bids_hive: pannelli, lancio, risultati
+
+## Comparsa dei pannelli
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Pannello di sessione sulle cartelle `ses-*` con almeno un NIfTI | fatto | Risale fino a 3 livelli; montaggio sia da `g:hierarchy.route` sia da URL diretto (wrap di `HierarchyWidget.initialize`); un montaggio alla volta, l'ultima navigazione vince |
+| Pannello batch sulle cartelle `sub-*` e sulle radici con `dataset_description.json` | fatto | Esclusivo con quello di sessione; link "Cohort view" nell'intestazione |
+| Modo per livello (dataset, subject, session, item): open / collapsed / hidden | fatto | `GET bids_hive/widget_settings` (`diadema.panel_modes`); default open/collapsed/collapsed/hidden |
+| Pannello chiuso con riassunto dei badge nell'intestazione, clic per aprire | fatto | |
+| Comandi di lancio nascosti a chi non è abilitato | fatto | `can_launch`; testo "Running tools is restricted to users enabled by the administrator"; il permesso vero è del server |
+| Pannello dell'item NIfTI in sola lettura (badge e polling, niente lancio) | fatto | Modo `item` hidden di default |
+| Voce "Cohort" nella barra di navigazione (solo utenti loggati) | fatto | |
+
+## Lancio di sessione
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Elenco dei tool a scelta singola con badge di stato | fatto | Tool senza manifest approvato nascosti (tranne MRIQC) se la sessione non ha già un loro stato (#10) |
+| Tool da manifest approvato (`GET bids_hive/tools`), anche quelli non storici | fatto | Una richiesta per pagina; errore = definizioni statiche; i tool `level: session` solo da manifest in coda |
+| Run / Cancel / Force reset / Advanced | fatto | `POST bids_hive/session/:id/run/:tool`, `.../cancel/:tool`, `.../reset/:tool` (reset solo per job bloccato in cancelling, con conferma); Run bloccato se il tool è attivo |
+| Form dei parametri dal manifest (enum, enum multiplo, integer/float con min/max, boolean, flags) | fatto | Mai testo libero (`extraFlags` tolto se il manifest non lo dichiara); liste come JSON; Advanced chiuso = default del manifest |
+| File della sessione: caselle per MRIQC, scelta T1w/T2w (FreeSurfer) e T1w/FLAIR (LST-AI) | fatto | `GET bids_hive/session/:id/files`; obbligatori marcati con `*` |
+| Anteprima del participant label (manuale, da nome file, da cartella, fallback) | fatto | `GET bids_hive/session/:id/participant_label?hint=`; vuoto = lo risolve il server |
+| Nome della variante (campo comune a tutti i tool) | in corso | F4: alfanumerico, vuoto = impronta; con nome si mandano solo i parametri cambiati (`launchParams`); nome già usato con parametri diversi = 400 con le differenze |
+| Dry-run prima del lancio e conferma di sostituzione | in corso | `dryRun: true`; se ci sono risultati: sessioni, cartella, data e job dell'ultimo run, file modificati fuori dai job; conferma = `replace: true` |
+| Messaggi del lancio: job id e cartella dei risultati; avvisi del server come alert gialli | in corso (cartella) | Errore = `message` del server per 12 s |
+| Polling dello stato dopo il lancio e ripresa al ricaricamento | fatto | 15 s dopo il lancio, 8 s alla ripresa, max 120 giri poi "Check the Jobs panel" |
+| Stato per variante nel pannello; rinomina e cancellazione della variante | pianificato | F4 passo 2 |
+| Apertura di `#nifti/compare` dai risultati | pianificato | #33, widget `viewer` dopo F4 |
+
+## Risultati (widget nel pannello dell'item di nifti_viewer)
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Widget "BIDS Hive" nel `NiftiWidgetRegistry` (priorità 15) se l'item ha `results` di un tool | fatto | |
+| Widget `metrics` del manifest: campi con unità e formato, avviso ⚠ oltre `warn_above`/`warn_below`, "Lower/Higher is better", altre metriche in "All metrics" | fatto | Insieme chiuso di widget: `metrics`, `files` |
+| Widget `files`: link alle pagine Girder dei derivati per suffisso (report HTML MRIQC, `.stats` e log recon-all, maschere e TSV LST-AI) | fatto | Mai aperti inline; i log si vedono solo come file (`.log` solo FreeSurfer) |
+| Viste scritte a mano per i risultati vecchi (Celery, senza `metrics`) | fatto | Da portare solo finché esistono quei risultati |
+| Dicitura "Research results, not a diagnosis" per LST-AI | fatto (parziale) | Presente nella vista vecchia e in coorte, assente nel widget `metrics` del manifest LST-AI |
+| Stato esteso per tool (Completed, Running, Error...) | fatto | Vocabolario unico in `status.js` |
+
+## Batch
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Riepilogo per tool: completate, in corso, da fare | fatto | `GET bids_hive/batch/targets?folderId&toolId`, solo tool lanciabili (#28) |
+| Dialogo di lancio in 2 passi: sessioni, poi parametri | fatto | Filtro per soggetto/sessione, "hide completed", seleziona tutto, Shift per intervalli; sessioni attive non selezionabili |
+| Parametri come nel pannello di sessione, senza scelta dei file per sessione | fatto | "Skip sessions already completed" (default sì), "Force a re-run" |
+| Variante e dry-run con conferma di sostituzione anche nel batch | in corso | Nel batch le sessioni con risultati si saltano senza `replace` |
+| Esito del lancio: in coda, saltate, fallite (riepilogo che resta nel dialogo) | fatto | `POST bids_hive/batch/run/:tool` (JSON); tetto `_MAX_BATCH_TARGETS` dal server (`max_targets`) |
+| Monitor del batch: barra, conteggi per stato, tabella soggetto/sessione/stato/avanzamento | fatto | `GET bids_hive/batch/:id/status` ogni 6 s, backoff fino a 30 s, 404 = batch sparito; riagganciato dopo il reload (`localStorage` `diadema.batch.<rootId>`) |
+| Cancel all del batch con conferma | fatto | `POST bids_hive/batch/:id/cancel`; "N jobs cancelled (M not active)" |
+| Batch su più dataset | pianificato | #26, dopo F4 |
+
+## Coorte (`#bids_hive/cohort[/:rootId]`)
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Filtri: dataset, soggetti, sessioni, datatype, suffix, sex, group, handedness, stato per tool | fatto | `GET bids_hive/cohort/datasets` per il menu (#25, in corso lato server); filtri con ritardo di 400 ms |
+| Intervalli numerici (età, IQM MRIQC, lesioni LST-AI) in "Numeric ranges" | fatto | Colonne come `_NUMERIC` del server (#27, duplicato); età 90 = 90+ |
+| Filtri nell'URL (ricarica, segnalibro, indietro) | fatto | `router.navigate(..., {replace: true})`, solo filtri e id |
+| Tabella paginata (50 righe), ordinamento per colonna, link a immagine e sessione | fatto | Colonne primarie a 1280 px, "Show all columns" per metriche, entità, percorso e `variant_<tool>` (#29) |
+| Colonne LST-AI marcate "research" e dicitura "Research results, not a diagnosis" | fatto | |
+| Export CSV e TSV dei filtri correnti | fatto | `GET bids_hive/cohort/export?format=` (streaming) |
+| Coorti salvate: salva con nome, elenco, riapri, elimina con conferma | fatto | `POST|GET bids_hive/cohort/saved`, `DELETE .../saved/:id`; riapertura con `cohortId` (accessi ricontrollati); "Do not use patient data in the name" |
+| Coorte salvata come query condivisa col gruppo | pianificato | #38 |
+| Lancio dalla coorte ("Review launch…") nel dialogo batch con le sessioni preselezionate | fatto | Un solo dataset per batch; immagini fuori da `ses-` escluse; sessioni attive fuori dal conteggio; oltre `max_targets` = "Narrow the filters"; monitor sotto la tabella |
+| Colonna e filtro QC `qc_<tool>` | pianificato | #42 (valore chiuso, mai note) |
+
+## Amministrazione (Admin → Plugins → BIDS Hive → Configure)
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Widget dei risultati: tool mostrati e campi MRIQC/FreeSurfer | fatto | `diadema.widget_enabled`, `widget_fields_*`; con un manifest approvato i campi li decide il manifest |
+| Modo dei pannelli per livello | fatto | |
+| Utenti abilitati al lancio (ricerca per login, aggiungi, togli) | fatto | Lista vuota = chiunque abbia WRITE sulla sessione; admin sempre |
+| Worker: nome, modo push/pull, URL, tool, abilitato, secret | fatto | `GET|PUT bids_hive/settings`; secret generato al salvataggio e mostrato per la copia; rigenerare + salvare per revocare; `http` solo per host interni |
+| Test del worker: stato o ultimo contatto (pull, automatico), versione, tool | fatto | `POST bids_hive/workers/test` |
+| Manifest offerti: versione, comando, digest; Approve se nuovo o cambiato | fatto | `POST bids_hive/workers/manifest/approve` (name, tool, digest); senza approvazione FreeSurfer/LST-AI non si lanciano, MRIQC usa il task interno |
+
+# bids_import: upload e scheda del dataset
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Pulsante "BIDS" e voce "Upload BIDS dataset here" nelle cartelle e collection con WRITE | fatto | Nascosto dentro un dataset indicizzato (sì in `derivatives/`), antenati dal breadcrumb |
+| Scelta della cartella del dataset e anteprima (soggetti, sessioni, datatype, file, dimensione) | fatto | `webkitdirectory`; file di sistema e nascosti esclusi; avvisi senza `dataset_description.json` o `sub-*`; niente drag and drop né zip |
+| Nome del dataset alla destinazione, modificabile | fatto | Controllato dal server |
+| Upload nello staging con avanzamento, Stop e Retry dal byte ricevuto | fatto | `POST bids_import/staging`, `FileModel` di Girder; un file alla volta, chunk ≥ 5 MB; chiudere la finestra ferma l'upload |
+| Ripresa di uno staging non pubblicato della stessa cartella e destinazione | fatto | File con stesso nome e dimensione saltati; casella per ricominciare |
+| Controllo della struttura come avvisi raggruppati per codice | fatto | `GET bids_import/staging/:id/check`; non bloccano |
+| Validazione bids-validator facoltativa nella finestra | fatto | Pulsante solo se il manifest `bids-validator` è approvato; `POST bids_import/dataset/:id/validate`; mai bloccante: saltarla = non premere |
+| "Publish dataset" (promozione) e apertura del dataset | fatto | `POST bids_import/staging/:id/promote`; 403 se il sottoalbero ha cartelle che l'utente non amministra |
+| Defacing opzionale | pianificato | I6, strumento da scegliere (pydeface o mri_deface); nessuna traccia nella UI |
+| Scheda del dataset sopra la cartella radice indicizzata: tipo, versione BIDS, metadati, link solo http(s)/DOI | fatto | `GET bids_import/dataset/:id`; sopra i pannelli di bids_hive |
+| Partecipanti come barre, mediana/IQR | fatto | Solo aggregati (D5) |
+| Derivati in `derivatives/` (prime 100 cartelle) e "Derived from" nei derivati | fatto | |
+| README e CHANGES come testo semplice | fatto | Oltre 256 KB o item con più file: solo link |
+| Generated by, Source datasets | fatto | |
+| Sezione Validation: stato, errori/avvisi, primi codici, Validate / Validate again / Cancel | fatto | `GET .../validation`, `POST .../validate[/cancel]`; aggiornamento ogni 5 s durante la validazione; solo con WRITE e validatore approvato |
+| "Re-read files" (riindicizza) | fatto | `POST bids_import/dataset/:id/index`, solo WRITE |
+
+# oauth2
+
+| Funzione | Stato | Note per il porting |
+|---|---|---|
+| Pulsanti dei provider in login e registrazione, token da `?girderToken=` salvato e tolto dall'URL; pagina di configurazione admin | fatto | Provider intoccati per decisione dell'utente |

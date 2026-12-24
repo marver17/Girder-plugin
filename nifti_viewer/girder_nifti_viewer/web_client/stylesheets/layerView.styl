@@ -10,6 +10,10 @@
 .g-nifti-layers-stage
   flex 1 1 560px
   min-width 0
+  display flex
+  flex-direction column
+  height s('calc(100vh - 170px)')
+  min-height 520px
 
 .g-nifti-layers-toolbar
   display flex
@@ -23,15 +27,17 @@
     font-weight normal
 
 .g-nifti-layers-canvas
-  height s('calc(100vh - 340px)')
-  min-height 360px
+  flex 1 1 0
+  min-height 320px
   background #000
 
 .g-nifti-layers-cursor
   font-family monospace
   font-size 12px
   white-space pre-wrap
-  height 5.6em
+  line-height 1.5
+  flex 0 0 auto
+  max-height 12em
   overflow-y auto
 
 .g-nifti-layers-panel
@@ -40,6 +46,9 @@
 .g-layer-list
   list-style none
   padding 0
+  max-height s('calc(100vh - 230px)')
+  min-height 300px
+  overflow-y auto
 
 .g-layer
   border 1px solid #ddd
@@ -71,3 +80,12 @@
       align-items center
       margin 0
       font-weight normal
+
+.g-subject-picker
+  .g-session
+    margin-top 4px
+
+  .g-subject-status
+    margin 2px 0 6px
+    min-height 1.4em
+    font-size 12px

@@ -155,6 +155,28 @@ Controls on the canvas:
 | Shift + drag, or middle drag | Window (horizontal) and level (vertical) of the base image |
 | Arrow keys | Move the cursor in the plane under the pointer |
 | PageUp / PageDown | Next / previous slice of that plane |
+| N / P | Next / previous session or subject |
+| C | Show / hide the crosshair |
+| I | Linear / nearest-neighbour interpolation |
+| V | Show / hide the top layer (before/after comparison) |
+| Double click | Enlarge a view of the grid, again to go back |
+
+Letter keys follow the keyboard layout and are ignored while typing in a field. The toolbar can also remove
+the 3D render from the grid; zoom buttons keep the point under the crosshair still. Layer cards can be
+collapsed; 4D volumes have a frame selector (`frame 1/N`, kept in the URL).
+
+**Use the finest volume as the base** (bottom of the list): overlays are resampled on the base grid.
+If a layer of a shared link cannot be loaded (e.g. no access), the address is left untouched so that the
+link still works once access is granted.
+
+Inside a BIDS dataset the **subject selector** (search by part of the `sub-*` label, session menu,
+previous/next buttons) opens the same layers in another session: subjects and sessions follow the dataset folder
+order, and layers are matched by BIDS name (same path and file name apart from `sub-`/`ses-`, so tool variants
+stay distinct). Layers without a counterpart are listed in a notice and remembered: they come back, in their
+place and with their settings, as soon as a later subject has them (kept in the page's memory, not in the URL,
+so a reload forgets them). View, colormap, kind, opacity, visibility
+and outline are kept; window/level is recomputed; the cursor is kept only between files with the same
+`space-`. The browser Back button returns to the previous subject.
 
 "Go to" takes `x y z` in mm (RAS) or voxel indices of the base file. The address bar keeps view, cursor
 and per-layer display settings (item ids only, no patient data), so it can be shared.

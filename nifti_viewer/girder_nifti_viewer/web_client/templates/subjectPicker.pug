@@ -1,0 +1,11 @@
+form.g-subject-form
+  .input-group.input-group-sm
+    span.input-group-btn
+      button.g-prev.btn.btn-default(type="button", title="Previous (P)", aria-label="Previous session") &lsaquo;
+    input.g-subject.form-control(type="text", list="g-subject-list", value=sub, autocomplete="off",
+      aria-label="Subject (type to search)", placeholder="Search subject")
+    span.input-group-btn
+      button.g-next.btn.btn-default(type="button", title="Next (N)", aria-label="Next session") &rsaquo;
+  datalist#g-subject-list
+  select.g-session.form-control.input-sm(aria-label="Session", style="display:none")
+  p.g-subject-status.text-muted(role="status")

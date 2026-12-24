@@ -2,11 +2,11 @@ import { NVImage } from '@niivue/niivue';
 import events from '@girder/core/events';
 import { getApiRoot } from '@girder/core/rest';
 
-import { VOLUME_RE } from '../utils/layers';
+import { VOLUME_RE, decodedBytes, trimLru } from '../utils/layers';
 
 // Cache dei volumi gia' scaricati e decodificati, per tutta la sessione della pagina (LRU), con un tetto
-// sulla dimensione dei file (i volumi decodificati occupano di piu'): un BOLD 4D vale molti T1.
-const MAX_BYTES = 512 * 1024 * 1024;
+// sulla memoria decodificata (molte volte la dimensione del .nii.gz): un BOLD 4D vale molti T1.
+const MAX_BYTES = 1.5 * 1024 * 1024 * 1024;
 const cache = new Map(); // chiave -> {promise, size}
 
 // login e logout emettono `g:login`: i volumi di un utente non restano per il successivo
@@ -36,15 +36,12 @@ export function loadVolume({ _id: fileId, name: fileName, size = 0 }) {
             `decode ${Math.round(performance.now() - downloaded)} ms`);
         return image;
     })();
-    cache.set(key, { promise, size });
-    promise.catch(() => cache.delete(key));
-    let total = [...cache.values()].reduce((sum, v) => sum + v.size, 0);
-    for (const [k, v] of cache) {
-        if (total <= MAX_BYTES || k === key) {
-            break;
-        }
-        cache.delete(k); // i volumi gia' mostrati restano vivi negli strati: si perde solo la copia in cache
-        total -= v.size;
-    }
+    const entry = { promise, size: 0 }; // il peso si conosce solo a decodifica finita
+    cache.set(key, entry);
+    promise.then((image) => {
+        entry.size = decodedBytes(image.img);
+        // i volumi gia' mostrati restano vivi negli strati: si perde solo la copia in cache
+        trimLru(cache, MAX_BYTES, key);
+    }, () => cache.delete(key));
     return promise;
 }

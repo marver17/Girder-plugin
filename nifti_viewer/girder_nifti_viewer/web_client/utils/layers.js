@@ -87,7 +87,7 @@ export function compareRoute(itemIds, state) {
     let route = `nifti/compare?items=${itemIds.join(',')}`;
     if (state) {
         const layers = state.layers.map((l) => [l.colormap, l.window, l.level, l.opacity, l.kind,
-            Number(l.outline), Number(l.visible)].join(','));
+            Number(l.outline), Number(l.visible), ...(l.frame ? [l.frame] : [])].join(','));
         route += `&view=${state.view}${state.at ? `&at=${state.at.join(',')}` : ''}&layers=${layers.join('~')}`;
     }
     return route;
@@ -103,7 +103,7 @@ export function parseTriple(text) {
 export function parseViewState(params) {
     const number = (v) => (v === undefined || v === '' ? NaN : Number(v));
     const layers = (params.layers ? String(params.layers).split('~') : []).slice(0, MAX_LAYERS).map((text) => {
-        const [colormap, window, level, opacity, kind, outline, visible] = text.split(',');
+        const [colormap, window, level, opacity, kind, outline, visible, frame] = text.split(',');
         const layer = { outline: outline === '1', visible: visible !== '0' };
         if (COLORMAPS.includes(colormap)) {
             layer.colormap = colormap;
@@ -119,6 +119,9 @@ export function parseViewState(params) {
         }
         if (Object.hasOwn(KINDS, kind)) {
             layer.kind = kind;
+        }
+        if (Number.isInteger(number(frame)) && number(frame) > 0) {
+            layer.frame = number(frame); // il limite superiore dipende dal volume
         }
         return layer;
     });
@@ -218,4 +221,182 @@ export function boxesOverlap(a, b) {
 export function bidsEntities(names) {
     const find = (re) => names.map((n) => re.exec(n)?.[1]).find(Boolean) || null;
     return { sub: find(/(?:^|_)(sub-[A-Za-z0-9]+)/), ses: find(/(?:^|_)(ses-[A-Za-z0-9]+)/) };
+}
+
+/** Chiave BIDS di un volume senza le etichette di soggetto e sessione, uguale fra sessioni diverse. */
+function bidsKey({ path, name }, { sub, ses }) {
+    let key = `${path}/${name}`;
+    if (ses) {
+        key = key.replace(new RegExp(`[_/]${ses}(?![A-Za-z0-9])`, 'g'), '');
+    }
+    return key.replace(new RegExp(`${sub}(?![A-Za-z0-9])`, 'g'), 'sub-*');
+}
+
+/**
+ * Id degli strati corrispondenti nella sessione `to`, o null. `layers` e `candidates` sono {id, path, name}
+ * con `path` relativo alla radice del dataset; `from`/`to` sono {sub, ses}. Uno strato senza `sub-` resta.
+ */
+export function remapLayers(layers, from, to, candidates) {
+    const byKey = new Map();
+    for (const c of candidates) {
+        const key = bidsKey(c, to);
+        if (!byKey.has(key)) {
+            byKey.set(key, c.id);
+        }
+    }
+    return layers.map((l) => (/(^|[/_])sub-/.test(`${l.path}/${l.name}`) ? byKey.get(bidsKey(l, from)) || null : l.id));
+}
+
+/** Vero solo se i due nomi dichiarano lo stesso `space-`: allora i mm sono confrontabili. */
+export function sharedSpace(a, b) {
+    const space = (name) => /(?:^|_)space-([A-Za-z0-9]+)/.exec(name)?.[1];
+    return !!space(a) && space(a) === space(b);
+}
+
+const SUBJECT_DIR = /^sub-[A-Za-z0-9]+$/;
+
+/**
+ * Dataset BIDS della catena di cartelle (dalla piu' vicina): {root: dove stanno i `sub-*`, derivatives, base:
+ * genitore di `derivatives`}. `childNamed(cartella, nome)` -> [cartella] o []. Non si risale oltre.
+ */
+export async function findDataset(chain, childNamed) {
+    const inDerivatives = chain.findIndex((c) => c.name === 'derivatives');
+    const none = { root: null, derivatives: null, base: null };
+    if (inDerivatives >= 0) {
+        const base = chain[inDerivatives + 1];
+        if (!base) {
+            return none;
+        }
+        const [raw] = await childNamed(base, 'rawdata');
+        const [derivatives] = await childNamed(base, 'derivatives');
+        return { root: raw || base, derivatives: derivatives || null, base };
+    }
+    const subject = chain.findIndex((c) => SUBJECT_DIR.test(c.name));
+    const root = subject >= 0 ? chain[subject + 1] : null;
+    if (!root) {
+        return none;
+    }
+    let base = root;
+    let [derivatives] = await childNamed(root, 'derivatives');
+    const parent = chain[subject + 2];
+    if (!derivatives && root.name === 'rawdata' && parent) {
+        [derivatives] = await childNamed(parent, 'derivatives');
+        base = derivatives ? parent : root;
+    }
+    return { root, derivatives: derivatives || null, base };
+}
+
+/** Percorso della cartella dell'item dentro il dataset; fuori dal dataset, la catena intera. */
+export function relPath(chain, { root, base }) {
+    const end = chain.findIndex((c) => c._id === root?._id || c._id === base?._id);
+    return chain.slice(0, end < 0 ? chain.length : end).map((c) => c.name).reverse().join('/');
+}
+
+/**
+ * Valori di un volume di etichette come Int16/Uint16 (il contorno di NiiVue non funziona con int32 e float),
+ * o null se non sono interi che stanno in 16 bit.
+ */
+export function toLabel16(img, slope = 1, inter = 0) {
+    let min = 0;
+    let max = 0;
+    for (const raw of img) {
+        const value = raw * (slope || 1) + (inter || 0);
+        if (!Number.isInteger(value)) {
+            return null;
+        }
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+    }
+    let Type = null;
+    if (min >= -32768 && max <= 32767) {
+        Type = Int16Array;
+    } else if (min >= 0 && max <= 65535) {
+        Type = Uint16Array;
+    }
+    if (!Type) {
+        return null;
+    }
+    // ciclo esplicito: `TypedArray.from` con funzione costa secondi su volumi da 16 M di voxel
+    const out = new Type(img.length);
+    for (let i = 0; i < img.length; i++) {
+        out[i] = img[i] * (slope || 1) + (inter || 0);
+    }
+    return out;
+}
+
+/** Lettera (minuscola) di una scorciatoia, o null se l'evento e' digitazione o una combinazione. */
+export function shortcutKey(e) {
+    const { tagName, type } = e.target;
+    const typing = /^(SELECT|TEXTAREA)$/.test(tagName)
+        || (tagName === 'INPUT' && !/^(checkbox|radio|range|button)$/.test(type));
+    return typing || e.ctrlKey || e.metaKey || e.altKey || e.repeat ? null : e.key.toLowerCase();
+}
+
+/** Memoria di un volume decodificato; almeno 2 byte per voxel, per l'eventuale copia delle etichette. */
+export function decodedBytes(img) {
+    return img.length * Math.max(img.BYTES_PER_ELEMENT, 2);
+}
+
+/** Toglie dalla Map (ordinata dal meno recente) le voci {size} oltre `maxBytes`, mai `keep`. */
+export function trimLru(cache, maxBytes, keep) {
+    let total = [...cache.values()].reduce((sum, v) => sum + v.size, 0);
+    for (const [key, { size }] of cache) {
+        if (total <= maxBytes) {
+            break;
+        }
+        if (key !== keep && size) {
+            cache.delete(key);
+            total -= size;
+        }
+    }
+}
+
+/**
+ * Cambio di sessione che ricorda gli strati richiesti: `present` (dal basso in alto, {id, name, path, state})
+ * sono quelli a video, `missing` quelli gia' persi per strada ({..., from, index}). Ritorna {kept, missing}.
+ */
+export function switchLayers(present, missing, from, to, candidates) {
+    const wanted = present.map((l) => ({ ...l, from }));
+    for (const lost of missing) {
+        wanted.splice(lost.index, 0, lost);
+    }
+    const result = { kept: [], missing: [] };
+    wanted.forEach((entry, index) => {
+        const [id] = remapLayers([entry], entry.from, to, candidates);
+        // oltre MAX_LAYERS lo strato resta fra i mancanti: torna quando c'e' posto, invece di sparire troncato
+        if (id && !result.kept.some((k) => k.id === id) && result.kept.length < MAX_LAYERS) {
+            result.kept.push({ ...entry, id });
+        } else {
+            result.missing.push({ ...entry, index });
+        }
+    });
+    return result;
+}
+
+/**
+ * Aggiunge piu' volumi a NiiVue senza ridisegnare a ogni aggiunta (lo fa poi il chiamante). Uno strato che
+ * fa lanciare `addVolume` resta fuori e va a `onError`. Ritorna gli strati aggiunti, nell'ordine dato.
+ */
+export function addVolumes(nv, entries, build, onError) {
+    const added = [];
+    nv.updateGLVolume = () => {};
+    try {
+        for (const entry of entries) {
+            let layer = null;
+            try {
+                layer = build(entry);
+                nv.addVolume(layer.volume);
+                added.push(layer);
+            } catch (e) {
+                const at = nv.volumes.indexOf(layer?.volume);
+                if (at >= 0) {
+                    nv.volumes.splice(at, 1);
+                }
+                onError(entry, e);
+            }
+        }
+    } finally {
+        delete nv.updateGLVolume;
+    }
+    return added;
 }

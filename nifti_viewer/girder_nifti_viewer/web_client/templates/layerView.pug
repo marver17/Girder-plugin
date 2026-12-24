@@ -4,6 +4,7 @@
     |  Layer viewer
   p.g-nifti-layers-disclaimer.alert.alert-warning(style="display:none") research results, not a diagnosis
   .g-nifti-layers-warnings(role="alert")
+  .g-nifti-layers-notice.alert.alert-info(role="status", style="display:none")
   .g-nifti-layers-main
     .g-nifti-layers-stage
       .g-nifti-layers-toolbar
@@ -20,6 +21,15 @@
             i.icon-zoom-out
           button.g-zoom.btn.btn-default(type="button", data-zoom="0", title="Reset zoom", aria-label="Reset zoom")
             i.icon-search
+        label.checkbox-inline
+          input.g-crosshair(type="checkbox", checked)
+          |  Crosshair (C)
+        label.checkbox-inline
+          input.g-smooth(type="checkbox", checked)
+          |  Interpolation (I)
+        label.checkbox-inline
+          input.g-render(type="checkbox", checked)
+          |  3D in grid
         form.g-goto.form-inline
           input.g-goto-value.form-control.input-sm(type="text", placeholder="x y z", aria-label="Go to coordinates")
           select.g-goto-unit.form-control.input-sm(aria-label="Coordinate system")
@@ -30,6 +40,7 @@
       .g-nifti-layers-canvas(title="Shift+drag: window/level. Arrows: move cursor. PageUp/PageDown: slices.")
         canvas(aria-label="Volume viewer")
     .g-nifti-layers-panel
+      .g-subject-picker
       .g-nifti-layers-add.input-group.input-group-sm
         select.g-candidates.form-control(aria-label="Add layer", disabled)
           option(value="") Searching volumes…

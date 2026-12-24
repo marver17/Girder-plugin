@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
     boundingBox, boxesOverlap, buildLabelLut, bidsEntities, compareRoute, moveLayer,
     parseCompareItems, parseDsegTsv, segmentationKind, sidecarTsvName,
-    fileVoxel, voxelToMm, voxelValue, parseViewState, parseTriple, freesurferPreset, keyStep, round4,
+    fileVoxel, voxelToMm, voxelValue, parseViewState, parseTriple, freesurferPreset, keyStep, round4, remapLayers, sharedSpace, findDataset, relPath, toLabel16, shortcutKey, decodedBytes, trimLru, switchLayers, addVolumes, MAX_LAYERS,
 } from '../utils/layers.js';
 
 const A = 'a'.repeat(24);
@@ -140,4 +140,171 @@ test('vai a, tasti e arrotondamento', () => {
     assert.equal(keyStep('KeyA', 0), null);
     assert.equal(round4(109.98765), 110);
     assert.equal(round4(0.000123456), 0.0001235);
+});
+
+const layer = (id, path, name) => ({ id, path, name });
+const remap = (layers, from, to, candidates) => remapLayers(layers, from, to, candidates);
+const S1 = { sub: 'sub-01', ses: 'ses-01' };
+const S2 = { sub: 'sub-02', ses: 'ses-02' };
+
+test('rimappa degli strati per nome BIDS: dati di partenza, derivati, FreeSurfer piatto e varianti', () => {
+    const layers = [
+        layer('a', 'sub-01/ses-01/anat', 'sub-01_ses-01_T1w.nii.gz'),
+        layer('b', 'derivatives/freesurfer/sub-01_ses-01/mri', 'aseg.mgz'),
+        layer('c', 'derivatives/lstai-fast/sub-01/ses-01/anat', 'sub-01_ses-01_desc-lesion_mask.nii.gz'),
+        layer('d', 'sub-01/ses-01/anat', 'sub-01_ses-01_FLAIR.nii.gz'),
+    ];
+    const candidates = [
+        layer('A', 'sub-02/ses-02/anat', 'sub-02_ses-02_T1w.nii.gz'),
+        layer('B', 'derivatives/freesurfer/sub-02_ses-02/mri', 'aseg.mgz'),
+        // altra variante del tool: non deve sostituire quella richiesta
+        layer('X', 'derivatives/lstai/sub-02/ses-02/anat', 'sub-02_ses-02_desc-lesion_mask.nii.gz'),
+        layer('C', 'derivatives/lstai-fast/sub-02/ses-02/anat', 'sub-02_ses-02_desc-lesion_mask.nii.gz'),
+    ];
+    assert.deepEqual(remap(layers, S1, S2, candidates), ['A', 'B', 'C', null]);
+});
+
+test('rimappa: sessioni presenti o assenti, confini delle etichette, strati di altri soggetti', () => {
+    const flat = [layer('a', 'sub-1/anat', 'sub-1_T1w.nii.gz')];
+    const target = [
+        layer('wrong', 'sub-20/ses-01/anat', 'sub-20_ses-01_acq-x_T1w.nii.gz'),
+        layer('A', 'sub-2/ses-01/anat', 'sub-2_ses-01_T1w.nii.gz'),
+    ];
+    assert.deepEqual(remap(flat, { sub: 'sub-1', ses: null }, { sub: 'sub-2', ses: 'ses-01' }, target), ['A']);
+    assert.deepEqual(remap([target[1]], { sub: 'sub-2', ses: 'ses-01' }, { sub: 'sub-1', ses: null }, flat), ['a']);
+    // sub-1 non e' sub-10: lo strato di un altro soggetto non si rimappa
+    assert.deepEqual(remap([layer('z', 'sub-10/anat', 'sub-10_T1w.nii.gz')], { sub: 'sub-1', ses: null },
+        { sub: 'sub-2', ses: null }, [layer('A', 'sub-2/anat', 'sub-20_T1w.nii.gz')]), [null]);
+    // un volume senza soggetto (template di gruppo) resta
+    assert.deepEqual(remap([layer('t', 'derivatives/atlas', 'MNI152.nii.gz')], S1, S2, []), ['t']);
+});
+
+test('stesso spazio di riferimento solo con lo stesso space-', () => {
+    assert.equal(sharedSpace('a_space-MNI152_T1w.nii', 'b_space-MNI152_mask.nii'), true);
+    assert.equal(sharedSpace('a_space-MNI152_T1w.nii', 'b_space-fsaverage.nii'), false);
+    assert.equal(sharedSpace('a_T1w.nii', 'b_T1w.nii'), false);
+});
+
+test('strato di un\'altra sessione dello stesso soggetto: resta mancante, non si scambia sessione', () => {
+    const other = layer('o', 'sub-01/ses-02/anat', 'sub-01_ses-02_T1w.nii.gz');
+    const candidates = [layer('A', 'sub-02/ses-01/anat', 'sub-02_ses-01_T1w.nii.gz')];
+    assert.deepEqual(remap([other], S1, { sub: 'sub-02', ses: 'ses-01' }, candidates), [null]);
+});
+
+// cartelle finte: la catena va dalla piu' vicina alla radice
+const folders = (...names) => names.map((name) => ({ _id: name, name }));
+const lookup = (tree) => async (parent, name) => ((tree[parent._id] || []).includes(name)
+    ? [{ _id: `${parent._id}/${name}`, name }] : []);
+
+test('radice del dataset: genitore di sub-*, derivati li o accanto a rawdata, mai piu su', async () => {
+    const chain = folders('anat', 'sub-01', 'ds', 'study', 'collection');
+    let got = await findDataset(chain, lookup({ ds: ['derivatives'], collection: ['derivatives'] }));
+    assert.deepEqual([got.root._id, got.derivatives._id], ['ds', 'ds/derivatives']);
+    // senza derivati non si risale fino alla collection
+    got = await findDataset(chain, lookup({ study: ['derivatives'], collection: ['derivatives'] }));
+    assert.deepEqual([got.root._id, got.derivatives], ['ds', null]);
+
+    const raw = folders('anat', 'sub-01', 'rawdata', 'study', 'collection');
+    got = await findDataset(raw, lookup({ study: ['derivatives'] }));
+    assert.deepEqual([got.root._id, got.derivatives._id], ['rawdata', 'study/derivatives']);
+    assert.equal(relPath(raw, got), 'sub-01/anat');
+
+    const derived = folders('anat', 'sub-01', 'tool', 'derivatives', 'study', 'collection');
+    got = await findDataset(derived, lookup({ study: ['derivatives', 'rawdata'] }));
+    assert.equal(got.root._id, 'study/rawdata');
+    assert.equal(relPath(derived, got), 'derivatives/tool/sub-01/anat');
+
+    assert.equal((await findDataset(folders('stuff', 'collection'), lookup({}))).root, null);
+});
+
+test('label int32/float32 convertite a 16 bit senza perdita', () => {
+    const i32 = toLabel16(Int32Array.from([0, 17, 2035]));
+    assert.ok(i32 instanceof Int16Array);
+    assert.deepEqual([...i32], [0, 17, 2035]);
+    assert.ok(toLabel16(Float32Array.from([0, 40000])) instanceof Uint16Array);
+    assert.deepEqual([...toLabel16(Float32Array.from([1, 2]), 2, 1)], [3, 5]);
+    assert.equal(toLabel16(Float32Array.from([0.5])), null);
+    assert.equal(toLabel16(Int32Array.from([70000])), null);
+    assert.equal(toLabel16(Int32Array.from([-1, 40000])), null);
+});
+
+test('scorciatoie: lettera del layout di tastiera, non in campi di testo ne con modificatori', () => {
+    const event = (key, extra) => ({ key, target: { tagName: 'CANVAS' }, ...extra });
+    assert.equal(shortcutKey(event('N')), 'n');
+    assert.equal(shortcutKey(event('c', { ctrlKey: true })), null);
+    assert.equal(shortcutKey(event('p', { repeat: true })), null);
+    assert.equal(shortcutKey(event('p', { target: { tagName: 'INPUT', type: 'text' } })), null);
+    assert.equal(shortcutKey(event('v', { target: { tagName: 'INPUT', type: 'checkbox' } })), 'v');
+});
+
+test('cache dei volumi: pesa la memoria decodificata (almeno 16 bit per voxel) e scarta i meno recenti', () => {
+    assert.equal(decodedBytes(new Float32Array(10)), 40);
+    assert.equal(decodedBytes(new Uint8Array(10)), 20); // copia a 16 bit delle etichette
+    const cache = new Map([['a', { size: 40 }], ['b', { size: 0 }], ['c', { size: 50 }], ['d', { size: 30 }]]);
+    trimLru(cache, 100, 'd');
+    assert.deepEqual([...cache.keys()], ['b', 'c', 'd']); // 'b' e' ancora in download: non libera nulla
+    trimLru(cache, 10, 'c');
+    assert.deepEqual([...cache.keys()], ['b', 'c']); // quello appena chiesto resta anche se supera il tetto
+});
+
+test('segmentazione int32 che NiiVue carica come Float64: convertita a 16 bit (riempimento e contorno)', () => {
+    const got = toLabel16(Float64Array.from([0, 2, 41, 2035]));
+    assert.ok(got instanceof Int16Array);
+    assert.deepEqual([...got], [0, 2, 41, 2035]);
+});
+
+test('strati richiesti: uno strato mancante in B torna in C, al suo posto e con le sue impostazioni', () => {
+    const at = (sub) => ({ sub, ses: null });
+    const t1 = (n) => layer(`t${n}`, `sub-${n}/anat`, `sub-${n}_T1w.nii.gz`);
+    const mask = (n) => layer(`m${n}`, `derivatives/x/sub-${n}/anat`, `sub-${n}_mask.nii.gz`);
+    const flair = (n) => layer(`f${n}`, `sub-${n}/anat`, `sub-${n}_FLAIR.nii.gz`);
+    const b = switchLayers([t1('A'), { ...mask('A'), state: { colormap: 'red' } }, flair('A')], [], at('sub-A'),
+        at('sub-B'), [t1('B'), flair('B')]);
+    assert.deepEqual(b.kept.map((k) => k.id), ['tB', 'fB']);
+    assert.deepEqual(b.missing.map((m) => [m.name, m.index]), [['sub-A_mask.nii.gz', 1]]);
+    const c = switchLayers([t1('B'), flair('B')], b.missing, at('sub-B'), at('sub-C'), [flair('C'), mask('C'), t1('C')]);
+    assert.deepEqual(c.kept.map((k) => k.id), ['tC', 'mC', 'fC']);
+    assert.deepEqual(c.kept[1].state, { colormap: 'red' });
+    assert.deepEqual(c.missing, []);
+});
+
+test('strati richiesti: con 8 strati e uno in memoria, il nono resta fra i mancanti', () => {
+    const at = (sub) => ({ sub, ses: null });
+    const nth = (n, i) => layer(`${n}${i}`, `sub-${n}/anat`, `sub-${n}_run-${i}_T1w.nii.gz`);
+    const present = Array.from({ length: MAX_LAYERS }, (_, i) => nth('B', i + 1));
+    const lost = [{ ...nth('A', 9), from: at('sub-A'), index: 0 }];
+    const c = switchLayers(present, lost, at('sub-B'), at('sub-C'),
+        Array.from({ length: MAX_LAYERS + 1 }, (_, i) => nth('C', i + 1)));
+    assert.equal(c.kept.length, MAX_LAYERS);
+    assert.equal(c.missing.length, 1);
+});
+
+test('un volume che fa lanciare addVolume non entra fra gli strati e il ridisegno viene ripristinato', () => {
+    const nv = {
+        volumes: [],
+        addVolume(v) {
+            this.volumes.push(v);
+            if (v === 'bad') {
+                throw new Error('boom');
+            }
+        },
+    };
+    Object.setPrototypeOf(nv, { updateGLVolume: () => 'redraw' });
+    const errors = [];
+    const added = addVolumes(nv, ['a', 'bad', 'c'], (v) => ({ volume: v }), (entry) => errors.push(entry));
+    assert.deepEqual(added.map((l) => l.volume), ['a', 'c']);
+    assert.deepEqual([nv.volumes, errors], [['a', 'c'], ['bad']]);
+    assert.equal(nv.updateGLVolume(), 'redraw');
+});
+
+test('frame 4D nell\'URL: andata e ritorno', () => {
+    const state = { view: 3, at: null, layers: [{ colormap: 'gray', window: 1, level: 1, opacity: 1, kind: 'image',
+        outline: false, visible: true, frame: 2 }] };
+    const params = Object.fromEntries(compareRoute([A], state).split('?')[1].split('&').map((kv) => kv.split('=')));
+    assert.deepEqual(parseViewState(params), state);
+    assert.equal(parseViewState({ layers: 'gray,1,1,1,image,0,1,-3' }).layers[0].frame, undefined);
+});
+
+test('float con sfondo NaN: non convertito', () => {
+    assert.equal(toLabel16(Float32Array.from([NaN, 1, 2])), null);
 });

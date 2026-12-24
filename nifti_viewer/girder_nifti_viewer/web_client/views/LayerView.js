@@ -1,22 +1,44 @@
 import $ from 'jquery';
 import View from '@girder/core/views/View';
+import events from '@girder/core/events';
 import router from '@girder/core/router';
 import { Niivue } from '@niivue/niivue';
 
 import FreeSurferColorLUT from '../constants/FreeSurferColorLUT.json';
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
 import { loadVolume } from '../models/volumeCache';
-import { findCandidates, itemContext, sidecarText, volumeFile } from '../models/layerSources';
 import {
-    COLORMAPS, KINDS, MAX_LAYERS, boundingBox, boxesOverlap, buildLabelLut, compareRoute, fileVoxel,
-    freesurferPreset, keyStep, moveLayer, parseDsegTsv, parseTriple, round4, segmentationKind, sidecarTsvName,
-    voxelToMm, voxelValue,
+    findCandidates, itemContext, sessionCandidates, sidecarText, volumeFile,
+} from '../models/layerSources';
+import {
+    COLORMAPS, KINDS, MAX_LAYERS, bidsEntities, boundingBox, boxesOverlap, buildLabelLut, compareRoute,
+    fileVoxel, freesurferPreset, keyStep, moveLayer, parseDsegTsv, parseTriple, relPath, round4,
+    segmentationKind, sharedSpace, shortcutKey, sidecarTsvName, switchLayers, addVolumes, toLabel16, voxelToMm,
+    voxelValue,
 } from '../utils/layers';
+import SubjectPicker from './SubjectPicker';
 import LayerViewTemplate from '../templates/layerView.pug';
 import LayerListTemplate from '../templates/layerList.pug';
 import '../stylesheets/layerView.styl';
 
 const freesurferTable = new Map(FreeSurferColorLUT.map(([id, name, r, g, b]) => [id, { name, rgb: [r, g, b] }]));
+
+/** Etichette int32/float a 16 bit, sul volume in cache: conversione senza perdita, fatta una volta. */
+function asLabel16(volume) {
+    const { hdr } = volume;
+    // 2 uint8, 4 int16, 512 uint16: gia' adatti
+    if (![2, 4, 512].includes(hdr.datatypeCode) && !volume.label16Done) {
+        volume.label16Done = true; // anche quando non si converte: niente nuova scansione a ogni ridisegno
+        const img = toLabel16(volume.img, hdr.scl_slope, hdr.scl_inter);
+        if (img) {
+            volume.img = img;
+            hdr.datatypeCode = img instanceof Int16Array ? 4 : 512;
+            hdr.numBitsPerVoxel = 16;
+            hdr.scl_slope = 1;
+            hdr.scl_inter = 0;
+        }
+    }
+}
 
 /** Valori interi presenti in un volume di etichette (calcolati una volta per volume). */
 function presentLabels(volume) {
@@ -24,13 +46,24 @@ function presentLabels(volume) {
         const slope = volume.hdr.scl_slope || 1;
         const inter = volume.hdr.scl_inter || 0;
         const values = new Set();
+        let last;
         for (const raw of volume.img) {
-            values.add(Math.round(raw * slope + inter));
+            if (raw !== last) { // i voxel vicini sono quasi sempre uguali: molto meno lavoro per il Set
+                values.add(Math.round(raw * slope + inter));
+                last = raw;
+            }
         }
         volume.presentLabels = [...values];
     }
     return volume.presentLabels;
 }
+
+// Strati richiesti che la sessione a video non ha: id degli item mostrati -> {missing, label}. Contengono nomi
+// di file, quindi restano in memoria e mai nell'URL: ricaricando la pagina si perdono.
+const remembered = new Map();
+events.on('g:login', () => remembered.clear());
+
+const itemsKey = (bottomUp) => bottomUp.map((l) => l.id).join();
 
 /**
  * Viewer a strati: `layers[0]` e' lo strato in cima, l'ultimo e' la base (griglia di riferimento).
@@ -47,8 +80,38 @@ const LayerView = View.extend({
         'click .g-zoom': function (e) {
             const factor = Number(e.currentTarget.dataset.zoom);
             const pan = this.nv.scene.pan2Dxyzmm;
-            this.nv.scene.pan2Dxyzmm = factor ? [pan[0], pan[1], pan[2], pan[3] * factor] : [0, 0, 0, 1];
+            if (factor) {
+                // stessa formula dello zoom con la rotella di NiiVue: il punto sotto il mirino resta fermo
+                const zoom = pan[3] * factor;
+                const mm = this.nv.frac2mm(this.nv.scene.crosshairPos);
+                this.nv.scene.pan2Dxyzmm = [...[0, 1, 2].map((i) => pan[i] + (pan[3] - zoom) * mm[i]), zoom];
+            } else {
+                this.nv.scene.pan2Dxyzmm = [0, 0, 0, 1];
+            }
             this.nv.drawScene();
+        },
+        'change .g-crosshair': function (e) {
+            this.nv.setCrosshairWidth(e.currentTarget.checked ? 1 : 0);
+        },
+        'change .g-smooth': function (e) {
+            this.nv.setInterpolation(!e.currentTarget.checked);
+            this.nv.drawScene();
+        },
+        'change .g-render': function (e) {
+            this.nv.opts.multiplanarShowRender = e.currentTarget.checked ? 1 : 0; // SHOW_RENDER.ALWAYS / NEVER
+            this.nv.drawScene();
+        },
+        'change .g-frame': function (e) {
+            const layer = this._layerOf(e);
+            const frame = Math.round(Number(e.currentTarget.value));
+            layer.frame = Math.min(Math.max(frame || 1, 1), layer.volume.nFrame4D) - 1;
+            this._renderList();
+            this._refresh();
+        },
+        'click .g-collapse': function (e) {
+            const layer = this._layerOf(e);
+            layer.collapsed = !layer.collapsed;
+            this._renderList();
         },
         'change .g-outline': function (e) {
             this._layerOf(e).outline = e.currentTarget.checked;
@@ -114,6 +177,10 @@ const LayerView = View.extend({
 
     render: function () {
         this.$el.html(LayerViewTemplate());
+        this.memory = remembered.get(this.itemIds.join()) || { missing: [], label: '' };
+        if (this.memory.missing.length) {
+            this._notify(`Not available for ${this.memory.label}: ${this.memory.missing.map((m) => m.name).join(', ')}`);
+        }
         this.nv = new Niivue({
             backColor: [0, 0, 0, 1],
             isRadiologicalConvention: true,
@@ -136,6 +203,8 @@ const LayerView = View.extend({
         this.nv.attachToCanvas(canvas);
         this._perLayerOutline();
         this._bindInput(canvas);
+        this._keys = (e) => this._shortcut(e);
+        document.addEventListener('keydown', this._keys, true);
         this._open();
         return this;
     },
@@ -147,15 +216,20 @@ const LayerView = View.extend({
         }
         const start = performance.now();
         this._status('Loading…');
-        // il primo item e' la base: gli altri vanno sopra, nell'ordine dell'URL
-        for (const [index, id] of this.itemIds.entries()) {
-            if (this._destroyed) {
-                return;
-            }
-            await this._addLayer(id, this.viewState.layers[index]);
-        }
+        // scaricati in parallelo; il primo item e' la base: gli altri vanno sopra, nell'ordine dell'URL
+        const loaded = await Promise.all(this.itemIds.map((id) => this._fetch(id)));
         if (this._destroyed) {
             return;
+        }
+        // un link con strati non caricati non si riscrive: resta ricaricabile quando si avra' l'accesso
+        this._keepUrl = loaded.includes(null);
+        const entries = loaded.map((data, i) => [data, this.viewState.layers[i]]).filter(([data]) => data);
+        if (this._insert(entries) < entries.length) {
+            this._keepUrl = true;
+        }
+        this._renderCandidates();
+        if (this.layers.length) {
+            this._warnOverlap(); // ora si sa se l'URL va lasciato com'e'
         }
         if (!this.layers.length) {
             this._searched = true;
@@ -167,15 +241,80 @@ const LayerView = View.extend({
             this._status(this._failed);
         }
         console.debug(`[nifti_viewer] ${this.layers.length} layer(s) opened in ${Math.round(performance.now() - start)} ms`);
+        let dataset = null;
         try {
-            this.candidates = await findCandidates(this.layers[this.layers.length - 1].context);
+            dataset = await findCandidates(this.layers[this.layers.length - 1].context);
         } catch (e) {
-            this._status('Could not list the other volumes of this session.');
+            if (!this._destroyed) {
+                this._status('Could not list the other volumes of this session.');
+            }
+        }
+        if (this._destroyed) {
+            return;
         }
         this._searched = true;
-        if (!this._destroyed) {
-            this._renderCandidates();
+        this.candidates = dataset?.candidates || [];
+        this._renderCandidates();
+        this._addPicker(dataset);
+    },
+
+    /** Selettore soggetto/sessione: solo dentro un dataset BIDS. */
+    _addPicker: function (dataset) {
+        // il soggetto corrente e' quello della base (o del primo strato che ne ha uno)
+        const current = [...this.layers].reverse()
+            .map((l) => bidsEntities([l.name, ...l.context.chain.map((c) => c.name)]))
+            .find((e) => e.sub);
+        if (!dataset?.root || !current) {
+            return;
         }
+        this.dataset = dataset;
+        this.current = current;
+        this.picker = new SubjectPicker({
+            el: this.$('.g-subject-picker'),
+            parentView: this,
+            root: dataset.root,
+            current,
+            onSelect: (target) => this._switchTo(target),
+        });
+    },
+
+    /** Stessi strati nella sessione `target` ({sub, ses}): nuovo URL, "Indietro" torna a quella attuale. */
+    _switchTo: async function (target) {
+        const bottomUp = [...this.layers].reverse();
+        const candidates = await sessionCandidates(this.dataset, target.sub, target.ses);
+        if (this._destroyed) {
+            return;
+        }
+        const present = bottomUp.map((l) => ({
+            id: l.id,
+            name: l.name,
+            path: relPath(l.context.chain, this.dataset),
+            state: {
+                colormap: l.colormap, kind: l.kind, opacity: l.opacity, visible: l.visible, outline: l.outline,
+                frame: l.frame,
+            },
+        }));
+        const { kept, missing } = switchLayers(present, this.memory.missing, this.current, target, candidates);
+        const label = [target.sub, target.ses].filter(Boolean).join(' ');
+        if (!kept.length) {
+            this._notify(`${label} has none of the displayed volumes.`);
+            return;
+        }
+        const base = bottomUp[0];
+        const newBase = candidates.find((c) => c.id === kept[0].id);
+        const route = compareRoute(kept.map((k) => k.id), {
+            view: this.nv.opts.sliceType,
+            at: newBase && sharedSpace(base.name, newBase.name) ? this._mm?.map((v) => Number(v.toFixed(2))) : null,
+            // window/level dipendono dal volume: si ricalcolano (i preset FreeSurfer tornano da soli)
+            layers: kept.map(({ state }) => state),
+        });
+        remembered.set(itemsKey(kept), { missing, label });
+        this._writeUrl(); // la voce di cronologia che si lascia deve avere lo stato attuale
+        router.navigate(route, { trigger: true });
+    },
+
+    _notify: function (text) {
+        this.$('.g-nifti-layers-notice').text(text).show();
     },
 
     /** Vista e cursore dell'URL; da qui in poi l'URL segue le modifiche. */
@@ -191,12 +330,25 @@ const LayerView = View.extend({
         this._syncUrl();
     },
 
-    _addLayer: async function (itemId, saved) {
+    _addLayer: async function (itemId) {
         if (this._destroyed || this.layers.length >= MAX_LAYERS || this.layers.some((l) => l.id === itemId)) {
             return;
         }
         this.$('.g-add').prop('disabled', true);
         this._status('Loading…');
+        const data = await this._fetch(itemId);
+        if (this._destroyed) {
+            return;
+        }
+        if (data) {
+            this._failed = null;
+            this._insert([[data]]);
+        }
+        this._renderCandidates();
+    },
+
+    /** Contesto, volume e tabella di un item; null (con avviso) se non si carica. */
+    _fetch: async function (itemId) {
         try {
             const context = await itemContext(itemId);
             const file = await volumeFile(itemId);
@@ -207,14 +359,24 @@ const LayerView = View.extend({
             // nomi ed etichette dal tsv solo per le segmentazioni BIDS (`*_dseg`): una richiesta in meno per gli altri
             const tsv = /_dseg\./.test(file.name)
                 ? await sidecarText(context.item.folderId, sidecarTsvName(file.name)).catch(() => null) : null;
+            return { id: itemId, context, file, volume, tsv };
+        } catch (e) {
             if (this._destroyed) {
-                return;
+                return null; // `this.$` ora punterebbe alla vista successiva
             }
+            this._loadFailed(itemId, e);
+            return null;
+        }
+    },
+
+    /** Aggiunge gli strati caricati (dal basso in alto) con un solo ridisegno. */
+    _insert: function (entries) {
+        const build = ([{ id, context, file, volume, tsv }, saved]) => {
             const kind = tsv !== null ? 'labels' : segmentationKind(file.name);
-            const isBase = !this.layers.length;
+            const isBase = !this.nv.volumes.length;
             const preset = freesurferPreset(file.name, isBase);
             const layer = {
-                id: itemId,
+                id,
                 context,
                 volume,
                 name: context.item.name,
@@ -230,20 +392,27 @@ const LayerView = View.extend({
                 ...preset,
                 ...saved,
             };
+            layer.frame = Math.min(saved?.frame || 0, (volume.nFrame4D || 1) - 1);
             layer.window = round4(layer.window);
             layer.level = round4(layer.level);
-            this.layers.unshift(layer);
-            this.nv.addVolume(volume);
-            this._status('');
+            return layer;
+        };
+        const added = addVolumes(this.nv, entries, build, ([{ id }], e) => this._loadFailed(id, e));
+        this.layers.unshift(...added.reverse());
+        if (added.length) {
             this._update();
-        } catch (e) {
-            console.debug(`[nifti_viewer] item ${itemId}: layer not loaded (${e.status || e.name})`);
-            const reason = [401, 403].includes(e.status) ? 'access denied'
-                : e.responseJSON?.message || e.message || 'request failed';
-            this._failed = `Could not load a layer (${reason}).`;
-            this._status(this._failed);
+            this._apply();
         }
-        this._renderCandidates();
+        this._status(this._failed || '');
+        return added.length;
+    },
+
+    _loadFailed: function (itemId, e) {
+        console.debug(`[nifti_viewer] item ${itemId}: layer not loaded (${e.status || e.name})`);
+        const reason = [401, 403].includes(e.status) ? 'access denied'
+            : e.responseJSON?.message || e.message || 'request failed';
+        this._failed = `Could not load a layer (${reason}).`;
+        this._status(this._failed);
     },
 
     /** Dopo ogni cambio dell'insieme o dell'ordine degli strati. */
@@ -252,7 +421,6 @@ const LayerView = View.extend({
         this._renderCandidates();
         this._refresh();
         this._warnOverlap();
-        this.nv.createOnLocationChange();
     },
 
     /** URL condivisibile: id e soli parametri di visualizzazione. Ritardato: il cursore cambia di continuo. */
@@ -261,14 +429,24 @@ const LayerView = View.extend({
         if (!this._ready || !this.layers.length) {
             return;
         }
-        this._urlTimer = setTimeout(() => {
-            const bottomUp = [...this.layers].reverse();
-            router.navigate(compareRoute(bottomUp.map((l) => l.id), {
-                view: this.nv.opts.sliceType,
-                at: this._mm?.map((v) => Number(v.toFixed(2))),
-                layers: bottomUp,
-            }), { replace: true });
-        }, 300);
+        this._urlTimer = setTimeout(() => this._writeUrl(), 300);
+    },
+
+    _writeUrl: function () {
+        clearTimeout(this._urlTimer);
+        if (!this._ready || !this.layers.length) {
+            return;
+        }
+        const bottomUp = [...this.layers].reverse();
+        remembered.set(itemsKey(bottomUp), this.memory); // aggiungendo o togliendo strati la memoria resta
+        if (this._keepUrl) {
+            return;
+        }
+        router.navigate(compareRoute(bottomUp.map((l) => l.id), {
+            view: this.nv.opts.sliceType,
+            at: this._mm?.map((v) => Number(v.toFixed(2))),
+            layers: bottomUp,
+        }), { replace: true });
     },
 
     /** NiiVue ha un solo `atlasOutline`: lo si imposta strato per strato mentre lo disegna. */
@@ -308,6 +486,16 @@ const LayerView = View.extend({
             }
         });
         capture('keyup', (e) => e.stopPropagation());
+        // doppio clic: ingrandisce il riquadro della griglia, o torna alla griglia (e non azzera il contrasto)
+        capture('dblclick', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const tile = this.nv.tileIndex(e.offsetX * this.nv.uiData.dpr, e.offsetY * this.nv.uiData.dpr);
+            const plane = this.nv.opts.sliceType === 3 ? this.nv.screenSlices[tile]?.axCorSag : 3;
+            if ([0, 1, 2, 3, 4].includes(plane)) {
+                this.$(`.g-view[data-view="${plane}"]`).trigger('click');
+            }
+        });
         capture('mousedown', (e) => {
             canvas.focus({ preventScroll: true });
             const base = this.layers[this.layers.length - 1];
@@ -332,6 +520,23 @@ const LayerView = View.extend({
             window.addEventListener('mouseup', up, { once: true });
             this._stopDrag = () => window.removeEventListener('mousemove', move);
         });
+    },
+
+    /** C mirino, I interpolazione, V strato in cima (confronto prima/dopo). */
+    _shortcut: function (e) {
+        const key = shortcutKey(e);
+        if ($('.modal.in').length || !this.layers.length) {
+            return;
+        }
+        if (key === 'c') {
+            this.$('.g-crosshair').trigger('click');
+        } else if (key === 'i') {
+            this.$('.g-smooth').trigger('click');
+        } else if (key === 'v') {
+            this.layers[0].visible = !this.layers[0].visible;
+            this._renderList();
+            this._refresh();
+        }
     },
 
     /** Piano su cui agiscono i tasti: la vista singola, o il riquadro sotto il puntatore. */
@@ -364,14 +569,25 @@ const LayerView = View.extend({
         this.nv.createOnLocationChange();
     },
 
-    /** Riporta lo stato degli strati nei volumi NiiVue. */
+    /** Ridisegno richiesto: al massimo uno per fotogramma (slider e trascinamento emettono piu' eventi). */
     _refresh: function () {
+        this._frame = this._frame || requestAnimationFrame(() => this._apply());
+    },
+
+    /** Riporta lo stato degli strati nei volumi NiiVue. */
+    _apply: function () {
+        cancelAnimationFrame(this._frame);
+        this._frame = 0;
         const bottomUp = [...this.layers].reverse();
         if (!bottomUp.length) {
             return;
         }
         bottomUp.forEach((layer, index) => {
             const { volume } = layer;
+            volume.frame4D = layer.frame; // il volume in cache e' condiviso fra le viste
+            if (layer.kind !== 'image') {
+                asLabel16(volume);
+            }
             if (layer.kind === 'image') {
                 volume.colormapLabel = null;
                 volume.hdr.intent_code = 0;
@@ -399,7 +615,7 @@ const LayerView = View.extend({
         this.nv.updateGLVolume();
         this.$('.g-nifti-layers-disclaimer').toggle(
             this.layers.some((l) => l.kind !== 'image' || l.context.isDerivative));
-        this._syncUrl();
+        this.nv.createOnLocationChange(); // aggiorna le letture e l'URL
     },
 
     _reorder: function (e, delta) {
@@ -412,6 +628,11 @@ const LayerView = View.extend({
         const base = this.layers[this.layers.length - 1];
         const apart = base ? this.layers.filter((l) => !boxesOverlap(box(base), box(l))) : [];
         const $warnings = this.$('.g-nifti-layers-warnings').empty();
+        if (this._keepUrl) {
+            $('<div class="alert alert-warning">')
+                .text('This link has a layer you cannot open: changes are not saved in the URL.')
+                .appendTo($warnings);
+        }
         for (const layer of apart) {
             $('<div class="alert alert-danger">')
                 .text(`"${layer.name}" does not overlap the base volume in space: check the affines.`)
@@ -430,7 +651,9 @@ const LayerView = View.extend({
         const lines = [`mm (RAS) ${xyz.map((v) => v.toFixed(1)).join(', ')}   base voxel ${voxelOf(base).join(', ')}`];
         for (const layer of this.layers.filter((l) => l.visible)) {
             const { img, hdr } = layer.volume;
-            let value = voxelValue(img, hdr.dims, voxelOf(layer), hdr.scl_slope, hdr.scl_inter);
+            const offset = layer.frame * hdr.dims[1] * hdr.dims[2] * hdr.dims[3];
+            let value = voxelValue(offset ? img.subarray(offset) : img, hdr.dims, voxelOf(layer),
+                hdr.scl_slope, hdr.scl_inter);
             if (value === null) {
                 value = 'outside';
             } else if (layer.kind !== 'image') {
@@ -448,6 +671,8 @@ const LayerView = View.extend({
     _renderList: function () {
         this.$('.g-layer-list').html(LayerListTemplate({ layers: this.layers, kinds: KINDS, colormaps: COLORMAPS }));
         this.$('.g-outline').prop('disabled', !!this._outlineUnsupported);
+        // una riga per strato piu' le coordinate
+        this.$('.g-nifti-layers-cursor').css('height', `${(this.layers.length + 1) * 1.5}em`);
     },
 
     _renderCandidates: function () {
@@ -486,6 +711,8 @@ const LayerView = View.extend({
 
     destroy: function () {
         this._destroyed = true;
+        cancelAnimationFrame(this._frame);
+        document.removeEventListener('keydown', this._keys, true);
         clearTimeout(this._urlTimer); // un navigate in ritardo riscriverebbe l'URL della pagina successiva
         this._stopDrag?.();
         if (this.nv) {

@@ -1,7 +1,7 @@
 /** Ricerca dei volumi sovrapponibili a un item. I permessi li applica il core: si vede solo il leggibile. */
 import { restRequest } from '@girder/core/rest';
 
-import { VOLUME_RE, bidsEntities } from '../utils/layers';
+import { VOLUME_RE, bidsEntities, findDataset, relPath } from '../utils/layers';
 
 const MAX_DEPTH = 4;
 const MAX_FOLDERS = 100;
@@ -27,8 +27,11 @@ async function ancestors(folderId) {
     return chain;
 }
 
+// le cartelle lette dall'elenco non hanno `type`: sono cartelle
+const parentParams = (parent) => ({ parentType: parent.type || 'folder', parentId: parent._id });
+
 async function childFolders(parent, name) {
-    return get('folder', { parentType: parent.type || 'folder', parentId: parent._id, limit: 0, ...(name && { name }) });
+    return get('folder', { ...parentParams(parent), limit: 0, ...(name && { name }) });
 }
 
 /** L'item e la catena delle sue cartelle. */
@@ -38,16 +41,12 @@ export async function itemContext(itemId) {
     return { item, chain, isDerivative: chain.some((c) => c.name === 'derivatives') };
 }
 
-/**
- * Volumi nella cartella dell'item, nella sessione BIDS (o soggetto) e nelle cartelle della stessa
- * sessione dentro `derivatives/<tool>/`. Ritorna [{id, name, path}].
- */
-export async function findCandidates({ item, chain }) {
-    const { sub, ses } = bidsEntities([item.name, ...chain.map((c) => c.name)]);
+/** Accumulatore di volumi: `scan(cartella, percorso, profondita')`. */
+function collector() {
     const found = new Map();
     const visited = new Set();
 
-    async function scan(folder, path, depth) {
+    async function scan(folder, path, depth = 0) {
         if (visited.has(folder._id) || visited.size >= MAX_FOLDERS) {
             return;
         }
@@ -65,51 +64,121 @@ export async function findCandidates({ item, chain }) {
         }
     }
 
-    // radice del dataset: il primo antenato sopra `derivatives`, o quello che la contiene
-    const inDerivatives = chain.findIndex((c) => c.name === 'derivatives');
-    let root = null;
-    let derivatives = null;
-    for (const candidate of chain.slice(inDerivatives + 1)) {
-        const [child] = await childFolders(candidate, 'derivatives');
-        if (child) {
-            root = candidate;
-            derivatives = child;
-            break;
-        }
+    return { found, scan };
+}
+
+/** Volumi di una sessione: dati di partenza e `derivatives/<tool>/`. */
+async function scanSession({ root, derivatives }, sub, ses, scan) {
+    let [folder] = await childFolders(root, sub);
+    if (folder && ses) {
+        [folder] = await childFolders(folder, ses);
     }
-    // cartella della sessione (o del soggetto) nei dati di partenza
-    const session = chain.find((c) => c.name === ses) || chain.find((c) => c.name === sub);
-    if (session && inDerivatives < 0) {
-        await scan(session, session.name, 0);
-    } else if (sub && root) {
-        let [folder] = await childFolders(root, sub);
-        if (folder && ses) {
-            [folder] = await childFolders(folder, ses);
-        }
-        if (folder) {
-            await scan(folder, ses || sub, 0);
-        }
+    if (folder) {
+        await scan(folder, ses ? `${sub}/${ses}` : sub);
     }
-    if (sub && derivatives) {
-        for (const tool of await childFolders(derivatives)) {
-            const path = `derivatives/${tool.name}`;
-            if (ses) {
-                const [flat] = await childFolders(tool, `${sub}_${ses}`); // convenzione SUBJECTS_DIR
-                if (flat) {
-                    await scan(flat, `${path}/${flat.name}`, 0);
-                }
-            }
-            let [folder] = await childFolders(tool, sub);
-            if (folder && ses) {
-                [folder] = await childFolders(folder, ses);
-            }
-            if (folder) {
-                await scan(folder, `${path}/${sub}${ses ? `/${ses}` : ''}`, 0);
+    if (!derivatives) {
+        return;
+    }
+    for (const tool of await childFolders(derivatives)) {
+        const path = `derivatives/${tool.name}`;
+        if (ses) {
+            const [flat] = await childFolders(tool, `${sub}_${ses}`); // convenzione SUBJECTS_DIR
+            if (flat) {
+                await scan(flat, `${path}/${flat.name}`);
             }
         }
+        let [own] = await childFolders(tool, sub);
+        if (own && ses) {
+            [own] = await childFolders(own, ses);
+        }
+        if (own) {
+            await scan(own, `${path}/${sub}${ses ? `/${ses}` : ''}`);
+        }
     }
-    await scan({ _id: item.folderId }, chain[0]?.name || '', MAX_DEPTH);
+}
+
+export async function sessionCandidates(dataset, sub, ses) {
+    const { found, scan } = collector();
+    await scanSession(dataset, sub, ses, scan);
     return [...found.values()];
+}
+
+/**
+ * Volumi nella cartella dell'item, nella sessione BIDS (o soggetto) e nelle cartelle della stessa
+ * sessione dentro `derivatives/<tool>/`. Ritorna {candidates: [{id, name, path}], root, derivatives, base},
+ * con `path` relativo alla radice del dataset.
+ */
+export async function findCandidates({ item, chain }) {
+    const { sub, ses } = bidsEntities([item.name, ...chain.map((c) => c.name)]);
+    const dataset = await findDataset(chain, childFolders);
+    const { found, scan } = collector();
+    if (sub && dataset.root) {
+        await scanSession(dataset, sub, ses, scan);
+    } else {
+        const session = chain.find((c) => c.name === ses) || chain.find((c) => c.name === sub);
+        if (session) {
+            await scan(session, session.name);
+        }
+    }
+    await scan({ _id: item.folderId }, relPath(chain, dataset), MAX_DEPTH);
+    return { candidates: [...found.values()], ...dataset };
+}
+
+/** Sessioni (`ses-*`) di una cartella di soggetto, in ordine. */
+export async function sessionNames(subjectFolder) {
+    return (await childFolders(subjectFolder)).map((f) => f.name).filter((n) => /^ses-[A-Za-z0-9]+$/.test(n));
+}
+
+export async function subjectFolder(root, sub) {
+    const [folder] = await childFolders(root, sub);
+    return folder || null;
+}
+
+const SUBJECT_RE = /^sub-[A-Za-z0-9]+$/;
+
+/** Il soggetto precedente (-1) o successivo (+1) nell'ordine delle cartelle, senza elencarle tutte. */
+export async function neighbourSubject(root, folder, delta) {
+    const parent = { ...parentParams(root), sort: 'lowerName' };
+    const offset = Number(await get(`folder/${folder._id}/position`, parent)) + delta;
+    if (offset < 0) {
+        return null;
+    }
+    const [next] = await get('folder', { ...parent, offset, limit: 1 });
+    return next && SUBJECT_RE.test(next.name) ? next : null;
+}
+
+const PAGE = 200;
+
+/**
+ * Ricerca per sottostringa fra i soggetti: le route core non filtrano per nome parziale, quindi si sfoglia a
+ * pagine (tenute in memoria) solo finche' servono `limit` risultati.
+ * shortcut: una ricerca senza risultati sfoglia tutte le pagine; oltre qualche migliaio di soggetti serve una
+ * route dedicata.
+ */
+export function subjectSearch(root) {
+    const pages = [];
+    const page = (index) => {
+        if (!pages[index]) {
+            pages[index] = get('folder', {
+                ...parentParams(root), sort: 'lowerName', limit: PAGE, offset: index * PAGE,
+            });
+            pages[index].catch(() => delete pages[index]);
+        }
+        return pages[index];
+    };
+    return async (text, limit, stale) => {
+        const needle = text.trim().toLowerCase();
+        const matches = [];
+        for (let index = 0; !stale(); index++) {
+            const folders = await page(index);
+            matches.push(...folders.map((f) => f.name)
+                .filter((n) => SUBJECT_RE.test(n) && n.toLowerCase().includes(needle)));
+            if (matches.length >= limit || folders.length < PAGE) {
+                break;
+            }
+        }
+        return matches.slice(0, limit);
+    };
 }
 
 /** Primo file volume dell'item. */

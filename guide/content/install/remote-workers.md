@@ -113,6 +113,8 @@ Notes:
 
 ## Kubernetes
 
+To install the whole suite on a cluster, see [Kubernetes](kubernetes.md). The steps below add a remote worker only.
+
 Build and push the image, replace the placeholders in `deploy/remote-worker/k8s/`, then apply the manifests:
 
 ```bash

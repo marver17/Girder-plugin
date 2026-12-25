@@ -1,7 +1,8 @@
 #!/bin/bash
 # Installa (o aggiorna) il Harbor opzionale. Il Secret TLS `tls` del namespace harbor viene dai certificati
 # dell'overlay; password dell'admin in overlays/<overlay>/.harbor-admin (generata, ignorata da git).
-# Uso: HARBOR_ALLOW=<CIDR,...> components/harbor/install.sh <contesto kubectl> <overlay> [--local-storage]
+# Uso: HARBOR_ALLOW=<CIDR,...> components/harbor/install.sh <contesto kubectl> <overlay> [--local-storage] [--traefik]
+# overlays/<overlay>/harbor-values.yaml, se c'e', si aggiunge ai values (StorageClass, dimensioni).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ctx=${1:?contesto kubectl} d=overlays/${2:?overlay}
@@ -22,14 +23,25 @@ database: {internal: {password: $(rnd)}}
 END
     )
 fi
+for opt in "${@:3}"; do case $opt in --local-storage|--traefik) ;; *) echo "opzione sconosciuta: $opt" >&2; exit 1 ;; esac; done
 : "${HARBOR_ALLOW:?CIDR ammessi su Harbor, separati da virgola: nodi del cluster e macchine che fanno push}"
 k create ns harbor --dry-run=client -o yaml | k apply -f -
 k -n harbor create secret tls tls --cert="$d/certs/tls.crt" --key="$d/certs/tls.key" --dry-run=client -o yaml | k apply -f -
 k apply -n harbor -f components/harbor/networkpolicy.yaml
-if [ "${3:-}" = --local-storage ]; then
-    k apply -f components/harbor/pv.yaml
-    extra=(-f components/harbor/values-local-storage.yaml)
-fi
+for opt in "${@:3}"; do
+    case $opt in
+        --local-storage)
+            k apply -f components/harbor/pv.yaml
+            extra+=(-f components/harbor/values-local-storage.yaml) ;;
+        --traefik)
+            k apply -n harbor -f components/harbor/networkpolicy-traefik.yaml
+            printf 'apiVersion: traefik.io/v1alpha1\nkind: Middleware\nmetadata: {name: allowlist}\nspec: {ipAllowList: {sourceRange: [%s]}}\n' \
+                "$HARBOR_ALLOW" | k apply -n harbor -f -
+            extra+=(-f components/harbor/values-traefik.yaml) ;;
+        *) echo "opzione sconosciuta: $opt" >&2; exit 1 ;;
+    esac
+done
+[ ! -f "$d/harbor-values.yaml" ] || extra+=(-f "$d/harbor-values.yaml")
 helm repo add harbor https://helm.goharbor.io >/dev/null 2>&1 || true
 helm --kube-context "$ctx" upgrade --install harbor harbor/harbor --version 1.20.0 -n harbor \
     -f components/harbor/values.yaml "${extra[@]}" -f "$d/.harbor-admin.yaml" -f "$d/.harbor-secrets.yaml" \

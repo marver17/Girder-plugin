@@ -1,0 +1,22 @@
+# ESEMPIO, non fa parte del kustomize. RKE2 ammette un solo HelmChartConfig "rke2-traefik": se esiste gia' (scritto
+# da un file in /var/lib/rancher/rke2/server/manifests/ o dal provisioning) UNIRE i valori li', non applicare
+# questo file sopra: verrebbe riscritto e farebbe perdere le impostazioni presenti.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        # solo se il load balancer invia il PROXY protocol: gli indirizzi del load balancer, mai piu' larghi
+        proxyProtocol: {trustedIPs: ["<CIDR_LOAD_BALANCER>"]}
+      websecure:
+        proxyProtocol: {trustedIPs: ["<CIDR_LOAD_BALANCER>"]}
+        transport:
+          # predefinito 60s: tronca upload lunghi e push di layer grandi in Harbor
+          respondingTimeouts: {readTimeout: 900s}
+    service:
+      spec:
+        externalTrafficPolicy: Local

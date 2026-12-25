@@ -246,3 +246,10 @@ istruzioni stabili in `deploy/k8s/README.md`.
 ### Login Keycloak dal browser (conferma dell'utente)
 - Con l'immagine `68d21aa-kc` l'utente conferma che l'accesso funziona ("funziona"). Il problema aperto in B8
   (password non accettata dal browser) e' chiuso.
+
+## G. Dismissione di minikube (2026-12-25)
+- Su richiesta dell'utente ("ci spostiamo sul cluster deployato"): cancellati i dati dei volumi persistenti sul disco
+  del cluster (assetstore 2,4 GB con ds004199 e derivati MRIQC, MongoDB, Keycloak, RabbitMQ, registry Harbor 9,6 GB),
+  poi `minikube delete -p neurogirder` (container, volume Docker, contesto kubectl).
+- Restano: il disco `neurogirder-k8s` vuoto (marcatore e `lost+found`), `overlays/minikube/` (i segreti, git-ignorati),
+  le righe `*.neurogirder.internal` in `/etc/hosts` della macchina di sviluppo. Disco di sistema: 35 GB liberi.

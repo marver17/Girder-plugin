@@ -21,6 +21,7 @@ nav:
       - Requirements: install/requirements.md
       - Development stack: install/dev-stack.md
       - Testing and full deployments: install/deployments.md
+      - Kubernetes: install/kubernetes.md
       - Remote workers: install/remote-workers.md
       - Upgrade and backup: install/upgrade-backup.md
   - Admin:

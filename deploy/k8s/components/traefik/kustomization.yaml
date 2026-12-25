@@ -1,0 +1,17 @@
+# Cluster con Traefik (es. RKE2) al posto di ingress-nginx. Va DOPO i componenti che aggiungono Ingress
+# (keycloak): la patch li prende tutti. HelmChartConfig e TLSStore (*.example.yaml) si applicano a mano.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - middleware.yaml
+  - networkpolicy.yaml
+patches:
+  # le annotazioni nginx spariscono. Solo websecure: sulla porta 80 non risponde nessuna rotta (404)
+  - target: {kind: Ingress}
+    patch: |
+      - {op: replace, path: /spec/ingressClassName, value: traefik}
+      - op: replace
+        path: /metadata/annotations
+        value:
+          traefik.ingress.kubernetes.io/router.entrypoints: websecure
+          traefik.ingress.kubernetes.io/router.middlewares: neurogirder-allowlist@kubernetescrd

@@ -1,0 +1,11 @@
+# A MANO, dopo `apply -k` dell'overlay: kubectl -n neurogirder apply -f tlsstore.example.yaml
+# Certificato per chi arriva senza SNI (accesso per IP). Il TLSStore "default" e' uno solo in tutto il cluster:
+# controllare prima con `kubectl get tlsstore -A`.
+apiVersion: traefik.io/v1alpha1
+kind: TLSStore
+metadata:
+  name: default
+  namespace: neurogirder
+spec:
+  defaultCertificate:
+    secretName: tls

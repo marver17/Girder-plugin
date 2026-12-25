@@ -1,0 +1,9 @@
+# CHIUSO: ogni overlay mette chi puo' entrare (README, "RKE2"). Traefik non limita ne' bufferizza il corpo delle
+# richieste: per upload grandi non serve altro qui; i timeout sono dell'entryPoint (helmchartconfig.example.yaml).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: allowlist
+spec:
+  ipAllowList:
+    sourceRange: [192.0.2.1/32]

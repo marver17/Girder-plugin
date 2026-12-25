@@ -1,0 +1,7 @@
+# Harbor dietro Traefik; il Middleware "allowlist" del namespace harbor lo crea install.sh da HARBOR_ALLOW.
+expose:
+  ingress:
+    className: traefik
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: websecure
+      traefik.ingress.kubernetes.io/router.middlewares: harbor-allowlist@kubernetescrd

@@ -1,0 +1,40 @@
+# Eccezioni per il Traefik di RKE2 (pod in kube-system), in aggiunta a quelle della base verso ingress-nginx, che
+# qui non trovano nulla (le NetworkPolicy si sommano). La policy vede la porta del pod (8443), non la 443 del Service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-egress
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [girder, celery-worker, girder-bootstrap, mriqc-pull]}]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rke2-traefik}}
+      ports: [{port: 8443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-egress-push
+spec:
+  podSelector: {matchExpressions: [{key: role, operator: In, values: [push-worker]}]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rke2-traefik}}
+      ports: [{port: 8443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-ingress
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [girder, keycloak]}]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rke2-traefik}}
+      ports: [{port: 8080}]

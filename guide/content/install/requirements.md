@@ -37,3 +37,4 @@ Girder refuses uploads when the assetstore disk is nearly full ([Testing and ful
 
 - Development stack: [Development stack](dev-stack.md)
 - Production-like stacks: [Testing and full deployments](deployments.md)
+- Kubernetes, including RKE2: [Kubernetes](kubernetes.md) (it has its own cluster requirements)

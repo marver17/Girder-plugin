@@ -5,7 +5,7 @@ real test cluster are in [`docs/deploy-test.md`](../../docs/deploy-test.md).
 
 ```
 base/                  MongoDB, Redis, RabbitMQ, Girder, bootstrap Job, celery-worker, bids-validator, Ingress, NetworkPolicy
-components/            optional: keycloak, dnsmasq, local-storage, harbor (Helm), mriqc, mriqc-keda, freesurfer, lstai
+components/            optional: keycloak, traefik, dnsmasq, local-storage, harbor (Helm), mriqc, mriqc-keda, freesurfer, lstai
 overlays/minikube      local trial
 overlays/example       copy it for a real cluster (registry, sizes, allowed IP)
 build.sh               build (and push) the project images
@@ -46,8 +46,8 @@ opens it. On a real cluster the whitelist means something only if all of this ho
    and gets in.
 2. **Mandatory check before loading any data:** from an address that is not allowed (e.g. a phone on 4G),
    `curl -k -o /dev/null -w '%{http_code}' https://<Ingress IP>/api/v1/system/version -H 'Host: girder.neurogirder.internal'`
-   must give `403` (or no connection). `200` means the restriction does not work: close the firewall. Repeat for
-   Keycloak and Harbor, and after every change to the controller. (`-k` only for this negative test.)
+   must give `403` (or no connection, `000`). **Any other code, `404` included, means the request got through:**
+   close the firewall. Repeat for Keycloak and Harbor (their hosts answer `404` on that path when open), and after every change to the controller. (`-k` only for this negative test.)
 3. **Allow as little of the pod network as possible.** Girder (for Keycloak), celery-worker and the push workers
    come in through the Ingress, and pod addresses are dynamic, so the entry is a CIDR, never a single pod. Use the
    real pod CIDR of the cluster; where the CNI offers separate address pools (e.g. Calico IPPool), give this
@@ -163,6 +163,80 @@ The bootstrap Job cannot be updated in place: after changing the image or its va
 delete `overlays/<name>/certs/`, fix `INGRESS_IP` in `.env`, rerun `gen-secrets.sh`, apply, reinstall the Harbor
 certificate and give the new `ca.crt` to clients and nodes. **Do not delete `.env` while data exists:** MongoDB,
 RabbitMQ and PostgreSQL volumes (`Retain`) keep the passwords they were created with.
+
+## RKE2 (e.g. OpenStack)
+
+RKE2 (new installations from 1.36; older ones may still run ingress-nginx) ships Traefik instead of ingress-nginx and its own CoreDNS. Start from the steps in
+[Real cluster](#real-cluster) with these differences; **nothing here has been applied to a cluster yet** (render
+only).
+
+**Overlay.** Add `../../components/traefik` after `keycloak`: Ingresses get class `traefik`, answer on `websecure`
+only (no redirect: port 80 returns 404 for these hosts), and are closed by the `Middleware` `allowlist`, which the
+overlay patches (`/spec/ipAllowList/sourceRange`, including the pod CIDR, RKE2 default `10.42.0.0/16`). Drop
+`dnsmasq` and `local-storage`, and remove the two patches copied from `overlays/example` (nginx
+`whitelist-source-range` and `dnsmasq`): Traefik ignores the annotation, and an IP set there opens nothing. Set a StorageClass on the assetstore PVC and on every `volumeClaimTemplates` (there
+may be no default one; with Cinder use a `Retain` class). The assetstore is `ReadWriteOnce`: enough, because
+celery-worker and the bootstrap Job stay on Girder's node.
+
+**Order.** First `allowed_cidrs` on the load balancer listeners (point 1 of the Octavia list below): it is the only
+barrier until PROXY protocol works, so it comes before `install.sh` and `apply -k`. Then KEDA before `apply -k` if
+`mriqc-keda` is enabled (its CRDs must exist), then Harbor:
+
+```bash
+HARBOR_ALLOW=<node CIDR>,<pushing machine>/32,<ADMIN_IP>/32 deploy/k8s/components/harbor/install.sh <context> <overlay> --traefik
+```
+
+Here the node CIDR in `HARBOR_ALLOW` is a deliberate exception to rule 3 of
+[Access restriction](#access-restriction-security-requirement): the kubelet pulls through the load balancer. Without
+PROXY protocol and `externalTrafficPolicy: Local` Traefik sees an internal address for every client, so that entry
+lets everyone through: only `allowed_cidrs` protects Harbor (admin login included). Pulls may also arrive from a
+pod-network address after Cilium SNAT (not measured): complete PROXY protocol before relying on Harbor, or add the pod
+CIDR temporarily, only with `allowed_cidrs` already active.
+
+`overlays/<name>/harbor-values.yaml`, if present, is added to the chart values (StorageClass, registry size,
+`updateStrategy: {type: Recreate}` for RWO volumes).
+
+**Traefik settings (cluster-wide, not part of the kustomization).**
+`components/traefik/helmchartconfig.example.yaml`: read timeout (60 s by default, too short for long uploads),
+PROXY protocol and `externalTrafficPolicy: Local`. There can be only one `HelmChartConfig` named `rke2-traefik`:
+merge into the existing one, at its source. `components/traefik/tlsstore.example.yaml`, applied by hand, makes the
+`neurogirder` certificate the default (access by IP). Traefik has no body size limit and does not buffer.
+
+**Names.** Without dnsmasq, `coredns-forward.sh` is not used.
+
+| Where | What |
+|---|---|
+| Researcher machines, remote workers | the names → public address, in the institute DNS or `/etc/hosts` |
+| Pods | `hostAliases` in the overlay: `girder` and `keycloak` names → ClusterIP of `kube-system/rke2-traefik`. Kept inside the namespace and keeps the pod as source address, without touching CoreDNS or going out through the load balancer. Redo it if that Service is recreated |
+| KEDA operator | same `hostAliases`, patched on `deploy/keda-operator` in `keda` (again after every `helm upgrade`). A CoreDNS `rewrite` to `rke2-traefik.kube-system.svc.cluster.local`, set in the `rke2-coredns` `HelmChartConfig`, replaces both |
+| Nodes (kubelet pulling from Harbor) | `/etc/hosts`: `<private address of the load balancer> harbor.neurogirder.internal`, and the node CIDR in `HARBOR_ALLOW` |
+
+**Harbor CA on the nodes** (RKE2 manages containerd: do not edit `certs.d`). On every node that pulls, copy `ca.crt`
+and write `/etc/rancher/rke2/registries.yaml`, then restart `rke2-agent` (`rke2-server` on control planes), one node
+at a time:
+
+```yaml
+configs:
+  harbor.neurogirder.internal:
+    tls:
+      ca_file: /etc/rancher/rke2/neurogirder-ca.crt
+```
+
+**OpenStack load balancer (Octavia): ask whoever manages the project.** A TCP listener opens a new connection, so
+Traefik does not see the client address and the `Middleware` alone does not protect anything.
+
+1. `allowed_cidrs` on listeners 80 and 443: allowed clients, remote workers, the pushing machine **and the node
+   CIDR**. This is the first barrier and is required before installing anything.
+2. PROXY protocol v2 on the 80/443 pools, together with the Traefik values above (all at once, or the site stops
+   answering). `externalTrafficPolicy: Local` alone does not restore the client address. Until both are in place an
+   outside client may arrive with a pod-network address and pass the whitelist.
+3. `timeout_client_data` and `timeout_member_data` on 80/443 (Octavia default 50 s), for example 900000 ms, and a
+   health monitor on the pools.
+4. `allowed_cidrs` on 6443 (Kubernetes API) and 22 (SSH): VPN or admin addresses only.
+5. Volume quota (GB and count), encrypted volume type, where to keep backups.
+
+Then run the check of [Access restriction](#access-restriction-security-requirement) from an address that is not
+allowed: it must give `403` or no connection, on Girder, Keycloak and Harbor.
 
 ## Keycloak (optional)
 

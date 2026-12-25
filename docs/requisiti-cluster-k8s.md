@@ -61,6 +61,13 @@ La separazione fra nodo piattaforma e nodi di calcolo non è imposta dai manifes
 
 ## Rete
 
+> **RKE2 (per esempio su OpenStack).** Al posto di ingress-nginx si usa il componente `traefik` (Ingress su
+> `rke2-traefik`, whitelist con `ipAllowList`); dnsmasq e il suo LoadBalancer non servono (nomi via DNS
+> dell'istituto o `/etc/hosts`, `hostAliases` nei pod); la StorageClass si imposta nell'overlay (Cinder `Retain`)
+> anche senza una di default. Dietro un load balancer TCP senza PROXY protocol Traefik non vede l'IP del client:
+> la barriera vera è `allowed_cidrs` sul load balancer, da configurare prima di installare Harbor. Dettagli in
+> `deploy/k8s/README.md`, sezione "RKE2 (e.g. OpenStack)", e nella guida (Install → Kubernetes).
+
 Il traffico entra solo dall'Ingress in HTTPS, filtrato per IP sorgente; dentro il namespace NetworkPolicy deny-by-default.
 
 - **Ingress controller**: ingress-nginx nel namespace `ingress-nginx`, con `externalTrafficPolicy: Local` (serve l'IP reale del client per la whitelist) e `--default-ssl-certificate=neurogirder/tls`. ingress-nginx non è più mantenuto upstream: va verificata la compatibilità con la versione del cluster, o concordato un sostituto.
@@ -156,10 +163,10 @@ Per l'alfa il cluster ospita solo dati sintetici o pubblici (ds004199), nessun d
 
 - [ ] Kubernetes 1.34–1.36 (con KEDA 2.21.2), nodi amd64 con AVX
 - [ ] Un nodo piattaforma (4 CPU, 16 GiB) e due nodi di calcolo (16 CPU, 64 GiB)
-- [ ] ingress-nginx con `externalTrafficPolicy: Local`, IP dell'Ingress assegnato
+- [ ] ingress-nginx con `externalTrafficPolicy: Local`, IP dell'Ingress assegnato (su RKE2: Traefik, `allowed_cidrs` e PROXY protocol sul load balancer)
 - [ ] CNI che applica le NetworkPolicy
-- [ ] LoadBalancer per dnsmasq (porta 53)
-- [ ] StorageClass di default; assetstore da 500Gi sul nodo di Girder
+- [ ] LoadBalancer per dnsmasq (porta 53), se si usa dnsmasq
+- [ ] StorageClass di default (o impostata nell'overlay); assetstore da 500Gi sul nodo di Girder
 - [ ] Harbor (esterno o interno) con progetto `neurogirder`, registry dimensionato per oltre 30 GB di immagini
 - [ ] `/etc/hosts` e CA interna in containerd su ogni nodo
 - [ ] Inoltro di `neurogirder.internal` da CoreDNS a dnsmasq

@@ -113,7 +113,9 @@ The loop device does not survive a host reboot: run these two commands again **b
 
 ## Real cluster
 
-Harbor is assumed to exist. Otherwise (with local storage, run `prepare-node.sh` on the node **first**):
+Harbor is assumed to exist. Otherwise install the optional one **after steps 1 and 4** below (it takes its TLS
+certificate from `overlays/<name>/certs/`; run step 4 first without the `REGISTRY_*` variables, then again with the
+robot account). With local storage, run `prepare-node.sh` on the node before it:
 
 ```bash
 HARBOR_ALLOW=<node CIDR>,<pushing machine>/32 deploy/k8s/components/harbor/install.sh <context> <overlay> [--local-storage]
@@ -128,17 +130,31 @@ password), applies a NetworkPolicy to the `harbor` namespace and closes the Ingr
    closed. **Keep the pod network in the Ingress whitelist** (`10.244.0.0/16` is minikube's): workers and Girder
    (to reach Keycloak) also go through the Ingress.
 2. In Harbor create the project `neurogirder` and a pull robot account.
-3. `OVERLAY=<name> REGISTRY=<harbor>/neurogirder deploy/k8s/build.sh --push` (from a clean commit).
+3. `OVERLAY=<name> REGISTRY=<harbor>/neurogirder deploy/k8s/build.sh --push` (from a clean commit). The pushing
+   machine must resolve and trust Harbor (with the internal CA: `ca.crt` in `/etc/docker/certs.d/<harbor>/`) and be
+   logged in with an account that can push (`docker login <harbor>`; the pull robot of step 2 cannot; on the trial
+   Harbor, `admin` with the password in `overlays/<name>/.harbor-admin`). With the images already in Harbor,
+   `TAG=<tag> OVERLAY=<name> REGISTRY=<harbor>/neurogirder deploy/k8s/build.sh --tag-only` only writes
+   `overlays/<name>/tag/` (without `OVERLAY` it writes the tag of `minikube`). `overlays/<name>/` is git-ignored: on
+   another machine copy it whole (`.env`, `certs/`, `registry.json`) from the one that installed the cluster, and never
+   rerun `gen-secrets.sh` on an existing deployment (new passwords and CA: Girder no longer reaches MongoDB).
 4. `REGISTRY_HOST=<harbor> REGISTRY_USER='<robot>' REGISTRY_PASSWORD=<secret> deploy/k8s/gen-secrets.sh <name> <Ingress IP>`
 5. With local storage: run `prepare-node.sh` as root on the node.
 6. `kubectl --context <ctx> apply -k deploy/k8s/overlays/<name>`, then `coredns-forward.sh <ctx>`.
-7. `smoke-test.py --overlay <name> --register-only`, then *Admin → Plugins → BIDS Hive → Workers*: **Test** and
+7. `smoke-test.py --overlay <name> --register-only` (add `--ip <Ingress IP>` if the names do not resolve; the
+   machine must be in the whitelist; the `admin` password is `GIRDER_ADMIN_PASSWORD` in `.env`), then *Admin → Plugins → BIDS Hive → Workers*: **Test** and
    **Approve**.
 
 The cluster administrator provides: an ingress-nginx controller (namespace `ingress-nginx`,
 `externalTrafficPolicy: Local` on its Service or the whitelist sees node IPs, the default-certificate flag), a CNI
 that enforces NetworkPolicy, a LoadBalancer for dnsmasq, and the firewall in front of the cluster. ingress-nginx
 is no longer maintained upstream: the annotations here are specific to it.
+
+`components/local-storage` is for a **single node** (the `hostPath` volumes have no node affinity).
+`coredns-forward.sh` expects the ConfigMap and Deployment `coredns` (kubeadm); RKE2 and k3s name or manage CoreDNS
+differently: add the same forward block the way the distribution provides. The trial Harbor has a 20Gi registry
+volume, small for the FreeSurfer or LST-AI images: set the size in `components/harbor/values.yaml` (and `pv.yaml`)
+and commit it **before installing** Harbor (a static PV is not resized in place).
 
 The bootstrap Job cannot be updated in place: after changing the image or its variables,
 `kubectl -n neurogirder delete job girder-bootstrap` and apply again.

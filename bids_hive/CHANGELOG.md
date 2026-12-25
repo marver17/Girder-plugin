@@ -14,7 +14,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
   Nothing is written if the creator cannot read every case; tables of another set are never overwritten.
 - **Added:** optional `qc` block in tool manifests (`qc_manifest.py`, closed schema): unit, layers (base, overlay,
   labels, surface; from outputs or inputs), report pattern, extra reasons. FreeSurfer, LST-AI and MRIQC declare it and
-  their manifest versions are raised (4, 2, 6): **Test and Approve them again**, after updating Girder first.
+  their manifest versions are raised (4, 3, 6): **Test and Approve them again**, after updating Girder first.
 - **Added:** generic human quality control. A review set is a list of cases (a base image plus overlays for one
   subject and session), created from a BIDS rule on a dataset (base suffix, overlays by suffix, pipeline, entities):
   missing or ambiguous overlays are listed, never guessed. Routes under `/bids_hive/qc` (create with `dryRun`, list,
@@ -24,6 +24,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
   outcomes while the set is open; the creator sees all of them. A closed set cannot be reopened.
 - **Added:** "QC" page in the navigation: list of the sets, creation with a mandatory preview, raters and closing for
   the creator. It registers the review source used by the nifti_viewer review mode.
+
+### LST-AI: all CLI options
+- **Added:** LST-AI manifest v3, checked against `lst --help` and the source of the image (v1.2.0):
+  `lesion_threshold` (minimum lesion size, mm³), `segment_only`, `probability_map` (four `*_probseg.nii.gz` in
+  FLAIR space) and intensity `clipping` (lower and upper percentile). `--temp` now sits in the subject folder of
+  the worker, removed after the run. `--existing_seg`/`--annotate_only` are not offered: they need a lesion mask
+  as input. CSV columns and region names verified. **Test and Approve the manifest again.**
 
 ### Access rights and research disclaimer
 - **Changed:** session runs and batches need READ on the session and WRITE on the derivatives (the deepest existing
@@ -147,8 +154,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `threads`); both manifests need a new approval. Pull workers write `WORKER_READY_FILE` at claim, used by the
   ScaledJob readiness probe with `pendingPodConditions: ["Ready"]` so KEDA does not start extra pods.
 - LST-AI on the push worker, described by a manifest (`results.files`, BIDS-Derivatives names under
-  `derivatives/lstai/`): active once its manifest is approved. Not yet verified
-  on the real image.
+  `derivatives/lstai/`): active once its manifest is approved. Flags, outputs and CSV
+  checked on the real image (v3); no real run yet.
 - Remote pull workers (`mode: pull` in `diadema.workers`): outbound HTTPS only, `POST /bids_hive/workers/claim` and
   `GET /bids_hive/workers/queue` (KEDA), examples in `deploy/remote-worker/`.
 - Workers no longer receive a token of the job owner: they read the job's files with the job token

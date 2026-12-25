@@ -626,7 +626,7 @@ def _upload_files(ctx, params, manifest, out_dir):
     controlla tutto (obbligatori e riassunto), poi si carica: un output inatteso non lascia derivati a meta'."""
     name, tool, spec = manifest.get("name", manifest["tool"]), manifest["tool"], manifest["results"]["files"]
     real_root = out_dir.resolve()
-    found = []
+    found, absent = [], []
     for output in spec["outputs"]:
         path = out_dir / output["path"]
         if path.is_file() and real_root in path.resolve().parents and path.stat().st_size <= MAX_FILE_BYTES:
@@ -634,6 +634,10 @@ def _upload_files(ctx, params, manifest, out_dir):
         elif output.get("required"):
             kind = "lesion statistics" if output["path"].endswith(".csv") else "output"
             raise RuntimeError(f"{name} wrote no usable {kind} ({output['path']}): check the log")
+        else:
+            absent.append(output["name"])
+    if absent:  # facoltativi (es. mappe chieste con un flag): la loro assenza va vista nel log, non taciuta
+        ctx.log(f"{len(absent)} optional outputs not produced or over the size limit: {', '.join(absent)}\n")
     summary = FILE_SUMMARIES[spec["summary"]](out_dir) if spec.get("summary") else {}
     version = tool_version(manifest["version_command"]) if manifest.get("version_command") else "unknown"
 

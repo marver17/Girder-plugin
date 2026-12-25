@@ -35,7 +35,7 @@ function _param(name, spec, baseParam) {
     }
     return {
         name, label: spec.label, type: 'number', hint: spec.hint || '',
-        default: spec.default ?? '', min: spec.min, max: spec.max,
+        default: spec.default ?? '', min: spec.min, max: spec.max, ...(spec.type === 'float' ? { step: 'any' } : {}),
     };
 }
 

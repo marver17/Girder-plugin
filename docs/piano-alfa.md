@@ -438,11 +438,12 @@ minuti su GPU, anche ore su CPU, 16 GB di RAM. Modelli da includere nell'immagin
   400 senza FLAIR arriva da `_role_inputs` senza codice nuovo.
 - Lo schema aveva solo `results.tree` (nomi non BIDS, ignorati) e `per_input`: aggiunto `results.files` (percorso
   esatto del file prodotto -> nome BIDS, `labels` per le dseg, parser registrato).
-- Parametri come da CLI, tipi chiusi: `threshold`, `device` (cpu|0), `fast_mode`, `stripped`,
-  `threads`, `timeout`. Esclusi: `--existing_seg`/`--annotate_only` (manca un ruolo maschera),
-  `--probability_map` (nomi degli output non verificati), `--clipping` (flag a due valori), `--segment_only`
-  (non si sa quali file e CSV scriva: torna dopo `lst --help` e un run vero). `useGpu` della route
-  non si usa sul push: decide `device`.
+- Parametri come da CLI, tipi chiusi (verificati il 2026-12-25 su `lst --help` e sul sorgente dell'immagine,
+  manifest v3): `threshold`, `device` (cpu|0), `fast_mode`, `stripped`, `threads`, `lesion_threshold` (mm³),
+  `segment_only`, `probability_map` (quattro `*_probseg` caricati da `--temp`, ora nella cartella del soggetto),
+  `clipping_min`/`clipping_max` (i due valori di `--clipping`, sempre passati), `timeout`. Esclusi:
+  `--existing_seg`/`--annotate_only` (manca un ruolo maschera: i ruoli prendono solo modalita' grezze).
+  `useGpu` della route non si usa sul push: decide `device`.
 - Riassunto dai CSV (`lstai_results.py`): colonne inattese, o un volume diverso da Num_Vox x voxel della maschera
   (unita' non mm3), = job in errore prima di caricare, mai numeri inventati.
 - Rilancio: Girder toglie da `sub-X/ses-Y/` i derivati di run precedenti della stessa sessione non riprodotti

@@ -1,13 +1,12 @@
 # Manifest del tool LST-AI (F1.d/F1.h). Girder lo usa solo dopo l'approvazione dell'admin; senza, lstai
 # non si lancia. Comando finale: `command`, poi `--t1 <file> --flair <file>`, poi i parametri a flag.
-# DA VERIFICARE con `lst --help` sull'immagine jqmcginnis/lst-ai:v1.2.0: flag, nomi dei file di output,
-# colonne dei CSV e numeri delle regioni vengono dalla documentazione di LST-AI, non dall'immagine.
-# Non esposti: --output/--temp (del worker), --existing_seg/--annotate_only (serve una maschera in ingresso,
-# non c'e' un ruolo), --probability_map (nomi degli output non verificati), --clipping (due valori: lo schema
-# non ha flag a due argomenti), --segment_only (non si sa quali file e CSV scriva: torna dopo `lst --help`
-# e un run vero).
+# Verificato il 2026-12-25 su `lst --help` e sul sorgente dell'immagine jqmcginnis/lst-ai:v1.2.0 (il pacchetto
+# dichiara lst-ai 1.1.0, quella e' la versione registrata): flag, nomi
+# dei file di output (le mappe di probabilita' finiscono in --temp), colonne dei CSV e nomi delle regioni.
+# Non esposti: --output/--temp (del worker); --existing_seg/--annotate_only (serve una maschera di lesioni in
+# ingresso, e i ruoli prendono solo modalita' BIDS grezze della sessione).
 tool: lstai
-version: 2
+version: 3
 runner: generic
 cli: lst
 name: LST-AI
@@ -40,6 +39,15 @@ params:
     hint: "cpu, or 0 = first GPU of the worker."
   fast_mode: {type: boolean, default: false, flag: "--fast-mode", label: Fast skull stripping}
   stripped: {type: boolean, default: false, flag: "--stripped", label: Inputs are already skull stripped}
+  lesion_threshold: {type: integer, min: 0, max: 1000, default: 0, flag: "--lesion_threshold",
+                     label: "Minimum lesion size (mm³)", hint: "Applied in MNI space to the binary mask only (not to the probability maps). 0 keeps all lesions."}
+  segment_only: {type: boolean, default: false, flag: "--segment_only", label: Skip lesion annotation,
+                 hint: "No regional mask and no per-region statistics."}
+  probability_map: {type: boolean, default: false, flag: "--probability_map", label: Save probability maps,
+                    hint: "Ensemble and the three models, in FLAIR space."}
+  # --clipping vuole due valori: sempre passato, i default sono quelli del tool
+  clipping_min: {type: float, min: 0, max: 10, default: 0.5, label: "Clipping, lower percentile"}
+  clipping_max: {type: float, min: 90, max: 100, default: 99.5, label: "Clipping, upper percentile"}
   threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "--threads", label: CPU threads,
             limit: cpus, variant: false, hint: "Empty: the CPUs of the worker container (never more)."}
   timeout:
@@ -50,7 +58,9 @@ params:
     label: Timeout (seconds)
     hint: "Minutes on a GPU, possibly hours on CPU."
 
-command: ["lst", "--output", "{work_dir}/{subject}", "--temp", "{output_dir}"]
+# --temp nella cartella del soggetto: le mappe di probabilita' si caricano da li'
+command: ["lst", "--output", "{work_dir}/{subject}", "--temp", "{work_dir}/{subject}/temp",
+          "--clipping", "{clipping_min}", "{clipping_max}"]
 version_command: ["python3", "-c", "from importlib.metadata import version; print(version('lst-ai'))"]
 
 resources: {cpu: 8, memory_gb: 16, gpu: false}
@@ -72,6 +82,18 @@ results:
         required: true
       - path: annotated_lesion_stats.csv
         name: space-FLAIR_desc-annotated_stats.tsv
+      - path: temp/sub-X_ses-Y_space-FLAIR_seg-lst_prob.nii.gz
+        name: space-FLAIR_label-lesion_probseg.nii.gz
+        description: "Lesion probability (ensemble)."
+      - path: temp/sub-X_ses-Y_space-FLAIR_seg-lst_prob_1.nii.gz
+        name: space-FLAIR_label-lesion_desc-model1_probseg.nii.gz
+        description: "Lesion probability (model 1)."
+      - path: temp/sub-X_ses-Y_space-FLAIR_seg-lst_prob_2.nii.gz
+        name: space-FLAIR_label-lesion_desc-model2_probseg.nii.gz
+        description: "Lesion probability (model 2)."
+      - path: temp/sub-X_ses-Y_space-FLAIR_seg-lst_prob_3.nii.gz
+        name: space-FLAIR_label-lesion_desc-model3_probseg.nii.gz
+        description: "Lesion probability (model 3)."
 
 qc:                      # cosa si guarda nella revisione (QC): la FLAIR in ingresso con la maschera
   unit: session

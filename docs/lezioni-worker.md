@@ -14,7 +14,7 @@ LST-AI è il caso di prova "voglio aggiungere un worker al mio set": se ne misur
 | 3 | Senza seme casuale i risultati non sono confrontabili con il locale | MRIQC | Esporre il seme (`random_seed`) e confrontare con un run locale identico |
 | 4 | Le variabili d'ambiente del worker (secret) finivano nei file di output (`recon-all.env`) | FreeSurfer | `clean_env` per il processo del tool; escludere dall'upload i file che copiano l'ambiente |
 | 5 | La scelta automatica degli input va scritta come regola (T1w non `ce-`, T2w se presente, FLAIR mai automatico, T2+FLAIR insieme rifiutati) | FreeSurfer, LST-AI | `inputs.mode: roles` con `min`/`max`/`auto`; i ruoli obbligatori controllati anche nel worker |
-| 6 | Un rilancio lascia file dei run precedenti | FreeSurfer, LST-AI | Marcare i risultati (albero o singoli file) e potarli; non esporre opzioni di cui non si conoscono gli output (es. `segment_only`) |
+| 6 | Un rilancio lascia file dei run precedenti | FreeSurfer, LST-AI | Marcare i risultati (albero o singoli file) e potarli; non esporre opzioni di cui non si conoscono gli output (`segment_only` e' entrato solo dopo averli letti nel sorgente) |
 | 7 | Lo schema dei risultati non copriva tutti i casi (file singoli con nomi BIDS) | LST-AI | Ogni nuovo tipo di risultato va nello schema (`results.files`), non in codice ad hoc |
 | 8 | Nomi non BIDS nei derivati (`*_stats.tsv`) | LST-AI | `.bidsignore` e `GeneratedBy` in `dataset_description.json`; verificare il layout BIDS-Derivatives |
 | 9 | Licenze e modelli | FreeSurfer, LST-AI | Licenza montata a runtime, mai nell'immagine; modelli dentro l'immagine, leggibili dall'utente non root |
@@ -43,5 +43,8 @@ Da ridurre: ogni voce è un punto in cui "aggiungere un worker" non è solo scri
 ## Da misurare nel porting di LST-AI
 
 - Tempo e passi dal pull dell'immagine al primo job riuscito.
-- Quante correzioni al manifest dopo `lst --help` e dopo il primo run vero.
+- Quante correzioni al manifest dopo `lst --help` e dopo il primo run vero. Dopo `lst --help` e il sorgente
+  (2026-12-25): flag, nomi degli output e colonne dei CSV erano giusti; aggiunti quattro parametri; le mappe di
+  probabilita' stanno in `--temp` con il prefisso fisso `sub-X_ses-Y` (spostato `--temp` nella cartella del soggetto).
+  Un flag a due valori (`--clipping`) si esprime con due parametri come segnaposto nel `command`.
 - Quante modifiche al codice di Girder o del worker (obiettivo: zero).

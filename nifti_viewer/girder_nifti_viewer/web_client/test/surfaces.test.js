@@ -180,6 +180,4 @@ test('superfici come freeview: col cras su qualunque base, senza solo sulla prop
     // spenta o in caricamento: niente nuovo download
     assert.equal(surfacePlan({ visible: false }, true, 'b1').load, false);
     assert.equal(surfacePlan({ visible: true, loading: true }, true, 'b1').load, false);
-    // base obliqua: il contorno sarebbe spostato, niente superfici nemmeno col cras
-    assert.deepEqual(surfacePlan(cras, true, 'b1', false), { show: false, load: false, visible: false });
 });

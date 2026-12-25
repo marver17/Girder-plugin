@@ -151,23 +151,30 @@ adds another volume: the images offered are those of the same folder, BIDS sessi
 the current user can read, each with its type. P/N moves to the previous or next subject or session; it skips those
 that have none of the displayed volumes and says how many it skipped.
 
-### Side-by-side view
+### Panels (side by side)
 
-**Side by side** (in the layer viewer toolbar, enabled when every layer is an image) opens up to 4 panels, each with
-its own images, visibility, colormap, window/level and opacity. Images are added from **Open image** (O):
-**New panel** puts the image in a new panel, **Overlay on panel N** draws it over the active panel (the one you last
-clicked, highlighted and numbered). The dialog starts on the subject and session of that panel and never moves the
-layers already shown. Limits: 4 panels, 8 layers per panel, 16 in total. The link is
-`#nifti/compare?panels=<id,id:layers>|<id>:<layers>&view=<n>&at=<x,y,z>`, with panels separated by `|` and layers
-written as in `layers=`; `view` and `at` are global. A panel with no layer is not written in the link.
+The viewer shows 1 to 4 panels. **Open image** (O) offers **New panel** (the image appears beside the others) and
+**Overlay on panel N** (drawn over the active panel); the X in a panel header closes it. The **active panel** is the
+one you last clicked: it has a blue border and "(active)" in its title, and the column on the right (layers, label
+legend, LUT, surfaces) acts on it. Each panel shows its own cursor readout. Limits: 4 panels, 8 layers per panel, 16 in
+total. Every layer kind works in a panel, label maps included.
 
-- Same subject (or the same `space-`): the cursor is shared in mm.
+- **Linked scale**: all panels use the same pixels per millimetre; zoom (toolbar) and pan (right drag) apply to all.
+  The wheel still scrolls slices.
+- Same subject (or the same `space-`): the cursor and the view centre are shared in mm.
 - Different subjects: the cursor follows the relative position of the volume (fraction of the base volume), and a
   warning says so.
-- **Single view** returns to the layer viewer with the layers of the first panel.
+- P/N and the subject selector move every panel of the current subject; panels of another subject stay, and a notice
+  says which. A panel whose images are missing in the new session stays empty and gets them back later.
+- Surfaces work in every panel, those of that panel's subject and session.
+- The 3D view is available with one panel only.
+- When a third panel is added (or a link without `view=` opens 3 or 4), the panels switch to the axial plane so the
+  images stay readable; **4 views** brings the three planes back.
 
-Not in the side-by-side view yet: surfaces (shown in the single view; a notice says so), subject change of a whole
-layer set, remembered layers, zoom and the 3D render inside each panel.
+With two or more panels the link is `#nifti/compare?panels=<id,id:layers>|<id>:<layers>&view=<n>&at=<x,y,z>`
+(`&surfaces=<ids>` when surfaces were chosen), with panels separated by `|` and layers written as in `layers=`.
+With one panel the link keeps the `items=` form.
+
 Controls on the canvas:
 
 | Input | Action |

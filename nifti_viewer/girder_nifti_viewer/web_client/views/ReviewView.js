@@ -41,7 +41,7 @@ function savedState(layer) {
 
 /**
  * Revisione di un caso QC: il viewer a strati con il pannello esiti. Stesso viewer di LayerView, ma i caricamenti
- * vengono dal caso, niente URL, selettore soggetti, apertura di altre immagini o vista affiancata.
+ * vengono dal caso, niente URL, selettore soggetti, apertura di altre immagini o altri pannelli.
  */
 const ReviewView = LayerView.extend({
     events: {
@@ -153,7 +153,7 @@ const ReviewView = LayerView.extend({
             return;
         }
         this._status('Loading…');
-        this._setCanvasText('Loading…');
+        this._setCanvasText(this.active, 'Loading…');
         let queue;
         let data;
         try {
@@ -201,7 +201,7 @@ const ReviewView = LayerView.extend({
         const loadedIds = new Set(this.layers.map((l) => l.id)); // quelli entrati davvero, non quelli scaricati
         this.statuses = layerStatuses(bottomUp, loadedIds, errors);
         if (!loadedIds.has(base.layer.itemId)) {
-            this._setCanvasText(errors.get(base.layer.itemId) ?? 'The base image could not be shown.');
+            this._setCanvasText(this.active, errors.get(base.layer.itemId) ?? 'The base image could not be shown.');
         }
         if (this._block() === null) {
             this.error = '';
@@ -216,7 +216,7 @@ const ReviewView = LayerView.extend({
     _fail: function (text) {
         this.statuses = [];
         this._status(text);
-        this._setCanvasText(text);
+        this._setCanvasText(this.active, text);
         this._renderReview();
     },
 
@@ -443,19 +443,17 @@ const ReviewView = LayerView.extend({
         }
     },
 
-    /** Il pannello resta quello della revisione: niente URL, niente vista affiancata, niente altre immagini. */
+    /** Il pannello resta quello della revisione: niente URL, niente altri pannelli, niente altre immagini. */
     _writeUrl: function () {},
     _addPicker: function () {},
     _switchTo: function () {
         return false;
     },
-    _openSideBySide: function () {},
     _openImage: function () {},
     _chooseLut: function () {}, // S6: la LUT non si cambia in revisione (il tasto e' nascosto dal CSS)
 
     /** Il richiamo "research results, not a diagnosis" resta sempre visibile, anche con sole immagini. */
-    _apply: function () {
-        LayerView.prototype._apply.call(this);
+    _disclaimer: function () {
         this.$('.g-nifti-layers-disclaimer').show();
     },
 });

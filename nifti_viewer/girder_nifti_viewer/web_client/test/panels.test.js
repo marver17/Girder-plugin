@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { compareRoute, parseViewState, voxelToMm } from '../utils/layers.js';
 import {
     MAX_PANELS, MAX_PANEL_LAYERS, PANEL_CURSOR_WARNING, cursorMode, cursorTargets, fractionToMm, mmToFraction,
-    panelsFromParams, panelsRoute, parsePanels, serializePanels, sessionWarning, subjectWarning,
+    panelsFromParams, panelsRoute, parsePanels, serializePanels, sessionWarning, subjectWarning, linkedPans, sharedFromPan, zoomPan, pickerPane, nextFrame,
 } from '../utils/panels.js';
 
 const id = (n) => n.toString(16).padStart(24, '0');
@@ -194,4 +194,61 @@ test('cursorTargets relative: stessa frazione del volume, riportata sul volume d
     // e il ritorno riporta il punto di partenza
     const [, back] = cursorTargets('relative', 0, onSecond, [bases[1], bases[0]]);
     near(back, mm, 1e-7);
+});
+
+test('linkedPans: stessi pixel per mm e stesso centro in mm; sharedFromPan inverte', () => {
+    const geoms = [{ ppm: 2, center: [0, 10, 0] }, null, { ppm: 4, center: [5, 0, -5] }];
+    // senza zoom ne' spostamento il primo pannello resta quello di NiiVue
+    const [a, empty, b] = linkedPans(geoms, { zoom: 1, offset: [0, 0, 0] }, 'mm');
+    assert.equal(empty, null);
+    assert.deepEqual(a, [0, 0, 0, 1]);
+    assert.equal(b[3] * geoms[2].ppm, a[3] * geoms[0].ppm);
+    const centre = (g, pan) => [0, 1, 2].map((i) => (g.center[i] - pan[i]) / pan[3]);
+    assert.deepEqual(centre(geoms[2], b), centre(geoms[0], a));
+    // relativo: ognuno il proprio centro
+    const rel = linkedPans(geoms, { zoom: 1, offset: [0, 0, 0] }, 'relative');
+    assert.deepEqual(centre(geoms[2], rel[2]), geoms[2].center);
+    const shared = { zoom: 3, offset: [1, -2, 4] };
+    for (const mode of ['mm', 'relative']) {
+        const back = sharedFromPan(geoms, 2, linkedPans(geoms, shared, mode)[2], mode);
+        near([back.zoom, ...back.offset], [shared.zoom, ...shared.offset], 1e-9);
+    }
+});
+
+test('panelsRoute: le superfici accese stanno nel link, anche se nessuna', () => {
+    assert.ok(panelsRoute(FULL, { view: null, at: null, surfaces: [] }).endsWith('&surfaces='));
+    assert.deepEqual(parseViewState(paramsOf(panelsRoute(FULL, { view: 3, at: null, surfaces: [id(5)] }))).surfaces, [id(5)]);
+});
+
+test('zoom da un pannello con ppm diverso: lo zoom comune cresce dello stesso fattore', () => {
+    const geoms = [{ ppm: 4, center: [5, 0, -5] }, { ppm: 2, center: [0, 10, 0] }];
+    const shared = { zoom: 0.5, offset: [0, 0, 0] };
+    const mm = [3, -4, 8];
+    for (const source of [0, 1]) {
+        const pan = linkedPans(geoms, shared, 'mm')[source];
+        const after = sharedFromPan(geoms, source, zoomPan(pan, 1.2, mm), 'mm');
+        near([after.zoom], [0.6], 1e-9);
+    }
+});
+
+test('pickerPane: si ricrea solo se nessun pannello ha piu\' il soggetto attuale', () => {
+    const a = { sub: 'sub-a', ses: 'ses-1', root: 'r' };
+    const b = { sub: 'sub-b', ses: 'ses-1', root: 'r' };
+    assert.equal(pickerPane([a, b], a), null);
+    assert.equal(pickerPane([b], a), 0);
+    assert.equal(pickerPane([{}, b], undefined), 1);
+    assert.equal(pickerPane([{ sub: null, root: 'r' }], a), null);
+});
+
+test('nextFrame: senza fotogrammi (finestra nascosta) parte lo stesso, una volta sola', async () => {
+    let runs = 0;
+    let frame;
+    const fake = { raf: (f) => { frame = f; return 1; }, caf: () => {}, delay: 1 };
+    nextFrame(() => runs++, fake);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    frame(); // il fotogramma arriva in ritardo
+    assert.equal(runs, 1);
+    nextFrame(() => runs++, fake)();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(runs, 1);
 });

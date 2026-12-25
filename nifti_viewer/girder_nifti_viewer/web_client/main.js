@@ -7,13 +7,13 @@ import { wrap } from '@girder/core/utilities/PluginUtils';
 
 import ItemView from '@girder/core/views/body/ItemView';
 import SearchFieldWidget from '@girder/core/views/widgets/SearchFieldWidget';
+import GlobalNavView from '@girder/core/views/layout/GlobalNavView';
 
 import router from '@girder/core/router';
 
 import NiftiView from './views/NiftiView';
 import LayerView from './views/LayerView';
 import ReviewView from './views/ReviewView';
-import PanelGridView from './views/PanelGridView';
 import { VOLUME_RE, compareRoute, parseCompareItems, parseViewState } from './utils/layers';
 import { panelsFromParams } from './utils/panels';
 import { parseReviewParams } from './utils/review';
@@ -56,17 +56,24 @@ wrap(ItemView, 'render', function (render) {
     return render.call(this);
 });
 
+// voce di menu: il viewer senza immagini chiede di sceglierne una (vedi LayerView._chooseImage)
+wrap(GlobalNavView, 'render', function (render) {
+    render.call(this);
+    if (getCurrentUser()) {
+        this.$('.g-global-nav').append(`<li class="g-global-nav-li">
+            <a class="g-nav-link" g-target="nifti/compare" g-name="Viewer" href="#nifti/compare">
+            <i class="icon-eye"></i><span>Viewer</span></a></li>`);
+    }
+    return this;
+});
+
 // `#nifti/compare?items=id1,id2`: nell'URL solo id di item, i permessi li applica il server
 router.route('nifti/compare', 'niftiCompare', (params) => {
-    // `panels=` (vista affiancata) comanda sul confronto a pannello singolo, come nel link
-    if (params.panels !== undefined) {
-        const { view, at } = parseViewState(params);
-        events.trigger('g:navigateTo', PanelGridView, { specs: panelsFromParams(params), view, at });
-        return;
-    }
+    // un solo viewer: `panels=` (piu' pannelli) comanda su `items=`/`layers=` (un pannello), come nei link di prima
     events.trigger('g:navigateTo', LayerView, {
         itemIds: parseCompareItems(params.items),
         viewState: parseViewState(params),
+        panels: params.panels === undefined ? null : panelsFromParams(params),
     });
 });
 

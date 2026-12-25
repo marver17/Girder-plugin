@@ -121,6 +121,9 @@ export function panelsRoute(panels, state) {
     if (state.at) {
         route += `&at=${state.at.join(',')}`;
     }
+    if (state.surfaces) {
+        route += `&surfaces=${state.surfaces.join(',')}`;
+    }
     return route;
 }
 
@@ -141,4 +144,78 @@ export function cursorTargets(mode, source, mm, bases) {
         }
         return fraction ? fractionToMm(b.affine, b.dims, fraction) : mm;
     });
+}
+
+/**
+ * Scala e zoom collegati. `geoms` e' [{ppm, center} | null] per pannello: pixel per mm a zoom 1 e centro del campo di
+ * vista della base (mm del pan di NiiVue). `shared` e' {zoom, offset}: zoom dell'utente e spostamento del centro della
+ * vista. Ritorna il pan2Dxyzmm di ogni pannello (null se vuoto): tutti alla scala del volume che ci sta per intero con
+ * meno pixel per mm; in 'mm' lo stesso punto al centro (quello del primo pannello piu' lo spostamento), in 'relative'
+ * ognuno il proprio centro piu' lo spostamento. NiiVue mostra [(min - pan) / zoom, (max - pan) / zoom].
+ */
+export function linkedPans(geoms, shared, mode) {
+    const filled = geoms.filter(Boolean);
+    const target = Math.min(...filled.map((g) => g.ppm));
+    return geoms.map((g) => {
+        if (!g) {
+            return null;
+        }
+        const zoom = shared.zoom * (target / g.ppm);
+        const centre = mode === 'relative' ? g.center : filled[0].center;
+        return [...[0, 1, 2].map((i) => g.center[i] - zoom * (centre[i] + shared.offset[i])), zoom];
+    });
+}
+
+/** Inversa di linkedPans: lo stato condiviso dal pan che l'utente ha dato al pannello `source`. */
+export function sharedFromPan(geoms, source, pan, mode) {
+    const filled = geoms.filter(Boolean);
+    const g = geoms[source];
+    const centre = mode === 'relative' ? g.center : filled[0].center;
+    return {
+        zoom: pan[3] * (g.ppm / Math.min(...filled.map((f) => f.ppm))),
+        offset: [0, 1, 2].map((i) => (g.center[i] - pan[i]) / pan[3] - centre[i]),
+    };
+}
+
+/** Nuovo pan per uno zoom di `factor`: come la rotella di NiiVue, il punto `mm` (mirino) resta fermo. */
+export function zoomPan(pan, factor, mm) {
+    const zoom = pan[3] * factor;
+    return [...[0, 1, 2].map((i) => pan[i] + (pan[3] - zoom) * mm[i]), zoom];
+}
+
+/**
+ * Il pannello su cui (ri)creare il selettore di soggetto, o null se quello `current` ({sub, ses, root}) serve ancora
+ * a un pannello o nessun pannello ha soggetto e dataset. `panes` e' [{sub, ses, root}].
+ */
+export function pickerPane(panes, current) {
+    const same = (p) => p.sub === current.sub && p.ses === current.ses && p.root === current.root;
+    if (current && panes.some(same)) {
+        return null;
+    }
+    const index = panes.findIndex((p) => p.sub && p.root);
+    return index < 0 ? null : index;
+}
+
+/**
+ * `run` al prossimo fotogramma, o dopo `delay` ms se il fotogramma non arriva (finestra nascosta: li'
+ * requestAnimationFrame non scatta). Ritorna la funzione che annulla.
+ */
+export function nextFrame(run, { raf = requestAnimationFrame, caf = cancelAnimationFrame, delay = 100 } = {}) {
+    let frame = null;
+    let timer = null;
+    let done = false;
+    const cancel = () => {
+        done = true;
+        caf(frame);
+        clearTimeout(timer);
+    };
+    const go = () => {
+        if (!done) {
+            cancel();
+            run();
+        }
+    };
+    frame = raf(go);
+    timer = setTimeout(go, delay);
+    return cancel;
 }

@@ -1,0 +1,54 @@
+# Follow a job and read an error
+
+**You need:** the job ID (shown after a launch), or the **Jobs** page.
+
+## Follow a job
+
+- In the web client, open **Jobs** in the top bar. Filter by status or type.
+- In Python: `run = h.job("<job-id>")`, then `run.wait(verbose=True)` to print progress and new log lines.
+- On the command line: `girder-bids job <job-id> --wait`.
+
+`wait()` raises `JobFailed` when the job ends in error or is cancelled. The command line returns exit code 1 in that case.
+Without `--wait`, `girder-bids job <job-id>` only prints the status and exits with 0, even if the job failed or was
+cancelled.
+
+## Read the log
+
+- Web: open the session folder or the item, click **Logs**, and choose the run. Each tool shows its last run: the `.log`
+  file, and **Job log** (for the owner of the job and for admins).
+- Python: `print(run.log(tail=50))`
+- Command line: `girder-bids job <job-id> --log --tail 50`
+
+!!! warning "Patient labels in logs"
+    Logs and `history` show subject and session labels without masking. Check before you paste them in a ticket.
+
+## Status
+
+| Status | Meaning | What to do |
+|---|---|---|
+| queued | Waiting for a free worker | Wait, or check that the worker is enabled and offers the tool |
+| running | Executing on the worker | Wait |
+| completed | Finished, results written | Open the results |
+| error | The tool or the worker failed | Read the log tail, then the cause below |
+| cancelling, cancelled | Stopped by you or an admin | Launch again if needed |
+
+## Common causes
+
+| Message | Likely cause |
+|---|---|
+| `Assetstore is unavailable or has insufficient free space` | The assetstore disk is below the reserve (10 GiB by default). See [Testing and full deployments](../install/deployments.md) |
+| Worker unreachable, `Unreachable (ConnectionError)` in the admin page | The worker is not running, or its URL is wrong. See [Workers](../admin/workers.md) |
+| Job stays *queued* | The worker is disabled, does not offer the tool, or the manifest is not approved |
+| Manifest not approved | An admin must Approve the manifest |
+| `ResultsExist` on launch | The variant already has results. See [Variants](variants.md) |
+| `This session is not inside a BIDS dataset: ...` (400) | No folder above the session has a `dataset_description.json`. Move the subjects into a dataset folder. See [Launch a tool](launch-tool.md) |
+| `Tools cannot run on a derivative dataset yet (...)` (400) | The session is inside `derivatives/<pipeline>/` or a derivative dataset. Launch on the raw BIDS dataset |
+| `N failed` in the batch panel | Sessions that ended in *error*. Open each one and read its log with **Logs** |
+
+!!! warning "To verify"
+    The messages above come from the code. Compare them with the messages on your stack. The assetstore message reaches the
+    worker as an HTTP 400 error and can be hard to read in the log.
+
+## You should now see
+
+- The job in its final status, and its log readable with **Logs** or `run.log()`.

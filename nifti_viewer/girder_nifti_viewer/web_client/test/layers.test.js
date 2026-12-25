@@ -12,7 +12,7 @@ const A = 'a'.repeat(24);
 const B = 'b'.repeat(24);
 
 test('scelta della LUT dal nome', () => {
-    for (const name of ['aseg.mgz', 'aparc+aseg.mgz', 'aparc.DKTatlas+aseg.mgz', 'wmparc.mgz', 'synthseg.rca.mgz', 'aseg.auto_noCCseg.mgz']) {
+    for (const name of ['ribbon.mgz', 'lh.ribbon.mgz', 'rh.ribbon.mgz', 'aseg.mgz', 'aparc+aseg.mgz', 'aparc.DKTatlas+aseg.mgz', 'wmparc.mgz', 'synthseg.rca.mgz', 'aseg.auto_noCCseg.mgz']) {
         assert.equal(segmentationKind(name), 'freesurfer', name);
     }
     for (const name of ['sub-01_dseg.nii.gz', 'sub-01_desc-lesion_mask.nii.gz', 'lesion_seg.nii']) {

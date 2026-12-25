@@ -1,0 +1,71 @@
+# Coverage: what was run and when
+
+Excluded from navigation (`exclude_docs`). Update it with every change.
+
+Legend: **Run** = executed on the development stack for this pass (read-only, or on synthetic data in a scratch folder);
+**Read** = taken from code, compose files or docs, not run; **Pending** = to check on screen or on the stack;
+**No screenshot** = the browser could not capture screenshots.
+
+| Feature | Page | Status | Date | Note |
+|---|---|---|---|---|
+| First account is admin (no bootstrap on the dev stack) | install/dev-stack.md | Read | 2026-12-25 | Girder source `models/user.py`; not run on a fresh database |
+| Assetstore on dev stack (`/data/assetstore`) | install/dev-stack.md | Read | 2026-12-25 | compose volume; Assetstores page labels pending |
+| Dev stack ports and optional workers (profiles) | install/dev-stack.md | Read | 2026-12-25 | root `docker-compose.yml` |
+| Rebuild after code change | install/dev-stack.md | Read | 2026-12-25 | Dockerfile bakes plugins; `CLAUDE.md` flow to verify |
+| Testing stack bootstrap (admin, assetstore, settings) | install/deployments.md | Read | 2026-12-25 | `deploy/testing/bootstrap_girder.py`; not started |
+| Admin password required (empty or `changeme_admin` refused) | install/deployments.md, install/requirements.md, troubleshooting.md | Read | 2026-12-25 | `bootstrap_girder.py` and `deploy/testing/test_bootstrap.py` (pytest needs the dev container, not run); no stack started |
+| Testing and full compose render (ports, workers, variables) | install/deployments.md | Run | 2026-12-25 | `docker compose config` on both files with a synthetic `.env` in the scratchpad; nothing started or pulled |
+| Testing port 8080 on all interfaces; RabbitMQ on 127.0.0.1 | install/deployments.md | Run | 2026-12-25 | rendered compose: no `host_ip` for 8080, `127.0.0.1` for 15672 |
+| Full stack certificates, CA export, ports 8081 and 15672 | install/deployments.md | Read | 2026-12-25 | `deploy/full` compose and `init-certs`; not started. 8081 and 15672 on `127.0.0.1` checked in the rendered compose |
+| CA 10 years, server certificate 825 days, `DIADEMA_PUBLIC_HOST`, `DIADEMA_EXTRA_SAN`, no regeneration | install/deployments.md | Read | 2026-12-25 | `init-certs` in `deploy/full/docker-compose.yml`; not run |
+| Certificate rotation (remove `server.crt`, new CA) | install/deployments.md | Read | 2026-12-25 | from `deploy/full/README.md`; not run (To verify) |
+| Worker registration: MRIQC and bids-validator in testing and full | install/deployments.md | Read | 2026-12-25 | URLs, tools and variables from the compose files; not registered on a stack |
+| Assetstore reserve (10 GiB default) | install/deployments.md | Read | 2026-12-25 | Girder `filesystem_assetstore_adapter.py`; change not run |
+| Remote workers, push and pull, variables | install/remote-workers.md | Read | 2026-12-25 | compose files and `hive_worker/__init__.py`; not started |
+| Worker secret in `deploy/remote-worker/.env` (600, created once), `WORKER_MAX_JOBS` and `WORKER_MAX_IDLE` in pull mode | install/remote-workers.md | Read | 2026-12-25 | `compose.pull.yml`, `docs/aggiungere-un-worker.md`; not started |
+| Kubernetes and KEDA | install/remote-workers.md | Read | 2026-12-25 | not run |
+| Upgrade (order, `--remove-orphans`) | install/upgrade-backup.md | Read | 2026-12-25 | not run |
+| Rollback | install/upgrade-backup.md | Read | 2026-12-25 | no procedure exists; none run |
+| Backup | install/upgrade-backup.md | Read | 2026-12-25 | written as a procedure to try (`!!! warning`); not run |
+| Users, create user, Who can run tools, Panels and launch | admin/users-access.md | Read | 2026-12-25 | labels from the web client; not captured |
+| OAuth2 configuration | admin/users-access.md | Read | 2026-12-25 | labels from `oauth2` web client; To verify |
+| Workers table, Add worker, Save configuration | admin/workers.md | Read | 2026-12-25 | labels from `ConfigView.js` and `html.js`; No screenshot |
+| Test result, Approve | admin/workers.md | Read | 2026-12-25 | No screenshot; Approve not clicked |
+| Worker table with a live worker | admin/workers.md | Pending | - | browser screenshot timed out twice |
+| Girder client, read-only (connect, datasets, subjects, sessions, runs, history, tools, usage) | python/client.md | Run | 2026-12-25 | client `.venv`, `GIRDER_TOKEN` from a session token; no job |
+| `connect()` ignores GIRDER_TOKEN | python/client.md | Run | 2026-12-25 | error observed |
+| `h.dataset(name)` returns NotFound | python/client.md, troubleshooting.md | Run | 2026-12-25 | paths or ids work |
+| CLI `datasets`, `tools`, `job` (exit codes without and with `--wait`) | python/client.md | Run | 2026-12-25 | a cancelled job of the dev stack |
+| Girder client, run / wait / download | python/client.md | Read | 2026-12-25 | not run (would start a job) |
+| Synthetic dataset generator (BIDS, NIfTI) | user/upload-validate.md | Run | 2026-12-25 | generated in a scratch folder; structure check in container; nibabel reads it |
+| Manifest validation command | developer/add-a-tool.md | Run | 2026-12-25 | MRIQC manifest, `validate_manifest` in the girder container |
+| Upload and publish (web and CLI) | user/upload-validate.md | Read | 2026-12-25 | not run; no dataset written to the stack; note on dataset folders added from the code |
+| Dialog labels of upload (Choose the dataset folder, Publish dataset) | user/upload-validate.md | Read | 2026-12-25 | from `UploadDialog.js`; No screenshot |
+| Launch form without Dataset root; Output derivatives BIDS line (auto-detected) | user/launch-tool.md | Run | 2026-12-25 | on synthetic `sub-mni` `ses-01` with Advanced open; Run not clicked; screenshot `user-launch-form.jpg` |
+| Nearest BIDS dataset rule, 400 for a session outside a dataset, refusal inside a derivative dataset | user/launch-tool.md, jobs-errors.md, results.md | Read | 2026-12-25 | from `rest.py` (`_write_root`, `_in_derivative_dataset`); not triggered on the stack (a launch would start a job): To verify |
+| Launch tool, batch summary ("1 failed (of 4)") | user/launch-tool.md | Run | 2026-12-25 | read on the BIDS Hive batch panel of `synthetic-bids`; no batch launched |
+| Batch skip reason for a session outside a dataset | user/launch-tool.md | Read | 2026-12-25 | from `rest.py`; To verify |
+| Cohort page filters, count, Save cohort, Quick search note | user/cohort.md | Run | 2026-12-25 | page text read on the stack; no cohort saved; no screenshot |
+| Quick search (global Girder search) | user/cohort.md | Read | 2026-12-25 | note text read on the cohort page; search not run |
+| Logs command at the top of the BIDS Hive panel (session) | user/results.md, user/jobs-errors.md | Run | 2026-12-25 | button seen on `ses-01`; log content not opened; item and results rows read from `logs.js` (To verify) |
+| Logs: date, state, job id, "Results shown here" line | user/results.md | Read | 2026-12-25 | from `logsHtml.js`; not opened |
+| Variants (names, ResultsExist) | user/variants.md | Read | 2026-12-25 | `variants.py` and client; not run |
+| Results, derivatives, mount | user/results.md | Read | 2026-12-25 | mount not run |
+| Job statuses and common errors | user/jobs-errors.md | Read | 2026-12-25 | messages from code; the assetstore message from Girder source |
+| Viewer: Open image dialog (name — type — folder), New panel, Overlay on this view, Overlay on panel N | user/viewer.md | Run | 2026-12-25 | on `sub-mni` `ses-01`: one and two panels added; screenshot `user-viewer-three-panels.jpg` |
+| Viewer: 3 panels switch to Axial with notice; "4 views" restores and the notice goes away | user/viewer.md | Run | 2026-12-25 | three panels, notice text read, `4 views` clicked and the notice gone |
+| Viewer: research notice only with a label or derivative | user/viewer.md | Run | 2026-12-25 | seen with `aseg.mgz` added, absent with the T1w alone |
+| Viewer: Labels (FreeSurfer LUT) type, Show legend | user/viewer.md | Run | 2026-12-25 | right column on `aseg.mgz` |
+| Viewer: 3D disabled with two or more panels | user/viewer.md | Run | 2026-12-25 | button greyed in the screenshot; tooltip not read |
+| Viewer: different subjects, relative cursor warning | user/viewer.md | Read | 2026-12-25 | from `utils/panels.js`; not run (needs a second subject in a panel): To verify |
+| Viewer: oblique base note | user/viewer.md | Read | 2026-12-25 | from `LayerView.js`; not seen on an oblique image (To verify) |
+| Viewer: Side by side and Single view removed | user/viewer.md | Run | 2026-12-25 | toolbar seen with no such buttons; old `items=` link opened the viewer |
+| QC review (alpha) | user/qc.md | Read | 2026-12-25 | alpha label; menu label to check on the stack |
+| Tool pages (parameters, derivative folders) | tools/*.md | Read | 2026-12-25 | parameters from approved manifests (`usage`) |
+| Validator (`h.validate`) | tools/validator.md | Read | 2026-12-25 | not run |
+| Add a tool | developer/add-a-tool.md | Read | 2026-12-25 | summary of `docs/aggiungere-un-worker.md` |
+| Versions (suite beta 1.0.0b1, Viewer 1.1.0b1, OAuth2 1.0.0) | index.md, changelog.md | Read | 2026-12-25 | from `pyproject.toml` and `oauth2/setup.py` (`nifti_viewer` 1.1.0b1, the others 1.0.0b1, OAuth2 1.0.0) |
+
+Screenshots (2026-12-25, own Chrome tab, 1568x775 captured): `user/launch-tool.md` (`img/user-launch-form.jpg`), `user/viewer.md`
+(`img/user-viewer-three-panels.jpg`), reused in `user/results.md`. Admin and other pages still have no screenshot: the
+browser tool was slow for them, and the admin pages are still to be taken.

@@ -7,7 +7,7 @@ export const MAX_LAYERS = 8;
 // non la reggono. Rimappare i valori se servono atlanti con indici piu' alti.
 const MAX_LABEL = 16383;
 
-const FS_RE = /(^|[._+-])(aseg|aparc|wmparc|synthseg|entowm|mca-dura|vsinus)([._+-]|$)/i;
+const FS_RE = /(^|[._+-])(aseg|aparc|wmparc|synthseg|entowm|mca-dura|vsinus|ribbon)([._+-]|$)/i;
 const LABEL_RE = /(_(dseg|mask)\.(nii|nii\.gz|mgz)$)|((^|[._-])(seg|label|labels|lesion)([._-]|$))/i;
 
 /** 'freesurfer' | 'labels' | 'image', dedotto dal nome (l'utente puo' cambiarlo). */

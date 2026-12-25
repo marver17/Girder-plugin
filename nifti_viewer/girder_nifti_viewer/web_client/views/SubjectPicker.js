@@ -51,7 +51,7 @@ const SubjectPicker = View.extend({
         },
     },
 
-    // keys: P/N per il soggetto precedente/successivo; i pannelli della vista affiancata ne hanno piu' d'uno, senza
+    // keys: P/N per il soggetto precedente/successivo (il dialogo "Open image" non le vuole)
     initialize: function ({ root, current, onSelect, keys = true }) {
         this.root = root;
         this.current = current;

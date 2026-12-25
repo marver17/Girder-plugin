@@ -1,0 +1,30 @@
+# FreeSurfer (recon-all)
+
+Cortical and subcortical reconstruction. Runs on a session. Needs a valid `freesurfer_license.txt` on the worker.
+Source: `hive-worker/hive_worker/manifests/freesurfer.yaml`.
+
+**Main parameters** (Python name, flag, default). Full list: `h.freesurfer.usage()`.
+
+| Parameter | Flag | Default | Note |
+|---|---|---|---|
+| `directive` | (stage) | `-all` | Stages: `-autorecon1`, `-autorecon2`, `-autorecon2-cp`, `-autorecon2-wm`, `-autorecon3`, ... Later stages need the subject folder kept on the worker (`keep_subject_dir`) |
+| `openmp` | `-openmp` | 4 | Threads, 1 to 32, capped at the container CPUs |
+| `hemi` | `-hemi` | both | lh or rh |
+| `three_t` | `-3T` | false | 3T data |
+| `hires` | `-hires` | false | Native high resolution |
+| `mprage` | `-mprage` | false | MP-RAGE protocol |
+| `parallel` | `-parallel` | false | Hemispheres in parallel |
+| `flags` | (list) | empty | Advanced flags, for example `-qcache` |
+| `timeout` | (manifest) | 36000 s | A full `-all` run takes hours |
+
+**Input files:** `t1w` (`-i`), `t2w` (`-T2`), `flair` (`-FLAIR`). The server picks them by modality unless you pass ids.
+
+**Output:** `derivatives/freesurfer-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/freesurfer-<fingerprint>/` without a variant), with the subject folders. The client downloads them as a SUBJECTS_DIR. See [Variants](../user/variants.md).
+
+```python
+run = h.freesurfer.recon_all(ses, directive="-all", openmp=8, three_t=True, flags=["-qcache"])
+print(run.command())   # indicative command; the worker composes the real one
+```
+
+!!! warning "To verify"
+    No FreeSurfer job was run for this guide (it takes hours). The parameter list comes from the approved manifest.

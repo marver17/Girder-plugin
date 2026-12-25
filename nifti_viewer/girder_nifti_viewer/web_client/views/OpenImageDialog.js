@@ -26,7 +26,7 @@ const OpenImageDialog = View.extend({
         'keydown .g-open-list': function (e) {
             if (e.key === 'Enter') {
                 e.preventDefault();
-                this._pick(this._newReason() ? 'overlay' : 'new');
+                this._pick(this.newBlocked ? 'overlay' : 'new');
             }
         },
         'input .g-open-search': function () {
@@ -38,10 +38,10 @@ const OpenImageDialog = View.extend({
     /**
      * `dataset` (come da findCandidates: root e derivatives) serve a cambiare soggetto; senza, si mostrano solo
      * `candidates`. `loaded` sono gli id gia' aperti (non si ripropongono). `overlayBlocked` e `newBlocked` sono
-     * il motivo per cui l'azione non si puo' fare, o null. `newImagesOnly`: la vista affiancata mostra solo immagini.
+     * il motivo per cui l'azione non si puo' fare, o null.
      */
     initialize: function ({
-        dataset, current, candidates, loaded, overlayLabel, overlayBlocked, newBlocked, newImagesOnly = false, onOpen,
+        dataset, current, candidates, loaded, overlayLabel, overlayBlocked, newBlocked, onOpen,
     }) {
         this.dataset = dataset || null;
         this.current = current;
@@ -50,7 +50,6 @@ const OpenImageDialog = View.extend({
         this.overlayLabel = overlayLabel;
         this.overlayBlocked = overlayBlocked;
         this.newBlocked = newBlocked;
-        this.newImagesOnly = newImagesOnly;
         this.onOpen = onOpen;
     },
 
@@ -106,7 +105,7 @@ const OpenImageDialog = View.extend({
         this._update();
     },
 
-    /** Elenco raggruppato per cartella, con il tipo di ogni immagine; la selezione resta se c'e' ancora. */
+    /** Elenco delle immagini con tipo e cartella (nomi come 001.mgz si ripetono); la selezione resta se c'e' ancora. */
     _renderList: function () {
         const $select = this.$('.g-open-list');
         const previous = $select.val();
@@ -114,12 +113,9 @@ const OpenImageDialog = View.extend({
         const shown = this._list.filter((c) => !this.loaded.has(c.id)
             && (!query || `${c.path}/${c.name}`.toLowerCase().includes(query)));
         $select.empty();
-        const groups = new Map();
         for (const c of shown) {
-            if (!groups.has(c.path)) {
-                groups.set(c.path, $('<optgroup>').attr('label', c.path).appendTo($select));
-            }
-            $('<option>').val(c.id).text(`${c.name} — ${KINDS[segmentationKind(c.name)]}`).appendTo(groups.get(c.path));
+            const text = `${c.name} — ${KINDS[segmentationKind(c.name)]} — ${c.path}`;
+            $('<option>').val(c.id).attr('title', `${c.path}/${c.name}`).text(text).appendTo($select);
         }
         if (previous && shown.some((c) => c.id === previous)) {
             $select.val(previous);
@@ -137,22 +133,10 @@ const OpenImageDialog = View.extend({
         return this._list.find((c) => c.id === id) || null;
     },
 
-    /** Perche' "New panel" non si puo' fare con la scelta attuale, o null. */
-    _newReason: function () {
-        if (this.newBlocked) {
-            return this.newBlocked;
-        }
-        const picked = this._picked();
-        if (this.newImagesOnly && picked && segmentationKind(picked.name) !== 'image') {
-            return 'Side by side shows images only: choose an image, or overlay it.';
-        }
-        return null;
-    },
-
     /** Pulsanti attivi solo con un'immagine scelta e l'azione possibile; il motivo, se c'e', in chiaro. */
     _update: function () {
         const picked = !!this.$('.g-open-list').val();
-        const newReason = this._newReason();
+        const newReason = this.newBlocked;
         this.$('.g-open-overlay').prop('disabled', !picked || !!this.overlayBlocked);
         this.$('.g-open-new').prop('disabled', !picked || !!newReason);
         const reasons = [

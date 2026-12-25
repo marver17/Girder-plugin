@@ -1,0 +1,53 @@
+site_name: NeuroGirder guide
+site_description: Install, admin and user guide for the NeuroGirder suite (BIDS Hive, BIDS Import, NIfTI viewer, OAuth2, workers, Python client)
+docs_dir: content
+exclude_docs: |
+  _coverage.md
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - content.code.copy
+  palette:
+    scheme: default
+plugins:
+  - search
+nav:
+  - Home: index.md
+  - Install:
+      - Requirements: install/requirements.md
+      - Development stack: install/dev-stack.md
+      - Testing and full deployments: install/deployments.md
+      - Remote workers: install/remote-workers.md
+      - Upgrade and backup: install/upgrade-backup.md
+  - Admin:
+      - Users and access: admin/users-access.md
+      - Workers: admin/workers.md
+  - User:
+      - Upload and validate a dataset: user/upload-validate.md
+      - Cohort and sessions: user/cohort.md
+      - Launch a tool: user/launch-tool.md
+      - Variants: user/variants.md
+      - Follow a job and read an error: user/jobs-errors.md
+      - Results and derivatives: user/results.md
+      - Viewer: user/viewer.md
+      - QC review: user/qc.md
+  - Python client: python/client.md
+  - Tools:
+      - MRIQC: tools/mriqc.md
+      - FreeSurfer: tools/freesurfer.md
+      - LST-AI: tools/lstai.md
+      - BIDS validator: tools/validator.md
+  - Developer:
+      - Add a tool: developer/add-a-tool.md
+  - Troubleshooting: troubleshooting.md
+  - Changelog: changelog.md
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true

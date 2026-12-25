@@ -115,11 +115,11 @@ export function centerRas(affine, dims) {
 /**
  * Come freeview: una superficie col `cras` valido nel footer sta in coordinate scanner e si mostra su qualunque base;
  * senza, sta nello spazio conformato e serve come base un volume FreeSurfer della sua ricostruzione (`own`).
- * `hasCras` e' undefined finche' il file non e' letto: si carica. Niente su una base obliqua (`aligned` false).
+ * `hasCras` e' undefined finche' il file non e' letto: si carica.
  * Ritorna {show, load, visible}.
  */
-export function surfacePlan(s, own, baseId, aligned = true) {
-    const show = aligned && !!s.visible && (s.hasCras !== false || own);
+export function surfacePlan(s, own, baseId) {
+    const show = !!s.visible && (s.hasCras !== false || own);
     const stale = !s.mesh || (!s.hasCras && s.baseId !== baseId);
     return { show, load: show && !s.loading && stale, visible: show && !!s.mesh && (!!s.hasCras || s.baseId === baseId) };
 }

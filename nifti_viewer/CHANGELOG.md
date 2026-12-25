@@ -11,6 +11,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   `1.0.0`. The rest of the suite moves to `1.0.0b1`.
 
 ### Added
+- **Viewer** entry in the left menu (signed-in users): the viewer opens empty and asks to choose a NIfTI or MGZ
+  item (Girder's folder browser, other files refused); after the choice it works as when opened from an item.
 - QC review mode (`#nifti/review?set=&case=`): the cases of a BIDS Hive QC set, one at a time, with an outcome panel
   (1/2/3 pass/fail/review, reasons, note, Save with Ctrl+Enter), file names and the radiological convention always
   visible, the outcome locked until the required layers are loaded, flicker of the overlays (F), Space/Z for the
@@ -18,10 +20,24 @@ project adheres to [Semantic Versioning](https://semver.org/).
   come from a source registered by another plugin (`registerReviewSource`).
 
 ### Changed
-- Layer viewer: one **Open image** dialog (key O, or the button in the layer panel or in the side-by-side toolbar)
-  replaces the subject pickers and the "Add layer" menus of the panels. In the side-by-side view it offers
+- With 3 or 4 panels the viewer switches to the axial plane (**4 views** brings all planes back).
+- The "research results, not a diagnosis" notice follows one rule: it is shown when a label map or a derivative is
+  among the displayed layers.
+- **Open image** lists each image with its folder; `ribbon.mgz`, `lh.ribbon.mgz` and `rh.ribbon.mgz` are FreeSurfer
+  labels. A panel opened while the window is hidden gets the common scale at once.
+- Layer viewer and side-by-side view are now **one viewer** with 1 to 4 panels. The column on the right acts on the
+  active panel (highlighted, "(active)"), so label maps, legend, LUT, surfaces and the subject selector work side by
+  side too. The **Side by side** and **Single view** buttons are gone: **Open image** adds a panel, the X closes it.
+  Old `items=`, `layers=` and `panels=` links still open.
+- Panels share the **scale in mm**, zoom, pan and cursor.
+- P/N and the subject selector move all panels of the current subject.
+- FreeSurfer surfaces are drawn in every panel. Over an oblique base they can now be switched on: the slices are then
+  drawn in scanner space, and a note says so.
+- The viewer fits the window height: at 1280x720 the 3D tile is no longer cut off.
+- Layer viewer: one **Open image** dialog (key O, or the button in the right column)
+  replaces the subject pickers and the "Add layer" menus of the panels. It offers
   **New panel** and **Overlay on panel N** (N is the active panel: the one you last clicked, highlighted and numbered);
-  in the single view, **New panel** and **Overlay on this view**. It lists every image with its type (image, labels,
+  with one panel the second action reads **Overlay on this view**. It lists every image with its type (image, labels,
   FreeSurfer labels) and opens on the subject and session of the active panel.
 - Item page: **Open in viewer** replaces **Add layer**; `.mgz` items have the same button (it was "Open in layer viewer").
 - Layer viewer: the legend toggle reads "Show legend (N)" / "Collapse legend (N)" (it was "Labels" / "Hide labels");

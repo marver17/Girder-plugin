@@ -15,7 +15,6 @@
           button.g-view.btn.btn-default(type="button", data-view="1") Coronal
           button.g-view.btn.btn-default(type="button", data-view="2") Sagittal
           button.g-view.btn.btn-default(type="button", data-view="4") 3D
-        button.g-side.btn.btn-sm.btn-default(type="button", disabled, title="Side-by-side panels: images only, enabled when every layer is an image") Side by side
         .btn-group.btn-group-sm
           button.g-zoom.btn.btn-default(type="button", data-zoom="1.2", title="Zoom in", aria-label="Zoom in")
             i.icon-zoom-in
@@ -38,13 +37,14 @@
             option(value="mm") mm
             option(value="voxel") voxel
           button.btn.btn-sm.btn-default(type="submit") Go to
-      .g-nifti-layers-cursor(aria-live="polite")
-      .g-nifti-layers-canvas(title="Shift+drag: window/level. Arrows: move cursor. PageUp/PageDown: slices.")
-        canvas(aria-label="Volume viewer")
+      //- 1-4 pannelli (panelView.pug); la colonna a destra agisce su quello attivo
+      .g-panels-grid(data-count="0")
     .g-nifti-layers-panel
+      h5.g-active-title(aria-live="polite", style="display:none")
       .g-subject-picker
       .g-nifti-layers-open
         button.g-open-image.btn.btn-sm.btn-primary(type="button", disabled, title="Open another image: over this view, or in a new panel side by side (O)") Open image…
+        button.g-choose-image.btn.btn-sm.btn-primary(type="button", style="display:none", title="Pick a NIfTI or MGZ item to open") Choose an image…
       p.g-nifti-layers-status(role="status")
       //- superfici FreeSurfer: fuori dalla lista degli strati e dal limite MAX_LAYERS
       .g-nifti-surfaces(style="display:none")

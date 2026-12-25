@@ -1,6 +1,5 @@
 /**
- * Rendering degli strati in NiiVue, condiviso dal viewer a pannello singolo (LayerView) e dalla vista affiancata
- * (PanelView). Non importa il bundle di NiiVue: lavora su oggetti volume con le stesse proprieta'.
+ * Rendering degli strati in NiiVue, per i pannelli del viewer (LayerView). Non importa il bundle di NiiVue: lavora su oggetti volume con le stesse proprieta'.
  */
 import FreeSurferColorLUT from '../constants/FreeSurferColorLUT.json';
 import {

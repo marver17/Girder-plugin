@@ -2,18 +2,27 @@
   margin 0 0 6px
   padding 4px 8px
 
-.g-nifti-layers-main
+// la pagina sta nella finestra: avvisi e barra prendono il loro spazio, ai pannelli (3D compreso) resta il resto
+.g-nifti-layers
   display flex
-  flex-wrap wrap
+  flex-direction column
+  height s('calc(100vh - 72px)')
+  min-height 600px
+
+  > .g-item-info-header
+    margin-bottom 6px
+
+.g-nifti-layers-main
+  flex 1 1 0
+  min-height 0
+  display flex
   gap 12px
 
 .g-nifti-layers-stage
-  flex 1 1 560px
+  flex 1 1 0
   min-width 0
   display flex
   flex-direction column
-  height s('calc(100vh - 170px)')
-  min-height 520px
 
 .g-nifti-layers-toolbar
   display flex
@@ -26,29 +35,81 @@
     margin 0
     font-weight normal
 
+.g-panels-grid
+  flex 1 1 0
+  min-height 0
+  display grid
+  grid-template-columns minmax(0, 1fr)
+  grid-auto-rows minmax(0, 1fr)
+  gap 4px
+
+  &:not([data-count="0"]):not([data-count="1"])
+    grid-template-columns repeat(2, minmax(0, 1fr))
+
+.g-panel
+  display flex
+  flex-direction column
+  height 100%
+  min-height 0
+  border 2px solid transparent
+
+  .g-panel-head
+    display none
+
+// con un pannello solo niente intestazione ne' bordo: lo spazio va all'immagine
+.g-panels-grid:not([data-count="1"])
+  .g-panel
+    border-color #ddd
+
+  .g-panel-head
+    display flex
+    align-items center
+    justify-content space-between
+    gap 4px
+
+  // l'attivo non si riconosce solo dal colore: c'e' anche la scritta "(active)"
+  .g-panel-active
+    border-color #337ab7
+
+.g-panel-title
+  min-width 0
+  padding 0 4px
+  overflow hidden
+  text-overflow ellipsis
+  text-align left
+
+.g-panel-active .g-panel-title
+  font-weight bold
+
 .g-nifti-layers-canvas
   flex 1 1 0
-  min-height 320px
+  min-height 0
   background #000
+
+  canvas
+    display block
 
 .g-nifti-layers-cursor
   font-family monospace
   font-size 12px
   white-space pre-wrap
+  overflow-wrap anywhere
   line-height 1.5
   flex 0 0 auto
-  max-height 12em
+  max-height 4.5em
   overflow-y auto
 
+.g-active-title
+  margin 0 0 6px
+  overflow-wrap anywhere
+
 .g-nifti-layers-panel
-  flex 0 1 340px
+  flex 0 0 350px
+  overflow-y auto
 
 .g-layer-list
   list-style none
   padding 0
-  max-height s('calc(100vh - 230px)')
-  min-height 300px
-  overflow-y auto
 
 .g-layer
   border 1px solid #ddd
@@ -97,8 +158,9 @@
 .g-surface-list
   margin-bottom 4px
 
-  label
+  label, label + label
     display block
+    margin-left 0
     font-weight normal
 
 .g-surface-swatch
@@ -184,3 +246,15 @@
   .g-legend-note
     margin 4px 0 0
     font-size 12px
+
+// finestra stretta: la colonna va sotto i pannelli e la pagina scorre
+@media (max-width: 900px)
+  .g-nifti-layers
+    height auto
+
+  .g-nifti-layers-main
+    flex-direction column
+
+  .g-nifti-layers-stage
+    flex none
+    height 80vh

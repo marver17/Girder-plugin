@@ -43,7 +43,7 @@ Kubernetes vero, non su minikube.
 
 ## Collo di bottiglia [D]
 La RAM dei nodi, non Girder. Misurato: MRIQC T1w con `nprocs=1` impiega 11 min e ha picco 9,7 GiB (circa 5,4 job/h
-per pod). Con pod da 2 CPU e 12Gi (request = limit) un nodo da 64 GiB e 16 CPU ne regge 4 (48Gi, 8 CPU), circa
+per pod). Con pod da 2 CPU e 12Gi (request = limit; ma un T1w di ds004199 e' andato in OOM a 11Gi: prevedere 14-16Gi) un nodo da 64 GiB e 16 CPU ne regge 4 (48Gi, 8 CPU), circa
 22 job/h se il tempo resta 11 min (con 2 CPU forse meno: da misurare). 190 T1w con 4 pod: circa 9 h. Girder (1 replica, 2 CPU/2 GiB) va misurato con alberi FreeSurfer o
 molti pod. `_MAX_BATCH_TARGETS = 200` limita la richiesta, non il throughput.
 

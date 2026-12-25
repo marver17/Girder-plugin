@@ -217,3 +217,28 @@ istruzioni stabili in `deploy/k8s/README.md`.
 ### Decisione dell'utente sulla memoria del nodo
 - Il nodo minikube resta a 15 GB (`docker update --memory 15g neurogirder`) per ora. Correzione di `mem_gb`
   (intero nel manifest `mriqc`) rimandata.
+
+## F. Aggiornamento di Girder a `68d21aa` (dataset senza sessioni)
+
+### F1. Immagine dal codice committato
+- Come E1, con `git archive 68d21aa -- . ':!trame-app'`. Tag `68d21aa-kc`, 2,66 GB, circa 40 s con la cache;
+  `python-keycloak` 5.12.0, bundle web e script di bootstrap presenti.
+- Interrompe: no.
+
+### F2. Push in Harbor senza passare dal nodo
+- Problema: la procedura D3 (`ctr images import`) avrebbe copiato 2,66 GB sul disco di sistema, portandolo sotto la
+  soglia di 15 GB liberi.
+- Soluzione: script temporaneo che legge `docker save` in streaming e carica con l'API del registry di Harbor
+  (CA del cluster, verificata) solo i blob mancanti, poi il manifest OCI. Caricati 725 MB; nessuna copia nel nodo
+  prima del pull. Validatore e `dnsmasq` (sorgenti invariati) con il tag aggiuntivo, come in E2. Immagini dell'host rimosse.
+- Interrompe: no.
+
+### F3. Apply
+- `deploy/k8s/build.sh --tag-only` con `TAG=68d21aa-kc`, `delete job girder-bootstrap`, `apply -k`; `.env` e `users.env`
+  non toccati.
+- Insidia: `kubectl diff -k` con il job di bootstrap ancora presente fallisce (`spec.template` immutabile): cancellare il
+  job prima anche del diff.
+- Ottenuto: rollout in 16 s, un solo riavvio di Girder, `GET /system/version` 200, rotte di `bids_hive` e `bids_import`
+  attive, 0 traceback; keycloak, Mongo, RabbitMQ e PostgreSQL non riavviati. Vecchia immagine rimossa dal nodo.
+- Disco di sistema (liberi, `df -BM`): 17,1 GiB prima, minimo 15,5 GiB, 18,4 GiB alla fine. Disco dati: 35 GB liberi su 49.
+- Interrompe: **sì** (meno di un minuto).

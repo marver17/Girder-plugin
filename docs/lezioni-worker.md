@@ -71,3 +71,7 @@ fallisce ancora in MRIQC.
 ucciso (OOMKilled) con limite 7Gi e 8Gi, riuscito con 11Gi e `nprocs=1` (picco del cgroup 9,7 GiB, anon 8,4 GiB).
 `mem_gb` non lo limita. `resources.memory_gb: 8` del manifest e' quindi basso per questo caso. Dopo l'OOM il lease
 scade e il job torna in coda da solo (circa 4 minuti), ma rifarebbe lo stesso OOM fino a 3 tentativi.
+
+Prova del passo 7 (stesso giorno, pod 11Gi, `nprocs=1`, `mem_gb=6`): su due soggetti con volumi identici
+(208x320x320, 0,8 mm) `sub-00002` è riuscito (anon massimo campionato 8,5 GiB), `sub-00003` è stato ucciso due volte in
+`synthstrip` (anon-rss 10,8 GiB). 11Gi non ha margine: per un batch serve un limite più alto.

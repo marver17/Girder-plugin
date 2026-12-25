@@ -74,6 +74,19 @@ Run the same command again. Files that already arrived are skipped, and the inte
 If the staging folder holds files that are not in your local folder, the command stops with a `Conflict` and changes
 nothing. Use `--prune` only if you are sure the staging copies are not the only copy.
 
+## Upload the same dataset again
+
+The name must be free at the destination. If a folder or item with that name already exists there, the upload stops
+before it copies anything, with HTTP 409 and the message *The destination already contains <name>.* This includes a
+dataset you published earlier. To upload again:
+
+1. Use another **Dataset name at the destination** (web), or `--name` (command line, or `name=` in Python), or
+2. Delete the old dataset from the destination first, if you do not need it.
+
+!!! warning "To verify"
+    The message comes from the server code (`createStaging`). It was not triggered on the stack, because it needs an
+    upload that succeeded first. Check how the web dialog shows it.
+
 ## Create a synthetic dataset
 
 The repository has no generator for BIDS datasets. The script below writes a minimal one: one subject, one session and

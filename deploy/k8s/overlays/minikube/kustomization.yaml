@@ -1,0 +1,57 @@
+# Prova su minikube (Harbor di prova: ../../minikube/).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: neurogirder
+resources:
+  - ../../base
+components:
+  - ../../components/keycloak
+  - ../../components/dnsmasq
+  # - ../../components/mriqc
+  # - ../../components/freesurfer
+  # - ../../components/lstai
+  - ../../components/local-storage  # per ultimo: tocca anche i volumi degli altri componenti
+  - tag  # tag delle immagini del progetto (build.sh): dopo i componenti, che devono gia' esserci
+
+# tutti generati da ../../gen-secrets.sh, mai nel repository
+secretGenerator:
+  - name: neurogirder
+    envs: [.env]
+  - name: registry
+    type: kubernetes.io/dockerconfigjson
+    files: [.dockerconfigjson=registry.json]
+  - name: tls
+    type: kubernetes.io/tls
+    files: [tls.crt=certs/tls.crt, tls.key=certs/tls.key]
+    options: {disableNameSuffixHash: true}  # il controller Ingress lo nomina in --default-ssl-certificate
+configMapGenerator:
+  - name: ca
+    files: [ca.crt=certs/ca.crt]
+
+# il registry si cambia qui
+patches:
+  # minikube: l'host (192.168.49.1) e la rete dei pod
+  - target: {kind: Ingress}
+    patch: |
+      - {op: replace, path: /metadata/annotations/nginx.ingress.kubernetes.io~1whitelist-source-range,
+         value: "10.244.0.0/16,192.168.49.1/32"}
+  - target: {kind: PersistentVolume, name: neurogirder-assetstore}
+    patch: |
+      - {op: replace, path: /spec/capacity/storage, value: 5Gi}
+  # disco di sistema: volume piccolo in prova
+  - target: {kind: PersistentVolumeClaim, name: assetstore}
+    patch: |
+      - {op: replace, path: /spec/resources/requests/storage, value: 5Gi}
+
+images:
+  - {name: dnsmasq, newName: harbor.neurogirder.internal/neurogirder/dnsmasq}
+  - {name: girder, newName: harbor.neurogirder.internal/neurogirder/girder}
+  - {name: bids-validator-worker, newName: harbor.neurogirder.internal/neurogirder/bids-validator-worker}
+  - {name: mongo, newName: harbor.neurogirder.internal/neurogirder/mongo, newTag: "7.0"}
+  - {name: redis, newName: harbor.neurogirder.internal/neurogirder/redis, newTag: "7-alpine"}
+  - {name: rabbitmq, newName: harbor.neurogirder.internal/neurogirder/rabbitmq, newTag: "3-management-alpine"}
+  - {name: postgres, newName: harbor.neurogirder.internal/neurogirder/postgres, newTag: "17-alpine"}
+  - {name: keycloak, newName: harbor.neurogirder.internal/neurogirder/keycloak, newTag: "26.4"}
+  - {name: mriqc-worker, newName: harbor.neurogirder.internal/neurogirder/mriqc-worker, newTag: "26.1.1"}
+  - {name: freesurfer-worker, newName: harbor.neurogirder.internal/neurogirder/freesurfer-worker, newTag: "8.1.0"}
+  - {name: lstai-worker, newName: harbor.neurogirder.internal/neurogirder/lstai-worker, newTag: "1.2.0"}

@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: neurogirder
+  labels:
+    # `restricted`: nessun pod dell'applicazione ha bisogno di root, capability o volumi del nodo
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

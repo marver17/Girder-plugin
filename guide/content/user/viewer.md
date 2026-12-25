@@ -6,9 +6,6 @@ The NIfTI viewer (NiiVue based) opens images and derivatives in the browser. It 
 holds a base image with its overlays, label maps and surfaces, and the BIDS metadata of the file is read from the
 dataset.
 
-The session folder has the **Logs** command in the BIDS Hive panel. It shows the log of the last run of each tool, as in
-[Results and derivatives](results.md).
-
 ## Open an image
 
 1. Open an item in a session, then click **Open in viewer** on the item page. You should see one panel, with the base

@@ -1,0 +1,65 @@
+# Esempio per un cluster vero con Harbor gia' presente: copiare in overlays/<nome>, cambiare il registry.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: neurogirder
+resources:
+  - ../../base
+# opzionali: Keycloak, dnsmasq, dati su cartelle del nodo, worker pesanti. Harbor: ../../components/harbor/
+components:
+  - ../../components/keycloak
+  - ../../components/dnsmasq
+  # - ../../components/mriqc
+  # - ../../components/freesurfer
+  # - ../../components/lstai
+  # - ../../components/local-storage  # per ultimo
+  - tag  # tag delle immagini del progetto (build.sh): dopo i componenti, che devono gia' esserci
+
+# tutti generati da ../../gen-secrets.sh, mai nel repository
+secretGenerator:
+  - name: neurogirder
+    envs: [.env]
+  - name: registry
+    type: kubernetes.io/dockerconfigjson
+    files: [.dockerconfigjson=registry.json]
+  - name: tls
+    type: kubernetes.io/tls
+    files: [tls.crt=certs/tls.crt, tls.key=certs/tls.key]
+    options: {disableNameSuffixHash: true}  # il controller Ingress lo nomina in --default-ssl-certificate
+configMapGenerator:
+  - name: ca
+    files: [ca.crt=certs/ca.crt]
+
+# il registry si cambia qui
+images:
+  - {name: dnsmasq, newName: harbor.example.internal/neurogirder/dnsmasq}
+  - {name: girder, newName: harbor.example.internal/neurogirder/girder}
+  - {name: bids-validator-worker, newName: harbor.example.internal/neurogirder/bids-validator-worker}
+  - {name: mongo, newName: harbor.example.internal/neurogirder/mongo, newTag: "7.0"}
+  - {name: redis, newName: harbor.example.internal/neurogirder/redis, newTag: "7-alpine"}
+  - {name: rabbitmq, newName: harbor.example.internal/neurogirder/rabbitmq, newTag: "3-management-alpine"}
+  - {name: postgres, newName: harbor.example.internal/neurogirder/postgres, newTag: "17-alpine"}
+  - {name: keycloak, newName: harbor.example.internal/neurogirder/keycloak, newTag: "26.4"}
+  - {name: mriqc-worker, newName: harbor.example.internal/neurogirder/mriqc-worker, newTag: "26.1.1"}
+  - {name: freesurfer-worker, newName: harbor.example.internal/neurogirder/freesurfer-worker, newTag: "8.1.0"}
+  - {name: lstai-worker, newName: harbor.example.internal/neurogirder/lstai-worker, newTag: "1.2.0"}
+
+patches:
+  # con local-storage: stessa taglia del PVC qui sotto (senza il componente il patch non ha effetto)
+  - target: {kind: PersistentVolume, name: neurogirder-assetstore}
+    patch: |
+      - {op: replace, path: /spec/capacity/storage, value: 500Gi}
+  # accesso solo dall'IP del ricercatore (docs/deploy-test.md §3). 192.0.2.1 e' un segnaposto: cosi' e' tutto
+  # chiuso. La rete dei pod va lasciata: worker e Girder (per Keycloak) passano anche loro dall'Ingress.
+  - target: {kind: Ingress}
+    patch: |
+      - {op: replace, path: /metadata/annotations/nginx.ingress.kubernetes.io~1whitelist-source-range,
+         value: "192.0.2.1/32,10.244.0.0/16"}
+  - target: {kind: Service, name: dnsmasq}
+    patch: |
+      - {op: replace, path: /spec/loadBalancerSourceRanges, value: [192.0.2.1/32]}
+  - target: {kind: PersistentVolumeClaim, name: assetstore}
+    patch: |
+      - {op: replace, path: /spec/resources/requests/storage, value: 500Gi}
+      # - {op: add, path: /spec/storageClassName, value: <classe>}
+      # RWX solo se celery-worker deve stare su un altro nodo (togliere anche la podAffinity)
+      # - {op: replace, path: /spec/accessModes, value: [ReadWriteMany]}

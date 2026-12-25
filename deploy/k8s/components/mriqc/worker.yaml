@@ -1,0 +1,63 @@
+# MRIQC push (immagine di diversi GB). URL: http://diadema-pull-worker:8000, tool mriqc e mriqc-group.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diadema-pull-worker
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: diadema-pull-worker}
+  template:
+    metadata:
+      labels: {app: diadema-pull-worker, role: push-worker}
+    spec:
+      imagePullSecrets: [{name: registry}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: worker
+          image: mriqc-worker
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
+            - {name: WORKER_TOOLS, value: "mriqc,mriqc-group"}
+            - name: WORKER_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder, key: DIADEMA_WORKER_SECRET}}
+          ports: [{containerPort: 8000}]
+          livenessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 30
+          readinessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            # shortcut: root scrivibile; MRIQC scrive in HOME e nella cache TemplateFlow. Rendere read-only dopo averlo provato
+            readOnlyRootFilesystem: false
+          resources:
+            requests: {cpu: "2", memory: 6Gi, ephemeral-storage: 5Gi}
+            limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 15Gi}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: tmp, mountPath: /tmp}
+            - {name: cache, mountPath: /home/mriqc/.cache/mriqc}
+      volumes:
+        - name: cache
+          emptyDir: {sizeLimit: 1Gi}
+        - name: ca
+          configMap: {name: ca}
+        - name: tmp
+          emptyDir: {sizeLimit: 15Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: diadema-pull-worker
+spec:
+  selector: {app: diadema-pull-worker}
+  ports: [{port: 8000}]

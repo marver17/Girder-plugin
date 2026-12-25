@@ -1,0 +1,83 @@
+# Una sola replica e Recreate: il dispatcher dei job vive in un solo processo.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: girder
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: girder}
+  template:
+    metadata:
+      labels: {app: girder}
+    spec:
+      imagePullSecrets: [{name: registry}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: ca-bundle
+          image: girder
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+        - name: wait
+          image: girder
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [bash, -c, "for s in mongodb:27017 redis:6379 rabbitmq:5672; do until (exec 3<>/dev/tcp/${s%:*}/${s#*:}) 2>/dev/null; do sleep 2; done; done"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+      containers:
+        - name: girder
+          image: girder
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          envFrom:
+            - configMapRef: {name: girder-env}
+          env:
+            - name: GIRDER_MONGO_URI
+              valueFrom: {secretKeyRef: {name: neurogirder, key: GIRDER_MONGO_URI}}
+            - name: CELERY_RESULT_BACKEND
+              valueFrom: {secretKeyRef: {name: neurogirder, key: CELERY_RESULT_BACKEND}}
+            - name: CELERY_BROKER_URL
+              valueFrom: {secretKeyRef: {name: neurogirder, key: CELERY_BROKER_URL}}
+            - name: BROKER_URL
+              valueFrom: {secretKeyRef: {name: neurogirder, key: BROKER_URL}}
+          ports: [{containerPort: 8080}]
+          startupProbe:
+            httpGet: {path: /api/v1/system/version, port: 8080}
+            periodSeconds: 3
+            failureThreshold: 100
+          readinessProbe:
+            httpGet: {path: /api/v1/system/version, port: 8080}
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/v1/system/version, port: 8080}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          resources:
+            requests: {cpu: 200m, memory: 384Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - {name: assetstore, mountPath: /data/assetstore}
+            - {name: bundle, mountPath: /bundle}
+      volumes:
+        - name: assetstore
+          persistentVolumeClaim: {claimName: assetstore}
+        - name: ca
+          configMap: {name: ca}
+        - name: bundle
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: girder
+spec:
+  selector: {app: girder}
+  ports: [{port: 8080}]

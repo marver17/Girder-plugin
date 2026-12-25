@@ -1,0 +1,63 @@
+# LST-AI, CPU (NON PROVATO, immagine di ~19 GB). URL: http://lstai-hive-worker:8000.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lstai-hive-worker
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: lstai-hive-worker}
+  template:
+    metadata:
+      labels: {app: lstai-hive-worker, role: push-worker}
+    spec:
+      imagePullSecrets: [{name: registry}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: worker
+          image: lstai-worker
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
+            - {name: WORKER_TOOLS, value: "lstai"}
+            - name: WORKER_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder, key: LSTAI_WORKER_SECRET}}
+          ports: [{containerPort: 8000}]
+          livenessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 30
+          readinessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            # niente readOnlyRootFilesystem: HOME=/root nell'immagine (modelli di HD-BET) e LST-AI/nnU-Net
+            # scrivono in percorsi non mappati; non provabile senza l'immagine
+          resources:
+            requests: {cpu: "2", memory: 8Gi, ephemeral-storage: 5Gi}
+            limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 20Gi}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: tmp, mountPath: /tmp}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: ca
+          configMap: {name: ca}
+        - name: tmp
+          emptyDir: {sizeLimit: 20Gi}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lstai-hive-worker
+spec:
+  selector: {app: lstai-hive-worker}
+  ports: [{port: 8000}]

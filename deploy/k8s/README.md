@@ -1,0 +1,195 @@
+# Kubernetes deployment (alpha)
+
+Plain manifests for `kubectl apply -k`, mirroring `deploy/testing` and `deploy/full`. Choices and checks for the
+real test cluster are in [`docs/deploy-test.md`](../../docs/deploy-test.md).
+
+```
+base/                  MongoDB, Redis, RabbitMQ, Girder, bootstrap Job, celery-worker, bids-validator, Ingress, NetworkPolicy
+components/            optional: keycloak, dnsmasq, local-storage, harbor (Helm), mriqc, freesurfer, lstai
+overlays/minikube      local trial
+overlays/example       copy it for a real cluster (registry, sizes, allowed IP)
+build.sh               build (and push) the project images
+gen-secrets.sh         passwords, internal CA and server certificate, registry credentials (git-ignored)
+prepare-node.sh        data folders for components/local-storage
+coredns-forward.sh     CoreDNS forwards neurogirder.internal to dnsmasq (cluster admin)
+minikube/setup.sh      trial Harbor and images on minikube
+smoke-test.py          registers the validator worker and checks a deployment with synthetic data
+```
+
+## Names and TLS
+
+The services are `girder.neurogirder.internal`, `keycloak.neurogirder.internal` and
+`harbor.neurogirder.internal`. TLS ends at the Ingress with a certificate signed by the internal CA created by
+`gen-secrets.sh` (SANs: the three names and the Ingress IP). Girder, the workers and the Python client verify it
+(`REQUESTS_CA_BUNDLE=<ca.crt>` on client machines). Never use `verify=False` or plain HTTP.
+
+| Where | What it needs |
+|---|---|
+| Researcher machines | the three names → Ingress IP (split DNS to dnsmasq, or `/etc/hosts`), `ca.crt` in the system and browser, `REQUESTS_CA_BUNDLE` |
+| Remote pull workers | the Girder name → Ingress IP (`extra_hosts`/`hostAliases` or split DNS), `ca.crt`, `REQUESTS_CA_BUNDLE` |
+| Cluster nodes | `harbor.neurogirder.internal` in `/etc/hosts` (pulls happen before dnsmasq exists) and the CA in `/etc/containerd/certs.d/harbor.neurogirder.internal/` |
+| Pods | CoreDNS forwards the zone to dnsmasq (`coredns-forward.sh`) |
+
+The Ingress rule without a host is the fallback for access by IP; it needs the controller flag
+`--default-ssl-certificate=neurogirder/tls`.
+
+The only clear-text hop is Girder → push worker (`http://bids-validator-worker:8000`, inside the cluster,
+restricted by NetworkPolicy), as in `deploy/full`: the worker server has no TLS.
+
+## Access restriction (security requirement)
+
+Every Ingress in `base/` and `components/` ships **closed** (`whitelist-source-range: 192.0.2.1/32`); the overlay
+opens it. On a real cluster the whitelist means something only if all of this holds:
+
+1. **`externalTrafficPolicy: Local` on the ingress controller Service is mandatory.** With `Cluster`, kube-proxy
+   rewrites the source address to a node or pod-network address: every outside client then matches the pod CIDR
+   and gets in.
+2. **Mandatory check before loading any data:** from an address that is not allowed (e.g. a phone on 4G),
+   `curl -k -o /dev/null -w '%{http_code}' https://<Ingress IP>/api/v1/system/version -H 'Host: girder.neurogirder.internal'`
+   must give `403` (or no connection). `200` means the restriction does not work: close the firewall. Repeat for
+   Keycloak and Harbor, and after every change to the controller. (`-k` only for this negative test.)
+3. **Allow as little of the pod network as possible.** Girder (for Keycloak), celery-worker and the push workers
+   come in through the Ingress, and pod addresses are dynamic, so the entry is a CIDR, never a single pod. Use the
+   real pod CIDR of the cluster; where the CNI offers separate address pools (e.g. Calico IPPool), give this
+   namespace its own pool and allow only that. Never allow the node network or `0.0.0.0/0`. A second, internal-only
+   entry point for in-cluster clients would remove the pod CIDR altogether: not implemented.
+4. The firewall in front of the cluster stays the first barrier (`docs/deploy-test.md` §3).
+
+## minikube
+
+Needs docker, minikube, kubectl, helm, openssl, python3. Run from the repository root.
+
+```bash
+minikube start -p neurogirder --driver=docker --cpus=6 --memory=10g --addons=ingress
+REGISTRY=harbor.neurogirder.internal/neurogirder deploy/k8s/build.sh   # also writes overlays/minikube/tag/
+deploy/k8s/minikube/setup.sh          # secrets, data folders, Harbor, images; rerun after `minikube start`
+kubectl --context neurogirder apply -k deploy/k8s/overlays/minikube
+deploy/k8s/coredns-forward.sh neurogirder
+deploy/k8s/smoke-test.py --ip "$(minikube -p neurogirder ip)"
+```
+
+Image tags are the short commit SHA, with `-dirty` when the tree has any change. `build.sh` writes them to
+`overlays/<OVERLAY>/tag/` (git-ignored), so it must run before `apply -k`. Two different builds of a dirty tree
+share a tag: `setup.sh` compares image digests and pushes again, but running pods keep the old image until they are
+recreated on a node that does not have it. Use a clean commit for anything that matters. The infrastructure images
+are pulled by digest (`build.sh`); the bases of the Girder and validator Dockerfiles are not pinned.
+
+The admin password is `GIRDER_ADMIN_PASSWORD` in `overlays/minikube/.env`. To open the web UI, add the names to
+your own `/etc/hosts` with `minikube ip` and import `overlays/minikube/certs/ca.crt`.
+
+### Data on another disk
+
+With `components/local-storage` (on in the minikube overlay) application data lives under `/data/neurogirder`
+on the node; `setup.sh` installs the trial Harbor there too (`install.sh --local-storage`, not tried yet).
+Keep that component last in the list: it patches the volumes of the other ones. To put it on another disk, mount a host folder there:
+`minikube start ... --mount --mount-string=<host folder>:/data`. The folder must be on a Linux file system
+(ext4): MongoDB and PostgreSQL do not work reliably on NTFS or on 9p shares. On an NTFS partition, create an
+ext4 image file there, loop-mount it and pass that mount point. The container images of the node stay in the
+minikube Docker volume.
+
+## Real cluster
+
+Harbor is assumed to exist. Otherwise (with local storage, run `prepare-node.sh` on the node **first**):
+
+```bash
+HARBOR_ALLOW=<node CIDR>,<pushing machine>/32 deploy/k8s/components/harbor/install.sh <context> <overlay> [--local-storage]
+```
+
+It generates the chart secrets (`overlays/<overlay>/.harbor-secrets.yaml`, keep it: the database keeps the first
+password), applies a NetworkPolicy to the `harbor` namespace and closes the Ingress to `HARBOR_ALLOW`.
+
+1. Copy `overlays/example` to `overlays/<name>` and set the registry, the storage and `<IP_RICERCATORE>/32`
+   (Ingress whitelist and dnsmasq `loadBalancerSourceRanges`; read "Access restriction"). With local storage the
+   assetstore PV and PVC sizes are patched together. The placeholder `192.0.2.1/32` keeps everything
+   closed. **Keep the pod network in the Ingress whitelist** (`10.244.0.0/16` is minikube's): workers and Girder
+   (to reach Keycloak) also go through the Ingress.
+2. In Harbor create the project `neurogirder` and a pull robot account.
+3. `OVERLAY=<name> REGISTRY=<harbor>/neurogirder deploy/k8s/build.sh --push` (from a clean commit).
+4. `REGISTRY_HOST=<harbor> REGISTRY_USER='<robot>' REGISTRY_PASSWORD=<secret> deploy/k8s/gen-secrets.sh <name> <Ingress IP>`
+5. With local storage: run `prepare-node.sh` as root on the node.
+6. `kubectl --context <ctx> apply -k deploy/k8s/overlays/<name>`, then `coredns-forward.sh <ctx>`.
+7. `smoke-test.py --overlay <name> --register-only`, then *Admin → Plugins → BIDS Hive → Workers*: **Test** and
+   **Approve**.
+
+The cluster administrator provides: an ingress-nginx controller (namespace `ingress-nginx`,
+`externalTrafficPolicy: Local` on its Service or the whitelist sees node IPs, the default-certificate flag), a CNI
+that enforces NetworkPolicy, a LoadBalancer for dnsmasq, and the firewall in front of the cluster. ingress-nginx
+is no longer maintained upstream: the annotations here are specific to it.
+
+The bootstrap Job cannot be updated in place: after changing the image or its variables,
+`kubectl -n neurogirder delete job girder-bootstrap` and apply again.
+
+**Changing the Ingress IP:** the CA is constrained to the names under `neurogirder.internal` and to that IP, so
+delete `overlays/<name>/certs/`, fix `INGRESS_IP` in `.env`, rerun `gen-secrets.sh`, apply, reinstall the Harbor
+certificate and give the new `ca.crt` to clients and nodes. **Do not delete `.env` while data exists:** MongoDB,
+RabbitMQ and PostgreSQL volumes (`Retain`) keep the passwords they were created with.
+
+## Keycloak (optional)
+
+Keycloak runs with its own PostgreSQL; the admin password is `KEYCLOAK_ADMIN_PASSWORD` in `.env`. Create a realm
+and a confidential client with redirect URI
+`https://girder.neurogirder.internal/api/v1/oauth/keycloak/callback`; in Girder set
+`oauth.keycloak_server_url=https://keycloak.neurogirder.internal`, the realm, client id and secret, and leave
+`oauth.keycloak_provider_url` empty so that browser and server see the same issuer.
+
+**Blocker:** the Girder image does not contain `python-keycloak` (the `oauth2` plugin does not list it), so the
+Keycloak login is not offered until that dependency is added to the image.
+
+## Hardening
+
+The namespace enforces Pod Security `restricted`: no pod needs root, capabilities or node volumes, and every
+container runs with the image's own non-root user. MongoDB has a `root` user for administration and `girder` with
+`readWrite` on its database only (created on an empty data folder). `readOnlyRootFilesystem` is set on Redis,
+dnsmasq, the validator, MRIQC and FreeSurfer (the last two not tried); not on LST-AI (`HOME=/root` holds the
+models and nnU-Net writes outside mounted paths).
+
+## Tool workers
+
+`bids-validator` is in the base. `components/mriqc`, `freesurfer` and `lstai` are push workers with large images
+(not built by `build.sh`, not tried on Kubernetes; their tags are the tool versions in the overlay). From the
+repository root, with `R=<harbor>/neurogirder`:
+
+```bash
+docker build -t $R/mriqc-worker:26.1.1 -f hive-worker/mriqc.Dockerfile . && docker push $R/mriqc-worker:26.1.1
+docker build -t $R/freesurfer-worker:8.1.0 -f freesurfer-worker/Dockerfile.push . && docker push $R/freesurfer-worker:8.1.0
+docker build -t $R/lstai-worker:1.2.0 -f lst-worker/Dockerfile.push . && docker push $R/lstai-worker:1.2.0
+```
+
+Then enable the component, register the Service URL in the admin page with the secret from `.env`.
+FreeSurfer also needs the licence Secret (see the manifest). Pull workers outside the cluster:
+`deploy/remote-worker/`.
+
+## Tried on minikube
+
+Apply on empty volumes under Pod Security `restricted`, bootstrap, admin login, worker registration and manifest
+approval, a bids-validator job on a synthetic dataset, folder copy on the `local` queue, data kept after deleting
+the Girder and MongoDB pods, NetworkPolicy blocking, dnsmasq refusing other zones, Keycloak issuer seen from
+Girder, `https` redirect URI behind the Ingress, TLS verified by curl and `requests` against the constrained CA,
+access by IP, Ingress whitelist (403/200), trial Harbor on local storage with its own secrets and NetworkPolicy,
+`setup.sh`.
+
+**Not tried:** `loadBalancerSourceRanges` and the LoadBalancer (minikube has none), the whitelist behind a real
+LoadBalancer, DNS from an outside machine, Keycloak login, MRIQC, FreeSurfer, LST-AI, pull workers,
+`build.sh --push`.
+
+## Pitfalls
+
+- The Mongo user `girder` is created only on an empty data volume (`mongo-init.js`). If the first start failed, or a
+  volume from an earlier test is reused with a new `.env`, Girder never authenticates: empty the volume or create the
+  user by hand.
+- Keep `enableServiceLinks: false`: the Service `girder` would inject `GIRDER_PORT=tcp://…` and Girder crashes.
+- If the `dnsmasq` Service is recreated, run `coredns-forward.sh` again (it rewrites the block).
+
+## Differences from Compose
+
+- Plugins come from the image; nothing is mounted from the repository and nothing is reinstalled at start.
+- MongoDB has authentication; NetworkPolicy denies everything that is not listed.
+- The bootstrap is a Job (`DIADEMA_DISPATCHER=0`, like celery-worker); init containers replace
+  `depends_on` and `init-permissions`.
+- TLS at the Ingress instead of the `nginx` service; certificates from `gen-secrets.sh` instead of `init-certs`.
+- **No outbound internet** from the application pods (NetworkPolicy): external OAuth providers (Google, GitHub,
+  CILogon, a Keycloak outside the cluster), e-mail and remote downloads do not work without an explicit egress rule.
+- With NodeLocal DNSCache the DNS egress rule must also allow its address (`ipBlock`); with a `hostNetwork`
+  ingress controller the `namespaceSelector` rules towards and from `ingress-nginx` do not match: use `ipBlock`.
+- The dnsmasq Service has no NodePorts: the LoadBalancer must route without them.
+- No RabbitMQ management port published: `kubectl -n neurogirder port-forward sts/rabbitmq 15672`.

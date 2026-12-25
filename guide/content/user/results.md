@@ -9,21 +9,35 @@ parameters made it.
 
 ## See the log in the web client
 
-Open the session folder or the item. The **Logs** command is at the top of the **BIDS Hive** panel, under its title.
-Click it and choose the tool. The last run of each tool is listed with its date, state, short job id, its `.log` file in
+Open the session folder or the item. The **Logs** command is at the top of the **BIDS Hive** panel, under its title (open
+the panel by clicking its title if it is closed). Click **Logs**. The list opens at once with the last run of each tool,
+with its date, state, short job id, its `.log` file in
 `derivatives/<tool>-<variant>/logs/` and a **Job log** link. When the results shown come from an earlier run, a
 "Results shown here: run of ..." line lists that run too. The job log and the link are shown to the owner of the job and
 to admins.
 
-![The BIDS Hive panel of a session: Logs at the top, then the tools](../img/user-launch-form.jpg)
+![The BIDS Hive panel of a session, with its tools](../img/user-launch-form.jpg)
 
 ## Download (Python)
+
+```python
+import girder_bids
+
+h = girder_bids.connect()                                       # GIRDER_API_KEY from the environment
+ds = h.dataset("/collection/<your-collection>/synthetic-bids")  # the dataset folder (synthetic data only)
+run = h.job("<job-id>")                                         # a finished job, id from My jobs
+```
+
+Then, on the objects above:
 
 ```python
 run.download("./out")                       # one session: sub-01/ses-01/... and the reports at the root
 ds.download_derivatives("mriqc", "./out")   # the whole derivative folder of the dataset
 run.results()["modalities"]["T1w"]          # metrics, for MRIQC
 ```
+
+`download_derivatives` takes `variant=` when the dataset has more than one MRIQC variant. Without it, the call works
+only if there is one variant.
 
 ## Download (command line)
 
@@ -33,15 +47,17 @@ girder-bids download-derivatives /collection/<your-collection>/synthetic-bids mr
 
 ## Mount read-only
 
-To open the data as if it were on disk (for example in ITK-SNAP), mount the dataset read-only. This needs the `mount` extra:
+To open the data as if it were on disk (for example in ITK-SNAP), mount the dataset read-only. This needs the `mount` extra.
+Run the first command from the root of the repository, in an environment where you can install packages.
 
 ```bash
 pip install './girder-bids-client[mount]'
+mkdir -p ~/synthetic-bids
 girder-bids mount /collection/<your-collection>/synthetic-bids ~/synthetic-bids
 girder-bids umount ~/synthetic-bids
 ```
 
-The mount is read-only. The mount point must be an empty folder. Mounted data are patient data in real projects: keep the
+The mount is read-only. The mount point must be an empty folder that already exists, so create it first with `mkdir -p`. Mounted data are patient data in real projects: keep the
 mount private.
 
 !!! warning "To verify"

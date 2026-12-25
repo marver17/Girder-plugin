@@ -1,0 +1,71 @@
+# DNS della sola zona neurogirder.internal (tutti i nomi → IP dell'Ingress). Niente ricorsione: senza
+# `server=` e con --no-resolv le altre domande sono rifiutate.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dnsmasq
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: dnsmasq}
+  template:
+    metadata:
+      labels: {app: dnsmasq}
+    spec:
+      imagePullSecrets: [{name: registry}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: dnsmasq
+          image: dnsmasq
+          command: [dnsmasq, --keep-in-foreground, --port=5353, --pid-file=, --log-facility=-, --no-resolv,
+                    --no-hosts, "--local=/neurogirder.internal/", "--address=/neurogirder.internal/$(INGRESS_IP)"]
+          env:
+            - name: INGRESS_IP
+              valueFrom: {secretKeyRef: {name: neurogirder, key: INGRESS_IP}}
+          ports:
+            - {containerPort: 5353, protocol: UDP}
+            - {containerPort: 5353, protocol: TCP}
+          livenessProbe:
+            tcpSocket: {port: 5353}
+            periodSeconds: 30
+          readinessProbe:
+            tcpSocket: {port: 5353}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dnsmasq
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  allocateLoadBalancerNodePorts: false  # il LoadBalancer deve instradare senza NodePort (es. MetalLB)
+  # chiuso finche' l'overlay non mette <IP_RICERCATORE>/32 (192.0.2.1 e' un indirizzo di documentazione)
+  loadBalancerSourceRanges: [192.0.2.1/32]
+  selector: {app: dnsmasq}
+  ports:
+    - {name: dns-udp, port: 53, targetPort: 5353, protocol: UDP}
+    - {name: dns-tcp, port: 53, targetPort: 5353, protocol: TCP}
+---
+# chi puo' arrivare dall'esterno lo decidono loadBalancerSourceRanges e il firewall
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dnsmasq
+spec:
+  podSelector:
+    matchLabels: {app: dnsmasq}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {port: 5353, protocol: UDP}
+        - {port: 5353, protocol: TCP}

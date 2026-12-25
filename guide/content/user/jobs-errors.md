@@ -1,10 +1,12 @@
 # Follow a job and read an error
 
-**You need:** the job ID (shown after a launch), or the **Jobs** page.
+**You need:** the job ID (shown after a launch), or the **My jobs** page.
 
 ## Follow a job
 
-- In the web client, open **Jobs** in the top bar. Filter by status or type.
+1. In the web client, click your name (user menu, top right), then **My jobs**.
+2. Use the **Type** and **Status** filters to narrow the list. Status has *Success*, *Error* and *Canceled*.
+3. Click a job title. The job detail page shows its status, timeline, log output and parameters.
 - In Python: `run = h.job("<job-id>")`, then `run.wait(verbose=True)` to print progress and new log lines.
 - On the command line: `girder-bids job <job-id> --wait`.
 
@@ -14,8 +16,9 @@ cancelled.
 
 ## Read the log
 
-- Web: open the session folder or the item, click **Logs**, and choose the run. Each tool shows its last run: the `.log`
-  file, and **Job log** (for the owner of the job and for admins).
+- Web: open the session folder or the item and click **Logs** at the top of the **BIDS Hive** panel. The list opens at once
+  with the last run of each tool: its date, state, job id, its `.log` file and a **Job log** link (for the owner of the
+  job and for admins). If the panel is closed, click its title first.
 - Python: `print(run.log(tail=50))`
 - Command line: `girder-bids job <job-id> --log --tail 50`
 
@@ -24,13 +27,20 @@ cancelled.
 
 ## Status
 
-| Status | Meaning | What to do |
+The job status (**My jobs**, job detail page) is one of *Success*, *Error* or *Canceled*. The session panel shows the state
+of each tool, with the values below.
+
+| State | Meaning | What to do |
 |---|---|---|
 | queued | Waiting for a free worker | Wait, or check that the worker is enabled and offers the tool |
 | running | Executing on the worker | Wait |
-| completed | Finished, results written | Open the results |
-| error | The tool or the worker failed | Read the log tail, then the cause below |
-| cancelling, cancelled | Stopped by you or an admin | Launch again if needed |
+| completed (job: *Success*) | Finished, results written | Open the results |
+| error (job: *Error*) | The tool or the worker failed | Read the log tail, then the cause below |
+| cancelling, cancelled (job: *Canceled*) | Stopped by you or an admin | Launch again if needed |
+
+!!! warning "To verify"
+    *Queued* and *Running* as job labels on **My jobs** were not seen on the stack for this pass. *Success*, *Error* and
+    *Canceled* were.
 
 ## Common causes
 

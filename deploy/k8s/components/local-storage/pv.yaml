@@ -1,0 +1,63 @@
+# Dati su cartelle del nodo sotto /data/neurogirder (un solo nodo). Le cartelle vanno create prima, con i
+# permessi di prepare-node.sh: con `type: Directory` un disco non montato blocca i pod invece di scrivere altrove.
+# Per un altro percorso: cambiarlo qui (o con un patch dell'overlay) e in prepare-node.sh.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: neurogirder-assetstore
+spec:
+  storageClassName: neurogirder-local
+  capacity: {storage: 50Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: neurogirder, name: assetstore}
+  hostPath: {path: /data/neurogirder/assetstore, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: neurogirder-mongodb
+spec:
+  storageClassName: neurogirder-local
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: neurogirder, name: data-mongodb-0}
+  hostPath: {path: /data/neurogirder/mongodb, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: neurogirder-rabbitmq
+spec:
+  storageClassName: neurogirder-local
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: neurogirder, name: data-rabbitmq-0}
+  hostPath: {path: /data/neurogirder/rabbitmq, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: neurogirder-keycloak-db
+spec:
+  storageClassName: neurogirder-local
+  capacity: {storage: 2Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: neurogirder, name: data-keycloak-db-0}
+  hostPath: {path: /data/neurogirder/keycloak-db, type: Directory}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: neurogirder-freesurfer
+spec:
+  storageClassName: neurogirder-local
+  capacity: {storage: 20Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: neurogirder, name: freesurfer-subjects}
+  hostPath: {path: /data/neurogirder/freesurfer, type: Directory}

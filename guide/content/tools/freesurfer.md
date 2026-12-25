@@ -17,7 +17,16 @@ Source: `hive-worker/hive_worker/manifests/freesurfer.yaml`.
 | `flags` | (list) | empty | Advanced flags, for example `-qcache` |
 | `timeout` | (manifest) | 36000 s | A full `-all` run takes hours |
 
-**Input files:** `t1w` (`-i`), `t2w` (`-T2`), `flair` (`-FLAIR`). The server picks them by modality unless you pass ids.
+**Input files:** three roles, each with its flag in recon-all:
+
+- `t1w` (`-i`): the server picks **one** T1w by itself. To use more than one (up to 10), pass their ids: `t1w=[id1, id2]`.
+- `t2w` (`-T2`): the server picks **one** T2w by itself when there is one. Pass `t2w=<id>` to choose another.
+- `flair` (`-FLAIR`): **not used unless you pass it.** The server does not pick a FLAIR by itself. To run with a FLAIR,
+  pass `flair=<id>` (a file id, or an item id with one NIfTI file).
+
+!!! warning "FLAIR is not automatic"
+    A run without `flair=` is a T1w (and T2w, if present) reconstruction. It does not use the FLAIR of the session.
+    Check the **Files** list in the launch form before you run.
 
 **Output:** `derivatives/freesurfer-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/freesurfer-<fingerprint>/` without a variant), with the subject folders. The client downloads them as a SUBJECTS_DIR. See [Variants](../user/variants.md).
 

@@ -1,0 +1,78 @@
+# FreeSurfer (NON PROVATO). URL: http://freesurfer-hive-worker:8000. Licenza:
+#   kubectl -n neurogirder create secret generic freesurfer-license --from-file=license.txt=<file>
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: freesurfer-subjects
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 20Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: freesurfer-hive-worker
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: freesurfer-hive-worker}
+  template:
+    metadata:
+      labels: {app: freesurfer-hive-worker, role: push-worker}
+    spec:
+      imagePullSecrets: [{name: registry}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: worker
+          image: freesurfer-worker
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
+            - {name: WORKER_TOOLS, value: "freesurfer"}
+            - name: WORKER_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder, key: FREESURFER_WORKER_SECRET}}
+            - {name: FREESURFER_KEEP_DAYS, value: "2"}
+          ports: [{containerPort: 8000}]
+          livenessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 30
+          readinessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true  # non provato
+          resources:
+            requests: {cpu: "2", memory: 8Gi, ephemeral-storage: 5Gi}
+            limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 30Gi}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: tmp, mountPath: /tmp}
+            - {name: home, mountPath: /home/worker}
+            - {name: subjects, mountPath: /data/subjects}
+            - {name: license, mountPath: /license, readOnly: true}
+      volumes:
+        - name: home
+          emptyDir: {sizeLimit: 1Gi}
+        - name: ca
+          configMap: {name: ca}
+        - name: tmp
+          emptyDir: {sizeLimit: 30Gi}
+        - name: subjects
+          persistentVolumeClaim: {claimName: freesurfer-subjects}
+        - name: license
+          secret: {secretName: freesurfer-license}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: freesurfer-hive-worker
+spec:
+  selector: {app: freesurfer-hive-worker}
+  ports: [{port: 8000}]

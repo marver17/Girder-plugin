@@ -1,0 +1,77 @@
+# Consumer delle code interne di Girder 5 ('celery', 'local'): accanto a Girder (DB e assetstore), mai remoto.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-worker
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: celery-worker}
+  template:
+    metadata:
+      labels: {app: celery-worker}
+    spec:
+      imagePullSecrets: [{name: registry}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app: girder}
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: ca-bundle
+          image: girder
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+        - name: wait
+          image: girder
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [bash, -c, "for s in girder:8080 rabbitmq:5672; do until (exec 3<>/dev/tcp/${s%:*}/${s#*:}) 2>/dev/null; do sleep 2; done; done"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+      containers:
+        - name: celery-worker
+          image: girder
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [/sbin/tini, --, celery, -A, girder_worker.app, worker, --loglevel=info, --pool=solo,
+                    "--queues=celery,local", --concurrency=1, --heartbeat-interval=0]
+          envFrom:
+            - configMapRef: {name: girder-env}
+          env:
+            - {name: DIADEMA_DISPATCHER, value: "0"}
+            - name: GIRDER_MONGO_URI
+              valueFrom: {secretKeyRef: {name: neurogirder, key: GIRDER_MONGO_URI}}
+            - name: CELERY_RESULT_BACKEND
+              valueFrom: {secretKeyRef: {name: neurogirder, key: CELERY_RESULT_BACKEND}}
+            - name: CELERY_BROKER_URL
+              valueFrom: {secretKeyRef: {name: neurogirder, key: CELERY_BROKER_URL}}
+            - name: BROKER_URL
+              valueFrom: {secretKeyRef: {name: neurogirder, key: BROKER_URL}}
+          # connessione AMQP aperta (porta 5672 = 0x1628, stato ESTABLISHED). `celery inspect ping` no: con
+          # --pool=solo non risponde mentre un task e' in corso e il pod verrebbe ucciso a meta' di una copia
+          livenessProbe:
+            exec: {command: [bash, -c, "grep -qs ':1628 01 ' /proc/net/tcp /proc/net/tcp6"]}
+            initialDelaySeconds: 60
+            periodSeconds: 60
+            failureThreshold: 5
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: assetstore, mountPath: /data/assetstore}
+            - {name: bundle, mountPath: /bundle}
+      volumes:
+        - name: assetstore
+          persistentVolumeClaim: {claimName: assetstore}
+        - name: ca
+          configMap: {name: ca}
+        - name: bundle
+          emptyDir: {}

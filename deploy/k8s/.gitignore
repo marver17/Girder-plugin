@@ -1,0 +1,13 @@
+# generati da gen-secrets.sh: password, chiave della CA e del server, credenziali del registry
+overlays/*/.env
+overlays/*/certs/
+overlays/*/registry.json
+freesurfer_license.txt
+overlays/*/.harbor-admin
+overlays/*/.harbor-admin.yaml
+overlays/*/.harbor-secrets.yaml
+overlays/*/tag/
+# overlay dei cluster veri (IP ammessi, hostname reali): restano locali, si versionano solo esempio e minikube
+overlays/*
+!overlays/example/
+!overlays/minikube/

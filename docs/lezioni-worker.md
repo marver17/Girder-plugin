@@ -32,6 +32,7 @@ LST-AI è il caso di prova "voglio aggiungere un worker al mio set": se ne misur
 | 21 | I flag di un manifest valgono per la versione su cui sono stati verificati | `min_version` | Dichiarare `min_version` (stringa fra apici) con `version_command`; il worker non offre il tool sotto quella versione o se non la riconosce |
 | 22 | Una variabile letta dal worker ma non elencata nell'`environment` del compose non ha effetto, anche se esportata (`WORKER_MAX_JOBS`, `WORKER_MAX_IDLE`) | Guida ai worker remoti | A ogni nuova variabile del worker aggiornare i compose che la usano; verificare con `docker compose config` |
 | 23 | Un secret scritto sulla riga di comando resta nella history della shell | README dei worker remoti | Nei comandi documentati i secret stanno in `.env` (600), mai inline |
+| 24 | In Kubernetes i Service iniettano variabili `<NOME>_PORT=tcp://…` nei pod: il Service `girder` rompeva Girder (`GIRDER_PORT`) | Manifest di `deploy/k8s` | `enableServiceLinks: false` in ogni pod; un worker nuovo entra con le etichette `role: push-worker`, altrimenti la NetworkPolicy lo isola |
 
 ## Facilità: cosa ha richiesto codice fuori dal manifest
 

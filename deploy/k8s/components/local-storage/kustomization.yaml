@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - pv.yaml
+# i volumi delle applicazioni si legano ai PV qui sopra invece che alla classe di default
+patches:
+  - target: {kind: PersistentVolumeClaim}
+    patch: |
+      - {op: add, path: /spec/storageClassName, value: neurogirder-local}
+  - target: {kind: StatefulSet}
+    patch: |
+      - {op: add, path: /spec/volumeClaimTemplates/0/spec/storageClassName, value: neurogirder-local}

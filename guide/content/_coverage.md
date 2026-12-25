@@ -52,6 +52,14 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Variants (names, ResultsExist) | user/variants.md | Read | 2026-12-25 | `variants.py` and client; not run |
 | Results, derivatives, mount | user/results.md | Read | 2026-12-25 | mount not run |
 | Job statuses and common errors | user/jobs-errors.md | Read | 2026-12-25 | messages from code; the assetstore message from Girder source |
+| My jobs: user menu path, Type and Status filters (Success, Error, Canceled), job detail page | user/jobs-errors.md, user/launch-tool.md | Run | 2026-12-25 | read on the stack, read-only; Queued and Running labels not seen (To verify) |
+| Batch dialog: "Run in batch…", step 1 (Sessions, Shift-click, Next), step 2 (Parameters, Back, Run (N)), Cancel | user/launch-tool.md | Run | 2026-12-25 | `synthetic-bids`, one session selected, step 2 read, dialog cancelled; no batch launched; Run (N) and the confirm window not used |
+| Batch: "Review launch…" (Cohort), `girder-bids run` on a dataset | user/launch-tool.md | Read | 2026-12-25 | from `CohortView.js` and the CLI; not run (starts jobs) |
+| Logs opens the list at once (no tool or run to choose) | user/results.md, user/jobs-errors.md | Read | 2026-12-25 | from `logs.js`; list read by the replicator on the stack; To verify on screen |
+| FreeSurfer inputs: one T1w and one T2w picked by the server, FLAIR only with `flair=` | tools/freesurfer.md | Read | 2026-12-25 | from `freesurfer.yaml` (`auto`, `auto: 0` for FLAIR) and `_role_files` in the client; no job run (To verify) |
+| Python split: `usage()` prints, `run()` starts a job; `download_derivatives(variant=)`, mount with `mkdir -p` | user/launch-tool.md, user/results.md | Read | 2026-12-25 | from client signatures; `usage()` not run in this pass; mount not run |
+| 409 on a second upload with the same name | user/upload-validate.md | Read | 2026-12-25 | from `createStaging` (`_check_free_name`); not triggered on the stack (To verify) |
+| Viewer item in the left menu (screenshot) | user/launch-tool.md, user/viewer.md | Pending | - | left menu read on the stack (Viewer between Admin console and Cohort); two screenshot timeouts, no new image |
 | Viewer: Open image dialog (name — type — folder), New panel, Overlay on this view, Overlay on panel N | user/viewer.md | Run | 2026-12-25 | on `sub-mni` `ses-01`: one and two panels added; screenshot `user-viewer-three-panels.jpg` |
 | Viewer: 3 panels switch to Axial with notice; "4 views" restores and the notice goes away | user/viewer.md | Run | 2026-12-25 | three panels, notice text read, `4 views` clicked and the notice gone |
 | Viewer: research notice only with a label or derivative | user/viewer.md | Run | 2026-12-25 | seen with `aseg.mgz` added, absent with the T1w alone |

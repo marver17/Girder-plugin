@@ -19,7 +19,7 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
    ([Variants](variants.md)).
 4. Check the **Files in the session** list. Uncheck any file you do not want to process.
 5. Click **Run**. Read the confirmation window: tool, session, parameters, variant. Confirm to start the job, or cancel.
-6. The job appears under **Jobs**.
+6. The job appears under **My jobs** (user menu, top right). See [Follow a job](jobs-errors.md).
 
 ![The MRI QC parameters on a session, with the files list and the Run button](../img/user-launch-form.jpg)
 
@@ -48,17 +48,26 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
 
 ## Steps (Python)
 
+Step 1 only prints the parameters. It starts no job, so you can run it to look at the options.
+
 ```python
 import girder_bids
 
 h = girder_bids.connect()                                      # GIRDER_API_KEY from the environment
 ses = h.session("/collection/<your-collection>/synthetic-bids/sub-mni/ses-01")   # synthetic data only
-h.mriqc.usage()                                          # parameters, as --help does; no job is started
-run = h.mriqc.run(ses, modality="T1w")                          # starts a real job
-run.wait()
+h.mriqc.usage()                                                # prints the parameters, as --help does; no job
 ```
 
-`usage()` only prints. `run(...)` starts a job.
+Step 2 starts a **real job** on the session. Run it only when you mean to launch the tool.
+
+!!! danger "This block starts a real job"
+    `h.mriqc.run(...)` queues a job on the worker and writes results to the dataset. Run it on synthetic data only, and
+    only when you want the launch.
+
+```python
+run = h.mriqc.run(ses, modality="T1w")      # starts a real job
+run.wait()                                  # waits for the job to finish
+```
 
 ## Steps (command line)
 
@@ -71,15 +80,44 @@ Use `--force` only to start a job while another job of the same tool is active o
 
 ## Batch
 
-A batch runs one session job per session. Choose a subject or a whole dataset as the target. Sessions that already
-completed with the same parameters are skipped, unless you ask to redo them (`--no-skip-completed` on the command line).
-The batch panel counts the sessions by state, for example *1 completed · 0 running · 2 to do · 1 failed (of 4)*. A
-session outside a BIDS dataset is counted as skipped with its reason.
+A batch runs one session job per session. Choose a dataset or a subject as the target.
+
+!!! danger "A batch starts one real job per session"
+    Read the list of sessions and the parameters before you click **Run**. Cancel if they are wrong.
+
+**Web, from the dataset or subject folder:**
+
+1. Open the dataset folder (or the subject folder). The **BIDS Hive – batch analysis** panel lists each tool with its
+   counts, for example *MRI QC 1 completed · 0 running · 2 to do · 1 failed (of 4)*.
+2. Click **Run in batch…** on the row of the tool. The dialog title is *Run MRI QC in batch*.
+3. Step **1. Sessions**: tick the sessions. Shift-click selects a range. Use the filter *Filter by subject or session…*
+   or tick *hide completed*. The footer shows *N session selected*. Click **Next ›**.
+4. Step **2. Parameters**: set the parameters. They apply to every selected session. Click **‹ Back** to change the
+   sessions.
+5. Click **Run (N)**, where N is the number of selected sessions. The browser shows a confirmation window with the plan.
+   Read it. Click **OK** to start the jobs, or **Cancel** to stop.
+
+**Web, from Cohort:** open **Cohort**, select the sessions and click **Review launch…**. It opens the same dialog.
+
+**Command line:** a subject or dataset target starts a batch.
+
+```bash
+girder-bids run mriqc /collection/<your-collection>/synthetic-bids
+```
+
+!!! danger "This command starts real jobs"
+    It has no confirmation step. Use `girder-bids tools mriqc` first, and run it on synthetic data only.
+
+Sessions that already completed with the same parameters are skipped, unless you ask to redo them (`--no-skip-completed`
+on the command line). A session outside a BIDS dataset is counted as skipped with its reason.
 
 !!! warning "To verify"
-    Batch launches were not run for this pass. The batch summary line was read on the stack; the skip reason was not.
+    The dialog steps and labels were read on the stack. Step 1 was checked with one session selected, then the dialog
+    was cancelled. No batch was launched. **Review launch…** (Cohort), the `--no-skip-completed` behaviour and the skip
+    reason were read from the code, not run.
 
 ## You should now see
 
-- A job in **Jobs** with the status *queued*, then *running*, then *completed* or *error*.
+- A job in **My jobs** with the status *Success*, *Error* or *Canceled* once it ends. A running job shows in the list
+  while it runs.
 - For a finished job, the results under [Results and derivatives](results.md).

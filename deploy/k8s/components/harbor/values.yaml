@@ -1,0 +1,20 @@
+# Harbor OPZIONALE (chart goharbor/harbor, con Helm): per minikube o per un cluster che non lo ha gia.
+expose:
+  type: ingress
+  tls:
+    certSource: secret
+    secret: {secretName: tls}
+  ingress:
+    className: nginx
+    annotations:
+      # CHIUSO: install.sh lo sostituisce con HARBOR_ALLOW (nodi, reti di chi fa push)
+      nginx.ingress.kubernetes.io/whitelist-source-range: 192.0.2.1/32
+    hosts: {core: harbor.neurogirder.internal}
+externalURL: https://harbor.neurogirder.internal
+trivy: {enabled: false}
+persistence:
+  persistentVolumeClaim:
+    registry: {size: 20Gi}
+    jobservice: {jobLog: {size: 1Gi}}
+    database: {size: 2Gi}
+    redis: {size: 1Gi}

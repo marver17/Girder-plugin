@@ -1,0 +1,63 @@
+# Worker push: Girder consegna i job a http://bids-validator-worker:8000 (URL da registrare in BIDS Hive).
+# Verso Girder parla HTTPS verificando la CA interna.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bids-validator-worker
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: bids-validator-worker}
+  template:
+    metadata:
+      labels: {app: bids-validator-worker, role: push-worker}
+    spec:
+      imagePullSecrets: [{name: registry}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+      # `useradd --system` nel Dockerfile: USER non numerico, l'uid va dichiarato
+      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: worker
+          image: bids-validator-worker
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
+            - name: WORKER_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder, key: BIDS_VALIDATOR_WORKER_SECRET}}
+          ports: [{containerPort: 8000}]
+          # /health vuole il secret: sonda solo sulla porta
+          livenessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 30
+          readinessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:  # il manifest del tool dichiara 2 GB
+            requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 1Gi}
+            limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 20Gi}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: tmp, mountPath: /tmp}
+            - {name: home, mountPath: /home/worker}
+      volumes:
+        - name: ca
+          configMap: {name: ca}
+        - name: tmp
+          emptyDir: {sizeLimit: 15Gi}
+        - name: home
+          emptyDir: {sizeLimit: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bids-validator-worker
+spec:
+  selector: {app: bids-validator-worker}
+  ports: [{port: 8000}]

@@ -1,0 +1,29 @@
+# Equivalente di deploy/full/nginx/default.conf. La regola senza host serve l'accesso per IP di riserva: il
+# controller deve avere --default-ssl-certificate=neurogirder/tls.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: girder
+  annotations:
+    # CHIUSO: ogni overlay mette chi puo' entrare (README, "Access restriction")
+    nginx.ingress.kubernetes.io/whitelist-source-range: 192.0.2.1/32
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 2g
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [girder.neurogirder.internal]
+      secretName: tls
+  rules:
+    - host: girder.neurogirder.internal
+      http: &girder
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: girder, port: {number: 8080}}}
+    - http: *girder

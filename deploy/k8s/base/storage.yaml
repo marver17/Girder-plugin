@@ -1,0 +1,9 @@
+# Assetstore condiviso da Girder, celery-worker e bootstrap. RWO basta finche' stanno sullo stesso nodo
+# (podAffinity in celery-worker.yaml e bootstrap-job.yaml).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: assetstore
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 50Gi}}

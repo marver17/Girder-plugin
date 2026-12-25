@@ -1,0 +1,6 @@
+persistence:
+  persistentVolumeClaim:
+    registry: {storageClass: neurogirder-local}
+    jobservice: {jobLog: {storageClass: neurogirder-local}}
+    database: {storageClass: neurogirder-local}
+    redis: {storageClass: neurogirder-local}

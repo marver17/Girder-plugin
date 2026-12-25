@@ -145,7 +145,8 @@ def _within_limits(spec, value):
     if found is None:
         return value
     found = max(spec["min"], min(found, spec["max"]))
-    if spec["type"] == "integer":
+    # GB interi anche per i float: MRIQC rifiuta --mem-gb 9.9 (KeyError), e per difetto si resta sotto il limite
+    if spec["type"] == "integer" or spec["limit"] == "memory_gb":
         found = int(found)
     return found if value is None else min(value, found)
 

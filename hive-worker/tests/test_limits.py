@@ -60,6 +60,15 @@ def test_memory_parameter(monkeypatch):
     assert runner._within_limits(MEM, None) == 9.0 and runner._within_limits(MEM, 32) == 9.0
 
 
+@pytest.mark.parametrize("found,expected", [(9.9, 9), (14.4, 14), (6.3, 6)])
+def test_memory_default_is_whole_gb(monkeypatch, found, expected):
+    """Il 90% del limite ha decimali (9.9 a 11Gi): MRIQC li rifiuta, quindi GB interi per difetto."""
+    monkeypatch.setattr(runner.limits, "memory_gb", lambda: found)
+    value = runner._within_limits(MEM, None)
+    assert value == expected and isinstance(value, int)
+    assert runner._flag_args({"params": {"mem_gb": MEM}}, {}) == ["--mem-gb", str(expected)]
+
+
 @pytest.mark.parametrize("sent", [1000, 0, "8", True])
 def test_invalid_values_are_not_silently_fixed(monkeypatch, sent):
     monkeypatch.setattr(runner.limits, "cpus", lambda: 4)

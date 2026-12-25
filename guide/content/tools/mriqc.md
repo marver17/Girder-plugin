@@ -10,7 +10,7 @@ Image quality metrics for T1w, T2w, BOLD and DWI. Runs on a session, or on a sub
 | `modality` | (filter) | all | One or a list of T1w, T2w, bold, dwi |
 | `nprocs` | `--nprocs` | all CPUs of the container | Parallel processes, 1 to 128 |
 | `omp_nthreads` | `--omp-nthreads` | (empty) | Threads per process |
-| `mem_gb` | `--mem-gb` | 90% of container memory | Memory limit |
+| `mem_gb` | `--mem-gb` | 90% of container memory, in whole GB | Memory limit. Use a whole number: MRIQC rejects decimals |
 | `species` | `--species` | human | human or rat |
 | `fd_thres` | `--fd_thres` | 0.2 mm | BOLD outlier threshold |
 | `despike`, `deoblique`, `ants_float`, `fft_spikes_detector`, `verbose_reports` | boolean flags | see usage | BOLD and report options |

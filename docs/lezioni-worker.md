@@ -61,9 +61,9 @@ Col manifest `mriqc` v6 approvato e senza `mem_gb` dal lancio, il runner passa `
 del contenitore con un decimale (pod da 7 GiB: `6.3`). MRIQC 26.1.1 lo rifiuta subito (`cli/parser.py`, `_to_gb`:
 tiene solo le cifre e legge il resto come unita', `KeyError: '3'`, exit 1). Vale per ogni limite il cui 90% non e'
 intero, quindi non solo su Kubernetes. Aggiramento usato: lanciare con `mem_gb` intero (6), che il runner scrive
-`6`. Correzione da fare (non fatta): valore intero per `limit: memory_gb` di MRIQC (`type: integer` nel manifest,
-con Test + Approve, o arrotondamento per difetto in `runner._within_limits`); un `mem_gb` frazionario scelto
-dall'utente oggi fallisce allo stesso modo.
+`6`. Corretto il 2026-12-25 in `runner._within_limits`: per `limit: memory_gb` il valore automatico e' in GB interi per
+difetto (nessuna riapprovazione del manifest; va ricostruita l'immagine). Un `mem_gb` frazionario scelto dall'utente
+fallisce ancora in MRIQC.
 
 ## MRIQC sul cluster: memoria di una T1w (2026-12-25)
 

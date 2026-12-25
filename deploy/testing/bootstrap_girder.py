@@ -77,9 +77,16 @@ def ensure_admin_user() -> None:
     password = _read_secret("GIRDER_ADMIN_PASSWORD")
     email = _read_secret("GIRDER_ADMIN_EMAIL")
 
-    if not all([login, password, email]):
-        logger.info("Admin bootstrap skipped (login/password/email incomplete)")
+    if not all([login, email]):
+        logger.info("Admin bootstrap skipped (login/email incomplete)")
         return
+    # vuota o il vecchio default pubblico: non vale come password
+    if password == "changeme_admin":
+        password = None
+    missing = (
+        "Set GIRDER_ADMIN_PASSWORD in .env to a password of your own "
+        "(empty and 'changeme_admin' are refused)."
+    )
 
     first = _read_secret("GIRDER_ADMIN_FIRST_NAME", "Admin")
     last = _read_secret("GIRDER_ADMIN_LAST_NAME", "User")
@@ -92,6 +99,8 @@ def ensure_admin_user() -> None:
     if user:
         changed = False
         if reset_password:
+            if not password:
+                raise RuntimeError(missing)
             user_model.setPassword(user, password)
             logger.info("Reset password for admin user '%s'", login)
         if email and user.get("email") != email:
@@ -112,6 +121,12 @@ def ensure_admin_user() -> None:
         else:
             logger.debug("Admin user '%s' already up-to-date", login)
         return
+
+    if not password:
+        if user_model.findOne({"admin": True}):
+            logger.warning("Admin '%s' not created: no password. %s", login, missing)
+            return
+        raise RuntimeError(missing)
 
     try:
         user_model.createUser(

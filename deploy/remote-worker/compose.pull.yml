@@ -1,8 +1,9 @@
 # (b) Worker pull su un'altra macchina (mode: pull, "il worker chiede"): solo HTTPS in uscita verso
 # Girder, nessuna porta in ingresso, nessuna VPN.
 #
-#   GIRDER_API_URL=https://girder.example.org/api/v1 WORKER_SECRET=... \
-#       docker compose -f deploy/remote-worker/compose.pull.yml up -d --build
+# GIRDER_API_URL e WORKER_SECRET in deploy/remote-worker/.env (chmod 600, ignorato da git), non sulla riga di
+# comando, che finisce nella history della shell. Poi:
+#   docker compose -f deploy/remote-worker/compose.pull.yml up -d --build
 # Log dei container ruotati: senza limite il json-file cresce senza fine (mongod in dev arrivava a ~10 GB)
 x-logging: &logging
   driver: json-file
@@ -22,6 +23,9 @@ services:
       - GIRDER_API_URL=${GIRDER_API_URL:?URL pubblico https di Girder, con /api/v1}
       - WORKER_SECRET=${WORKER_SECRET:?secret generato dalla pagina admin}
       - WORKER_TOOLS=${WORKER_TOOLS:-mriqc,mriqc-group}
+      # 0 = senza limite. Con restart: unless-stopped il contenitore che esce riparte (riciclo del processo)
+      - WORKER_MAX_JOBS=${WORKER_MAX_JOBS:-0}
+      - WORKER_MAX_IDLE=${WORKER_MAX_IDLE:-0}
       # CA interna (es. deploy/full): montare il file (in volumes) e decommentare
       # - REQUESTS_CA_BUNDLE=/etc/hive/ca.crt
     # filesystem dell'immagine in sola lettura; scrivibili solo la cartella di lavoro (su disco: i

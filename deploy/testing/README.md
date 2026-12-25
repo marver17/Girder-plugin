@@ -1,4 +1,4 @@
-# DIADEMA – Deploy Testing
+# BIDS Hive – Deploy Testing
 
 Configurazione Docker Compose simil-produzione per la fase di testing.
 Avvia tutti i servizi automaticamente con `docker compose up -d`.
@@ -34,8 +34,13 @@ cd deploy/testing
 cp .env.example .env
 # Modifica almeno le password:
 #   RABBITMQ_PASS
-#   GIRDER_ADMIN_PASSWORD
+#   GIRDER_ADMIN_PASSWORD   (obbligatoria, vedi sotto)
 ```
+
+`GIRDER_ADMIN_PASSWORD` non ha un valore predefinito: se l'admin va creato (primo avvio, nessun altro admin) o
+reimpostato (`GIRDER_ADMIN_RESET_PASSWORD=true`) e la variabile e' vuota o vale `changeme_admin`, il bootstrap
+fallisce e Girder non parte (`docker compose logs girder`). Un'installazione gia' creata col vecchio default
+conserva quella password: cambiarla da Girder.
 
 ### 2. Build frontend
 
@@ -55,12 +60,17 @@ docker compose up -d
 
 MRIQC (26.1.1) gira sul worker push `diadema-pull-worker`; finche' non e' registrato i job restano in coda.
 
-1. Da admin, pagina DIADEMA, sezione Workers: nome a scelta, URL `http://diadema-pull-worker:8000`,
+1. Da admin, pagina BIDS Hive, sezione Workers: nome a scelta, URL `http://diadema-pull-worker:8000`,
    tool `mriqc` e `mriqc-group`.
 2. Copia il secret mostrato in `DIADEMA_WORKER_SECRET` nel file `.env`.
 3. `docker compose up -d diadema-pull-worker`
 4. Nella stessa pagina: Test, poi Approve dei manifest `mriqc` e `mriqc-group` (da ripetere quando
    un aggiornamento cambia il manifest).
+
+### 5. Registrazione del worker di validazione BIDS
+
+Nella stessa sezione Workers: URL `http://bids-validator-worker:8000`, tool `bids-validator`, **Save**; secret in
+`BIDS_VALIDATOR_WORKER_SECRET` nel `.env`, `docker compose up -d bids-validator-worker`, poi Test e Approve.
 
 FreeSurfer e LST-AI non sono in questo stack: si registrano come gli altri worker
 (`docs/aggiungere-un-worker.md`). Dopo l'aggiornamento da una versione con i worker Celery,
@@ -78,6 +88,7 @@ FreeSurfer e LST-AI non sono in questo stack: si registrano come gli altri worke
 | `diadema-test-girder`               | Girder HTTP server         | –               |
 | `diadema-test-celery-worker`        | Worker Girder generico     | `celery,local`  |
 | `diadema-test-pull-worker`          | Worker MRIQC 26 (push)     | – (HTTP)        |
+| `diadema-test-bids-validator-worker` | Worker bids-validator     | – (HTTP)        |
 
 ---
 
@@ -86,7 +97,7 @@ FreeSurfer e LST-AI non sono in questo stack: si registrano come gli altri worke
 | Servizio            | Porta default | Variabile `.env`     |
 | ------------------- | ------------- | -------------------- |
 | Girder UI / API     | `8080`        | `GIRDER_PORT`        |
-| RabbitMQ Management | `15672`       | `RABBITMQ_MGMT_PORT` |
+| RabbitMQ Management (solo `127.0.0.1`) | `15672` | `RABBITMQ_MGMT_PORT` |
 
 MongoDB e Redis **non** sono esposti sull'host (accesso solo tra container).
 
@@ -134,7 +145,8 @@ curl -s http://localhost:8080/api/v1/system/version | python3 -m json.tool
 ### Login admin via API
 
 ```bash
-curl -s -u admin:changeme_admin \
+# curl chiede la password (non scriverla sulla riga di comando)
+curl -s -u admin \
   http://localhost:8080/api/v1/user/me | python3 -m json.tool
 ```
 
@@ -143,7 +155,7 @@ Deve restituire il profilo con `"admin": true`.
 ### Assetstore configurato
 
 ```bash
-curl -s -u admin:changeme_admin \
+curl -s -u admin \
   http://localhost:8080/api/v1/assetstore | python3 -m json.tool
 ```
 
@@ -152,11 +164,11 @@ Deve restituire un array con almeno un assetstore `"current": true`.
 ### Plugin registrati
 
 ```bash
-curl -s -u admin:changeme_admin \
+curl -s -u admin \
   http://localhost:8080/api/v1/system/plugins | python3 -m json.tool
 ```
 
-Verifica che `oauth2`, `nifti_viewer` e `bids_hive` siano presenti
+Verifica che `oauth2`, `nifti_viewer` e `bids_hive` e `bids_import` siano presenti
 nell'elenco dei plugin abilitati.
 
 ### Coda Celery attiva
@@ -217,6 +229,7 @@ i plugin da `/workspace/` (installazione normale, senza editable mode):
 oauth2
 nifti_viewer
 bids_hive
+bids_import
 ```
 
 I pacchetti vengono cachati nel volume `diadema-test-girder-data`

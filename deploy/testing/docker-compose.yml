@@ -87,7 +87,7 @@ services:
       - rabbitmq_data:/var/lib/rabbitmq
     ports:
       # Management UI: http://localhost:${RABBITMQ_MGMT_PORT:-15672}
-      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672" # solo localhost
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -134,7 +134,7 @@ services:
       <<: *girder-env
       # ── Bootstrap ──────────────────────────────────────────────────────────
       GIRDER_ADMIN_LOGIN: ${GIRDER_ADMIN_LOGIN:-admin}
-      GIRDER_ADMIN_PASSWORD: ${GIRDER_ADMIN_PASSWORD:-changeme_admin}
+      GIRDER_ADMIN_PASSWORD: ${GIRDER_ADMIN_PASSWORD:-}
       GIRDER_ADMIN_EMAIL: ${GIRDER_ADMIN_EMAIL:-admin@example.com}
       GIRDER_ADMIN_FIRST_NAME: ${GIRDER_ADMIN_FIRST_NAME:-Admin}
       GIRDER_ADMIN_LAST_NAME: ${GIRDER_ADMIN_LAST_NAME:-User}
@@ -189,7 +189,7 @@ services:
 
   # ── DIADEMA MRIQC worker (push, MRIQC 26) ────────────────────────────────
   # Girder consegna i job con POST http://diadema-pull-worker:8000/jobs. Una volta: registrare quell'URL
-  # (tool mriqc e mriqc-group) nella pagina admin DIADEMA, sezione Workers, copiare il secret mostrato in
+  # (tool mriqc e mriqc-group) nella pagina admin BIDS Hive, sezione Workers, copiare il secret mostrato in
   # DIADEMA_WORKER_SECRET (.env), `docker compose up -d diadema-pull-worker`, poi Test e Approve dei manifest.
 
   diadema-pull-worker:
@@ -210,6 +210,28 @@ services:
       WORKER_PORT: "8000"
       # solo i tool che questa immagine sa eseguire
       WORKER_TOOLS: "mriqc,mriqc-group"
+    # senza secret il worker esce con 2: niente riavvii infiniti
+    restart: on-failure:5
+
+  # ── BIDS Hive – worker di validazione (bids-validator sullo staging di bids_import) ──
+  # Registrare http://bids-validator-worker:8000 (tool bids-validator) nella pagina admin BIDS Hive, Workers,
+  # copiare il secret in BIDS_VALIDATOR_WORKER_SECRET (.env), `docker compose up -d bids-validator-worker`,
+  # poi Test e Approve del manifest.
+
+  bids-validator-worker:
+    logging: *logging
+    build:
+      context: ../../
+      dockerfile: bids-validator-worker/Dockerfile
+    image: diadema-bids-validator-worker:testing
+    container_name: diadema-test-bids-validator-worker
+    networks: [diadema-test-net]
+    depends_on:
+      girder:
+        condition: service_healthy
+    environment:
+      GIRDER_API_URL: "http://girder:8080/api/v1"
+      WORKER_SECRET: ${BIDS_VALIDATOR_WORKER_SECRET:-}
     # senza secret il worker esce con 2: niente riavvii infiniti
     restart: on-failure:5
 

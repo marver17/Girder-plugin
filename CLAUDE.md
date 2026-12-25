@@ -7,7 +7,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Four Girder 5 plugins (`oauth2/`, `nifti_viewer/`, `bids_hive/`, `bids_import/`), the push worker
 `hive-worker/` and the tool images built on it (`hive-worker/mriqc.Dockerfile`,
 `freesurfer-worker/Dockerfile.push`, `lst-worker/Dockerfile.push`, `bids-validator-worker/`), the Python
-client `girder-bids-client/`, and the deployment stacks under `deploy/`.
+client `girder-bids-client/`, the deployment stacks under `deploy/`, and the user and install guide
+`guide/` (MkDocs Material). `trame-app/` is suspended and outside the alpha: do not touch it.
+
+Versions (2026-12-25): `bids_hive`, `bids_import`, `hive-worker` and `girder-bids` are `1.0.0b1` (beta),
+`nifti_viewer` is `1.1.0b1`, `oauth2` stays `1.0.0`. The QC review sets inside `bids_hive` are **alpha**
+("QC (alpha)" in the menu). Bump `pyproject.toml`, `web_client/package.json` and the CHANGELOG together.
+
+**Every user- or admin-visible change also updates `guide/`** (text and screenshots), through the
+`guide-writer` agent, then `guide-replicator` validates it. Check with
+`cd guide && .venv/bin/mkdocs build --strict -d <scratch dir>` (never build into the repository).
 
 `ARCHITECTURE.md` is the authoritative description of how the pieces fit together
 (job lifecycle, TLS, remote workers) — read it before changing anything
@@ -20,16 +29,23 @@ Code comments and docstrings are written in Italian; keep that language when edi
 Nothing runs directly on the host — everything is containerized.
 
 ```bash
-# Dev stack (Girder on :8080, all workers, live-mounted at /workspace)
+# Dev stack (Girder on :8080; MRIQC and validator workers; FreeSurfer and LST-AI behind the
+# `freesurfer` / `lstai` profiles). The repository is mounted at /workspace, but Girder runs the plugins
+# installed in the image: see "Reinstalling" below.
 cp .env.example .env
 docker compose up --build
+docker compose --profile lstai up -d lstai-hive-worker   # optional tool workers
 
-# Rebuild plugin web clients after JS changes (run on the host, before/while the stack is up)
+# Rebuild plugin web clients after JS changes (run on the host), then reinstall the plugin
 bash build-frontend.sh                  # all plugins with a web_client
-bash build-frontend.sh bids_hive # just one
+bash build-frontend.sh bids_hive        # just one
+cd <plugin>/<package>/web_client && node --test test/*.test.js   # JS unit tests
+
+# Worker and client tests (host, their own venv)
+cd hive-worker && .venv/bin/python -m pytest tests/ -q
 
 # Deployment stacks
-cd deploy/testing && docker compose up -d --build   # production-like, no LST-AI worker
+cd deploy/testing && docker compose up -d --build   # production-like, MRIQC and bids-validator workers (no FreeSurfer, LST-AI)
 cd deploy/full    && docker compose up -d --build   # + nginx TLS (remote workers: deploy/remote-worker/)
 ```
 
@@ -37,7 +53,7 @@ Tests use `pytest-girder`, which spins up an in-process Girder server. Run them
 inside the girder container (the dev image installs the test deps via the
 `INSTALL_TEST_DEPS` build arg). `--mongo-uri` is required: pytest-girder defaults to
 `localhost:27017`, which does not exist inside the container. Run **one plugin per
-invocation** — the three `plugin_tests/` packages and their `conftest.py` collide if
+invocation** — the `plugin_tests/` packages and their `conftest.py` collide if
 collected together.
 
 ```bash
@@ -47,14 +63,19 @@ docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/ -v $M
 docker compose exec girder pytest /workspace/nifti_viewer/plugin_tests/nifti_viewer_test.py::test_name -v $M
 docker compose exec girder pytest /workspace/oauth2/plugin_tests/ -v $M
 docker compose exec girder pytest /workspace/bids_import/plugin_tests/ -v $M
+docker compose exec girder pytest /workspace/deploy/testing/test_bootstrap.py -v $M   # deploy bootstrap
 ```
 
 Each test module declares `pytestmark = pytest.mark.plugin("<entry point>")` (the oauth2
 entry point is `oauth`), and `server.request(path=...)` paths are relative to `/api/v1`.
 
-Python changes to a plugin require reinstalling it (`pip install --no-deps --force-reinstall /workspace/<plugin>`:
-the install is not editable, so tests otherwise run stale code) or
-restarting the container — the deploy entrypoints reinstall from `/workspace` on boot.
+**Reinstalling.** The dev `girder` container serves the plugins installed in the image (`/opt/venv`), not
+`/workspace`, and the install is not editable: after a change reinstall the plugin inside the container
+(`docker compose exec girder pip install --no-deps --force-reinstall /workspace/<plugin>`), or tests and the
+UI run stale code. A new web bundle is served at once; Python changes also need `docker compose restart girder`.
+A restart keeps the reinstall, recreating the container goes back to the image (`docker compose up -d --build`
+bakes the current code). The deploy entrypoints (`deploy/testing`, `deploy/full`) reinstall from `/workspace`
+on boot. Do not reinstall or restart while someone else's pytest is running.
 `web_client/dist/` is not tracked: on a fresh clone run `bash build-frontend.sh` before a manual
 reinstall from `/workspace`, or the plugin installs without its bundle (the deploy entrypoints
 restore the bundles built in the image).
@@ -90,7 +111,7 @@ These are Girder 5 APIs; do not replace them with hand-rolled equivalents.
 
 Sources: [Girder plugin development docs](https://girder.readthedocs.io/en/latest/plugin-development.html).
 
-## Job model: two kinds of queue (decision, Dec 2026)
+## Job model: two kinds of queue (decisions of 2026-12-23/24)
 
 - **Girder's own queues (`local`, `celery`) — Celery + RabbitMQ, on the Girder node only.**
   Girder 5 core requires this: folder/collection delete and copy and assetstore import run as
@@ -100,8 +121,10 @@ Sources: [Girder plugin development docs](https://girder.readthedocs.io/en/lates
   testing/full) consumes `celery,local` and mounts the assetstore.
 - **DIADEMA compute pipelines — workers registered by URL, push delivery (decision of
   2026-12-23, F1.g in `docs/piano-alfa.md`; supersedes the claim-based "option B").** The admin
-  registers each worker in the `diadema.workers` setting as `{name, url, tools, enabled, secret}`
-  (Docker network, Kubernetes Service, any host). Jobs are ordinary `girder_jobs` documents with
+  registers each worker in the `diadema.workers` setting as `{name, mode, url, tools, enabled, secret}`
+  (Docker network, Kubernetes Service, any host). `mode: pull` workers (F1.i, remote, outbound HTTPS only,
+  no open port) are not called: they ask Girder for the next job with their secret, and the rest
+  (job token, lease, reaper) is the same. Jobs are ordinary `girder_jobs` documents with
   `handler="diadema_pull"`; a dispatcher thread in Girder (`pull_jobs.dispatch`) sends the oldest
   compatible QUEUED job to a free worker with `POST {url}/jobs` (shared-secret header, one job at a
   time per worker, 409 = busy), and the worker reports progress, logs and state with
@@ -143,8 +166,12 @@ runs share `_validate_run_params`, `_build_session_task_kwargs`, `_claim_session
 logic into a batch-specific copy. Batches are capped at `_MAX_BATCH_TARGETS` per request because
 KEDA creates one pod per queued job.
 
-State lives on the Girder document under the `diadema` field (per-tool sub-documents), written by
-`update_diadema_tool` / `update_diadema_tool_on_folder`.
+State lives on the Girder document under the `diadema` field (per-tool sub-documents). It is written in
+`rest.py` (session claim/release/cancel, `postResults`, the `PUT processing` routes, reset, the job-update
+handlers `sync_diadema_from_job` / `update_folder_from_job` and the two propagation functions), in
+[targets.py](bids_hive/girder_bids_hive/targets.py) for dataset-level targets, and cleared on copy in
+`copy_events.py`. Before changing its shape, `grep -rn 'diadema.{tool' bids_hive/girder_bids_hive` and update
+every writer.
 
 The tools run in `hive-worker/` (`run(ctx, params)` registered with `@register("<tool>")`, or a manifest
 `hive_worker/manifests/<tool>.yaml` run by `runner.py`). BIDS helpers on the server side are in
@@ -160,14 +187,17 @@ job-scoped token.
    display widgets), validated by `girder_bids_hive/manifest.py`. Write a Python `run(ctx, params)` only
    if the manifest cannot express the tool. Tool output goes through `ctx.open_tool_log()`.
 2. **Image**: a `Dockerfile.push` on top of `hive-worker`, following `freesurfer-worker/` or `lst-worker/`.
-3. **Server**: the entry in `_TOOL_CONFIG` in `rest.py`; the session route goes through the shared
-   helpers, so batch comes for free. If status writes change, update `_propagate_item_status_to_session`
-   and `_propagate_session_status_to_items` in *both* directions. State only via `update_diadema_tool` /
-   `update_diadema_tool_on_folder`.
+3. **Server**: nothing to add for a session tool with an approved manifest — `_tool_config` gives it the
+   job type `bids_hive.<tool>`, and the session route and batch go through the shared helpers.
+   `_TOOL_CONFIG` in `rest.py` keeps the historical tools (job types `diadema_*`); the cohort (`cohort.py`
+   `_TOOLS`) and `cleanupStuckJobs` still read only `_TOOL_CONFIG`, so a new tool is not in the cohort yet. If status writes
+   change, update `_propagate_item_status_to_session` and `_propagate_session_status_to_items` in *both*
+   directions, and keep the writers listed above.
 4. **Register** the worker's URL and tools in the admin page (Workers), then **Test** and **Approve** the
    manifest: any manifest change needs Test + Approve again.
 5. **Tests**: `hive-worker/tests/` for the tool and a `plugin_tests/` module for the server side.
-6. **Docs**: `docs/aggiungere-un-worker.md`, and the lessons in `docs/lezioni-worker.md`.
+6. **Docs**: `docs/aggiungere-un-worker.md`, the lessons in `docs/lezioni-worker.md`, and the tool page in
+   `guide/content/tools/`.
 
 ### worker_entry.py
 

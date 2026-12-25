@@ -1,8 +1,9 @@
 # (a) Worker push: stessa rete Docker di Girder, "Girder consegna" (mode: push nella pagina admin).
 # URL da registrare: http://hive-mriqc-push:8000 (nessuna porta pubblicata sull'host).
 #
-#   GIRDER_NETWORK=girder-dev-network WORKER_SECRET=... \
-#       docker compose -f deploy/remote-worker/compose.push.yml up -d --build
+# GIRDER_NETWORK e WORKER_SECRET in deploy/remote-worker/.env (chmod 600, ignorato da git), non sulla riga di
+# comando, che finisce nella history della shell. Poi:
+#   docker compose -f deploy/remote-worker/compose.push.yml up -d --build
 # Log dei container ruotati: senza limite il json-file cresce senza fine (mongod in dev arrivava a ~10 GB)
 x-logging: &logging
   driver: json-file

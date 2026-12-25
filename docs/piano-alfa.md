@@ -82,16 +82,22 @@ Scelte già prese:
 | F1.a–F1.c | Job via HTTPS: handler `diadema_pull`, lease, reaper, token per job, worker | Committati (21a6890 e seguenti) |
 | F1.g | Worker registrati per URL, consegna push | Committato |
 | F1.h | Tool descritti da manifest; MRIQC (26.1.1, risultati identici al locale, `--notrack`, `mriqc-group`), bids-validator, tool solo da manifest con interfaccia web | Committati (c33b0e0, 7c9fc55, 99e3976, a1d5519) |
-| F1.d FreeSurfer | recon-all sul worker a manifest | Committato (46678a6); manca la prova vera con l'immagine 8.1.0 |
-| F1.d LST-AI | Porting al worker a manifest | Porting fatto (fecaeb6); manca la prova con l'immagine `jqmcginnis/lst-ai:v1.2.0` |
+| F1.d FreeSurfer | recon-all sul worker a manifest | Committato (46678a6). Manifest v4 (e MRIQC v6) da approvare: le immagini non sono più sul dev e non si riscaricano senza permesso |
+| F1.d LST-AI | Porting al worker a manifest | Fatto: manifest v3 con tutte le opzioni della CLI (5d72481), modelli HD-BET leggibili (6839be6), prova vera sul dev il 2026-12-25 |
 | F1.i | Worker remoti e scalabili in modo pull (Docker su altra macchina, K8s ScaledJob KEDA), senza VPN | Fatto, provato su minikube |
 | F1.f | Uscita dei tool da Celery (task, immagini e servizi dei worker, code `diadema_mriqc`/`freesurfer`/`lstai`, AMQPS e WireGuard) | Committato (2251ea2). Celery resta solo per le code `celery`/`local` di Girder |
-| Client | `girder_bids` 0.4.0: comando `girder-bids`, tool con le opzioni del manifest, riaggancio, storico, download, upload, mount FUSE in sola lettura | Committato (0ad283e, f489c5f, f292357, 89bcfb4) |
+| Client | `girder_bids` (1.0.0b1 dal 2026-12-25): comando `girder-bids`, tool con le opzioni del manifest, riaggancio, storico, download, upload, mount FUSE in sola lettura | Committato (0ad283e, f489c5f, f292357, 89bcfb4) |
 | I4 | Validazione dei dataset all'import (bids-validator) | Committato (0f74138) |
 | T0–T5 | App trame (shell + viewer trame-slicer) | **Sospesa** dal 2026-12-22 (T2a a metà nel working tree) |
 | F2 | Storage S3 (MinIO) | **Rinviato**: solo valutazione dei benefici e prova di compatibilità |
 | F3 ridotta | Catalogo e coorti su piccola scala, export, lancio sulla coorte col batch attuale, UI coorte | Committato: server (aa4d207), UI F3.d (30d0445). F3.c su migliaia di sessioni rinviata |
-| F4 | Provenienza e osservabilità | Passo 1 fatto (2026-12-24, da committare): provenienza, varianti, conferma di sostituzione, dry-run. Passo 2 da fare |
+| F4 | Provenienza e osservabilità | Passo 1 committato (4055cd0, e253a36): provenienza, varianti, conferma di sostituzione, dry-run. Passo 2 da fare |
+| QC v1 | Insiemi di revisione generici, export, `derivatives/qc`, blocco `qc` del manifest, insieme da una batch | Committato (e7afb8c, 9bbdb12, 1b52ce8); **alfa** e fermo per decisione dell'utente |
+| Viewer #55 | Un solo viewer a 1-4 pannelli collegati | Passi 1-3 committati (7e21f0e, 797939a); passi 4-7 fatti e rivisti, manca la prova su GPU vera, poi commit. Passo 8 (QC) fermo |
+| Stream C | Coorte, pannello sulle sessioni, selettore della radice, log di tutti i tool (#48) | Fatto e rivisto (2026-12-25), prova del ricercatore in corso, poi commit |
+| Versioni | Beta dei componenti stabili | 2026-12-25: bids_hive, bids_import, hive-worker, client 1.0.0b1; nifti_viewer 1.1.0b1; QC alfa; oauth2 invariato |
+| Guida | Guida utente e di installazione (MkDocs, `guide/`), validata da `guide-replicator` | Prima stesura e correzioni fatte; mancano gli screenshot e le parti in cambiamento |
+| Repository pubblico | Repository nuovo, tutto su `main`, client nella stessa repo | Decisione del 2026-12-25; da preparare elenco per il PI, licenza, scansione segreti |
 | Nomi | Testi visibili e documentazione sulla suite, DIADEMA come caso d'uso | Da fare |
 | Fine | Documentazione, end-to-end su `deploy/testing` con pochi dataset, test dell'alfa con utenti (prove di carico rinviate) | Da fare |
 

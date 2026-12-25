@@ -68,22 +68,52 @@ qc:
 - Base, overlay e labels: solo `.nii`, `.nii.gz`, `.mgz`. Le superfici FreeSurfer non hanno estensione.
 - Il blocco cambia il digest: alzare `version` e rifare **Test** e **Approve**.
 
-## (a) Docker sulla stessa rete (push)
+## Secret dei worker Docker
+
+Non passare `WORKER_SECRET` sulla riga di comando: resta nella history della shell. Metterlo, con le altre
+variabili del compose, in `deploy/remote-worker/.env` (ignorato da git, letto da `docker compose` per i file di
+quella cartella; le variabili esportate nella shell hanno la precedenza):
 
 ```bash
-GIRDER_NETWORK=girder-dev-network WORKER_SECRET=... \
-    docker compose -f deploy/remote-worker/compose.push.yml up -d --build
+# solo la prima volta: `install` svuota un .env già esistente
+[ -e deploy/remote-worker/.env ] || install -m 600 /dev/null deploy/remote-worker/.env
+# poi scrivere le variabili con un editor; i comandi sotto si lanciano dalla radice del repository
+```
+
+## (a) Docker sulla stessa rete (push)
+
+```
+# deploy/remote-worker/.env
+GIRDER_NETWORK=girder-dev-network
+WORKER_SECRET=
+```
+
+```bash
+docker compose -f deploy/remote-worker/compose.push.yml up -d --build
 ```
 URL da registrare: `http://hive-mriqc-push:8000`.
 
 ## (b) Docker su un'altra macchina (pull)
 
-```bash
-GIRDER_API_URL=https://girder.example.org/api/v1 WORKER_SECRET=... \
-    docker compose -f deploy/remote-worker/compose.pull.yml up -d --build
 ```
+# deploy/remote-worker/.env
+GIRDER_API_URL=https://girder.example.org/api/v1
+WORKER_SECRET=
+# facoltative (0 = senza limite)
+# WORKER_MAX_JOBS=0
+# WORKER_MAX_IDLE=0
+```
+
+```bash
+docker compose -f deploy/remote-worker/compose.pull.yml up -d --build
+```
+
+Il compose ha `restart: unless-stopped`: con `WORKER_MAX_JOBS` o `WORKER_MAX_IDLE` il worker esce e Docker lo
+riavvia. Serve a riciclare il processo, non a spegnere la macchina.
+
 Il filesystem del container e' in sola lettura (scrivibili solo `/tmp` e la cache di MRIQC).
-Con la CA interna di `deploy/full`, montare `ca.crt` e impostare `REQUESTS_CA_BUNDLE` (righe commentate nel file);
+Con la CA interna di `deploy/full`, estrarre `ca.crt` (vedi `deploy/full/README.md`), montarlo e impostare
+`REQUESTS_CA_BUNDLE` (righe commentate in `compose.pull.yml`);
 il nome host pubblico deve essere nel certificato del server.
 
 ## (c) Kubernetes

@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Deployment stacks
+- **Breaking:** the testing and full stacks no longer default `GIRDER_ADMIN_PASSWORD` to `changeme_admin`. If the
+  admin has to be created or reset and the password is empty or `changeme_admin`, Girder does not start. Existing
+  accounts are untouched: change an old default password by hand.
+- **Changed:** RabbitMQ management (testing, full) and Girder's plain-HTTP port 8081 (full) listen on `127.0.0.1`
+  only.
+- **Added:** bids-validator worker in the testing and full stacks (`BIDS_VALIDATOR_WORKER_SECRET`).
+- **Fixed:** `deploy/remote-worker/compose.pull.yml` passes `WORKER_MAX_JOBS` and `WORKER_MAX_IDLE` to the worker.
+
 ### QC review sets (v1)
 - **Added:** review sets from a batch (`POST qc` with `source=batch`, `batchId`, and "From a batch" in the QC page):
   one case per session, or per image with `unit: image`, with the layers and reasons of the `qc` block of the approved

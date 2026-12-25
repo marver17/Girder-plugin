@@ -64,7 +64,7 @@ When the stack starts, the containers come up in an order guaranteed by their de
         │   girder user before the server starts)
         ▼
   [3] Girder Server
-        │  ┌─ installs the plugins (oauth2, nifti_viewer, bids_hive)
+        │  ┌─ installs the plugins (oauth2, nifti_viewer, bids_hive, bids_import)
         │  ├─ runs bootstrap_girder.py
         │  │     ├── creates the assetstore if it does not exist
         │  │     ├── applies settings (brand, registration policy, ...)
@@ -159,6 +159,9 @@ The plugins are **Python packages** installed in the same process as Girder. At 
   girder_bids_hive
   ├── adds REST endpoints to launch the pipelines
   └── creates the "diadema_pull" jobs delivered to the tool workers
+
+  girder_bids_import
+  └── BIDS dataset upload: staging, validation, promotion
 ```
 
 ---
@@ -227,8 +230,8 @@ with a token scoped to the single job (§13 lists what it allows).
 | `freesurfer-hive-worker`, `lstai-hive-worker` | HTTP job | FreeSurfer, LST-AI |
 | `bids-validator-worker` | HTTP job | bids-validator |
 
-The tool images are heavy (tens of GB) and do not belong in Girder's base image. FreeSurfer, LST-AI and the
-validator services are defined in the dev stack; elsewhere see `docs/aggiungere-un-worker.md`.
+The tool images are heavy (tens of GB) and do not belong in Girder's base image. MRIQC and bids-validator are
+defined in every stack, FreeSurfer and LST-AI in the dev stack only; elsewhere see `docs/aggiungere-un-worker.md`.
 
 ---
 
@@ -261,10 +264,15 @@ The externally visible ports depend on the stack.
 ```
   HOST
   ├── :8080  →  Girder HTTP (UI + REST API)
-  └── :15672 →  RabbitMQ Management UI (diagnostics)
+  └── 127.0.0.1 only: MongoDB :27017, Redis :6379, RabbitMQ :5672 and :15672
+```
 
-  Everything else (MongoDB :27017, Redis :6379, internal queues)
-  is reachable ONLY between the containers on the internal network.
+**Testing stack (`deploy/testing`)** – HTTP:
+
+```
+  HOST
+  ├── :8080            →  Girder HTTP (GIRDER_PORT)
+  └── 127.0.0.1:15672  →  RabbitMQ Management UI
 ```
 
 **Full stack (`deploy/full`)** – the only public entry point is nginx, over HTTPS:
@@ -273,8 +281,8 @@ The externally visible ports depend on the stack.
   HOST
   ├── :80    →  nginx  → 301 redirect to :443
   ├── :443   →  nginx  → TLS terminated here, internal proxy to girder:8080
-  ├── :8081  →  Girder direct (admin/debug only, behind the proxy)
-  └── :15672 →  RabbitMQ Management UI (diagnostics)
+  ├── 127.0.0.1:8081  →  Girder direct, plain HTTP (debug; bypasses nginx)
+  └── 127.0.0.1:15672 →  RabbitMQ Management UI (diagnostics)
 ```
 
 See [section 12 – Communication security (TLS/HTTPS)](#12-communication-security-tlshttps)
@@ -294,7 +302,8 @@ internal Docker network, traffic stays in HTTP towards `girder:8080`.
   worker  ──HTTPS──▶ nginx:443 ──HTTP (internal network)──▶ girder:8080
                        ▲
                        └─ server certificate, SAN: nginx, localhost,
-                          ${DIADEMA_PUBLIC_HOST}, 127.0.0.1
+                          ${DIADEMA_PUBLIC_HOST}, 127.0.0.1,
+                          ${DIADEMA_EXTRA_SAN}
 ```
 
 ### Internal CA and certificate generation (`init-certs`)
@@ -307,7 +316,8 @@ server certificate at first startup, stored in a shared volume (`certs`):
   [2] init-permissions          (assetstore volume writable)
   [2] init-certs                (generates ca.crt/ca.key + server.crt/server.key)
         │  - idempotent: if server.crt already exists, it regenerates nothing
-        │  - SAN: DNS:nginx, DNS:localhost, DNS:${DIADEMA_PUBLIC_HOST}, IP:127.0.0.1
+        │  - SAN: DNS:nginx, DNS:localhost, DNS:${DIADEMA_PUBLIC_HOST}, IP:127.0.0.1,
+        │         plus the names in ${DIADEMA_EXTRA_SAN}
         ▼
   [3] Girder Server  →  [4] nginx + workers  (mount the `certs` volume read-only)
 ```
@@ -320,7 +330,8 @@ store (extractable with `docker compose cp nginx:/etc/nginx/certs/ca.crt ./ca.cr
 
 The workers call Girder over `https://nginx/api/v1` (`GIRDER_API_URL`). Certificate verification is **not disabled**: each
 client container (girder + workers) mounts the CA and points to it via the standard
-**`REQUESTS_CA_BUNDLE=/etc/nginx/certs/ca.crt`** variable, so `GirderClient`/`requests`
+**`REQUESTS_CA_BUNDLE`** variable (tool workers: `/etc/nginx/certs/ca.crt`; Girder and the generic worker:
+`bundle.crt`, system CAs plus the internal one), so `GirderClient`/`requests`
 validate the chain against the internal CA. An invalid certificate makes the call fail.
 
 ```

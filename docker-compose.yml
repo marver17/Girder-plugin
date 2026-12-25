@@ -149,7 +149,7 @@ services:
     restart: unless-stopped
 
   # DIADEMA – worker MRIQC (F1.g): Girder gli consegna i job con POST http://diadema-pull-worker:8000/jobs.
-  # MRIQC stabile (hive-worker/mriqc.Dockerfile); registrare l'URL nella pagina admin DIADEMA e copiare il secret in DIADEMA_WORKER_SECRET.
+  # MRIQC stabile (hive-worker/mriqc.Dockerfile); registrare l'URL nella pagina admin BIDS Hive e copiare il secret in DIADEMA_WORKER_SECRET.
   diadema-pull-worker:
     logging: *logging
     build:
@@ -163,7 +163,7 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - GIRDER_API_URL=http://girder:8080/api/v1
-      # secret mostrato dalla pagina admin DIADEMA quando si registra il worker
+      # secret mostrato dalla pagina admin BIDS Hive quando si registra il worker
       # (URL in rete Docker: http://diadema-pull-worker:8000)
       - WORKER_SECRET=${DIADEMA_WORKER_SECRET:-}
       - WORKER_PORT=8000

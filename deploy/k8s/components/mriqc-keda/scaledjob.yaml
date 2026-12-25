@@ -1,0 +1,97 @@
+# MRIQC pull scalato da KEDA: un Job (un pod, un job di Girder) per ogni job in coda, zero pod a coda vuota.
+# Prerequisiti e attivazione: README, "MRIQC with KEDA (pull)". Mai insieme al componente mriqc (push).
+# MRIQC_PULL_SECRET (nel .env dell'overlay) e' il secret del worker pull registrato in Girder.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: mriqc-pull
+  annotations:
+    # parte in pausa: un tool senza manifest approvato e' contato in coda e MRIQC girerebbe senza
+    # --nprocs/--mem-gb (rischio OOM). L'overlay la toglie dopo Test e Approve.
+    autoscaling.keda.sh/paused: "true"
+spec:
+  jobTargetRef:
+    parallelism: 1
+    completions: 1
+    backoffLimit: 0  # i ritentativi li gestisce Girder (lease, max 3)
+    activeDeadlineSeconds: 86400  # timeout massimo del manifest mriqc (82800 s) + 1 h per download e upload
+    template:
+      metadata:
+        labels: {app: mriqc-pull}
+        annotations:
+          cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+      spec:
+        restartPolicy: Never
+        imagePullSecrets: [{name: registry}]
+        automountServiceAccountToken: false
+        enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+        terminationGracePeriodSeconds: 60  # SIGTERM: ferma il tool e restituisce il job
+        securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                          seccompProfile: {type: RuntimeDefault}}
+        containers:
+          - name: worker
+            image: mriqc-worker
+            imagePullPolicy: Always  # stesso tag dopo una ricostruzione: i nodi non devono tenere quella vecchia
+            env:
+              - {name: WORKER_MODE, value: pull}
+              - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+              - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
+              - {name: WORKER_TOOLS, value: "mriqc,mriqc-group"}
+              - {name: WORKER_MAX_JOBS, value: "1"}  # il pod termina dopo un job
+              - {name: WORKER_MAX_IDLE, value: "120"}  # o dopo 2 minuti a vuoto
+              - {name: WORKER_READY_FILE, value: /tmp/claimed}  # creato al claim
+              - name: WORKER_SECRET
+                valueFrom: {secretKeyRef: {name: neurogirder, key: MRIQC_PULL_SECRET}}
+            readinessProbe:  # "Ready" solo con un job preso: vedi pendingPodConditions
+              exec: {command: [test, -f, /tmp/claimed]}
+              periodSeconds: 5
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
+              # shortcut: root scrivibile come nel worker push; renderla read-only dopo averlo provato
+              readOnlyRootFilesystem: false
+            resources:  # request = limit: picco misurato su un T1w 9,7 GiB; 4 pod in un nodo da 16 CPU / 64 GiB
+              requests: {cpu: "2", memory: 12Gi, ephemeral-storage: 5Gi}
+              limits: {cpu: "2", memory: 12Gi, ephemeral-storage: 15Gi}
+            volumeMounts:
+              - {name: ca, mountPath: /ca, readOnly: true}
+              - {name: tmp, mountPath: /tmp}
+              - {name: cache, mountPath: /home/mriqc/.cache/mriqc}
+        volumes:
+          - name: ca
+            configMap: {name: ca}
+          - name: tmp
+            emptyDir: {sizeLimit: 15Gi}
+          - name: cache
+            emptyDir: {sizeLimit: 1Gi}
+  pollingInterval: 30
+  maxReplicaCount: 4
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  rollout:
+    strategy: gradual  # un apply non cancella i Job in corso
+  scalingStrategy:
+    # la coda conta solo i QUEUED (un job preso non c'e' piu'): e' il caso di "accurate"
+    strategy: accurate
+    # un pod senza claim conta come "in attesa": altrimenti KEDA ne creerebbe altri per lo stesso job
+    pendingPodConditions: [Ready]
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: https://girder.neurogirder.internal/api/v1/bids_hive/workers/queue
+        format: json
+        valueLocation: queued
+        targetValue: "1"
+        authMode: apiKey
+        method: header
+        keyParamName: X-Diadema-Worker-Secret
+      authenticationRef:
+        name: mriqc-pull-queue
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: mriqc-pull-queue
+spec:
+  secretTargetRef:
+    - {parameter: apiKey, name: neurogirder, key: MRIQC_PULL_SECRET}

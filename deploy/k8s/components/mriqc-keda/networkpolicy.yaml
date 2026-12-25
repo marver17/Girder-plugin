@@ -1,0 +1,11 @@
+# Nessun ingresso; in uscita solo l'HTTPS dell'Ingress (il DNS e' gia' nella policy "dns" della base).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mriqc-pull
+spec:
+  podSelector: {matchLabels: {app: mriqc-pull}}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]
+      ports: [{port: 443}]

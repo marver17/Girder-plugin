@@ -159,8 +159,9 @@ Un pod fermato con SIGTERM (drain, scale down) restituisce subito il job (le pri
 tentativo). Un pod che muore senza SIGTERM lascia il job RUNNING: allo scadere della lease (5 minuti) torna in
 coda (max 3 tentativi).
 
-La coda conta solo i job che il worker puo' prendere secondo il suo ultimo contatto (tool dichiarati e manifest
-approvato). Prima del primo contatto conta tutti i tool assegnati, per far partire il primo pod. Se dopo un
+La coda conta solo i job che il worker puo' prendere secondo il suo ultimo contatto (tool dichiarati, e impronta uguale a
+quella approvata; un tool senza manifest approvato viene contato, e girerebbe senza i limiti del manifest:
+approvarlo prima di attivare lo ScaledJob). Prima del primo contatto conta tutti i tool assegnati, per far partire il primo pod. Se dopo un
 aggiornamento dell'immagine la coda resta a 0, avviare un pod a mano e approvare il manifest. Con repliche di
 immagini diverse sulla stessa registrazione vale l'ultima che ha chiamato.
 

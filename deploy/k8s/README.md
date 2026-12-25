@@ -5,7 +5,7 @@ real test cluster are in [`docs/deploy-test.md`](../../docs/deploy-test.md).
 
 ```
 base/                  MongoDB, Redis, RabbitMQ, Girder, bootstrap Job, celery-worker, bids-validator, Ingress, NetworkPolicy
-components/            optional: keycloak, dnsmasq, local-storage, harbor (Helm), mriqc, freesurfer, lstai
+components/            optional: keycloak, dnsmasq, local-storage, harbor (Helm), mriqc, mriqc-keda, freesurfer, lstai
 overlays/minikube      local trial
 overlays/example       copy it for a real cluster (registry, sizes, allowed IP)
 build.sh               build (and push) the project images
@@ -236,8 +236,9 @@ Harbor Ingress needs `proxy-read-timeout` above 60 s (set in `components/harbor/
 The minikube overlay lowers the MRIQC memory limit to 11Gi, and the node needs 15 GB for it: start the profile with
 `--memory=15g`, or raise a running node with `docker update --memory 15g neurogirder`. A T1w run of ds004199 was
 OOM-killed at 7Gi and at 8Gi (`synthstrip` alone passed 7 GB) and succeeded at 11Gi with `nprocs=1` (cgroup peak
-9.7 GiB). With an approved manifest **every launch without an integer `mem_gb` fails**: the automatic value (9.9 at 11Gi) has a
-decimal and MRIQC rejects it (see `docs/lezioni-worker.md`). Without an approved manifest the
+9.7 GiB). With an approved manifest and a worker image built before the fix (the image `26.1.1` pushed on 2026-12-25), **every
+launch without an integer `mem_gb` fails**: the automatic value (9.9 at 11Gi) has a decimal and MRIQC rejects it. The
+worker now rounds it down to whole GB: rebuild and push the image (see `docs/lezioni-worker.md`). Without an approved manifest the
 worker passes no `--nprocs`/`--mem-gb`, and MRIQC sizes itself on the host (all CPUs, all RAM), not on the pod
 limits: **approve the `mriqc` manifest** before real runs. With `--driver=docker` the kubelet also reports the
 host CPUs and memory as allocatable, whatever `--cpus`/`--memory` say (only the memory limit of the node
@@ -246,6 +247,79 @@ container is enforced).
 Then enable the component, register the Service URL in the admin page with the secret from `.env`.
 FreeSurfer also needs the licence Secret (see the manifest). Pull workers outside the cluster:
 `deploy/remote-worker/`.
+
+### MRIQC with KEDA (pull)
+
+`components/mriqc-keda` replaces the push worker on a real cluster: a KEDA `ScaledJob` starts one pod per queued
+MRIQC job (up to 4; 2 CPU and 12Gi each, request = limit), zero pods when the queue is empty. It is enabled in no
+overlay and **has not been run on any cluster** (render only).
+
+**Approve the `mriqc` and `mriqc-group` manifests (one pod by hand, Test, Approve) BEFORE activating the ScaledJob.** A tool without
+an approved manifest is counted in the queue, and its pods run MRIQC without `--nprocs`/`--mem-gb`, sized on the
+host (OOM). For this reason the component ships paused.
+
+1. **Images in Harbor**: `mriqc-worker` (above; rebuild it, older images reject the automatic `mem_gb`) and the three
+   KEDA images, copied from `ghcr.io/kedacore/` (`keda`, `keda-metrics-apiserver`, `keda-admission-webhooks`, tag
+   `2.21.2`) into a Harbor project `kedacore`.
+2. **KEDA**, chart `kedacore/keda` pinned. `2.21.x` is tested on Kubernetes 1.34-1.36; for another cluster version
+   pick the release from <https://keda.sh/docs/latest/operate/cluster/> and change the image tags too. The operator
+   must trust the internal CA (`caDirs` below). By default the chart lets the operator read Secrets in every namespace,
+   `neurogirder` included: restrict it if the cluster is shared.
+
+   ```bash
+   kubectl --context <ctx> create namespace keda
+   kubectl --context <ctx> -n keda create configmap internal-ca --from-file=ca.crt=deploy/k8s/overlays/<name>/certs/ca.crt
+   # pull secret "registry" in namespace keda, for a robot account with pull on kedacore: create it from a
+   # dockerconfigjson file (as registry.json of the overlay), not with the password on the command line
+   kubectl --context <ctx> -n keda create secret generic registry --type=kubernetes.io/dockerconfigjson \
+       --from-file=.dockerconfigjson=<file.json>
+   cat > keda-values.yaml <<'EOF'
+   global: {image: {registry: harbor.neurogirder.internal}}
+   imagePullSecrets: [{name: registry}]
+   volumes:
+     keda:
+       extraVolumes: [{name: internal-ca, configMap: {name: internal-ca}}]
+       extraVolumeMounts: [{name: internal-ca, mountPath: /custom/ca/internal, readOnly: true}]
+   certificates: {operator: {caDirs: [/custom/ca/internal]}}   # KEDA salta le sottocartelle di /custom/ca
+   EOF
+   helm repo add kedacore https://kedacore.github.io/charts
+   helm --kube-context <ctx> install keda kedacore/keda --version 2.21.2 -n keda -f keda-values.yaml
+   ```
+
+3. **Ingress**: KEDA calls `https://girder.neurogirder.internal` from its own pod, so its address must be in the
+   whitelist (the pod CIDR already there covers it unless namespaces have separate pools) and CoreDNS must resolve
+   the name (`coredns-forward.sh`).
+4. **Remove the push worker**: drop `components/mriqc` from the overlay, then
+   `kubectl -n neurogirder delete deploy/diadema-pull-worker svc/diadema-pull-worker` (apply does not prune), and
+   remove or disable its registration. Two workers for `mriqc` compete for the jobs.
+5. **Register the pull worker** (*Admin → Plugins → BIDS Hive → Workers*: mode pull, tools `mriqc`, `mriqc-group`).
+   Put the secret generated there in `overlays/<name>/.env` as `MRIQC_PULL_SECRET=<secret>` (never on a command
+   line). This changes the Secret, so see the first point of [Pitfalls](#pitfalls).
+6. **Enable** `../../components/mriqc-keda` in the overlay (before `tag`) and apply: the ScaledJob is paused.
+7. **First pod by hand**, with no MRIQC job queued. Create one Job from the template, wait for *Last contact*, then
+   **Test** and **Approve** `mriqc` and `mriqc-group`:
+
+   ```bash
+   kubectl --context <ctx> -n neurogirder get scaledjob mriqc-pull -o json | python3 -c '
+   import json, sys
+   print(json.dumps({"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "mriqc-pull-first"},
+                     "spec": json.load(sys.stdin)["spec"]["jobTargetRef"]}))' \
+     | kubectl --context <ctx> -n neurogirder create -f -
+   kubectl --context <ctx> -n neurogirder delete job mriqc-pull-first   # after about 2 minutes (idle exit)
+   ```
+
+8. **Activate**: add this patch to the overlay and apply.
+
+   ```yaml
+   - target: {kind: ScaledJob, name: mriqc-pull}
+     patch: |
+       - {op: replace, path: /metadata/annotations/autoscaling.keda.sh~1paused, value: "false"}
+   ```
+
+With 2 CPU the default is `nprocs=2`: the 12Gi limit was measured only with `nprocs=1` (peak 9.7 GiB), so watch the
+peak in the first run or launch with `nprocs=1`. After an image update that changes the manifest, pause again (remove the patch) and repeat 7 and 8. The trigger uses
+the worker secret, which also allows claiming jobs. Measurements to run:
+[`docs/valutazione-keda.md`](../../docs/valutazione-keda.md).
 
 ## Tried on minikube
 

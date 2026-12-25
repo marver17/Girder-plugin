@@ -34,9 +34,10 @@ export const reviewSource = {
     }),
 };
 
-/** Creazione da regola (dryRun per l'anteprima). Il server vuole rule e reasons come stringhe JSON. */
-export function createSet({ rootId, rule, reasons, name, dryRun }) {
-    const data = { source: 'regola', rootId, rule: JSON.stringify(rule), reasons: JSON.stringify(reasons || []), dryRun };
+/** Creazione da regola o da batch (dryRun per l'anteprima). Il server vuole rule e reasons come stringhe JSON. */
+export function createSet({ rootId, rule, batchId, reasons, name, dryRun }) {
+    const source = batchId ? { source: 'batch', batchId } : { source: 'regola', rootId, rule: JSON.stringify(rule) };
+    const data = { ...source, reasons: JSON.stringify(reasons || []), dryRun };
     if (!dryRun) data.name = name;
     return call({ method: 'POST', url: 'bids_hive/qc', data });
 }
@@ -66,3 +67,6 @@ export async function resolveLogins(logins) {
 /** Datasets per il menu (stessa fonte della pagina Cohort). */
 export const listDatasets = () => call({ url: 'bids_hive/cohort/datasets', data: { limit: 0 } })
     .then((resp) => resp.datasets);
+
+/** Le proprie batch, le piu' recenti prima (per il menu "From a batch"). */
+export const listBatches = () => call({ url: 'bids_hive/batch', data: { limit: 100 } });

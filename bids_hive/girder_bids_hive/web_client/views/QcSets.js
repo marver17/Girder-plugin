@@ -1,5 +1,5 @@
 /**
- * QcSets.js – Pagina QC (#bids_hive/qc): elenco degli insiemi di revisione, creazione da regola BIDS con anteprima,
+ * QcSets.js – Pagina QC (#bids_hive/qc): elenco degli insiemi di revisione, creazione da regola BIDS o da batch con anteprima,
  * gestione dei valutatori e chiusura per il creatore. Permessi, casi e cieca sono del server.
  */
 
@@ -11,7 +11,7 @@ import { getApiRoot } from '@girder/core/rest';
 
 import * as api from './qcApi';
 import {
-    MAX_OVERLAYS, alertHtml, buildRule, derivativesConfirmHtml, derivativesText, overlayRowHtml, parseLogins, parseReasons, previewHtml, setTableHtml,
+    MAX_OVERLAYS, alertHtml, batchLabel, batchPreviewHtml, buildRule, derivativesConfirmHtml, derivativesText, overlayRowHtml, parseLogins, parseReasons, previewHtml, setTableHtml,
 } from './qcHtml';
 import { esc } from './html';
 
@@ -24,6 +24,7 @@ const QcSetsView = View.extend({
         'click .g-qc-remove-overlay':    '_onRemoveOverlay',
         'input .g-qc-create :input':     '_onFormChange',
         'change .g-qc-create :input':    '_onFormChange',
+        'change [name="source"]':        '_onSource',
         'click .g-qc-preview':           '_onPreview',
         'submit .g-qc-create':           '_onCreate',
         'click .g-qc-manage':            '_onManage',
@@ -62,8 +63,21 @@ const QcSetsView = View.extend({
             <div class="g-qc-banner" aria-live="polite"></div>
             <div class="g-qc-list"><p class="text-muted" role="status">Loading…</p></div>
             <div class="g-qc-manage-box"></div>
-            <h4>New review set from a BIDS rule</h4>
+            <h4>New review set</h4>
             <form class="g-qc-create">
+              <div class="form-group">
+                <label for="g-qc-source">Source</label>
+                <select id="g-qc-source" name="source" class="form-control input-sm">
+                  <option value="rule">From a BIDS rule</option>
+                  <option value="batch">From a batch</option></select>
+              </div>
+              <div class="g-qc-from-batch form-group hidden">
+                <label for="g-qc-batch">Batch</label>
+                <select id="g-qc-batch" name="batchId" class="form-control input-sm">
+                  <option value="">Choose a batch…</option></select>
+                <small class="text-muted">Layers and reasons come from the approved manifest of the tool.</small>
+              </div>
+              <div class="g-qc-from-rule">
               <div class="form-group">
                 <label for="g-qc-root">Dataset</label>
                 <select id="g-qc-root" name="rootId" class="form-control input-sm">
@@ -80,6 +94,7 @@ const QcSetsView = View.extend({
                 <button type="button" class="btn btn-default btn-sm g-qc-add-overlay">Add overlay</button>
                 <small class="text-muted">Pipeline empty: raw data. With a pipeline: derivatives/&lt;pipeline&gt;/.</small>
               </fieldset>
+              </div>
               <div class="form-group">
                 <label for="g-qc-name">Name</label>
                 <input id="g-qc-name" name="name" class="form-control input-sm" maxlength="100"
@@ -92,11 +107,12 @@ const QcSetsView = View.extend({
               </div>
               <button type="button" class="btn btn-default g-qc-preview">Preview</button>
               <button type="submit" class="btn btn-primary g-qc-submit" disabled>Create</button>
-              <small class="text-muted"> Create is enabled after a preview of the same rule.</small>
+              <small class="text-muted"> Create is enabled after a preview of the same form.</small>
               <div class="g-qc-preview-out" aria-live="polite"></div>
             </form>
           </div>`);
         this._fillDatasets();
+        this._fillBatches();
         this._addOverlay();
         this._load();
         return this;
@@ -134,6 +150,26 @@ const QcSetsView = View.extend({
         }).catch((err) => this._banner('danger', `Datasets: ${message(err)}`));
     },
 
+    _fillBatches() {
+        const $select = this.$('[name="batchId"]');
+        api.listBatches().then((batches) => {
+            if (this._gone) return;
+            batches.forEach((b) => {
+                $('<option>').val(b.batch_id).text(batchLabel(b)).appendTo($select);
+            });
+            if (!batches.length) {  // l'elenco ha solo le proprie batch: spiegarlo invece di un menu vuoto
+                $('<option>').val('').prop('disabled', true)
+                    .text('You have no batches yet: launch one from a dataset first').appendTo($select);
+            }
+        }).catch((err) => this._banner('danger', `Batches: ${message(err)}`));
+    },
+
+    _onSource(e) {
+        const batch = $(e.currentTarget).val() === 'batch';
+        this.$('.g-qc-from-batch').toggleClass('hidden', !batch);
+        this.$('.g-qc-from-rule').toggleClass('hidden', batch);
+    },
+
     _addOverlay() {
         const n = ++this.overlayN;  // contatore: dopo una rimozione le etichette restano distinte
         this.$('.g-qc-overlays').append(overlayRowHtml(n));
@@ -153,6 +189,8 @@ const QcSetsView = View.extend({
     _readForm() {
         const $form = this.$('.g-qc-create');
         return {
+            source: $form.find('[name="source"]').val(),
+            batchId: $form.find('[name="batchId"]').val(),
             rootId: $form.find('[name="rootId"]').val(),
             base: $form.find('[name="base"]').val(),
             name: $form.find('[name="name"]').val(),
@@ -183,14 +221,18 @@ const QcSetsView = View.extend({
         this.$('.g-qc-preview-out').html(alertHtml('danger', text));
     },
 
-    /** Regola e motivi dal form, o il messaggio di errore da mostrare. */
+    /** Parametri della richiesta (regola o batch, e motivi) dal form, o il messaggio di errore da mostrare. */
     _validate(f) {
+        const reasons = parseReasons(f.reasonsText);
+        if (f.source === 'batch') {
+            if (!f.batchId) return { error: 'Choose a batch.' };
+            return reasons.error ? reasons : { request: { batchId: f.batchId, reasons: reasons.reasons } };
+        }
         if (!f.rootId) return { error: 'Choose a dataset.' };
         const built = buildRule(f);
         if (built.error) return built;
-        const reasons = parseReasons(f.reasonsText);
         if (reasons.error) return reasons;
-        return { rule: built.rule, reasons: reasons.reasons };
+        return { request: { rootId: f.rootId, rule: built.rule, reasons: reasons.reasons } };
     },
 
     _onPreview(e) {
@@ -201,12 +243,15 @@ const QcSetsView = View.extend({
         if (this._creating) return;
         const seq = this._seq;
         const $button = this.$('.g-qc-preview').prop('disabled', true);
-        api.createSet({ rootId: f.rootId, rule: check.rule, reasons: check.reasons, dryRun: true })
+        api.createSet({ ...check.request, dryRun: true })
             .then((data) => {
                 if (this._gone || seq !== this._seq) return;
-                this.preview = { seq, rule: check.rule, reasons: check.reasons, rootId: f.rootId, data };
-                this.$('.g-qc-preview-out').html(previewHtml(data, f.overlays));
-                if (!data.cases.length) {
+                const batch = !!check.request.batchId;
+                this.preview = { seq, request: check.request, data };
+                this.$('.g-qc-preview-out').html(batch ? batchPreviewHtml(data) : previewHtml(data, f.overlays));
+                if (!data.cases.length && batch) {
+                    this.$('.g-qc-preview-out').append(alertHtml('danger', 'No case to review in this batch.'));
+                } else if (!data.cases.length) {
                     this._formError('No case matches the rule: check the suffixes and the dataset.');
                 }
                 this.$('.g-qc-submit').prop('disabled', !data.cases.length);
@@ -219,18 +264,18 @@ const QcSetsView = View.extend({
         e.preventDefault();
         const name = (this._readForm().name || '').trim();
         if (!this.preview || this.preview.seq !== this._seq) {
-            return this._formError('Preview the rule first.');
+            return this._formError('Preview first.');
         }
         if (!name || name.length > 100) {
             return this._formError('Name: 1 to 100 characters. Do not use patient data.');
         }
-        const { rule, reasons, rootId } = this.preview;
+        const { request } = this.preview;
         if (this._creating) return;
         const seq = this._seq;
         // niente Preview ne' secondo Create finche' il server non risponde: eviterebbe un insieme doppio
         this._creating = true;
         this.$('.g-qc-submit, .g-qc-preview').prop('disabled', true);
-        api.createSet({ rootId, rule, reasons, name, dryRun: false })
+        api.createSet({ ...request, name, dryRun: false })
             .then((set) => {
                 if (this._gone) return;
                 events.trigger('g:alert', { icon: 'ok', type: 'success', timeout: 4000,

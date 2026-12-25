@@ -184,37 +184,50 @@ class QcResource(Resource):
 
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
-        _filters(Description("Creates a QC review set from the readable images."))
+        _filters(Description("Creates a QC review set from the readable images of a BIDS rule or of a batch."))
         .param("source", "Source of the cases.", required=True, enum=list(SOURCES))
         .jsonParam("rule", 'BIDS rule: {"base": {"suffix"}, "overlays": [{"suffix", "entities", "pipeline", '
-                   '"role", "contour", "opacity", "optional"}]}. The "suffix" filter is ignored.',
-                   requireObject=True)
+                   '"role", "contour", "opacity", "optional"}]}. The "suffix" filter is ignored. Source "regola" only.',
+                   requireObject=True, required=False)
+        .param("batchId", 'Batch, source "batch" only: layers and reasons come from the qc block of the approved '
+                          'manifest; the filters are ignored.', required=False)
         .param("name", "Name of the set, required unless dryRun (do not use patient data).", required=False)
         .param("key", "Unique short key (letters and digits). Generated if empty.", required=False)
         .jsonParam("reasons", "Extra reasons [{id, label}].", required=False, requireArray=True)
         .param("dryRun", "Return cases and missing layers without saving.", required=False, dataType="boolean",
                default=False)
-        .errorResponse("Invalid rule, filter or name, or no cases", 400)
+        .errorResponse("Invalid rule, filter or name, no qc block, or no cases", 400)
+        .errorResponse("Not your batch", 403)
     )
-    def create(self, source, rule, name, key, reasons, dryRun, **filters):
+    def create(self, source, rule, batchId, name, key, reasons, dryRun, **filters):
         user = self.getCurrentUser()
         reasons = _reasons(reasons)
         if not dryRun and not 0 < len((name or "").strip()) <= 100:  # prima della scansione
             raise RestException("The name must have 1 to 100 characters.", 400)
-        cases, missing = SOURCES[source](user, filters, rule)
+        extra = {}
+        if source == "batch":
+            cases, missing, hidden, ids = SOURCES[source](user, batchId)
+            extra["hidden"] = hidden
+            # motivi del manifest dopo quelli gia' presenti; un id ripetuto vale una volta
+            known = {r["id"] for r in reasons}
+            reasons += [{"id": i, "label": i.replace("_", " ").strip().capitalize() or i}
+                        for i in ids if i not in known]
+            origin = {"type": source, "batchId": str(batchId)}
+        else:
+            cases, missing = SOURCES[source](user, filters, rule)
+            used = {k: v for k, v in filters.items()
+                    if k not in ("rootFolder", "sub", "ses") and isinstance(v, str) and v}
+            if filters.get("rootFolder"):
+                used["rootId"] = str(filters["rootFolder"]["_id"])
+            origin = {"type": source, "rule": rule, "filters": used}
         if dryRun:
-            return {"cases": [{**c, "order": n} for n, c in enumerate(cases)], "missing": missing}
+            return {"cases": [{**c, "order": n} for n, c in enumerate(cases)], "missing": missing, **extra}
         if not cases:
-            raise RestException("No cases match the rule.", 400)
+            raise RestException("No cases to review.", 400)
         # nel database solo id: niente sub/ses fra i mancanti e niente nomi fra gli strati
-        stored_missing = [{k: m[k] for k in ("baseItemId", "overlay", "reason")}
+        stored_missing = [{k: m[k] for k in ("sessionFolderId", "baseItemId", "overlay", "reason") if k in m}
                           for m in missing[:MAX_STORED_MISSING]]
-        used = {k: v for k, v in filters.items()
-                if k not in ("rootFolder", "sub", "ses") and isinstance(v, str) and v}
-        if filters.get("rootFolder"):
-            used["rootId"] = str(filters["rootFolder"]["_id"])
-        qcset = new_set(user, name, key or uuid.uuid4().hex[:12],
-                        {"type": source, "rule": rule, "filters": used}, reasons, stored_missing, len(missing))
+        qcset = new_set(user, name, key or uuid.uuid4().hex[:12], origin, reasons, stored_missing, len(missing))
         try:
             for order, case in enumerate(cases):
                 layers = [{k: v for k, v in la.items() if k != "name"} for la in case["layers"]]
@@ -224,7 +237,7 @@ class QcResource(Resource):
             DiademaQcSet().remove(qcset)  # niente insiemi a meta'
             raise
         logger.info("[qc] set %s created with %d cases", qcset["_id"], len(cases))
-        return {**_set_view(qcset), "cases": len(cases), "missing": missing}
+        return {**_set_view(qcset), "cases": len(cases), "missing": missing, **extra}
 
     @access.user(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(

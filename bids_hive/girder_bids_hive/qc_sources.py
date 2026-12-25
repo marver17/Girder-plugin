@@ -1,6 +1,7 @@
 """
-Sorgenti dei casi di un insieme QC. Ogni sorgente e' `f(user, filtri, regola) -> (casi, mancanti)` e sta in
-SOURCES: TSV e batch si aggiungono li'. Tutto passa dai permessi di lettura dell'utente.
+Sorgenti dei casi di un insieme QC, in SOURCES: `regola` e' `f(user, filtri, regola) -> (casi, mancanti)`,
+`batch` e' `f(user, batchId) -> (casi, mancanti, nascosti, motivi)`; il TSV si aggiunge li'. Tutto passa dai
+permessi di lettura dell'utente.
 
 Caso: {rootId, sessionFolderId, sub, ses, unit, layers[{role, itemId, name, contour, opacity, optional}]}.
 `name` serve solo all'anteprima (dryRun): nel database vanno i soli id.
@@ -13,8 +14,12 @@ from girder.constants import AccessType
 from girder.exceptions import RestException
 from girder.models.folder import Folder
 from girder.models.item import Item
+from girder_jobs.constants import JobStatus
+from girder_jobs.models.job import Job
 
-from . import cohort
+from . import cohort, variants
+from .models.batch import DISPATCH_SKIPPED, DiademaBatch
+from .rest import _SESSION_FOLDER_NAME_RE, _derivatives_root, _is_foreign_job, _manifest, _session_parts
 
 MAX_CASES = 2000  # shortcut: tetto per insieme; oltre, restringere con i filtri
 _MAX_OVERLAYS = 8
@@ -170,4 +175,114 @@ def from_rule(user, filters, rule):
     return cases, missing
 
 
-SOURCES = {"regola": from_rule}
+def _output_items(job, folder, kwargs, tool, spec, prefix):
+    """Item del file di output `spec` (`name` o `path`) nei derivati della variante del run."""
+    try:
+        _, root, root_type = _derivatives_root(job, folder)
+    except RestException:
+        return []
+    top = variants.find_path(root, root_type,
+                             ("derivatives", variants.pipeline_name(tool, kwargs), *_session_parts(kwargs)))
+    if not top:
+        return []
+    if "path" in spec:
+        *dirs, name = spec["path"].split("/")
+        parent = variants.find_path(top, "folder", dirs)
+        folder_ids = [parent["_id"]] if parent else []
+    else:  # results.files: <sessione>/<datatype>/<prefisso><name>
+        name = prefix + spec["name"]
+        folder_ids = [top["_id"], *(f["_id"] for f in Folder().find(
+            {"parentId": top["_id"], "parentCollection": "folder"}, fields=["_id"]))]
+    return list(Item().find({"folderId": {"$in": folder_ids}, "name": name}))
+
+
+def _usable(items, user):
+    """Solo gli item con un file (un upload fallito lascia l'item vuoto) in cartelle leggibili."""
+    items = [i for i in items if i and next(iter(Item().childFiles(i, limit=1)), None)]
+    readable = {f["_id"] for f in Folder().findWithPermissions(
+        {"_id": {"$in": [i["folderId"] for i in items]}}, user=user, level=AccessType.READ, fields=["_id"])}
+    return [i for i in items if i["folderId"] in readable]
+
+
+def from_batch(user, batch_id):
+    """Casi dai run di una batch, con gli strati del blocco `qc` del manifest approvato del tool."""
+    if not batch_id:
+        raise RestException("batchId is required for the batch source.", 400)
+    # creatore della batch o admin, come GET batch/:id/status
+    batch = DiademaBatch().load(batch_id, user=user, level=AccessType.READ, exc=True)
+    tool = batch["toolId"]
+    qc = (_manifest(tool) or {}).get("qc")
+    if not qc:
+        raise RestException(f"The tool '{tool}' has no approved manifest with a qc block: approve one in "
+                            "the Workers page first.", 400)
+    cases, missing, hidden, seen = [], [], 0, set()
+    for target in batch.get("targets") or []:
+        fid = str(target.get("folderId") or "")
+        if fid in seen:  # runBatch non deduplica: la stessa sessione due volte darebbe casi doppi
+            continue
+        seen.add(fid)
+        folder = Folder().load(fid, force=True, exc=False) if ObjectId.is_valid(fid) else None
+        if not folder or not Folder().hasAccess(folder, user=user, level=AccessType.READ):
+            hidden += 1  # niente etichette, stato o motivo
+            continue
+        job_id = target.get("jobId")
+        if not job_id and target.get("dispatch") == DISPATCH_SKIPPED:
+            # saltata da skipCompleted: il job che ha scritto i risultati di questa variante, mai lo stato
+            # della cartella (ultimo run, di qualunque variante)
+            jobs = (target.get("existing") or {}).get("jobs") or []
+            job_id = jobs[0]["jobId"] if jobs else (
+                (target.get("legacy") or {}).get("jobId") if target.get("code") == "legacy_results" else None)
+        job = Job().load(job_id, force=True, exc=False) if job_id and ObjectId.is_valid(str(job_id)) else None
+        if job and not target.get("jobId") and _is_foreign_job(job, folder):
+            job = None  # stato ereditato da una copia della cartella: e' il run di un'altra sessione
+        kwargs = variants.job_kwargs(job) if job else {}
+        pl, sl = kwargs.get("participant_label"), kwargs.get("session_label")
+        sub = f"sub-{pl}" if pl else target.get("subjectLabel")
+        ses = (f"ses-{sl}" if _SESSION_FOLDER_NAME_RE.match(folder["name"]) else None) if sl \
+            else target.get("sessionLabel")
+
+        def miss(reason, layer=None, count=0, base=None):
+            spec = None if layer is None else qc["layers"][layer]
+            missing.append({"sub": sub, "ses": ses, "sessionFolderId": folder["_id"], "baseItemId": base,
+                            "overlay": layer, "reason": reason, "count": count,
+                            "layer": spec and (spec.get("path") or spec.get("name") or spec.get("input")
+                                               or "input image")})
+
+        if not job or job["status"] != JobStatus.SUCCESS:
+            miss("not_completed" if job else "not_run")
+            continue
+        try:  # il dataset della sessione, non un'eventuale radice esplicita dei derivati
+            _, root, root_type = _derivatives_root({}, folder)
+            root_id = root["_id"] if root_type == "folder" else None
+        except RestException:
+            root_id = None
+        inputs = kwargs.get("inputs") or []
+        # unit image: un caso per input del run; session: un caso, con tutti gli input fra cui scegliere
+        for group in ([[i] for i in inputs] if qc["unit"] == "image" else [inputs]):
+            layers, complete, base_id = [], True, None
+            for index, spec in sorted(enumerate(qc["layers"]), key=lambda x: x[1]["role"] != "base"):
+                if spec["from"] == "input":
+                    found = [Item().load(i["item_id"], force=True, exc=False) for i in group
+                             if "input" not in spec or i.get("role") == spec["input"]]
+                else:
+                    found = _output_items(job, folder, kwargs, tool, spec, f"sub-{pl}_ses-{sl}_")
+                found = _usable(found, user)
+                optional = spec.get("optional", False)
+                if len(found) != 1:  # mai indovinare
+                    if not optional:
+                        miss("ambiguous" if found else "missing", index, len(found), base_id)
+                        complete = False
+                    continue
+                if spec["role"] == "base":
+                    base_id = found[0]["_id"]
+                layers.append(_layer(spec["role"], found[0]["_id"], found[0]["name"], spec.get("contour", False),
+                                     spec.get("opacity", 1.0 if spec["role"] == "base" else 0.5), optional))
+            if complete:
+                cases.append({"rootId": root_id, "sessionFolderId": folder["_id"], "sub": sub, "ses": ses,
+                              "unit": qc["unit"], "layers": layers})
+                if len(cases) > MAX_CASES:
+                    raise RestException(f"More than {MAX_CASES} cases: launch smaller batches.", 400)
+    return cases, missing, hidden, qc.get("reasons", [])
+
+
+SOURCES = {"regola": from_rule, "batch": from_batch}

@@ -7,6 +7,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### QC review sets (v1)
+- **Added:** review sets from a batch (`POST qc` with `source=batch`, `batchId`, and "From a batch" in the QC page):
+  one case per session, or per image with `unit: image`, with the layers and reasons of the `qc` block of the approved
+  manifest. Only the batch creator or a site admin; sessions they cannot read are only counted (`hidden`);
+  targets not run or not completed, and missing or ambiguous required layers, are listed, never guessed.
 - **Added:** export of a set as CSV (`GET qc/:id/export`, one row per current outcome: participant_id, session_id,
   case number, rater id and login, outcome, reasons, stale, date; never the note; own outcomes only while the set is
   open, all for the creator) and, for the creator of a closed set, a BIDS derivative in `derivatives/qc/`

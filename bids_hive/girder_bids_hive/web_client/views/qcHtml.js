@@ -187,7 +187,7 @@ export function setRowHtml({ set, cases, error }, me, apiRoot) {
 /** Tabella degli insiemi (o messaggio se vuota). */
 export function setTableHtml(rows, me, apiRoot) {
     if (!rows.length) {
-        return '<p class="text-muted">No QC review sets yet. Create one from a BIDS rule below.</p>';
+        return '<p class="text-muted">No QC review sets yet. Create one below.</p>';
     }
     return `<div class="table-responsive"><table class="table table-condensed table-hover">
         <caption class="sr-only">QC review sets</caption>
@@ -211,6 +211,34 @@ export function previewHtml(preview, overlays, limit = 200) {
         <th>Reason</th></tr></thead><tbody>${shown}</tbody></table></div>${more}` : '';
     return `<p role="status"><strong>${preview.cases.length}</strong> cases ready,
         <strong>${missing.length}</strong> missing or ambiguous (a case without a required layer is skipped).</p>${table}`;
+}
+
+/** Voce del menu delle batch: tool, radice (vuota se non piu' leggibile), data e numero di sessioni. */
+export function batchLabel(b) {
+    return [b.tool, b.root_folder_name, String(b.created || '').slice(0, 16).replace('T', ' '),
+        `${b.targets_count} sessions`].filter(Boolean).join(' · ');
+}
+
+const BATCH_REASONS = {
+    not_run: () => 'Not run by this batch',
+    not_completed: () => 'The run has not completed successfully',
+    missing: (m) => `No file for ${m.layer}`,
+    ambiguous: (m) => `${m.count} files match ${m.layer}`,
+};
+
+/** Esito della dryRun di una batch: casi, mancanti col motivo (al massimo `limit` righe) e sessioni nascoste. */
+export function batchPreviewHtml(preview, limit = 200) {
+    const missing = preview.missing || [];
+    const rows = missing.slice(0, limit).map((m) => `<tr><td>${esc(m.sub || '—')}</td><td>${esc(m.ses || '—')}</td>
+        <td>${esc(BATCH_REASONS[m.reason]?.(m) ?? m.reason)}</td></tr>`).join('');
+    const more = missing.length > limit ? `<p class="text-muted">…and ${missing.length - limit} more.</p>` : '';
+    const table = missing.length ? `<div class="table-responsive"><table class="table table-condensed">
+        <thead><tr><th>Subject</th><th>Session</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table></div>${more}`
+        : '';
+    const hidden = preview.hidden
+        ? `<p class="text-muted">${esc(preview.hidden)} session(s) not shown: not accessible.</p>` : '';
+    return `<p role="status"><strong>${preview.cases.length}</strong> cases ready,
+        <strong>${missing.length}</strong> missing or ambiguous.</p>${hidden}${table}`;
 }
 
 /** Messaggio di esito (successo, errore, avviso): il testo e' sempre escapato. */

@@ -136,3 +136,18 @@ test('conferma della scrittura in derivatives: file, destinazione e lettori', ()
     assert.ok(html.includes('dataset_description.json') && html.includes('can read derivatives/'));
     assert.ok(html.includes('Write now'));
 });
+
+test('batch: voce del menu e anteprima con mancanti, motivi e nascosti (testi escapati)', () => {
+    assert.equal(q.batchLabel({ tool: 'lstai', root_folder_name: '', created: '2026-12-25T10:11:12+00:00', targets_count: 3 }),
+        'lstai · 2026-12-25 10:11 · 3 sessions');
+    const html = q.batchPreviewHtml({ cases: [{}], hidden: 2, missing: [
+        { sub: '<i>x</i>', ses: null, reason: 'not_run' },
+        { sub: 'sub-02', ses: 'ses-01', reason: 'missing', layer: 'mri/T1.mgz' },
+        { sub: 'sub-03', ses: 'ses-01', reason: 'ambiguous', layer: 't1w', count: 2 },
+    ] });
+    assert.match(html, /<strong>1<\/strong> cases ready/);
+    assert.ok(html.includes('2 session(s) not shown'));
+    assert.ok(html.includes('Not run by this batch') && html.includes('No file for mri/T1.mgz'));
+    assert.ok(html.includes('2 files match t1w'));
+    assert.ok(!html.includes('<i>x</i>'));
+});

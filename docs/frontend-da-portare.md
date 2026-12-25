@@ -67,13 +67,14 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Preset "QC recon-all" in un clic (T1, brainmask, aparc+aseg, superfici) | pianificato | Preset dichiarati dal manifest (widget `layers`), disegnati dal viewer |
 | Insiemi QC (`#bids_hive/qc`, voce "QC" del menu): elenco (nome, stato, casi, non visibili, miei esiti), Start review sul primo caso da fare | fatto (v1) | `GET bids_hive/qc`, `GET qc/:id`, `GET qc/:id/cases`; i casi non leggibili spariscono (solo il conteggio `hidden`) |
 | Creazione da regola BIDS: dataset, suffisso base, overlay (suffisso, pipeline, entità, ruolo), nome, motivi extra; Preview obbligatoria prima di Create | fatto (v1) | `POST bids_hive/qc` con `dryRun`; mancanti e ambigui elencati col motivo, mai indovinati; max 2000 casi |
+| Creazione da batch ("From a batch"): elenco delle proprie batch, motivi extra, Preview obbligatoria con casi, mancanti col motivo e sessioni nascoste | fatto (v1) | `GET bids_hive/batch`, `POST bids_hive/qc` con `source=batch`, `batchId`; strati e motivi dal blocco `qc` del manifest approvato (400 senza); solo creatore della batch o admin |
 | Gestione del creatore: valutatori (login), Close set con conferma in pagina | fatto (v1) | `PUT qc/:id/raters`, `PUT qc/:id/close`; chiusura irreversibile; la lista attuale dei valutatori non è ancora restituita |
 | Pannello QC: pass / fail / review, motivi multipli (fail ne richiede uno), nota, Save (Ctrl+Invio) per nota e motivi, storico | fatto (v1) | `POST qc/:id/case/:caseId/outcome` con `revision` (409 se i file sono cambiati: Reload case che conserva la nota); insieme chiuso 400; cieca: il valutatore vede solo i propri esiti finché l'insieme è aperto, il creatore tutti |
 | Modalità rassegna `#nifti/review?set=&case=`: caso n di N, nomi file e convenzione radiologica visibili, esito bloccato finché gli strati obbligatori non sono caricati, flicker A/B (F) | fatto (v1) | Tasti 1/2/3 salvano senza avanzare, spazio successivo, Z precedente; niente altri file, soggetti, drag and drop né LUT; dati da una sorgente registrata da bids_hive nel registry (`registerReviewSource`) |
 | Export CSV di un insieme (link "Export CSV" per riga) | fatto (v1) | `GET qc/:id/export` col cookie; niente nota; a insieme aperto solo i propri esiti, il creatore tutti; colonna `rater_login` solo se leggibile |
 | Scrittura in `derivatives/qc/` (creatore, insieme chiuso) con conferma in pagina: destinazione, file, chi li leggerà | fatto (v1) | `POST qc/:id/derivatives`; 403 se il creatore non legge tutti i casi, 409 su tabelle di un altro insieme o senza sidecar |
-| Blocco `qc` nei manifest (unità, strati, report, motivi) | fatto (v1, solo server) | `qc_manifest.py`; non ancora usato per creare insiemi (S4) |
-| Rassegna: prefetch, superfici, report, insiemi da TSV e da batch col preset del manifest, mosaico di triage | pianificato | Passi S2, S4 e V2 del QC v1 |
+| Blocco `qc` nei manifest (unità, strati, report, motivi) | fatto (v1) | `qc_manifest.py`; strati e motivi usati dagli insiemi da batch; `report` non ancora usato |
+| Rassegna: prefetch, superfici, report, insiemi da TSV, mosaico di triage | pianificato | Passi S2 e V2 del QC v1 |
 
 ## Etichette e LUT personalizzata
 

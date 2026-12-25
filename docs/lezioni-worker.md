@@ -47,4 +47,7 @@ Da ridurre: ogni voce è un punto in cui "aggiungere un worker" non è solo scri
   (2026-12-25): flag, nomi degli output e colonne dei CSV erano giusti; aggiunti quattro parametri; le mappe di
   probabilita' stanno in `--temp` con il prefisso fisso `sub-X_ses-Y` (spostato `--temp` nella cartella del soggetto).
   Un flag a due valori (`--clipping`) si esprime con due parametri come segnaposto nel `command`.
+- Primo run vero (2026-12-25, dati sintetici, CPU): fallito in 20 s perche' i modelli HD-BET della base sono 0600 di
+  root e il worker non e' root (`chmod a+r` nel Dockerfile); poi riuscito in 100-140 s, mappe di probabilita' e
+  `segment_only` compresi. Zero modifiche al codice di Girder; nel worker solo il log degli output facoltativi mancanti.
 - Quante modifiche al codice di Girder o del worker (obiettivo: zero).

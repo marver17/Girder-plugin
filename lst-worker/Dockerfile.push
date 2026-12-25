@@ -2,9 +2,9 @@
 # POST {url}/jobs; il manifest e' hive_worker/manifests/lstai.yaml, da approvare nella pagina admin.
 # Build dalla root del repo: docker build -f lst-worker/Dockerfile.push .
 #
-# MAI ANCORA COSTRUITO. Assunzione da verificare: modelli (LST-AI, HD-BET) gia' nella base, sotto i
-# pacchetti Python o in /root. Nessun download a runtime sui nodi clinici: dopo il build lanciare `lst`
-# su dati sintetici con `docker run --network none` prima di usare l'immagine. Fissare anche il digest.
+# Modelli gia' nella base: LST-AI sotto /custom_apps, HD-BET in /root/hd-bet_params (verificato 2026-12-25).
+# Nessun download a runtime sui nodi clinici: dopo il build lanciare `lst` su dati sintetici con
+# `docker run --network none` prima di usare l'immagine. Fissare anche il digest.
 
 # Python per il worker, separato da quello di LST-AI (nessun conflitto di dipendenze)
 FROM condaforge/miniforge3:25.3.1-0 AS python
@@ -16,8 +16,9 @@ RUN /opt/conda/bin/pip install --no-cache-dir "setuptools>=61" girder-client==5.
 COPY hive-worker /opt/hive-worker
 RUN /opt/conda/bin/pip install --no-cache-dir --no-deps --no-build-isolation /opt/hive-worker
 
-# utente non root che legge i modelli di /root (HOME di HD-BET) senza copiarli ne' poterli scrivere
-RUN useradd --system --no-create-home worker && chmod 755 /root
+# utente non root che legge i modelli di /root (HOME di HD-BET) senza poterli scrivere; nella base i
+# modelli sono 0600 di root: senza a+r hd-bet fallisce con Permission denied al primo run
+RUN useradd --system --no-create-home worker && chmod 755 /root && chmod a+r /root/hd-bet_params/*.model
 USER worker
 ENV HOME=/root MPLCONFIGDIR=/tmp/matplotlib PYTHONUNBUFFERED=1 WORKER_PORT=8000 WORKER_TOOLS=lstai
 WORKDIR /tmp

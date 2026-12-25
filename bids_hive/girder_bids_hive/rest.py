@@ -26,7 +26,8 @@ from . import variants
 from .bids import SESSION_FOLDER_NAME_RE as _SESSION_FOLDER_NAME_RE
 from .bids import SUBJECT_FOLDER_NAME_RE as _SUBJECT_FOLDER_NAME_RE
 from .bids import SKIP_DIRS as _SKIP_DIRS
-from .bids import bids_prefix, session_label
+from .bids import ancestor_unit, bids_prefix, is_unit, session_label, unit_error
+from .bids import is_dataset_root as _is_dataset_root
 
 from .pull_jobs import HANDLER, PullJobs, reap_expired, release_job
 from .manifest import SESSION_MODES, param_value
@@ -117,8 +118,9 @@ def _generic_param_values(tool_id, p):
 
 def _require_tool_or_state(folder, tool_id):
     """Cancel, reset e PUT processing: vale anche uno stato gia' registrato sulla sessione, cosi' un manifest revocato
-    non lascia il job bloccato. Solo ses-XX: lo stato dei bersagli dataset si gestisce dalle loro route."""
-    if not (_SESSION_FOLDER_NAME_RE.match(folder.get("name") or "")
+    non lascia il job bloccato. Solo ses- e sub-: lo stato dei bersagli dataset si gestisce dalle loro route."""
+    name = folder.get("name") or ""
+    if not ((_SESSION_FOLDER_NAME_RE.match(name) or _SUBJECT_FOLDER_NAME_RE.match(name))
             and (folder.get("diadema") or {}).get(tool_id)):
         _require_tool(tool_id)
 
@@ -169,23 +171,6 @@ def _validate_participant_label(label):
 # senza questo collegamento, avviare un tool su un item non si riflette mai sul
 # pannello sessione (e viceversa), lasciando i due punti di vista disallineati.
 
-def _find_ancestor_session_folder(start_folder_id, max_levels=8):
-    """Risale da una cartella fino all'antenato 'ses-XX' più vicino, o None."""
-    fid = start_folder_id
-    for _ in range(max_levels):
-        if not fid:
-            return None
-        folder = Folder().load(fid, force=True, exc=False)
-        if not folder:
-            return None
-        if _SESSION_FOLDER_NAME_RE.match(folder.get("name") or ""):
-            return folder
-        if folder.get("parentCollection", "folder") != "folder":
-            return None
-        fid = folder.get("parentId")
-    return None
-
-
 def _session_nifti_query(session_folder, extra=None):
     """Query sugli item NIfTI di una sessione (qualunque profondita').
 
@@ -229,7 +214,7 @@ def _propagate_item_status_to_session(item, tool_id, data):
     """
     if "status" not in data:
         return
-    session_folder = _find_ancestor_session_folder(item.get("folderId"))
+    session_folder = ancestor_unit(item.get("folderId"))
     if not session_folder:
         return
     session_items = _list_session_nifti_items(
@@ -406,7 +391,7 @@ def _count_by(rows, key):
 
 
 def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
-    """Elenca le sessioni BIDS analizzabili sotto una cartella.
+    """Elenca le unita' (sessioni, o soggetti senza sessioni) analizzabili sotto una cartella.
 
     Scende ricorsivamente da `root_folder` (dataset root o sub-XX) cercando le
     cartelle 'ses-XX'. Una sessione è un target valido solo se contiene almeno
@@ -425,16 +410,17 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
         if _SUBJECT_FOLDER_NAME_RE.match(name):
             subject = name
 
-        if _SESSION_FOLDER_NAME_RE.match(name):
-            # Sessione: non si scende oltre, gli item interni sono il payload.
+        ses = name if _SESSION_FOLDER_NAME_RE.match(name) else None
+        if ses or is_unit(folder):
+            # Unita': non si scende oltre, gli item interni sono il payload.
             if Folder().hasAccess(folder, user, AccessType.READ):
                 nifti_count = Item().collection.count_documents(_session_nifti_query(folder))
                 if nifti_count:
                     targets.append({
                         "folder_id": str(folder["_id"]),
                         "subject_label": subject,
-                        "session_label": name,
-                        "path": "/".join(filter(None, [subject, name])),
+                        "session_label": ses,
+                        "path": "/".join(filter(None, [subject, ses])),
                         "nifti_count": nifti_count,
                     })
             return
@@ -450,14 +436,6 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
     _descend(root_folder, max_depth, {"subject": None})
     targets.sort(key=lambda t: (t["subject_label"] or "", t["session_label"] or ""))
     return targets
-
-
-def _is_dataset_root(folder):
-    """True se la cartella contiene dataset_description.json (radice BIDS)."""
-    return (
-        Item().findOne({"folderId": folder["_id"], "name": "dataset_description.json"})
-        is not None
-    )
 
 
 # Tipi dei parametri di run. Nella route di sessione la coercizione la fa
@@ -729,19 +707,19 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
         inputs.sort(key=lambda i: i["item_id"])
 
     label = (p.get("participantLabel") or "").strip()
-    if _SUBJECT_FOLDER_NAME_RE.match(folder.get("name") or ""):  # senza sessioni l'unita' e' il soggetto stesso
-        if label and label != folder["name"][4:]:
-            raise RestException(f"participantLabel does not match the subject folder {folder['name']}", 400)
-        label = folder["name"][4:]
+    # la sub-* piu' vicina (l'unita' stessa senza sessioni): l'etichetta non puo' indicare un altro soggetto
     cur = folder
     for _ in range(10):
-        if label or cur.get("parentCollection") != "folder":
+        if _SUBJECT_FOLDER_NAME_RE.match(cur.get("name") or ""):
+            if label and label != cur["name"][4:]:
+                raise RestException(f"participantLabel does not match the subject folder {cur['name']}", 400)
+            label = cur["name"][4:]
+            break
+        if cur.get("parentCollection") != "folder":
             break
         cur = Folder().load(cur["parentId"], force=True, exc=False)
         if not cur:
             break
-        if _SUBJECT_FOLDER_NAME_RE.match(cur.get("name") or ""):
-            label = cur["name"][4:]
     # il token dura TOKEN_DAYS: il timeout del tool resta sotto il giorno
     raw_timeout = p.get("timeout")
     spec = mparams.get("timeout")
@@ -2010,7 +1988,7 @@ class DiademaResource(Resource):
         .errorResponse("Unsupported tool", 400)
     )
     def updateProcessing(self, item, toolId, data, params):
-        session = _find_ancestor_session_folder(item.get("folderId"))
+        session = ancestor_unit(item.get("folderId"))
         # basta lo stato gia' sulla sessione: un job Celery in volo all'upgrade non ha un manifest approvato
         _require_tool_or_state(session or {}, toolId)
         if _processing_forbidden(session, toolId):
@@ -2094,14 +2072,14 @@ class DiademaResource(Resource):
 
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
-        Description("Runs a DIADEMA tool on a BIDS session (ses-XX folder)")
+        Description("Runs a DIADEMA tool on a BIDS session, or on a subject without sessions")
         .modelParam(
             "folderId",
             model=Folder,
             level=AccessType.READ,  # WRITE serve sui derivati (_check_pull_root)
             destName="folder",
             paramType="path",
-            description="BIDS session folder ID (ses-XX)",
+            description="BIDS session folder ID (ses-*), or subject folder ID (sub-*) without sessions",
         )
         .param("toolId", "Tool to run (session tool, see GET bids_hive/tools)", paramType="path")
         .param(
@@ -2153,7 +2131,7 @@ class DiademaResource(Resource):
         .param("flairFileId", "FLAIR file ID (override auto-detect, LST-AI)", required=False, default="")
         .param("selectedFileIds", "Selected file IDs (CSV, override auto-detect, MRIQC)", required=False, default="")
         .errorResponse("Unsupported tool", 400)
-        .errorResponse("The folder is not a ses-XX session", 400)
+        .errorResponse("The folder is not a BIDS session or a subject without sessions", 400)
         .errorResponse("Job already running for this session/tool, or results to replace", 409)
         .errorResponse("Folder not found", 404)
     )
@@ -2214,8 +2192,8 @@ class DiademaResource(Resource):
         if timeout is None and toolId == "mriqc":  # per gli altri tool pull vale il default del manifest
             run_params["timeout"] = 1800
 
-        if not _SESSION_FOLDER_NAME_RE.match(folder.get("name") or ""):
-            raise RestException("The folder is not a BIDS session (ses-XX)", 400)
+        if error := unit_error(folder):
+            raise RestException(error, 400)
 
         current_user = self.getCurrentUser()
         _validate_run_params(current_user, toolId, run_params)
@@ -2450,6 +2428,7 @@ class DiademaResource(Resource):
             "folder_id": folder_id,
             "participant_label": participant_label,
             "session_label": session_label,
+            "unit": unit_error(folder) is None,
             "files": files,
         }
 
@@ -2535,7 +2514,7 @@ class DiademaResource(Resource):
     @access.user(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(
         Description(
-            "Lists the BIDS sessions under a folder that can be run in batch "
+            "Lists the BIDS sessions and subjects without sessions under a folder that can be run in batch "
             "(dataset root or sub-XX). Used by the launch dialog."
         )
         .modelParam(
@@ -2577,8 +2556,8 @@ class DiademaResource(Resource):
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
         Description(
-            "Runs a DIADEMA tool on several BIDS sessions with a single request. "
-            "Creates N independent jobs (one per session) on the tool queue."
+            "Runs a DIADEMA tool on several BIDS sessions (or subjects without sessions) with a single request. "
+            "Creates N independent jobs on the tool queue."
         )
         .param("toolId", "Tool to run (session tool, see GET bids_hive/tools)", paramType="path")
         .jsonParam(
@@ -2650,10 +2629,13 @@ class DiademaResource(Resource):
 
             # Etichette dal server: quelle del client sono solo un suggerimento
             # per la resa, non vanno considerate attendibili.
-            entry["sessionLabel"] = folder.get("name")
+            name = folder.get("name") or ""
+            entry["sessionLabel"] = name if _SESSION_FOLDER_NAME_RE.match(name) else None
+            if _SUBJECT_FOLDER_NAME_RE.match(name):
+                entry["subjectLabel"] = name
 
-            if not _SESSION_FOLDER_NAME_RE.match(folder.get("name") or ""):
-                entry["message"] = "not a BIDS session (ses-XX)"
+            if error := unit_error(folder):
+                entry["message"] = error
                 continue
 
             # Gli override file sono comuni al batch ma validi solo nella

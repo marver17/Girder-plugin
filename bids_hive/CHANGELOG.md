@@ -10,8 +10,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking:** folders named `sub_...` or `ses_...` are no longer recognised as subjects and sessions: only the
   hyphen, as in BIDS (`sub-...`, `ses-...`).
 - **Changed:** NIfTI files under `derivatives/`, `sourcedata/` and `code/` inside a session are no longer tool inputs.
-- **Internal, not visible yet:** jobs, derivatives and logs can be handled without a session (`sub-<label>/<datatype>/`,
-  no `ses-` in the names). Launching a tool on a subject without sessions is still refused.
+- **Added:** tools run on a subject without sessions (`sub-<label>/<datatype>/`): single launch, batch from the
+  dataset root or the subject, cancel, reset and status on images and subject folder; derivatives, logs and file names
+  have no `ses-`. `GET session/:id/files` returns `unit`. The session panel on the subject page, the cohort and QC do
+  not cover these subjects yet.
+- **Changed:** launching on a subject folder that mixes `ses-*` and data folders, has sessions or has no data is a 400
+  that says which case it is; `participantLabel` different from the subject folder is a 400.
+- **Breaking:** on a session inside a `sub-XX` folder, a `participantLabel` different from `XX` is now a 400 (it used
+  to win and wrote the derivatives into the other subject).
 
 ### Participant label, permissions and batch
 - **Breaking:** a session with no `sub-XX` folder above it no longer defaults to participant `001`: without

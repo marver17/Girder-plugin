@@ -3,6 +3,8 @@ Dataset BIDS senza sessioni: unita' di acquisizione (ses-* oppure sub-* con i da
 derivati senza `_ses-`. Il lancio su un sub- resta rifiutato. Solo dati sintetici.
 """
 
+import json
+
 import pytest
 
 pytestmark = [
@@ -11,6 +13,7 @@ pytestmark = [
     pytest.mark.plugin("bids_hive"),
 ]
 
+from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder_jobs.models.job import Job
@@ -103,13 +106,6 @@ def test_task_kwargs_without_session(server, owner):
     assert kwargs["participant_label"] == "001"
     assert kwargs["inputs"][0]["stem"] == "sub-001_T1w"
     assert [s["ext"] for s in kwargs["inputs"][0]["sidecars"]] == [".json"]
-
-
-def test_sessionless_launch_still_refused(server, owner):
-    _make_dataset(owner, subjects=("sub-001",), sessions=(), with_files=True)
-    subject = Folder().findOne({"name": "sub-001"})
-    resp = server.request(path=f"/bids_hive/session/{subject['_id']}/run/{TOOL}", method="POST", user=owner)
-    assert resp.status.startswith("400")
 
 
 def _running_subject(server, owner, worker, **extra):
@@ -213,3 +209,153 @@ def test_subject_unit_refuses_another_participant_label(server, owner):
         _build_session_task_kwargs(subject, TOOL, {"participantLabel": "002"}, user=owner)
     kwargs = _build_session_task_kwargs(subject, TOOL, {"participantLabel": "001"}, user=owner)
     assert kwargs["participant_label"] == "001"
+
+
+# ── lancio, batch, propagazione (dataset come ds004199: sub-XXXXX/anat, T1w e FLAIR con acq diverse) ──
+
+_IMAGES = ("acq-sag111_T1w", "acq-tse3dvfl_FLAIR")
+
+
+def _fcd(owner, subjects=("sub-00001", "sub-00002"), root_parent=None, root_name="ds"):
+    root = _mk(root_parent or owner, root_name, ptype="folder" if root_parent else "user", creator=owner)
+    Item().createItem("dataset_description.json", owner, root, reuseExisting=True)
+    for sub in subjects:
+        anat = _mk(root, sub, "anat", creator=owner)
+        for image in _IMAGES:
+            item = Item().createItem(f"{sub}_{image}.nii.gz", owner, anat)
+            for name in (item["name"], f"{sub}_{image}.json"):
+                File().createLinkFile(name, item, "item", "http://example.invalid/x", owner)
+    return root
+
+
+def _named(name):
+    return Folder().findOne({"name": name})
+
+
+def _action(server, user, folder, action, **params):
+    return server.request(path=f"/bids_hive/session/{folder['_id']}/{action}/{TOOL}", method="POST",
+                          user=user, params=params)
+
+
+def _state(doc, model=Folder):
+    return (model().load(doc["_id"], force=True).get("diadema") or {}).get(TOOL) or {}
+
+
+def _items(sub):
+    return list(Item().find({"name": {"$regex": rf"^{sub}_.*\.nii\.gz$"}}))
+
+
+def test_dataset_under_user_folder_named_code(server, owner):
+    from girder_bids_hive.bids import ancestor_unit, is_unit
+
+    _fcd(owner, subjects=("sub-00001",), root_parent=_mk(owner, "code", "derivatives", ptype="user", creator=owner))
+    sub = _named("sub-00001")
+    assert is_unit(sub)
+    assert ancestor_unit(_mk(sub, "anat", creator=owner)["_id"])["_id"] == sub["_id"]
+
+
+def test_derivative_dataset_inside_dataset_is_not_a_unit(server, owner):
+    from girder_bids_hive.bids import is_unit
+
+    root = _fcd(owner, subjects=("sub-00001",))
+    pipeline = _mk(root, "derivatives", "lstai", creator=owner)
+    Item().createItem("dataset_description.json", owner, pipeline)
+    sub = _mk(pipeline, "sub-00001", creator=owner)
+    _mk(sub, "anat", creator=owner)
+    assert is_unit(sub) is False
+
+
+def test_launch_cancel_reset_on_subject(server, owner):
+    _fcd(owner)
+    sub = _named("sub-00001")
+    assert _action(server, owner, sub, "run", participantLabel="00002").status.startswith("400")
+    resp = _action(server, owner, sub, "run", participantLabel="00001")
+    assert resp.status == "200 OK", resp.json
+    (job,) = Job().find({"handler": "diadema_pull"})
+    job["kwargs"] = json.loads(job["kwargs"]) if isinstance(job["kwargs"], str) else job["kwargs"]
+    assert job["sessionFolderId"] == str(sub["_id"])
+    assert "session_label" not in job["kwargs"] and "ses-" not in job["title"]
+    assert [i["stem"] for i in job["kwargs"]["inputs"]] == ["sub-00001_acq-sag111_T1w"]  # MRIQC non fa FLAIR
+    assert _state(sub)["status"] == "queued"
+    def statuses():  # in ordine di nome: T1w (input), FLAIR (no)
+        by_name = {i["name"]: _state(i, Item).get("status") for i in _items("sub-00001")}
+        return [by_name[f"sub-00001_{image}.nii.gz"] for image in _IMAGES]
+
+    assert statuses() == ["queued", None]  # solo gli input passano a queued
+    assert not any(_state(i, Item) for i in _items("sub-00002"))
+
+    assert _action(server, owner, sub, "cancel").status == "200 OK"
+    assert _state(sub)["status"] == "cancelled"
+    assert statuses() == ["cancelled", None]
+    assert _action(server, owner, sub, "reset").status == "200 OK"
+    assert not any("status" in _state(i, Item) for i in _items("sub-00001"))
+
+
+def test_item_status_reaches_subject(server, owner):
+    from girder_bids_hive.rest import _propagate_item_status_to_session
+
+    _fcd(owner, subjects=("sub-00001",))
+    sub = _named("sub-00001")
+    Folder().update({"_id": sub["_id"]}, {"$set": {f"diadema.{TOOL}.status": "running"}})
+    first, second = _items("sub-00001")
+    for item in (first, second):
+        Item().update({"_id": item["_id"]}, {"$set": {f"diadema.{TOOL}.status": "completed"}})
+        _propagate_item_status_to_session(item, TOOL, {"status": "completed"})
+    assert _state(sub)["status"] == "completed"
+
+
+def test_item_processing_route_uses_subject_job(server, owner):
+    """Lo stato dei job pull lo scrive il server; quello di un job Celery rimasto si propaga al soggetto."""
+    _fcd(owner, subjects=("sub-00001",))
+    sub = _named("sub-00001")
+    first, second = _items("sub-00001")
+    job = Job().createJob(title="t", type="diadema", user=owner)
+    Folder().update({"_id": sub["_id"]}, {"$set": {f"diadema.{TOOL}.status": "running",
+                                                   f"diadema.{TOOL}.job_id": str(job["_id"])}})
+    resp = server.request(path=f"/bids_hive/{first['_id']}/processing/{TOOL}", method="PUT", user=owner,
+                          type="application/json", body=json.dumps({"status": "error"}))
+    assert resp.status == "200 OK", resp.json
+    assert _state(sub)["status"] == "error"
+
+
+@pytest.mark.parametrize("children,message", [
+    (("anat", "ses-01"), "Move the data folders into a ses-"),
+    ((), "has no data"),
+    (("figures",), "has no data"),
+    (("ses-01",), "has sessions"),
+])
+def test_launch_refused_on_other_subjects(server, owner, children, message):
+    sub = _mk(owner, "sub-00009", ptype="user", creator=owner)
+    for child in children:
+        _mk(sub, child, creator=owner)
+    resp = _action(server, owner, sub, "run")
+    assert resp.status.startswith("400") and message in resp.json["message"], resp.json
+
+
+def test_files_route_says_if_unit(server, owner):
+    _fcd(owner, subjects=("sub-00001",))
+    sub = _named("sub-00001")
+    _mk(sub, "sourcedata", creator=owner)
+
+    def get(folder):
+        return server.request(path=f"/bids_hive/session/{folder['_id']}/files", user=owner).json
+
+    assert get(sub)["unit"] is True
+    assert get(_named("ds"))["unit"] is False
+
+
+def test_batch_from_dataset_root(server, owner):
+    root = _fcd(owner)
+    resp = server.request(path="/bids_hive/batch/targets", user=owner,
+                          params={"folderId": str(root["_id"]), "toolId": TOOL})
+    assert resp.status == "200 OK", resp.json
+    targets = resp.json["targets"]
+    assert [(t["subject_label"], t["session_label"], t["path"], t["nifti_count"]) for t in targets] == [
+        ("sub-00001", None, "sub-00001", 2), ("sub-00002", None, "sub-00002", 2)]
+    resp = server.request(path=f"/bids_hive/batch/run/{TOOL}", method="POST", user=owner, type="application/json",
+                          body=json.dumps({"rootFolderId": str(root["_id"]), "params": {},
+                                           "targets": [{"folderId": t["folder_id"]} for t in targets]}))
+    assert resp.status == "200 OK", resp.json
+    assert Job().collection.count_documents({"handler": "diadema_pull"}) == 2
+    assert [(t["subjectLabel"], t["sessionLabel"]) for t in resp.json["targets"]] == [
+        ("sub-00001", None), ("sub-00002", None)]

@@ -266,12 +266,14 @@ def test_modality_and_selected_files_restrict_inputs(server, owner, mri_session,
         assert (_item_status(files[mod][0]) == "queued") == (mod in expected)
 
 
-def test_participant_label_hint_overrides_folder(server, owner, mri_session):
-    """3: participantLabel validato vince sull'etichetta dedotta dalla cartella sub-*."""
+def test_participant_label_hint_must_match_subject_folder(server, owner, mri_session):
+    """3: sotto una sub-* l'etichetta non puo' indicare un altro soggetto (i derivati finirebbero nel suo)."""
     folder, _ = mri_session
-    assert _run(server, owner, folder, participantLabel="042").status == "200 OK"
+    resp = _run(server, owner, folder, participantLabel="042")
+    assert resp.status == "400 Bad Request" and "sub-001" in resp.json["message"]
+    assert _run(server, owner, folder, participantLabel="001").status == "200 OK"
     kwargs = _only_job()["kwargs"]
-    assert kwargs["participant_label"] == "042"
+    assert kwargs["participant_label"] == "001"
     assert kwargs["session_label"] == "01"
 
 

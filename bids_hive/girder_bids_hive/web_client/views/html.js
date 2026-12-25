@@ -102,7 +102,7 @@ export function batchRowHtml(t) {
         progress = `<small class="text-muted">${esc(t.message)}</small>`;
     }
 
-    const label = t.sessionLabel || t.folderId;
+    const label = t.sessionLabel || t.subjectLabel || t.folderId;
     return `<tr>
             <td>${t.subjectLabel ? esc(t.subjectLabel) : '<span class="text-muted">—</span>'}</td>
             <td><a href="#folder/${esc(t.folderId)}">${esc(label)}</a></td>

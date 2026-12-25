@@ -8,6 +8,7 @@ import logging
 import re
 
 from girder.models.folder import Folder
+from girder.models.item import Item
 
 logger = logging.getLogger(__name__)
 
@@ -28,17 +29,25 @@ _BIDS_MODALITY_DATATYPE = {
 }
 
 
+def is_dataset_root(folder):
+    """True se la cartella contiene dataset_description.json (radice BIDS)."""
+    return Item().findOne({"folderId": folder["_id"], "name": "dataset_description.json"}) is not None
+
+
 def _in_skipped_dir(folder, max_levels=32):
-    """True se la cartella sta, a qualunque profondita', dentro una di SKIP_DIRS."""
+    """True se la cartella sta dentro una di SKIP_DIRS, sotto la radice del dataset: la cartella piu' in alto con
+    dataset_description.json (non derivatives/<pipeline>, che ne ha uno suo), se manca collection o utente."""
+    names, below_root = [], None
     for _ in range(max_levels):
         if folder.get("parentCollection", "folder") != "folder":
-            return False
+            break
         folder = Folder().load(folder["parentId"], force=True, exc=False)
         if not folder:
-            return False
-        if folder.get("name") in SKIP_DIRS:
-            return True
-    return False
+            break
+        if is_dataset_root(folder):
+            below_root = len(names)
+        names.append(folder.get("name"))
+    return any(n in SKIP_DIRS for n in names[:below_root])
 
 
 def is_unit(folder):
@@ -56,6 +65,27 @@ def is_unit(folder):
             and any(c in DATATYPES for c in children))
 
 
+def unit_error(folder):
+    """Perche' non si puo' lanciare sulla cartella, o None: ses-* (per nome, come sempre) o sub-* senza sessioni."""
+    name = folder.get("name") or ""
+    if SESSION_FOLDER_NAME_RE.match(name) or is_unit(folder):
+        return None
+    if not SUBJECT_FOLDER_NAME_RE.match(name):
+        return "The folder is not a BIDS subject or session (sub-*, ses-*)"
+    children = [f["name"] for f in Folder().find(
+        {"parentId": folder["_id"], "parentCollection": "folder"}, fields=["name"])]
+    sessions = any(SESSION_FOLDER_NAME_RE.match(c) for c in children)
+    data = any(c in DATATYPES for c in children)
+    if sessions and data:
+        return (f"Subject {name} mixes session folders (ses-*) and data folders (anat/, func/, ...). "
+                "Move the data folders into a ses-* folder")
+    if sessions:
+        return f"Subject {name} has sessions: run the tool on a session (ses-*)"
+    if data:
+        return f"Subject {name} is inside derivatives/, sourcedata/ or code/: it is not raw data"
+    return f"Subject {name} has no data folders (anat/, func/, ...) and no sessions"
+
+
 def session_label(folder):
     """Etichetta di sessione (senza 'ses-') della cartella, o None se non e' una ses-*."""
     m = SESSION_FOLDER_NAME_RE.match(folder.get("name") or "")
@@ -63,16 +93,19 @@ def session_label(folder):
 
 
 def ancestor_unit(folder_id, max_levels=8):
-    """L'unita' che contiene la cartella (lei compresa): il primo antenato ses-* o sub-*, se e' un'unita'."""
+    """L'unita' che contiene la cartella (lei compresa), senza salire oltre la radice del dataset: il primo
+    antenato ses-* (per nome, come il lancio) o sub-* (solo se e' un'unita')."""
     fid = folder_id
     for _ in range(max_levels):
         folder = Folder().load(fid, force=True, exc=False) if fid else None
         if not folder:
             return None
         name = folder.get("name") or ""
-        if SESSION_FOLDER_NAME_RE.match(name) or SUBJECT_FOLDER_NAME_RE.match(name):
+        if SESSION_FOLDER_NAME_RE.match(name):
+            return folder
+        if SUBJECT_FOLDER_NAME_RE.match(name):
             return folder if is_unit(folder) else None
-        if folder.get("parentCollection", "folder") != "folder":
+        if is_dataset_root(folder) or folder.get("parentCollection", "folder") != "folder":
             return None
         fid = folder.get("parentId")
     return None
@@ -131,7 +164,8 @@ def bids_list_session_files(gc, folder_id):
             parameters={"parentType": "folder", "parentId": fid, "limit": 50},
         )
         for sf in subfolders:
-            _collect(str(sf["_id"]))
+            if sf.get("name") not in SKIP_DIRS:
+                _collect(str(sf["_id"]))
 
     try:
         _collect(folder_id)

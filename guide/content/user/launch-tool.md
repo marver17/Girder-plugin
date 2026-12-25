@@ -5,6 +5,13 @@ manifest approved by an admin. Check the tools with `girder-bids tools`, or in t
 
 Tools run on **sessions**. A session launch fans out over the NIfTI files of the session.
 
+!!! note "Datasets without sessions"
+    In a dataset without `ses-XX` folders (for example `sub-01/anat/...`), the subject folder plays the role of the
+    session: launch on the `sub-XX` folder, and a batch from the dataset makes one job per subject. A subject that
+    mixes `ses-XX` folders and data folders (`anat/`, `func/`, ...) is refused with HTTP 400: move its data folders
+    into a `ses-XX` folder. A subject that has sessions is launched session by session. In this release the subject
+    page still shows the batch panel (with one target) instead of the session panel; the launch works the same.
+
 !!! danger "Do not launch on real data by accident"
     A launch starts a job that uses worker CPU and writes results to the dataset. Read the confirmation window before you
     confirm. Cancel if the parameters are wrong. Use synthetic data for practice.
@@ -52,6 +59,8 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
     this session alone with participantLabel, or put it inside a sub-XX folder*. A batch cannot set it, so it skips
     those sessions with the same message. Next to the field the panel shows *(from folder)* when the label comes from
     the `sub-XX` folder, *(manual)* when you typed it.
+    Inside a `sub-XX` folder the label must be that subject's: a different one is refused with HTTP 400
+    (*participantLabel does not match the subject folder sub-XX*), so results never go to another subject.
 
 !!! warning "To verify"
     The refusals above come from the server code and were not triggered on the stack, because a launch on a real session

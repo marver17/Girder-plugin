@@ -53,6 +53,7 @@ Solo dati sintetici: nessun dato clinico.
 """
 
 import os
+import time
 
 import pytest
 
@@ -329,3 +330,43 @@ def test_get_di_cancelled_perso_non_fa_fallire_il_job(girder, run_worker, regist
     run_worker("--max-tasks", "1")
     assert seen["c"] is False
     assert girder.final_statuses("j1") == [SUCCESS]
+
+
+# ── timeout ──────────────────────────────────────────────────────────────────
+
+
+def test_ogni_chiamata_a_girder_ha_un_timeout(girder, run_worker, registry):
+    import hive_worker
+
+    girder.add_job("j1", "fake")
+    girder.files["a" * 24] = b"abc"
+
+    def run(ctx, params):
+        b"".join(ctx.download("a" * 24))
+        ctx.progress(1, 2, "x")
+
+    registry["fake"] = run
+    run_worker()
+    used = {(c.request.method, "/bids_hive/" in c.request.url): c.request.req_kwargs["timeout"]
+            for c in girder.rsps.calls}
+    assert used == {("GET", True): hive_worker.HTTP_TIMEOUT, ("PUT", False): hive_worker.JOB_TIMEOUT}
+
+
+def test_heartbeat_si_ferma_oltre_il_timeout_del_job(girder, run_worker, registry, monkeypatch):
+    """Thread principale bloccato oltre il timeout: niente piu' PUT, la lease scade e il reaper interviene."""
+    import hive_worker
+
+    monkeypatch.setattr(hive_worker, "RUN_GRACE_SECONDS", 0)
+    girder.add_job("j1", "fake", timeout=1)
+    girder.queue[0]["leaseSeconds"] = 0.3
+    beats = []
+
+    def run(ctx, params):
+        time.sleep(1.5)
+        beats.append(len(girder.puts))
+        time.sleep(0.5)
+        beats.append(len(girder.puts))
+
+    registry["fake"] = run
+    run_worker()
+    assert beats[0] > 0 and beats[1] == beats[0]

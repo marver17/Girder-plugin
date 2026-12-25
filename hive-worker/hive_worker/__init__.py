@@ -15,6 +15,7 @@ import ipaddress
 import json
 import logging
 import os
+import queue
 import random
 import re
 import shutil
@@ -42,6 +43,21 @@ JOB_LOG_LIMIT = 1_000_000  # caratteri nel log del job (documento Mongo max 16 M
 LOG_CHUNK = 64_000  # caratteri per PUT: blocchi uniformi (girder_jobs tiene n voci = 4 MB / ultima voce)
 TRUNCATED = "\n[job log truncated: the full log is saved with the derivatives]\n"
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # colori del terminale: illeggibili nella pagina del job
+# (connessione, lettura) in secondi. La lettura e' il silenzio massimo, non la durata totale. In urllib3 il primo
+# valore vale anche per l'invio del corpo: 120 s lasciano spazio a un assetstore lento durante gli upload. La
+# lettura lunga e' per file grandi (Girder risponde dopo averli salvati); quella breve per stato e rilascio, che
+# non devono superare la lease (300 s) ne' lo stop del contenitore.
+HTTP_TIMEOUT, JOB_TIMEOUT = (120, 600), (30, 60)
+RUN_GRACE_SECONDS = 3600  # download e upload, oltre al timeout del tool (come TARGET_GRACE_SECONDS di Girder)
+MAX_RUN_SECONDS = 23 * 3600  # senza `timeout` nei kwargs (come runner.MAX_TIMEOUT)
+
+
+class _Client(girder_client.GirderClient):
+    """`girder_client` non ha timeout: una connessione rimasta a meta' bloccherebbe il job per sempre."""
+
+    def sendRestRequest(self, *args, **kwargs):
+        kwargs.setdefault("timeout", HTTP_TIMEOUT)
+        return super().sendRestRequest(*args, **kwargs)
 
 
 def _why(e):
@@ -95,7 +111,7 @@ class Context:
 
     def __init__(self, api_url, job, job_token, tmpdir):
         self._id = job["_id"]
-        self._jobgc = girder_client.GirderClient(apiUrl=api_url)
+        self._jobgc = _Client(apiUrl=api_url)
         self._jobgc.setToken(job_token)
         self.tmpdir = tmpdir
         self.tool_version = None  # vedi `check_version`
@@ -112,16 +128,20 @@ class Context:
         self.target = bool((job.get("kwargs") or {}).get("target"))
         self._tool_log_pos = 0
 
-    def start_heartbeat(self, interval):
-        """Thread daemon: ogni `interval` secondi rimanda l'ultimo progresso (senza notifica).
+    def start_heartbeat(self, interval, limit):
+        """Thread daemon: ogni `interval` secondi rimanda l'ultimo progresso (senza notifica), per al piu'
+        `limit` secondi: oltre, un job fermo non deve restare in lease (i PUT di `progress` la rinnovano ancora).
 
         Un PUT vuoto non rinnoverebbe la lease: girder_jobs lancia l'evento di update solo se c'e' un $set.
         """
-        self._thread = threading.Thread(target=self._beat, args=(interval,), daemon=True)
+        self._thread = threading.Thread(target=self._beat, args=(interval, time.monotonic() + limit), daemon=True)
         self._thread.start()
 
-    def _beat(self, interval):
+    def _beat(self, interval, deadline):
         while not self._stop.wait(interval) and not self._cancelled:
+            if time.monotonic() >= deadline:
+                log.warning("job %s: time limit exceeded, heartbeat stopped", self._id)
+                return
             try:
                 with self._lock:
                     last = dict(self._last)
@@ -142,9 +162,9 @@ class Context:
             if method == "put":
                 # nel corpo (form), mai nella query string: il log finirebbe nei log di accesso e
                 # oltre ~8 KB nginx/uvicorn rifiuterebbero la richiesta
-                res = self._jobgc.put(f"job/{self._id}", data=params)
+                res = self._jobgc.sendRestRequest("put", f"job/{self._id}", data=params, timeout=JOB_TIMEOUT)
             else:
-                res = self._jobgc.get(f"job/{self._id}")
+                res = self._jobgc.sendRestRequest("get", f"job/{self._id}", timeout=JOB_TIMEOUT)
         except (OSError, girder_client.HttpError) as e:
             status = getattr(e, "status", None)
             if status == 401:
@@ -215,7 +235,7 @@ class Context:
     def release(self):
         """Il worker si spegne: Girder rimette subito in coda il job, senza aspettare la lease."""
         try:
-            self._job_route("post", "release")
+            self._job_route("post", "release", timeout=JOB_TIMEOUT)
         except Exception as e:  # la lease scade comunque
             log.warning("job %s: not released: %s", self._id, _why(e))
 
@@ -318,7 +338,8 @@ def _handle(api_url, claim):
         ctx.tmpdir = tempfile.mkdtemp(prefix="diadema-")
         if tool not in TASKS:
             raise LookupError(DISABLED.get(tool) or f"unknown tool {tool!r}")
-        ctx.start_heartbeat(claim.get("leaseSeconds", 300) / 3)
+        limit = min(int(job["kwargs"].get("timeout") or MAX_RUN_SECONDS), MAX_RUN_SECONDS) + RUN_GRACE_SECONDS
+        ctx.start_heartbeat(claim.get("leaseSeconds", 300) / 3, limit)
         try:
             out = TASKS[tool](ctx, job["kwargs"])
             if out is not None and not ctx.cancelled():
@@ -364,11 +385,6 @@ def poll(api_url, secret, max_jobs=0, max_idle=0, handle=None, ready_file=None):
     Ritorna il codice d'uscita: 1 se si esce per inattivita' e l'ultimo claim era fallito.
     """
     handle = handle or _handle
-    # un processo ucciso (OOM) salta il finally di _handle: i dati di quel job non devono restare sul disco
-    # shortcut: presume una /tmp per worker (volume del contenitore, emptyDir del pod); due processi pull sullo
-    # stesso host senza contenitore si cancellerebbero il lavoro a vicenda: in quel caso usare un flock per cartella
-    for stale in Path(tempfile.gettempdir()).glob("diadema-*"):
-        shutil.rmtree(stale, ignore_errors=True)
     try:
         version = metadata.version("hive-worker")
     except metadata.PackageNotFoundError:  # sorgente montato
@@ -489,8 +505,17 @@ def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
     return ThreadingHTTPServer((host, port), Handler)
 
 
+def _purge_job_dirs():
+    """All'avvio: un processo ucciso (OOM, SIGKILL) salta il finally di _handle, e i dati di quel job non
+    devono restare sul disco."""
+    # shortcut: presume una /tmp per worker (volume del contenitore, emptyDir del pod); due worker sullo
+    # stesso host senza contenitore si cancellerebbero il lavoro a vicenda: in quel caso usare un flock per cartella
+    for stale in Path(tempfile.gettempdir()).glob("diadema-*"):
+        shutil.rmtree(stale, ignore_errors=True)
+
+
 def _terminate(*_):
-    """SIGTERM in modo pull: si esce, cancellando la cartella del job (dati paziente) e restituendolo."""
+    """SIGTERM: si esce, cancellando la cartella del job (dati paziente) e restituendolo."""
     signal.signal(signal.SIGTERM, signal.SIG_IGN)  # un secondo segnale non deve interrompere il rilascio
     sys.exit(143)
 
@@ -501,21 +526,41 @@ def main(argv=None):
         log.error("missing configuration: GIRDER_API_URL and WORKER_SECRET (at least 32 characters)")
         return 2
     mode = os.environ.get("WORKER_MODE") or "push"
+    if mode not in ("push", "pull"):
+        log.error("WORKER_MODE must be push or pull")
+        return 2
     if mode == "pull":
         url = urlparse(api_url)
         if not (url.scheme == "https" and url.hostname
                 or url.scheme == "http" and url.hostname and _internal_host(url.hostname)):
             log.error("GIRDER_API_URL must be https (plain http only for internal hosts)")
             return 2
-        signal.signal(signal.SIGTERM, _terminate)  # come PID 1 sarebbe altrimenti ignorato
+    signal.signal(signal.SIGTERM, _terminate)  # come PID 1 sarebbe altrimenti ignorato
+    if mode == "pull":
+        _purge_job_dirs()
         log.info("pull mode, tools: %s", ",".join(sorted(TASKS)))
         return poll(api_url, secret, max_jobs=int(os.environ.get("WORKER_MAX_JOBS") or 0),
                     max_idle=int(os.environ.get("WORKER_MAX_IDLE") or 0),
                     ready_file=os.environ.get("WORKER_READY_FILE") or None)
-    if mode != "push":
-        log.error("WORKER_MODE must be push or pull")
-        return 2
-    server = make_server(api_url, secret, int(os.environ.get("WORKER_PORT", "8000")))
+    # il job gira nel thread principale, come in pull: il SystemExit di SIGTERM ferma il tool, restituisce il
+    # job e cancella la cartella (un thread daemon morirebbe senza eseguire i finally)
+    jobs = queue.Queue()
+
+    def delegate(url, claim):  # nel thread del server, che resta "busy" finche' il job non e' finito
+        done = threading.Event()
+        jobs.put((url, claim, done))
+        done.wait()
+
+    server = make_server(api_url, secret, int(os.environ.get("WORKER_PORT", "8000")), handle=delegate)
+    # dopo il bind: un secondo avvio nello stesso contenitore fallisce sulla porta prima di cancellare il job del primo
+    _purge_job_dirs()
     log.info("listening on port %s, tools: %s", server.server_address[1], ",".join(sorted(TASKS)))
-    server.serve_forever()
-    return 0
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    while True:
+        url, claim, done = jobs.get()
+        try:
+            _handle(url, claim)
+        except Exception as e:  # un job non deve fermare il worker
+            log.error("job handling failed: %s", _why(e))
+        finally:
+            done.set()

@@ -13,6 +13,7 @@ x-logging: &logging
 
 services:
   hive-mriqc-push:
+    stop_grace_period: 60s  # SIGTERM: il worker ferma il tool, restituisce il job e pulisce /tmp
     logging: *logging
     build:
       context: ../..

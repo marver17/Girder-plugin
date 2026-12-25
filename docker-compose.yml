@@ -151,6 +151,7 @@ services:
   # DIADEMA – worker MRIQC (F1.g): Girder gli consegna i job con POST http://diadema-pull-worker:8000/jobs.
   # MRIQC stabile (hive-worker/mriqc.Dockerfile); registrare l'URL nella pagina admin BIDS Hive e copiare il secret in DIADEMA_WORKER_SECRET.
   diadema-pull-worker:
+    stop_grace_period: 60s  # SIGTERM: il worker ferma il tool, restituisce il job e pulisce /tmp
     logging: *logging
     build:
       context: .
@@ -178,6 +179,7 @@ services:
   # Registrarlo nella pagina admin con URL http://bids-validator-worker:8000 e tool bids-validator,
   # copiare il secret in BIDS_VALIDATOR_WORKER_SECRET, poi Test e Approve del manifest.
   bids-validator-worker:
+    stop_grace_period: 60s  # SIGTERM: il worker ferma il tool, restituisce il job e pulisce /tmp
     logging: *logging
     build:
       context: .
@@ -202,6 +204,7 @@ services:
   # Registrarlo nella pagina admin con URL http://freesurfer-hive-worker:8000 e tool freesurfer, copiare il
   # secret in FREESURFER_WORKER_SECRET, poi Test e Approve: senza Approve freesurfer non si lancia.
   freesurfer-hive-worker:
+    stop_grace_period: 60s  # SIGTERM: il worker ferma il tool, restituisce il job e pulisce /tmp
     logging: *logging
     profiles: [freesurfer]
     build:
@@ -227,6 +230,7 @@ services:
   # Registrarlo nella pagina admin con URL http://lstai-hive-worker:8000 e tool lstai, copiare il secret in
   # LSTAI_WORKER_SECRET, poi Test e Approve.
   lstai-hive-worker:
+    stop_grace_period: 60s  # SIGTERM: il worker ferma il tool, restituisce il job e pulisce /tmp
     logging: *logging
     profiles: [lstai]
     build:

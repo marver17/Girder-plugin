@@ -1,9 +1,14 @@
 """Worker in modo pull (F1.i): chiede il lavoro a Girder, nessuna porta in ascolto."""
 
 import json
+import os
+import signal
+import time
+from pathlib import Path
 
 import pytest
 import responses
+from conftest import API as GIRDER_API
 
 import hive_worker
 from hive_worker import runner
@@ -56,14 +61,38 @@ def test_claims_runs_and_stops_at_max_jobs(clock):
     assert set(body["manifests"]) == set(body["tools"]) & set(runner.MANIFESTS)
 
 
-@responses.activate
-def test_poll_removes_job_dirs_left_by_a_killed_process(clock, tmp_path, monkeypatch):
-    monkeypatch.setattr(hive_worker.tempfile, "gettempdir", lambda: str(tmp_path))
+def test_push_sigterm_releases_the_job_and_removes_the_images(girder, env, tmp_path, registry):
+    """SIGTERM in modo push a job in corso: cartella cancellata e job restituito, come in pull; all'avvio
+    spariscono i residui di un processo ucciso."""
+    env.setattr(hive_worker.tempfile, "tempdir", str(tmp_path))
     (tmp_path / "diadema-old").mkdir()
-    (tmp_path / "diadema-old" / "x.nii.gz").write_bytes(b"0")
     (tmp_path / "other").mkdir()
-    _replies(responses, {"job": None})
-    hive_worker.poll(API, SECRET, max_idle=1)
+    env.delenv("WORKER_MODE", raising=False)
+    girder.add_job("j1", "fake")
+    claim, seen = girder.queue.pop(0), []
+
+    def run(ctx, params):
+        seen.append(Path(ctx.tmpdir))
+        (seen[0] / "x.nii.gz").write_bytes(b"0")
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+
+    class Server:  # consegna un job dal suo thread, come `POST /jobs`
+        server_address = ("", 0)
+
+        def __init__(self, handle):
+            self.serve_forever = lambda: handle(GIRDER_API, claim)
+
+    registry["fake"] = run
+    env.setattr(hive_worker, "make_server", lambda *a, handle, **k: Server(handle))
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        with pytest.raises(SystemExit):
+            hive_worker.main()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert seen and not seen[0].exists()
+    assert [r["job"] for r in girder.releases] == ["j1"] and girder.final_statuses("j1") == []
     assert not (tmp_path / "diadema-old").exists() and (tmp_path / "other").exists()
 
 
@@ -132,6 +161,7 @@ def test_pull_mode_refuses_plain_http_to_public_hosts(monkeypatch, url, ok):
     calls = []
     monkeypatch.setattr(hive_worker, "poll", lambda *a, **k: calls.append(k) or 0)
     monkeypatch.setattr(hive_worker.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(hive_worker, "_purge_job_dirs", lambda: None)  # non toccare la /tmp vera
     monkeypatch.setenv("WORKER_MODE", "pull")
     monkeypatch.setenv("GIRDER_API_URL", url)
     monkeypatch.setenv("WORKER_SECRET", SECRET)

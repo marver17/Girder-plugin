@@ -99,6 +99,18 @@ Notes:
   The lines are commented in `deploy/remote-worker/compose.pull.yml`. The host name in `GIRDER_API_URL` must be in
   the server certificate.
 
+## Stopping a worker
+
+- When you stop a worker (`docker compose stop`, a pod deleted), it stops the running tool, gives the job back to the
+  queue and deletes the job folder with the downloaded images. The compose files give it 60 seconds (`stop_grace_period`); keep at least
+  that if you write your own.
+- FreeSurfer subject folders kept on purpose (keep option, resume) are not deleted.
+- At start, push and pull, the worker deletes the `diadema-*` folders left in `/tmp` by an earlier run. Give every
+  worker its own `/tmp`: the containers and pods in this guide already do. Two workers on the same host without
+  containers would delete each other's files.
+- A file transfer that stays silent for more than 10 minutes fails the job instead of keeping the worker busy;
+  status updates give up after 1 minute.
+
 ## Kubernetes
 
 Build and push the image, replace the placeholders in `deploy/remote-worker/k8s/`, then apply the manifests:

@@ -9,7 +9,9 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
     In a dataset without `ses-XX` folders (for example `sub-01/anat/...`), the subject folder plays the role of the
     session: launch on the `sub-XX` folder, and a batch from the dataset makes one job per subject. A subject that
     mixes `ses-XX` folders and data folders (`anat/`, `func/`, ...) is refused with HTTP 400: move its data folders
-    into a `ses-XX` folder. A subject that has sessions is launched session by session. On the page of a subject
+    into a `ses-XX` folder. A subject that has sessions is launched session by session. For such a mixed subject, the
+    batch panel and the batch window show a yellow warning that names the folders left out; its `ses-XX` folders still
+    run. On the page of a subject
     without sessions the panel says *BIDS subject (sub-XX)* and works as on a session; the **Cohort view** link is on
     the dataset page.
 
@@ -113,7 +115,7 @@ A batch runs one session job per session. Choose a dataset or a subject as the t
 1. Open the dataset folder (or the subject folder). The **BIDS Hive – batch analysis** panel lists each tool with its
    counts, for example *MRI QC 1 completed · 0 running · 2 to do · 1 failed (of 4)*.
 2. Click **Run in batch…** on the row of the tool. The dialog title is *Run MRI QC in batch*.
-3. Step **1. Sessions**: tick the sessions. Shift-click selects a range. Use the filter *Filter by subject or session…*
+3. Step **1. Sessions or subjects**: tick the sessions. Shift-click selects a range. Use the filter *Filter by subject or session…*
    or tick *hide completed*. The footer shows *N session selected*. Click **Next ›**.
 4. Step **2. Parameters**: set the parameters. They apply to every selected session. Click **‹ Back** to change the
    sessions.

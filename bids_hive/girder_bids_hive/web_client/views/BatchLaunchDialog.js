@@ -22,7 +22,7 @@ import { restRequest } from '@girder/core/rest';
 import { renderParamForm, collectParamValues, diffFromDefaults, applyParamValues } from './paramForm';
 import { launchParams, confirmText, variantFormValues } from './manifest';
 import { badgeHtml, isPending } from './status';
-import { esc } from './html';
+import { batchWarningsHtml, esc, filesLabel } from './html';
 
 const BatchLaunchDialog = View.extend({
 
@@ -43,6 +43,7 @@ const BatchLaunchDialog = View.extend({
      * @param {String} settings.rootFolderId  cartella radice (dataset o sub-XX)
      * @param {Array}  [settings.targets]     target già noti; se assenti si
      *                                        caricano da batch/targets
+     * @param {String[]} [settings.warnings] avvisi di batch/targets sui soggetti misti
      * @param {Boolean} [settings.singleTarget] modalità sessione singola
      * @param {Object} [settings.presetParams]  valori iniziali del form
      */
@@ -52,6 +53,7 @@ const BatchLaunchDialog = View.extend({
         this.singleTarget = !!settings.singleTarget;
         this.presetParams = settings.presetParams || {};
         this.targets = settings.targets || [];
+        this.warnings = settings.warnings || [];
         this.selected = new Set();
         // Indice dell'ultima checkbox toccata: ancora per lo shift-click.
         this._lastCheckedIndex = null;
@@ -84,6 +86,7 @@ const BatchLaunchDialog = View.extend({
             data: { folderId: this.rootFolderId, toolId: this.tool.id },
         }).done((resp) => {
             this.targets = resp.targets || [];
+            this.warnings = resp.warnings || [];
             // Preselezione: tutto ciò che non ha già un job in volo. È il caso
             // d'uso normale (lanciare su tutto il dataset) e resta modificabile.
             this.targets.forEach(t => {
@@ -122,11 +125,11 @@ const BatchLaunchDialog = View.extend({
         this.$('.g-batch-steps').html(
             this.singleTarget
                 ? ''
-                : `<b${this.step === 1 ? '' : ' class="text-muted"'}>1. Sessions</b> ›
+                : `<b${this.step === 1 ? '' : ' class="text-muted"'}>1. Sessions or subjects</b> ›
                    <b${this.step === 2 ? '' : ' class="text-muted"'}>2. Parameters</b>`
         );
         if (this.step === 1) {
-            this.$('.g-batch-body').html(this._templateTargets());
+            this.$('.g-batch-body').html(batchWarningsHtml(this.warnings) + this._templateTargets());
             this.$('.g-batch-footer').html(`
                 <span class="g-batch-count text-muted pull-left" style="line-height:32px;"></span>
                 <button class="btn btn-default" data-dismiss="modal">Cancel</button>
@@ -163,7 +166,7 @@ const BatchLaunchDialog = View.extend({
                   </td>
                   <td>${t.subject_label ? esc(t.subject_label) : '<span class="text-muted">—</span>'}</td>
                   <td>${esc(t.session_label || '—')}</td>
-                  <td class="text-muted">${t.nifti_count} files</td>
+                  <td class="text-muted">${filesLabel(t.nifti_count)}</td>
                   <td>${badgeHtml(t.status) || '<span class="text-muted">—</span>'}</td>
                 </tr>`;
         }).join('');

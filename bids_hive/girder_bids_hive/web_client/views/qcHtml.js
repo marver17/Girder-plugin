@@ -216,7 +216,7 @@ export function previewHtml(preview, overlays, limit = 200) {
 /** Voce del menu delle batch: tool, radice (vuota se non piu' leggibile), data e numero di sessioni. */
 export function batchLabel(b) {
     return [b.tool, b.root_folder_name, String(b.created || '').slice(0, 16).replace('T', ' '),
-        `${b.targets_count} sessions`].filter(Boolean).join(' · ');
+        `${b.targets_count} sessions or subjects`].filter(Boolean).join(' · ');
 }
 
 const BATCH_REASONS = {
@@ -236,7 +236,7 @@ export function batchPreviewHtml(preview, limit = 200) {
         <thead><tr><th>Subject</th><th>Session</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table></div>${more}`
         : '';
     const hidden = preview.hidden
-        ? `<p class="text-muted">${esc(preview.hidden)} session(s) not shown: not accessible.</p>` : '';
+        ? `<p class="text-muted">${esc(preview.hidden)} session(s) or subject(s) not shown: not accessible.</p>` : '';
     return `<p role="status"><strong>${preview.cases.length}</strong> cases ready,
         <strong>${missing.length}</strong> missing or ambiguous.</p>${hidden}${table}`;
 }

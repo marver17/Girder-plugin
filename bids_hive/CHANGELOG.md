@@ -18,6 +18,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
   folder; tables show "—" in the Session column.
 - **Added:** cohort search and export include subjects without sessions (`ses` empty, `sessionFolderId` is the subject
   folder, status read from it); review sets from a batch cover them.
+- **Added:** a subject that mixes `ses-*` and data folders gets a warning in the batch panel and batch dialog naming
+  the folders that are not processed; its sessions still run. `GET batch/targets` returns `warnings`.
 - **Changed:** launching on a subject folder that mixes `ses-*` and data folders, has sessions or has no data is a 400
   that says which case it is; `participantLabel` different from the subject folder is a 400.
 - **Breaking:** on a session inside a `sub-XX` folder, a `participantLabel` different from `XX` is now a 400 (it used

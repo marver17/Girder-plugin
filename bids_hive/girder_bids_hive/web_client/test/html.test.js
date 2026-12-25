@@ -121,3 +121,15 @@ test('riga batch di un soggetto senza sessioni: "—" in Session, link sul sogge
     assert.ok(html.includes('<td><span class="text-muted">—</span></td>'));
     assert.doesNotMatch(html, /null|undefined/);
 });
+
+test('avviso batch: escapato, vuoto senza avvisi', () => {
+    assertSafe(h.batchWarningsHtml([XSS]));
+    assert.match(h.batchWarningsHtml(['a']), /alert-warning/);
+    assert.equal(h.batchWarningsHtml([]), '');
+    assert.equal(h.batchWarningsHtml(undefined), '');
+});
+
+test('conteggio file: singolare e plurale', () => {
+    assert.equal(h.filesLabel(1), '1 file');
+    assert.equal(h.filesLabel(2), '2 files');
+});

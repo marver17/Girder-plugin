@@ -141,7 +141,7 @@ const CohortView = View.extend({
                   </select>
                   <button type="button" class="btn btn-primary btn-sm g-cohort-run"${anyTool() ? '' : ' disabled'}>Review launch…</button>
                 </div>
-                <small class="text-muted">Whole sessions, one dataset at a time.</small>
+                <small class="text-muted">Whole sessions or subjects without sessions, one dataset at a time.</small>
               </div>` : ''}
             </div>
             <p class="g-cohort-run-info" role="status" style="margin-top:8px;"></p>
@@ -431,14 +431,14 @@ const CohortView = View.extend({
                 info(`${free} of ${sessions.size} sessions can be launched `
                     + `(limit ${batch.max_targets} per batch). ${notes}`);
                 $button.prop('disabled', false);
-                this._openDialog(tool, rootId, targets);
+                this._openDialog(tool, rootId, targets, batch.warnings);
             }).fail(failed);
         }).fail(failed);
     },
 
-    _openDialog(tool, rootFolderId, targets) {
+    _openDialog(tool, rootFolderId, targets, warnings) {
         const dialog = new BatchLaunchDialog({
-            el: $('#g-dialog-container'), parentView: this, tool, rootFolderId, targets,
+            el: $('#g-dialog-container'), parentView: this, tool, rootFolderId, targets, warnings,
         });
         targets.filter((t) => !isPending(t.status)).forEach((t) => dialog.selected.add(t.folder_id));
         dialog.on('g:batchLaunched', (resp) => {

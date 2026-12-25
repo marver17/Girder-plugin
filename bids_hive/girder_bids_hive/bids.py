@@ -86,6 +86,18 @@ def unit_error(folder):
     return f"Subject {name} has no data folders (anat/, func/, ...) and no sessions"
 
 
+def direct_data_folders(folder):
+    """Cartelle di datatype dirette di un soggetto misto (con anche ses-*): restano fuori da ogni lancio."""
+    if not SUBJECT_FOLDER_NAME_RE.match(folder.get("name") or ""):
+        return []
+    children = list(Folder().find({"parentId": folder["_id"], "parentCollection": "folder"}))
+    if not any(SESSION_FOLDER_NAME_RE.match(c["name"]) for c in children):
+        return []
+    direct = [c for c in children if c["name"] in DATATYPES]
+    # nei derivati (es. fmriprep) anat/ accanto alle ses-* e' normale: nessun avviso
+    return direct if direct and not _in_skipped_dir(folder) else []
+
+
 def session_label(folder):
     """Etichetta di sessione (senza 'ses-') della cartella, o None se non e' una ses-*."""
     m = SESSION_FOLDER_NAME_RE.match(folder.get("name") or "")

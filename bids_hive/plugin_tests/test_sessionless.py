@@ -439,3 +439,60 @@ def test_qc_batch_on_subjects(server, admin, fsAssetstore):
     created = _create(server, admin, batch)
     cases = server.request(path=f"/bids_hive/qc/{created['id']}/cases", user=admin).json
     assert [(c["sub"], c["ses"]) for c in cases] == [("sub-01", None)]
+
+
+# ── avvisi sui soggetti misti ──
+
+
+def _targets(server, user, folder):
+    resp = server.request(path="/bids_hive/batch/targets", user=user,
+                          params={"folderId": str(folder["_id"]), "toolId": TOOL})
+    assert resp.status == "200 OK", resp.json
+    return resp.json
+
+
+def test_batch_targets_warns_on_mixed_subject(server, owner):
+    root = _make_dataset(owner, subjects=("sub-001",))
+    sub = Folder().findOne({"name": "sub-001"})
+    assert _targets(server, owner, sub)["warnings"] == []  # solo sessioni
+    _mk(sub, "func", creator=owner)
+    _mk(sub, "anat", creator=owner)
+    _mk(sub, "figures", creator=owner)
+    expected = ["sub-001: anat/, func/ are outside the ses-* folders and are not processed. "
+                "Move them into a ses-* folder"]
+    for folder in (sub, root):
+        out = _targets(server, owner, folder)
+        assert out["warnings"] == expected
+        assert [t["session_label"] for t in out["targets"]] == ["ses-01"]  # le sessioni partono
+
+
+def test_batch_targets_no_warning_without_sessions(server, owner):
+    assert _targets(server, owner, _fcd(owner))["warnings"] == []
+
+
+def test_batch_targets_warning_hides_unreadable_folders(server, owner):
+    from girder.constants import AccessType
+    from girder.models.user import User
+
+    root = _make_dataset(owner, subjects=("sub-001",))
+    sub = Folder().findOne({"name": "sub-001"})
+    anat = _mk(sub, "anat", creator=owner)
+    reader = User().createUser("reader", "password", "R", "R", "reader@example.com")
+    for folder in (root, sub, anat):
+        Folder().setUserAccess(Folder().load(folder["_id"], force=True), reader, AccessType.READ, save=True)
+    assert _targets(server, reader, root)["warnings"] == [
+        "sub-001: anat/ is outside the ses-* folders and is not processed. Move it into a ses-* folder"]
+    for hidden in (anat, sub):
+        Folder().setUserAccess(Folder().load(hidden["_id"], force=True), reader, None, save=True)
+        assert _targets(server, reader, root)["warnings"] == []
+        Folder().setUserAccess(Folder().load(hidden["_id"], force=True), reader, AccessType.READ, save=True)
+
+
+def test_batch_targets_no_warning_inside_derivatives(server, owner):
+    """In derivatives/<pipeline>/sub-X anat/ accanto alle ses-* e' normale (es. fmriprep): nessun avviso."""
+    root = _make_dataset(owner, subjects=("sub-001",))
+    pipe = _mk(_mk(root, "derivatives", creator=owner), "fmriprep", creator=owner)
+    sub = _mk(pipe, "sub-001", creator=owner)
+    _mk(sub, "ses-01", creator=owner)
+    _mk(sub, "anat", creator=owner)
+    assert _targets(server, owner, sub)["warnings"] == []

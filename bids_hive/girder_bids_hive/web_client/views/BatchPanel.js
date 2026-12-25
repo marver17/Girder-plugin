@@ -19,7 +19,7 @@ import { TOOLS } from './tools/index';
 import BatchLaunchDialog from './BatchLaunchDialog';
 import BatchMonitor from './BatchMonitor';
 import { isPending } from './status';
-import { batchPanelHeadingHtml, esc } from './html';
+import { batchPanelHeadingHtml, batchWarningsHtml, esc } from './html';
 
 
 // Chiave localStorage con cui riagganciare il monitor dopo un reload: è
@@ -43,6 +43,7 @@ const BatchPanel = View.extend({
         this.canLaunch = settings.canLaunch !== false;  // il server lo verifica comunque
         this.targetsByTool = {};   // toolId → array target (cache per la modale)
         this.monitor = null;
+        this.warnings = [];
         this.$el.attr('data-diadema-mode', 'batch');
         this.$el.data('diadema-id', this.rootFolderId);
     },
@@ -79,6 +80,7 @@ const BatchPanel = View.extend({
                 error: null,
             }).then((resp) => {
                 this.targetsByTool[tool.id] = resp.targets || [];
+                this.warnings = resp.warnings || [];  // uguali per ogni tool
                 return resp;
             }).catch(() => {
                 this.targetsByTool[tool.id] = [];
@@ -93,6 +95,7 @@ const BatchPanel = View.extend({
         const anyTargets = launchable().some(t => (this.targetsByTool[t.id] || []).length);
         if (!anyTargets) {
             this.$('.g-batch-summary').html(
+                batchWarningsHtml(this.warnings) +
                 '<span class="text-muted">No BIDS session or subject without sessions with NIfTI files under this folder.</span>'
             );
             return;
@@ -123,7 +126,7 @@ const BatchPanel = View.extend({
         }).join('');
 
         this.$('.g-batch-summary').html(
-            `<table class="table table-condensed" style="margin-bottom:0;"><tbody>${rows}</tbody></table>`
+            `${batchWarningsHtml(this.warnings)}<table class="table table-condensed" style="margin-bottom:0;"><tbody>${rows}</tbody></table>`
         );
     },
 
@@ -140,6 +143,7 @@ const BatchPanel = View.extend({
             tool,
             rootFolderId: this.rootFolderId,
             targets: this.targetsByTool[toolId] || [],
+            warnings: this.warnings,
         });
         dialog.on('g:batchLaunched', (resp) => {
             this._rememberBatch(resp.batch_id);

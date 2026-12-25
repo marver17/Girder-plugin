@@ -26,7 +26,7 @@ from . import variants
 from .bids import SESSION_FOLDER_NAME_RE as _SESSION_FOLDER_NAME_RE
 from .bids import SUBJECT_FOLDER_NAME_RE as _SUBJECT_FOLDER_NAME_RE
 from .bids import SKIP_DIRS as _SKIP_DIRS
-from .bids import ancestor_unit, bids_prefix, is_unit, session_label, unit_error
+from .bids import ancestor_unit, bids_prefix, direct_data_folders, is_unit, session_label, unit_error
 from .bids import is_dataset_root as _is_dataset_root
 
 from .pull_jobs import HANDLER, PullJobs, reap_expired, release_job
@@ -390,7 +390,7 @@ def _count_by(rows, key):
     return counts
 
 
-def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
+def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH, warnings=None):
     """Elenca le unita' (sessioni, o soggetti senza sessioni) analizzabili sotto una cartella.
 
     Scende ricorsivamente da `root_folder` (dataset root o sub-XX) cercando le
@@ -400,7 +400,8 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
     client). Vengono considerate le cartelle leggibili dall'utente: il WRITE
     che il lancio richiede è sulla radice dei derivati, verificato al lancio.
 
-    Ritorna una lista di dict ordinata per (subject_label, session_label).
+    Ritorna una lista di dict ordinata per (subject_label, session_label). In `warnings` (se passata) finiscono
+    gli avvisi sui soggetti misti: i loro dati fuori dalle ses-* non vengono elaborati.
     """
     targets = []
 
@@ -425,6 +426,16 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
                     })
             return
 
+        if warnings is not None and Folder().hasAccess(folder, user, AccessType.READ):
+            names = sorted(f["name"] for f in direct_data_folders(folder)
+                           if Folder().hasAccess(f, user, AccessType.READ))
+            if names:
+                one = len(names) == 1
+                warnings.append(
+                    f"{name}: {', '.join(n + '/' for n in names)} {'is' if one else 'are'} outside the ses-* "
+                    f"folders and {'is' if one else 'are'} not processed. "
+                    f"Move {'it' if one else 'them'} into a ses-* folder")
+
         if depth <= 0:
             return
         for sub in Folder().find(
@@ -435,6 +446,8 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
 
     _descend(root_folder, max_depth, {"subject": None})
     targets.sort(key=lambda t: (t["subject_label"] or "", t["session_label"] or ""))
+    if warnings is not None:
+        warnings.sort()
     return targets
 
 
@@ -2535,7 +2548,8 @@ class DiademaResource(Resource):
         _require_tool(toolId)
 
         user = self.getCurrentUser()
-        targets = _list_batch_targets(folder, user)
+        warnings = []
+        targets = _list_batch_targets(folder, user, warnings=warnings)
 
         # Stato corrente per target: serve al client per disabilitare le
         # sessioni con un job già attivo invece di farle rifiutare dal claim.
@@ -2554,6 +2568,7 @@ class DiademaResource(Resource):
             "tool": toolId,
             "max_targets": _MAX_BATCH_TARGETS,
             "targets": targets,
+            "warnings": warnings,
         }
 
     @access.user(scope=TokenScope.DATA_WRITE)

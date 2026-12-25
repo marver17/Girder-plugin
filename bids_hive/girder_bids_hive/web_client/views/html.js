@@ -88,6 +88,14 @@ export function batchPanelHeadingHtml(name) {
             </div>`;
 }
 
+/** Riquadro con gli avvisi di batch/targets (soggetti misti); vuoto se non ce ne sono. */
+export function batchWarningsHtml(warnings) {
+    if (!warnings?.length) return '';
+    return `<div class="alert alert-warning">${warnings.map((w) => `<div>${esc(w)}</div>`).join('')}</div>`;
+}
+
+export const filesLabel = (n) => `${esc(n)} file${n === 1 ? '' : 's'}`;
+
 export function batchRowHtml(t) {
     let progress = '<span class="text-muted">—</span>';
     if (t.progress && t.progress.total) {

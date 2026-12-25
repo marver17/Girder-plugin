@@ -54,3 +54,20 @@ Da ridurre: ogni voce è un punto in cui "aggiungere un worker" non è solo scri
   root e il worker non e' root (`chmod a+r` nel Dockerfile); poi riuscito in 100-140 s, mappe di probabilita' e
   `segment_only` compresi. Zero modifiche al codice di Girder; nel worker solo il log degli output facoltativi mancanti.
 - Quante modifiche al codice di Girder o del worker (obiettivo: zero).
+
+## MRIQC sul cluster: `--mem-gb` non accetta decimali (2026-12-25)
+
+Col manifest `mriqc` v6 approvato e senza `mem_gb` dal lancio, il runner passa `--mem-gb` = 90% del limite di memoria
+del contenitore con un decimale (pod da 7 GiB: `6.3`). MRIQC 26.1.1 lo rifiuta subito (`cli/parser.py`, `_to_gb`:
+tiene solo le cifre e legge il resto come unita', `KeyError: '3'`, exit 1). Vale per ogni limite il cui 90% non e'
+intero, quindi non solo su Kubernetes. Aggiramento usato: lanciare con `mem_gb` intero (6), che il runner scrive
+`6`. Correzione da fare (non fatta): valore intero per `limit: memory_gb` di MRIQC (`type: integer` nel manifest,
+con Test + Approve, o arrotondamento per difetto in `runner._within_limits`); un `mem_gb` frazionario scelto
+dall'utente oggi fallisce allo stesso modo.
+
+## MRIQC sul cluster: memoria di una T1w (2026-12-25)
+
+`synthstrip` (skull stripping di MRIQC 26) occupa da solo oltre 7 GB su una T1w di ds004199 (`acq-iso08`): pod
+ucciso (OOMKilled) con limite 7Gi e 8Gi, riuscito con 11Gi e `nprocs=1` (picco del cgroup 9,7 GiB, anon 8,4 GiB).
+`mem_gb` non lo limita. `resources.memory_gb: 8` del manifest e' quindi basso per questo caso. Dopo l'OOM il lease
+scade e il job torna in coda da solo (circa 4 minuti), ma rifarebbe lo stesso OOM fino a 3 tentativi.

@@ -60,13 +60,17 @@ opens it. On a real cluster the whitelist means something only if all of this ho
 Needs docker, minikube, kubectl, helm, openssl, python3. Run from the repository root.
 
 ```bash
-minikube start -p neurogirder --driver=docker --cpus=6 --memory=10g --addons=ingress
+minikube start -p neurogirder --driver=docker --cpus=6 --memory=15g --addons=ingress
 REGISTRY=harbor.neurogirder.internal/neurogirder deploy/k8s/build.sh   # also writes overlays/minikube/tag/
 deploy/k8s/minikube/setup.sh          # secrets, data folders, Harbor, images; rerun after `minikube start`
 kubectl --context neurogirder apply -k deploy/k8s/overlays/minikube
 deploy/k8s/coredns-forward.sh neurogirder
 deploy/k8s/smoke-test.py --ip "$(minikube -p neurogirder ip)"
 ```
+
+The minikube overlay enables MRIQC, whose image neither `build.sh` nor `setup.sh` pushes: push it first as in
+[MRIQC on minikube](#mriqc-on-minikube), or comment out `components/mriqc` in the overlay (the pod stays in
+`ImagePullBackOff` otherwise). 15 GB of node memory are for MRIQC (pod limit 11Gi); 10 GB are enough without it.
 
 Image tags are the short commit SHA, with `-dirty` when the tree has any change. `build.sh` writes them to
 `overlays/<OVERLAY>/tag/` (git-ignored), so it must run before `apply -k`. Two different builds of a dirty tree
@@ -84,7 +88,7 @@ With `components/local-storage` (on in the minikube overlay) application data an
 To put them on another disk, mount a host folder there:
 
 ```bash
-minikube start -p neurogirder --driver=docker --cpus=6 --memory=10g --addons=ingress \
+minikube start -p neurogirder --driver=docker --cpus=6 --memory=15g --addons=ingress \
     --mount --mount-string=/run/media/<user>/<label>:/mnt/neurogirder
 ```
 
@@ -190,20 +194,54 @@ manifests.
 The namespace enforces Pod Security `restricted`: no pod needs root, capabilities or node volumes, and every
 container runs with the image's own non-root user. MongoDB has a `root` user for administration and `girder` with
 `readWrite` on its database only (created on an empty data folder). `readOnlyRootFilesystem` is set on Redis,
-dnsmasq, the validator, MRIQC and FreeSurfer (the last two not tried); not on LST-AI (`HOME=/root` holds the
+dnsmasq, the validator and FreeSurfer (not tried); MRIQC keeps a writable root; not on LST-AI (`HOME=/root` holds the
 models and nnU-Net writes outside mounted paths).
 
 ## Tool workers
 
 `bids-validator` is in the base. `components/mriqc`, `freesurfer` and `lstai` are push workers with large images
-(not built by `build.sh`, not tried on Kubernetes; their tags are the tool versions in the overlay). From the
-repository root, with `R=<harbor>/neurogirder`:
+(not built by `build.sh`; their tags are the tool versions in the overlay). MRIQC is enabled in the minikube
+overlay (one T1w job run); FreeSurfer and LST-AI are not tried on Kubernetes. From the
+repository root, with `R=<harbor>/neurogirder` (on minikube the host Docker cannot push: see below):
 
 ```bash
 docker build -t $R/mriqc-worker:26.1.1 -f hive-worker/mriqc.Dockerfile . && docker push $R/mriqc-worker:26.1.1
 docker build -t $R/freesurfer-worker:8.1.0 -f freesurfer-worker/Dockerfile.push . && docker push $R/freesurfer-worker:8.1.0
 docker build -t $R/lstai-worker:1.2.0 -f lst-worker/Dockerfile.push . && docker push $R/lstai-worker:1.2.0
 ```
+
+### MRIQC on minikube
+
+Base image 1.45 GB to download, 4.4 GB unpacked; the node keeps one unpacked copy (about 4.4 GB of the system
+disk) and the trial Harbor about 4 GB of the data disk. Have 20 GB free before starting; a slow link takes more
+than 10 minutes (do not put a short timeout on `docker build`).
+
+The host Docker does not trust the trial Harbor, so the image goes through the node (no temporary archive):
+
+```bash
+I=harbor.neurogirder.internal/neurogirder/mriqc-worker:26.1.1
+docker build -t $I -f hive-worker/mriqc.Dockerfile .
+docker save $I | docker exec -i neurogirder ctr -n k8s.io images import --no-unpack -
+docker rmi $I
+PW=$(cat deploy/k8s/overlays/minikube/.harbor-admin)
+minikube -p neurogirder ssh -- "sudo ctr -n k8s.io images push --platform linux/amd64 --hosts-dir /etc/containerd/certs.d -u 'admin:$PW' $I && sudo ctr -n k8s.io images rm --sync $I"
+```
+
+The push of the 3.9 GB layer can fail with `timeout awaiting response headers`: containerd stops waiting while
+the registry is still committing the blob (slow data disk). `ctr` has no option for it: upload that blob once with
+`curl` from the node (`POST /v2/<repo>/blobs/uploads/`, then `PUT <Location>&digest=<digest>` with the file from
+`/var/lib/containerd/io.containerd.content.v1.content/blobs/sha256/`), then run `ctr images push` again. The
+Harbor Ingress needs `proxy-read-timeout` above 60 s (set in `components/harbor/values.yaml`).
+
+The minikube overlay lowers the MRIQC memory limit to 11Gi, and the node needs 15 GB for it: start the profile with
+`--memory=15g`, or raise a running node with `docker update --memory 15g neurogirder`. A T1w run of ds004199 was
+OOM-killed at 7Gi and at 8Gi (`synthstrip` alone passed 7 GB) and succeeded at 11Gi with `nprocs=1` (cgroup peak
+9.7 GiB). With an approved manifest **every launch without an integer `mem_gb` fails**: the automatic value (9.9 at 11Gi) has a
+decimal and MRIQC rejects it (see `docs/lezioni-worker.md`). Without an approved manifest the
+worker passes no `--nprocs`/`--mem-gb`, and MRIQC sizes itself on the host (all CPUs, all RAM), not on the pod
+limits: **approve the `mriqc` manifest** before real runs. With `--driver=docker` the kubelet also reports the
+host CPUs and memory as allocatable, whatever `--cpus`/`--memory` say (only the memory limit of the node
+container is enforced).
 
 Then enable the component, register the Service URL in the admin page with the secret from `.env`.
 FreeSurfer also needs the licence Secret (see the manifest). Pull workers outside the cluster:
@@ -220,8 +258,10 @@ access by IP, Ingress whitelist (403/200), trial Harbor on local storage with it
 whole redirect flow).
 
 **Not tried:** `loadBalancerSourceRanges` and the LoadBalancer (minikube has none), the whitelist behind a real
-LoadBalancer, DNS from an outside machine, the Keycloak button clicked in a real browser, MRIQC, FreeSurfer, LST-AI, pull workers,
+LoadBalancer, DNS from an outside machine, the Keycloak button clicked in a real browser, MRIQC on T2w/BOLD/DWI, group MRIQC, FreeSurfer, LST-AI, pull workers,
 `build.sh --push`.
+MRIQC: image in Harbor, pod ready, registration and **Test**, worker → Girder and NetworkPolicy blocking, one T1w job
+on a subject without sessions.
 
 ## Pitfalls
 

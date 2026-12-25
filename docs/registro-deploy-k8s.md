@@ -128,3 +128,92 @@ istruzioni stabili in `deploy/k8s/README.md`.
 - Causa probabile: la password impostata in Keycloak non coincideva più con quella salvata nel file (non verificata).
 - Soluzione: `kcadm.sh set-password` con il valore letto da `users.env` su stdin dentro il pod (mai sulla riga di
   comando dell'host), poi prova con il token endpoint del realm (200).
+
+## D. Worker MRIQC sul cluster
+
+### D1. Stima del disco
+- `docker manifest inspect nipreps/mriqc@sha256:1681044b…`: 1,45 GB compressi (un layer da 1,2 GB), circa 4,4 GB
+  scompattati (ultimi 4 byte di ogni layer gzip). Disco di sistema prima: 28 GB liberi.
+- Interrompe: no.
+
+### D2. Build
+- `docker build -t harbor.neurogirder.internal/neurogirder/mriqc-worker:26.1.1 -f hive-worker/mriqc.Dockerfile .`
+- Insidia: il download ha superato i 10 minuti; la prima build, con `timeout 590`, è stata interrotta.
+- Interrompe: no.
+
+### D3. Push in Harbor passando dal nodo
+- `docker save … | docker exec -i neurogirder ctr -n k8s.io images import --no-unpack -`, `docker rmi`, `ctr images push`.
+- Insidia: push fallito (`timeout awaiting response headers`) sul layer da 3,9 GB: containerd smette di aspettare
+  mentre Harbor sta chiudendo il blob. Soluzione: blob caricato una volta con `curl` dal nodo (201 in 45 s), poi
+  di nuovo `ctr images push`. Annotati anche `proxy-read/send-timeout=900` sull'Ingress di Harbor (e in
+  `components/harbor/values.yaml`); da soli non bastavano.
+- Insidia (disco): durante il caricamento l'Ingress tiene la richiesta in un file temporaneo (circa 4 GB, poi
+  liberati); minimo visto 15-16 GB liberi.
+- Pulizia: immagine dell'host rimossa, blob rimasto nel content store del nodo (`ctr content rm`),
+  `docker builder prune --filter until=2h` (1,8 GB).
+- Interrompe: no.
+
+### D4. Componente e apply
+- Overlay minikube: `components/mriqc` attivo, limite di memoria del pod a 7Gi (il nodo ha 10 GB).
+- `kubectl --context neurogirder diff -k …` prima dell'apply: solo Deployment e Service nuovi; `.env` non toccato.
+- `kubectl --context neurogirder apply -k deploy/k8s/overlays/minikube`: pod pronto in circa 40 s (pull 23 s).
+- Riavvii: nessun pod esistente riavviato.
+- Interrompe: no.
+
+### D5. Registrazione e prove
+- Worker `mriqc`, push, `http://diadema-pull-worker:8000`, tool `mriqc` e `mriqc-group`, secret
+  `DIADEMA_WORKER_SECRET` (script di prova, come `smoke-test.py --register-only`; validatore invariato).
+- **Test**: ok per `mriqc` e `validator`. Manifest `mriqc` e `mriqc-group` non approvati.
+- Dal pod: Girder via Ingress 200; MongoDB e Internet bloccati. TemplateFlow incluso nell'immagine
+  (`~/.cache/templateflow`, 55 MB); che basti a un run si vede solo col primo job.
+- Limiti del pod: 4 CPU, 7 GiB. Il kubelet dichiara invece 16 CPU e 31 GB (quelli dell'host): senza manifest
+  approvato MRIQC si dimensiona su quelli e rischia l'OOM. Approvare il manifest prima del job.
+- Disco di sistema alla fine: 21 GB liberi.
+- Interrompe: no.
+
+### D6. Approvazione del manifest `mriqc`
+- Su richiesta dell'utente, come admin via REST: `POST /bids_hive/workers/test?name=mriqc` (ok), poi
+  `POST /bids_hive/workers/manifest/approve` con il digest restituito dal Test.
+- Esito: 200, manifest `mriqc` versione 6 approvato. `mriqc-group` resta non approvato.
+- Interrompe: no.
+
+## E. Aggiornamento di Girder a `a0bd667` e primo job MRIQC
+
+### E1. Immagine dal codice committato
+- `git archive a0bd667 | tar -x -C <cartella temporanea>` (senza `trame-app/`), poi
+  `docker build -t neurogirder/girder-base -f Dockerfile .` e
+  `docker build -t harbor.neurogirder.internal/neurogirder/girder:a0bd667-kc -f deploy/k8s/Dockerfile .`
+- Ottenuto: circa 4 minuti (cache), 2,66 GB; `python-keycloak` 5.12.0, bundle web dei plugin e script di bootstrap
+  presenti. `oauth2/setup.py` di `a0bd667` contiene già la dipendenza. Disco di sistema: 21 → 20 GB liberi.
+- Interrompe: no.
+
+### E2. Push in Harbor e tag
+- Come D3 (`docker save | ctr images import`, `docker rmi`, `ctr images push`, `ctr images rm --sync`): meno di un
+  minuto, senza errori.
+- `deploy/k8s/build.sh --tag-only` con `TAG=a0bd667-kc` scrive lo stesso tag per le tre immagini del progetto;
+  validatore e dnsmasq (invariati) hanno ricevuto in Harbor il tag aggiuntivo
+  (`POST /api/v2.0/projects/neurogirder/repositories/<nome>/artifacts/fd296aa-kc/tags`).
+- Interrompe: no.
+
+### E3. Apply
+- `kubectl -n neurogirder delete job girder-bootstrap`, poi `apply -k`; `.env` e `users.env` non toccati.
+- Ottenuto: rollout di `girder`, `celery-worker`, validatore e `dnsmasq` in circa 17 s, un solo riavvio di Girder,
+  `GET /system/version` 200, plugin `bids_hive` e `bids_import` 1.0.0b1 caricati, nessun traceback nel log. Poi
+  rimossa dal nodo la vecchia immagine (`crictl rmi`). Disco di sistema: 18 GB liberi.
+- Interrompe: **sì** (meno di un minuto).
+
+### E4. Memoria per MRIQC
+- Il job T1w è stato ucciso (OOMKilled) con limite del pod a 7Gi e a 8Gi. Nodo portato da 10 a 15 GB a caldo
+  (`docker update --memory 15g neurogirder`, resta finché il profilo non viene ricreato) e limite a 11Gi nell'overlay
+  minikube; `apply -k` riavvia solo il pod MRIQC. Il nodo e `kubectl` non richiedono altro.
+- Per tornare indietro: `docker update --memory 10g neurogirder` e limite del pod più basso (MRIQC T1w non ci sta).
+- Interrompe: no.
+
+### E5. Job di prova
+- `POST /api/v1/bids_hive/session/<id sub-00001>/run/mriqc` come `researcher1` (riga in `docs/registro-test-alfa.md`).
+- Riuscito al quarto lancio. Disco alla fine: sistema 18 GB liberi, dati 35 GB liberi su 49.
+- Interrompe: no.
+
+### Decisione dell'utente sulla memoria del nodo
+- Il nodo minikube resta a 15 GB (`docker update --memory 15g neurogirder`) per ora. Correzione di `mem_gb`
+  (intero nel manifest `mriqc`) rimandata.

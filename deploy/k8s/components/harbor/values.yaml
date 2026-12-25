@@ -7,6 +7,9 @@ expose:
   ingress:
     className: nginx
     annotations:
+      # la chiusura di un layer da GB (MRIQC) supera i 60 s predefiniti di nginx
+      nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+      nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
       # CHIUSO: install.sh lo sostituisce con HARBOR_ALLOW (nodi, reti di chi fa push)
       nginx.ingress.kubernetes.io/whitelist-source-range: 192.0.2.1/32
     hosts: {core: harbor.neurogirder.internal}

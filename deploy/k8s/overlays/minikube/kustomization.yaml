@@ -7,7 +7,7 @@ resources:
 components:
   - ../../components/keycloak
   - ../../components/dnsmasq
-  # - ../../components/mriqc
+  - ../../components/mriqc
   # - ../../components/freesurfer
   # - ../../components/lstai
   - ../../components/local-storage  # per ultimo: tocca anche i volumi degli altri componenti
@@ -38,6 +38,11 @@ patches:
   - target: {kind: PersistentVolume, name: neurogirder-assetstore}
     patch: |
       - {op: replace, path: /spec/capacity/storage, value: 40Gi}
+  # il limite del componente (16Gi) supera il nodo di prova. 8Gi non bastano: synthstrip (MRIQC 26, T1w) passa i
+  # 7 GB da solo. Con 11Gi il nodo va portato a 15 GB (README, "MRIQC on minikube")
+  - target: {kind: Deployment, name: diadema-pull-worker}
+    patch: |
+      - {op: replace, path: /spec/template/spec/containers/0/resources/limits/memory, value: 11Gi}
   # disco dei dati da 50 GB
   - target: {kind: PersistentVolumeClaim, name: assetstore}
     patch: |

@@ -28,6 +28,15 @@ minikube -p "$P" cp $d/certs/ca.crt "$P:/etc/containerd/certs.d/harbor.neurogird
 node "printf 'server = \"https://harbor.neurogirder.internal\"\n[host.\"https://harbor.neurogirder.internal\"]\n  ca = \"/etc/containerd/certs.d/harbor.neurogirder.internal/ca.crt\"\n' | sudo tee /etc/containerd/certs.d/harbor.neurogirder.internal/hosts.toml >/dev/null"
 
 # cartelle dei dati (components/local-storage) e Harbor di prova
+# il bind del nodo esiste anche se l'host non ha rimontato il disco (cartella vuota sul disco di sistema): solo il
+# marcatore scritto alla prima preparazione dimostra che e' il disco giusto
+if [ "${NEUROGIRDER_NEW_DISK:-}" = 1 ]; then
+    node "mountpoint -q /mnt/neurogirder && sudo touch /mnt/neurogirder/.neurogirder-disk"
+fi
+node "test -f /mnt/neurogirder/.neurogirder-disk" || {
+    echo "/mnt/neurogirder non e' il disco dei dati: rimontare il disco sull'host e ricreare il profilo con" \
+         "--mount-string; solo per un disco nuovo e vuoto rilanciare con NEUROGIRDER_NEW_DISK=1" >&2
+    exit 1; }
 minikube -p "$P" cp prepare-node.sh "$P:/tmp/prepare-node.sh"
 node "sudo sh /tmp/prepare-node.sh"
 HARBOR_ALLOW=10.244.0.0/16,192.168.49.0/24 components/harbor/install.sh "$P" minikube --local-storage
@@ -66,6 +75,7 @@ push() { # <origine docker> <nome:tag in Harbor>
     minikube -p "$P" image load "$REG/$2"
     node "sudo ctr -n k8s.io images push --platform linux/amd64 --hosts-dir /etc/containerd/certs.d -u 'admin:$PW' $REG/$2 >/dev/null && sudo ctr -n k8s.io images rm $REG/$2 >/dev/null"
     [ "$1" = "$REG/$2" ] || docker rmi "$REG/$2" >/dev/null
+    rm -rf "${MINIKUBE_HOME:-$HOME}/.minikube/cache/images/"*"/${REG%%/*}"  # copie di `image load`: GB
     echo "in Harbor: $REG/$2"
 }
 push "$REG/girder:$TAG" "girder:$TAG"

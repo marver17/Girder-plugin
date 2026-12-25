@@ -2,7 +2,7 @@
 # Da eseguire SUL NODO (root) prima del deploy con components/local-storage (e Harbor opzionale).
 # I pod non girano come root e fsGroup non vale sui volumi hostPath: il proprietario si da' qui.
 set -eu
-base=${1:-/data/neurogirder}
+base=${1:-/mnt/neurogirder}
 for d in assetstore mongodb rabbitmq keycloak-db freesurfer harbor/registry harbor/jobservice harbor/database harbor/redis; do
     mkdir -p "$base/$d"
 done

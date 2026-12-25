@@ -13,6 +13,7 @@ spec:
     metadata:
       labels: {app: bids-validator-worker, role: push-worker}
     spec:
+      terminationGracePeriodSeconds: 60  # SIGTERM: il worker ferma il tool e restituisce il job
       imagePullSecrets: [{name: registry}]
       automountServiceAccountToken: false
       enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"

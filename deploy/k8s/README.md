@@ -79,13 +79,33 @@ your own `/etc/hosts` with `minikube ip` and import `overlays/minikube/certs/ca.
 
 ### Data on another disk
 
-With `components/local-storage` (on in the minikube overlay) application data lives under `/data/neurogirder`
-on the node; `setup.sh` installs the trial Harbor there too (`install.sh --local-storage`, not tried yet).
-Keep that component last in the list: it patches the volumes of the other ones. To put it on another disk, mount a host folder there:
-`minikube start ... --mount --mount-string=<host folder>:/data`. The folder must be on a Linux file system
-(ext4): MongoDB and PostgreSQL do not work reliably on NTFS or on 9p shares. On an NTFS partition, create an
-ext4 image file there, loop-mount it and pass that mount point. The container images of the node stay in the
-minikube Docker volume.
+With `components/local-storage` (on in the minikube overlay) application data and the trial Harbor live under
+`/mnt/neurogirder` on the node. Keep that component last in the list: it patches the volumes of the other ones.
+To put them on another disk, mount a host folder there:
+
+```bash
+minikube start -p neurogirder --driver=docker --cpus=6 --memory=10g --addons=ingress \
+    --mount --mount-string=/run/media/<user>/<label>:/mnt/neurogirder
+```
+
+Do **not** use `:/data` as the target: the minikube node mounts its own volume over `/data`, hiding yours.
+The folder must be on a Linux file system (ext4): MongoDB and PostgreSQL do not work reliably on NTFS or on 9p
+shares. On an NTFS partition, create an ext4 image file there (label it) and loop-mount it, without sudo:
+
+```bash
+udisksctl loop-setup -f <file.img>          # prints the device, e.g. /dev/loop31
+udisksctl mount -b /dev/loopN               # mounts it under /run/media/<user>/<label>
+```
+
+The loop device does not survive a host reboot: run these two commands again **before** `minikube start`, then
+`setup.sh`. The container images of the node stay in the minikube Docker volume on the system disk.
+
+- The first time, on a new empty disk, run `NEUROGIRDER_NEW_DISK=1 deploy/k8s/minikube/setup.sh`: it writes the marker
+  `.neurogirder-disk`. Later runs stop if the marker is missing (disk not remounted on the host: the node would see
+  an empty folder on the system disk and MongoDB would start empty there).
+- `--mount-string` is applied when the profile is created; to change it, delete and recreate the profile.
+- A PV `hostPath` cannot change: a cluster installed with the old `/data/neurogirder` path needs its PVs (or the
+  profile) recreated; the data is not moved.
 
 ## Real cluster
 
@@ -166,7 +186,7 @@ approval, a bids-validator job on a synthetic dataset, folder copy on the `local
 the Girder and MongoDB pods, NetworkPolicy blocking, dnsmasq refusing other zones, Keycloak issuer seen from
 Girder, `https` redirect URI behind the Ingress, TLS verified by curl and `requests` against the constrained CA,
 access by IP, Ingress whitelist (403/200), trial Harbor on local storage with its own secrets and NetworkPolicy,
-`setup.sh`.
+`setup.sh`, data on a mounted ext4 disk kept after deleting every pod.
 
 **Not tried:** `loadBalancerSourceRanges` and the LoadBalancer (minikube has none), the whitelist behind a real
 LoadBalancer, DNS from an outside machine, Keycloak login, MRIQC, FreeSurfer, LST-AI, pull workers,

@@ -1,4 +1,4 @@
-# Dati su cartelle del nodo sotto /data/neurogirder (un solo nodo). Le cartelle vanno create prima, con i
+# Dati su cartelle del nodo sotto /mnt/neurogirder (un solo nodo). Le cartelle vanno create prima, con i
 # permessi di prepare-node.sh: con `type: Directory` un disco non montato blocca i pod invece di scrivere altrove.
 # Per un altro percorso: cambiarlo qui (o con un patch dell'overlay) e in prepare-node.sh.
 ---
@@ -12,7 +12,7 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: neurogirder, name: assetstore}
-  hostPath: {path: /data/neurogirder/assetstore, type: Directory}
+  hostPath: {path: /mnt/neurogirder/assetstore, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -24,7 +24,7 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: neurogirder, name: data-mongodb-0}
-  hostPath: {path: /data/neurogirder/mongodb, type: Directory}
+  hostPath: {path: /mnt/neurogirder/mongodb, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -36,7 +36,7 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: neurogirder, name: data-rabbitmq-0}
-  hostPath: {path: /data/neurogirder/rabbitmq, type: Directory}
+  hostPath: {path: /mnt/neurogirder/rabbitmq, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -48,7 +48,7 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: neurogirder, name: data-keycloak-db-0}
-  hostPath: {path: /data/neurogirder/keycloak-db, type: Directory}
+  hostPath: {path: /mnt/neurogirder/keycloak-db, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -60,4 +60,4 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: neurogirder, name: freesurfer-subjects}
-  hostPath: {path: /data/neurogirder/freesurfer, type: Directory}
+  hostPath: {path: /mnt/neurogirder/freesurfer, type: Directory}

@@ -1,4 +1,4 @@
-# Harbor sotto /data/neurogirder/harbor (con values-local-storage.yaml).
+# Harbor sotto /mnt/neurogirder/harbor (con values-local-storage.yaml).
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -10,7 +10,7 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: harbor, name: harbor-registry}
-  hostPath: {path: /data/neurogirder/harbor/registry, type: Directory}
+  hostPath: {path: /mnt/neurogirder/harbor/registry, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -22,7 +22,7 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: harbor, name: harbor-jobservice}
-  hostPath: {path: /data/neurogirder/harbor/jobservice, type: Directory}
+  hostPath: {path: /mnt/neurogirder/harbor/jobservice, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -34,7 +34,7 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: harbor, name: database-data-harbor-database-0}
-  hostPath: {path: /data/neurogirder/harbor/database, type: Directory}
+  hostPath: {path: /mnt/neurogirder/harbor/database, type: Directory}
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -46,4 +46,4 @@ spec:
   accessModes: [ReadWriteOnce]
   persistentVolumeReclaimPolicy: Retain
   claimRef: {namespace: harbor, name: data-harbor-redis-0}
-  hostPath: {path: /data/neurogirder/harbor/redis, type: Directory}
+  hostPath: {path: /mnt/neurogirder/harbor/redis, type: Directory}

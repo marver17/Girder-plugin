@@ -19,6 +19,10 @@ with its date, state, short job id, its `.log` file in
 "Results shown here: run of ..." line lists that run too. The job log and the link are shown to the owner of the job and
 to admins.
 
+On a subject without sessions, open the `sub-XX` folder. **Logs** is in the same place:
+
+![The Logs command at the top of the BIDS Hive panel](../img/user-subject-panel.jpg)
+
 ## Download (Python)
 
 ```python

@@ -47,13 +47,13 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Launch tool, batch summary ("1 failed (of 4)") | user/launch-tool.md | Run | 2026-12-25 | read on the BIDS Hive batch panel of `synthetic-bids`; no batch launched |
 | Batch skip reason for a session outside a dataset | user/launch-tool.md | Read | 2026-12-25 | from `rest.py`; To verify |
 | Sessionless subject (`sub-*` with data folders, no `ses-*`): unit in batch targets (session null), mixed-subject warning | user/launch-tool.md, user/jobs-errors.md | Run | 2026-12-25 | `GET bids_hive/batch/targets` on a synthetic private dataset `synthetic-nosess` (created and deleted for this pass) |
-| BIDS subject panel on a sessionless subject (title, tool radios, Run, Advanced) | user/launch-tool.md | Run | 2026-12-25 | page text read; no job launched; screenshot not taken (timeouts): To verify |
-| Batch dialog for a dataset with a mixed subject: "—" session, "1 file", yellow warning | user/launch-tool.md, user/jobs-errors.md | Run | 2026-12-25 | dialog opened and cancelled, step 1 read; no batch launched; screenshot timed out (To verify) |
-| Screenshots of the BIDS subject panel and of the batch warning | user/launch-tool.md | Pending | - | `Page.captureScreenshot` timed out three times on the own tab; text read instead |
+| BIDS subject panel on a sessionless subject (title, tool radios, Logs, Run, Advanced) | user/launch-tool.md, user/results.md | Run | 2026-12-25 | synthetic private collection `guide-sessionless` (created and deleted); no job launched; screenshot `user-subject-panel.jpg` |
+| Batch dialog step 1: mixed subject (yellow warning, only `ses-01` listed, "—" is the Status) and dataset without sessions (Session "—") | user/launch-tool.md, user/jobs-errors.md | Run | 2026-12-25 | dialogs opened and closed, no batch launched; screenshot `user-batch-mixed-warning.jpg`; the sessionless dialog was read as text only |
+| participantLabel preview in Advanced (`01` manual, `02` invalid; Run stays enabled) | user/launch-tool.md | Run | 2026-12-25 | page text and accessibility tree; Run not clicked |
 | 400 messages for a sessionless subject (mixed, has sessions, inside derivatives/sourcedata/code, no data), participantLabel mismatch | user/jobs-errors.md, user/launch-tool.md | Read | 2026-12-25 | from `bids.py` `unit_error` and `rest.py`; not triggered (a launch starts a job): To verify |
 | Derivative paths and names without `ses-` for a sessionless unit | user/results.md, tools/*.md | Read | 2026-12-25 | from `rest.py` `_session_parts` and the derivative name check; not run: To verify |
 | Client `units()` and download of a sessionless unit | python/client.md | Read | 2026-12-25 | from `girder-bids-client` code and CHANGELOG; not run (download and run start jobs or transfers) |
-| Cohort page filters, count, Save cohort, Quick search note | user/cohort.md | Run | 2026-12-25 | page text read on the stack; no cohort saved; no screenshot |
+| Cohort page filters, count, dataset without sessions (ses "—", "sessions or subjects"), Quick search note | user/cohort.md | Run | 2026-12-25 | from the dataset's **Cohort view** link; no cohort saved; screenshot `user-cohort-sessionless.jpg` |
 | Quick search (global Girder search) | user/cohort.md | Read | 2026-12-25 | note text read on the cohort page; search not run |
 | Logs command at the top of the BIDS Hive panel (session) | user/results.md, user/jobs-errors.md | Run | 2026-12-25 | button seen on `ses-01`; log content not opened; item and results rows read from `logs.js` (To verify) |
 | Logs: date, state, job id, "Results shown here" line | user/results.md | Read | 2026-12-25 | from `logsHtml.js`; not opened |
@@ -83,5 +83,6 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Versions (suite beta 1.0.0b1, Viewer 1.1.0b1, OAuth2 1.0.0) | index.md, changelog.md | Read | 2026-12-25 | from `pyproject.toml` and `oauth2/setup.py` (`nifti_viewer` 1.1.0b1, the others 1.0.0b1, OAuth2 1.0.0) |
 
 Screenshots (2026-12-25, own Chrome tab, 1568x775 captured): `user/launch-tool.md` (`img/user-launch-form.jpg`), `user/viewer.md`
-(`img/user-viewer-three-panels.jpg`), reused in `user/results.md`. Admin and other pages still have no screenshot: the
+(`img/user-viewer-three-panels.jpg`), reused in `user/results.md`. Sessionless pass (1440x757): `user-subject-panel.jpg`,
+`user-batch-mixed-warning.jpg`, `user-cohort-sessionless.jpg`. Admin and other pages still have no screenshot: the
 browser tool was slow for them, and the admin pages are still to be taken.

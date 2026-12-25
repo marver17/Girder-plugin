@@ -15,6 +15,10 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
     without sessions the panel says *BIDS subject (sub-XX)* and works as on a session; the **Cohort view** link is on
     the dataset page.
 
+    ![The BIDS Hive panel on a subject without sessions, with the Logs command and the Run button](../img/user-subject-panel.jpg)
+
+    *The panel on `sub-01` of a synthetic dataset without sessions. Its title line reads *BIDS subject (sub-01)*.*
+
 !!! danger "Do not launch on real data by accident"
     A launch starts a job that uses worker CPU and writes results to the dataset. Read the confirmation window before you
     confirm. Cancel if the parameters are wrong. Use synthetic data for practice.
@@ -62,6 +66,9 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
     this session alone with participantLabel, or put it inside a sub-XX folder*. A batch cannot set it, so it skips
     those sessions with the same message. Next to the field the panel shows *(from folder)* when the label comes from
     the `sub-XX` folder, *(manual)* when you typed it.
+    If the label you type does not match the subject folder, the line under **Detected participant label** reads
+    *Invalid participant label: it does not match the subject folder sub-XX*. The **Run** button stays enabled, so
+    correct or clear the field before you click it.
     Inside a `sub-XX` folder the label must be that subject's: a different one is refused with HTTP 400
     (*participantLabel does not match the subject folder sub-XX*), so results never go to another subject.
 
@@ -121,6 +128,14 @@ A batch runs one session job per session. Choose a dataset or a subject as the t
    sessions.
 5. Click **Run (N)**, where N is the number of selected sessions or subjects. The browser shows a confirmation window with the plan.
    Read it. Click **OK** to start the jobs, or **Cancel** to stop.
+
+In a dataset without sessions the **Session** column shows *—* and there is one row per subject.
+
+When a subject mixes `ses-*` folders and data folders, step 1 shows a yellow warning. Only the sessions are listed:
+
+![Step 1 of the batch dialog with the yellow warning about sub-01](../img/user-batch-mixed-warning.jpg)
+
+*Step 1 for a synthetic dataset where `sub-01` has both `ses-01/` and `anat/`. Only `ses-01` can be selected.*
 
 **Web, from Cohort:** open **Cohort**, select the sessions and click **Review launch…**. It opens the same dialog.
 

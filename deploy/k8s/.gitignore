@@ -1,5 +1,7 @@
 # generati da gen-secrets.sh: password, chiave della CA e del server, credenziali del registry
 overlays/*/.env
+# password degli utenti di prova: fuori da .env, che alimenta il Secret e riavvia i pod a ogni modifica
+overlays/*/users.env
 overlays/*/certs/
 overlays/*/registry.json
 freesurfer_license.txt

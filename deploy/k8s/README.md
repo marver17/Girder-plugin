@@ -146,14 +146,44 @@ RabbitMQ and PostgreSQL volumes (`Retain`) keep the passwords they were created 
 
 ## Keycloak (optional)
 
-Keycloak runs with its own PostgreSQL; the admin password is `KEYCLOAK_ADMIN_PASSWORD` in `.env`. Create a realm
-and a confidential client with redirect URI
-`https://girder.neurogirder.internal/api/v1/oauth/keycloak/callback`; in Girder set
-`oauth.keycloak_server_url=https://keycloak.neurogirder.internal`, the realm, client id and secret, and leave
-`oauth.keycloak_provider_url` empty so that browser and server see the same issuer.
+Keycloak runs with its own PostgreSQL; the admin password is `KEYCLOAK_ADMIN_PASSWORD` in `.env`. Girder and the
+browser reach it under the same name (`https://keycloak.neurogirder.internal`), so the issuer matches; Girder
+verifies it with the internal CA through `REQUESTS_CA_BUNDLE` (no verification is ever disabled).
 
-**Blocker:** the Girder image does not contain `python-keycloak` (the `oauth2` plugin does not list it), so the
-Keycloak login is not offered until that dependency is added to the image.
+1. Realm and confidential client, inside the pod (`KC_CLI_PASSWORD` keeps the password off the command line):
+
+```bash
+K="kubectl --context <ctx> -n neurogirder exec -it deploy/keycloak -c keycloak --"
+$K bash
+export KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD"
+kc() { /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kc.cfg; }
+kc config credentials --server http://localhost:8080 --realm master --user admin
+kc create realms -s realm=neurogirder -s enabled=true
+kc create clients -r neurogirder -s clientId=girder -s enabled=true -s protocol=openid-connect \
+   -s publicClient=false -s standardFlowEnabled=true -s directAccessGrantsEnabled=false \
+   -s 'redirectUris=["https://girder.neurogirder.internal/api/v1/oauth/keycloak/callback"]'
+kc get clients -r neurogirder -q clientId=girder --fields id     # then:
+kc get clients/<id>/client-secret -r neurogirder
+rm /tmp/kc.cfg; exit                                              # the file holds master admin tokens
+```
+
+2. Users: create them in the Keycloak console (or `kc create users -r neurogirder -f -` with a JSON on stdin) with a
+   **verified** e-mail; Girder refuses unverified ones. Set the password in the console, or with
+   `kc set-password -r neurogirder --username <user>` without `--new-password` (it prompts), never on the command
+   line. Keep test-user passwords in `overlays/<name>/users.env` (git-ignored), not in `.env`: `.env` feeds the
+   Secret, and every change to it restarts the pods.
+3. Girder registration is `closed`, so create the Girder account first (*Admin → Users*, or `POST /api/v1/user` as
+   admin) with the **same e-mail**: the first Keycloak login links to it. Accounts are linked by e-mail, so whoever
+   administers the realm controls the Girder accounts in practice: create them **not** admin, and never give a
+   Keycloak user the e-mail of a Girder admin.
+4. *Admin → Plugins → OAuth2 Login* (or `PUT /api/v1/system/setting`, values in the request body, not the URL):
+   `oauth.keycloak_server_url=https://keycloak.neurogirder.internal`, `oauth.keycloak_realm=neurogirder`,
+   `oauth.keycloak_client_id=girder`, `oauth.keycloak_client_secret`, then `oauth.providers_enabled=["keycloak"]`.
+   Leave `oauth.keycloak_provider_url` empty.
+5. In the browser (with `ca.crt` imported): *Log In* → the Keycloak button.
+
+Realm, client and users live in the Keycloak database volume and survive restarts. They are not created by the
+manifests.
 
 ## Hardening
 
@@ -186,14 +216,20 @@ approval, a bids-validator job on a synthetic dataset, folder copy on the `local
 the Girder and MongoDB pods, NetworkPolicy blocking, dnsmasq refusing other zones, Keycloak issuer seen from
 Girder, `https` redirect URI behind the Ingress, TLS verified by curl and `requests` against the constrained CA,
 access by IP, Ingress whitelist (403/200), trial Harbor on local storage with its own secrets and NetworkPolicy,
-`setup.sh`, data on a mounted ext4 disk kept after deleting every pod.
+`setup.sh`, data on a mounted ext4 disk kept after deleting every pod, Keycloak login of a local test user (scripted,
+whole redirect flow).
 
 **Not tried:** `loadBalancerSourceRanges` and the LoadBalancer (minikube has none), the whitelist behind a real
-LoadBalancer, DNS from an outside machine, Keycloak login, MRIQC, FreeSurfer, LST-AI, pull workers,
+LoadBalancer, DNS from an outside machine, the Keycloak button clicked in a real browser, MRIQC, FreeSurfer, LST-AI, pull workers,
 `build.sh --push`.
 
 ## Pitfalls
 
+- Any change to `.env` changes the Secret name, so every pod that reads the Secret restarts on `apply -k` (first
+  `kubectl -n neurogirder delete job girder-bootstrap`, or apply fails with `field is immutable`): Girder (one
+  replica) answers `503` for one or two minutes. Warn users first.
+- The assetstore PVC is bound to a static PV: it cannot be resized in place. Scale Girder and celery-worker to 0,
+  delete the bootstrap Job, the PVC and the PV (`Retain`: files stay), change both sizes and apply.
 - The Mongo user `girder` is created only on an empty data volume (`mongo-init.js`). If the first start failed, or a
   volume from an earlier test is reused with a new `.env`, Girder never authenticates: empty the volume or create the
   user by hand.

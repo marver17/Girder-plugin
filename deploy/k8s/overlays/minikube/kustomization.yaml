@@ -37,11 +37,11 @@ patches:
          value: "10.244.0.0/16,192.168.49.1/32"}
   - target: {kind: PersistentVolume, name: neurogirder-assetstore}
     patch: |
-      - {op: replace, path: /spec/capacity/storage, value: 5Gi}
-  # disco di sistema: volume piccolo in prova
+      - {op: replace, path: /spec/capacity/storage, value: 40Gi}
+  # disco dei dati da 50 GB
   - target: {kind: PersistentVolumeClaim, name: assetstore}
     patch: |
-      - {op: replace, path: /spec/resources/requests/storage, value: 5Gi}
+      - {op: replace, path: /spec/resources/requests/storage, value: 40Gi}
 
 images:
   - {name: dnsmasq, newName: harbor.neurogirder.internal/neurogirder/dnsmasq}

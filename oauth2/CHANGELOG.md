@@ -4,6 +4,11 @@ All notable changes to the **girder-oauth** plugin are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Added the missing `python-keycloak` dependency: without it the Keycloak provider was never offered.
+
 ## [1.0.0] - 2026-06-30
 
 First stable release as a standalone plugin.

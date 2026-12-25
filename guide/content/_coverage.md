@@ -29,6 +29,7 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Backup | install/upgrade-backup.md | Read | 2026-12-25 | written as a procedure to try (`!!! warning`); not run |
 | Users, create user, Who can run tools, Panels and launch | admin/users-access.md | Read | 2026-12-25 | labels from the web client; not captured |
 | OAuth2 configuration | admin/users-access.md | Read | 2026-12-25 | labels from `oauth2` web client; To verify |
+| Keycloak login (settings, redirect URI, verified email, account linking by email, CA) | admin/users-access.md | Read | 2026-12-25 | from `oauth2/girder_oauth/providers/keycloak.py`, `base.py`, `configView.pug`, `deploy/k8s/README.md`; not run (no Keycloak on the dev stack); no screenshot |
 | Workers table, Add worker, Save configuration | admin/workers.md | Read | 2026-12-25 | labels from `ConfigView.js` and `html.js`; No screenshot |
 | Test result, Approve | admin/workers.md | Read | 2026-12-25 | No screenshot; Approve not clicked |
 | Worker table with a live worker | admin/workers.md | Pending | - | browser screenshot timed out twice |

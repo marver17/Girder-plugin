@@ -64,7 +64,7 @@ sui livelli 1-3 insieme.
   1. `resolvectl query girder.neurogirder.internal` → IP dell'Ingress;
   2. da un IP **diverso** (telefono in 4G): connessione rifiutata su 443 e 53 (la regola funziona davvero);
   3. `curl --cacert ca.crt https://girder.neurogirder.internal/api/v1/system/version`;
-  4. login web via Keycloak (richiede `python-keycloak` nell'immagine di Girder: oggi manca, voce aperta), login con
+  4. login web via Keycloak (utente Girder con la stessa email creato prima: la registrazione è chiusa), login con
      token da `girder-bids`;
   5. un worker pull remoto (se previsto) con lo stesso DNS e la stessa CA.
 

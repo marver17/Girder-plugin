@@ -24,6 +24,7 @@ setup(
     install_requires=[
         'girder>=5.0.0a1',
         'msal',
+        'python-keycloak>=5,<6',
         'pyjwt>=2,<3',
     ],
     entry_points={

@@ -91,14 +91,15 @@ def _derivative_images(user, root_id, pipeline, sub, ses):
 
 
 def _pick(candidates, base_entities):
-    """Il solo candidato compatibile, preferendo run/acq uguali alla base; altrimenti il motivo dello scarto."""
+    """(il solo candidato compatibile, preferendo run/acq uguali alla base, motivo dello scarto, quanti si
+    contendevano il posto)."""
     ok = [c for c in candidates if all(
         c[2].get(k) is None or base_entities.get(k) is None or c[2][k] == base_entities[k] for k in ("run", "acq"))]
     same = [c for c in ok if all(c[2].get(k) == base_entities.get(k) for k in ("run", "acq"))]
     pool = same or ok
     if len(pool) == 1:
-        return pool[0], None
-    return None, "ambiguous" if pool else "missing"
+        return pool[0], None, 1
+    return None, "ambiguous" if pool else "missing", len(pool or candidates)
 
 
 def _tells_apart(entities, base, others):
@@ -148,7 +149,7 @@ def from_rule(user, filters, rule):
                 images = raw.get(key, [])
             candidates = [(i, n, p[0]) for i, n in images
                           if i != item_id and (p := _parse_name(n)) and _matches(p, spec, sub, ses)]
-            found, reason = _pick(candidates, parsed[0])
+            found, reason, count = _pick(candidates, parsed[0])
             others = [e for i, e in bases.get(key, {}).items() if i != item_id]
             if found and not _tells_apart(found[2], parsed[0], others):
                 found, reason = None, "ambiguous"
@@ -156,7 +157,8 @@ def from_rule(user, filters, rule):
                 layers.append(_layer(spec["role"], found[0], found[1], spec["contour"], spec["opacity"],
                                      spec["optional"]))
             else:
-                missing.append({"sub": sub, "ses": ses, "baseItemId": item_id, "overlay": index, "reason": reason})
+                missing.append({"sub": sub, "ses": ses, "baseItemId": item_id, "overlay": index, "reason": reason,
+                                "count": count})
                 complete = complete and spec["optional"]
         if complete:
             cases.append({

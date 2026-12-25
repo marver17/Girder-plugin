@@ -45,6 +45,29 @@ Aggiornamento: Girder e le immagini dei worker vanno aggiornati insieme. Un work
 dell'assetstore ha meno di 10 GB liberi: vedi "Spazio libero riservato dall'assetstore" nei README di
 `deploy/testing` e `deploy/full`.
 
+## Blocco `qc` del manifest (facoltativo)
+
+Dice come valutare a mano il risultato del tool nella pagina QC di BIDS Hive (insiemi di revisione). Nessun
+codice per tool: server e viewer leggono solo questo blocco. Esempi in `freesurfer.yaml`, `lstai.yaml`,
+`mriqc.yaml` (cartella `hive-worker/hive_worker/manifests/`).
+
+```yaml
+qc:
+  unit: session            # session | image (image solo con all_matching, un caso per immagine)
+  layers:                  # al massimo 16; esattamente una base, mai optional
+    - {role: base,    from: output, path: mri/T1.mgz}
+    - {role: labels,  from: output, path: mri/aparc+aseg.mgz, contour: true, opacity: 0.6}
+    - {role: overlay, from: input, input: flair}          # un ruolo di input del manifest
+    - {role: surface, from: output, path: surf/lh.white, optional: true}
+  report: "**/{stem}.html" # facoltativo: .html, una parte letterale, {stem} obbligatorio con unit: image
+  reasons: [skull_strip]   # id [a-z0-9_]{1,32}, al massimo 20, aggiunti ai motivi predefiniti
+```
+
+- `path`: relativo alla cartella del tool, ammesso solo con `results.tree`; niente `..`, `.`, segmenti vuoti, glob.
+- `name` al posto di `path`: un file di `results.files.outputs`.
+- Base, overlay e labels: solo `.nii`, `.nii.gz`, `.mgz`. Le superfici FreeSurfer non hanno estensione.
+- Il blocco cambia il digest: alzare `version` e rifare **Test** e **Approve**.
+
 ## (a) Docker sulla stessa rete (push)
 
 ```bash

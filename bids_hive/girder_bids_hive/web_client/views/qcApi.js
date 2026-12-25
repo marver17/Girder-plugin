@@ -48,6 +48,8 @@ export const setRaters = (setId, userIds) => call({
 
 export const closeSet = (setId) => call({ method: 'PUT', url: `bids_hive/qc/${enc(setId)}/close` });
 
+export const writeDerivatives = (setId) => call({ method: 'POST', url: `bids_hive/qc/${enc(setId)}/derivatives` });
+
 /** Ids dei login: una ricerca per login, con corrispondenza esatta. Rifiuta con l'elenco dei login ignoti. */
 export async function resolveLogins(logins) {
     const found = await Promise.all(logins.map((login) => call({

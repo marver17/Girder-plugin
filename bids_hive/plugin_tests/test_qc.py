@@ -1,15 +1,20 @@
 """QC v1 (S1): regola BIDS, casi, esiti, cieca e permessi. Solo dati sintetici."""
 
+import csv
 import io
 import json
 
 import pytest
+from bson import ObjectId
 from girder.constants import AccessType
+from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
+from girder.models.token import Token
 from girder.models.upload import Upload
 from girder.models.user import User
 from pytest_girder.assertions import assertStatus, assertStatusOk
+from pytest_girder.utils import getResponseBody
 
 pytestmark = pytest.mark.plugin("bids_hive")
 
@@ -97,8 +102,8 @@ def test_rule_dry_run(server, admin, ds):
     assert [(la["role"], la["itemId"]) for la in layers] == [
         ("base", str(items["sub-01", "T1w"]["_id"])), ("overlay", str(items["sub-01", "T2w"]["_id"])),
         ("labels", str(items["sub-01", "dseg"]["_id"]))]
-    assert {(m["sub"], m["overlay"], m["reason"]) for m in out["missing"]} == {
-        ("sub-02", 0, "missing"), ("sub-03", 0, "ambiguous")}
+    assert {(m["sub"], m["overlay"], m["reason"], m["count"]) for m in out["missing"]} == {
+        ("sub-02", 0, "missing", 0), ("sub-03", 0, "ambiguous", 2)}
     assert _req(server, admin, "") == []  # niente salvato
 
     optional = {**RULE, "overlays": [{**RULE["overlays"][0], "optional": True}]}
@@ -312,3 +317,173 @@ def test_duplicate_key_race_partial_save_and_stored_document(server, admin, ds, 
                           params={"source": "regola", "rule": json.dumps(RULE), "name": "QC", "key": "partial"})
     assertStatus(resp, 500)
     assert DiademaQcSet().findOne({"key": "partial"}) is None
+
+
+def _export(server, user, qc, status=200):
+    resp = server.request(path=f"/bids_hive/qc/{qc}/export", user=user, isJson=status != 200)
+    assertStatus(resp, status)
+    return resp
+
+
+def _rows(server, user, qc):
+    return list(csv.DictReader(io.StringIO(getResponseBody(_export(server, user, qc)))))
+
+
+def test_export_blind_notes_and_unreadable(server, admin, user, rater, ds):
+    qc, case = _setup(server, admin, rater)
+    _post(server, admin, qc, case, outcome="pass", note="secret-note")
+    _post(server, rater, qc, case, outcome="pass")
+    _post(server, rater, qc, case, outcome="fail", reasons=["motion", "artifact"], note="secret-note")
+    _export(server, None, qc, 401)
+    _export(server, user, qc, 403)
+    # il link della pagina: solo cookie, nessun header
+    cookie = f"girderToken={Token().createToken(rater)['_id']}"
+    resp = server.request(path=f"/bids_hive/qc/{qc}/export", cookie=cookie, isJson=False)
+    assertStatusOk(resp)
+    assert str(rater["_id"]) in getResponseBody(resp)
+
+    resp = _export(server, rater, qc)
+    assert resp.headers["Content-Disposition"].endswith(f'filename="qc-{_req(server, rater, f"/{qc}")["key"]}.csv"')
+    assert "secret-note" not in getResponseBody(resp)
+    (row,) = _rows(server, rater, qc)  # cieca: solo il proprio, solo l'ultimo
+    assert list(row) == ["participant_id", "session_id", "case", "rater", "rater_login", "outcome", "reasons",
+                         "stale", "date", "case_id"]
+    assert [row[k] for k in list(row)[:8]] == [
+        "sub-01", "ses-01", "1", str(rater["_id"]), "rater", "fail", "motion;artifact", "false"]
+    assert row["case_id"] == case
+    assert {r["rater"] for r in _rows(server, admin, qc)} == {str(admin["_id"]), str(rater["_id"])}
+    _req(server, admin, f"/{qc}/close", "PUT")
+    assert {r["rater_login"] for r in _rows(server, rater, qc)} == {"admin", "rater"}
+    # login di un valutatore che chi scarica non puo' leggere: vuoto
+    User().update({"_id": admin["_id"]}, {"$set": {"public": False}}, multi=False)
+    User().setUserAccess(User().load(admin["_id"], force=True), rater, None, save=True)
+    assert {r["rater_login"] for r in _rows(server, rater, qc)} == {"", "rater"}
+
+    Folder().setUserAccess(Folder().load(ds[1]["sub-01"]["_id"], force=True), rater, None, save=True)
+    anat = _folder(ds[1]["sub-01"], "anat", admin)
+    Folder().setUserAccess(Folder().load(anat["_id"], force=True), rater, None, save=True)
+    assert _rows(server, rater, qc) == []
+    assert "sub-01" not in getResponseBody(_export(server, rater, qc))
+
+
+def test_export_formula_prefix(server, admin, ds):
+    from girder_bids_hive.models.qc import DiademaQcCase
+
+    qc = _create(server, admin)["id"]
+    case = _req(server, admin, f"/{qc}/cases")[0]["id"]
+    _post(server, admin, qc, case, outcome="pass")
+    DiademaQcCase().update({}, {"$set": {"sub": "=cmd()"}})
+    assert _rows(server, admin, qc)[0]["participant_id"] == "'=cmd()"
+
+
+def _qc_files(root, user):
+    deriv = Folder().findOne({"parentId": root["_id"], "name": "derivatives"})
+    folder = Folder().findOne({"parentId": deriv["_id"], "name": "qc"})
+    out = {}
+    for item in Folder().childItems(folder) if folder else []:
+        files = list(Item().childFiles(item))
+        assert len(files) == 1
+        with File().open(files[0]) as f:
+            out[item["name"]] = f.read().decode()
+    return out
+
+
+def test_derivatives(server, admin, rater, ds):
+    root = ds[0]
+    qc, case = _setup(server, admin, rater)
+    _post(server, rater, qc, case, outcome="fail", reasons=["motion"], note="secret-note")
+    path = f"/{qc}/derivatives"
+    _req(server, admin, path, "POST", 400)  # aperto
+    _req(server, admin, f"/{qc}/close", "PUT")
+    _req(server, None, path, "POST", 401)
+    _req(server, rater, path, "POST", 403)  # READ sull'insieme non basta
+
+    # ADMIN sull'insieme ma senza WRITE su derivatives/
+    from girder_bids_hive.models.qc import DiademaQcSet
+
+    acl = DiademaQcSet().load(qc, force=True)
+    DiademaQcSet().setUserAccess(acl, rater, AccessType.ADMIN, save=True)
+    _req(server, rater, path, "POST", 403)
+    assert _qc_files(root, admin) == {}
+
+    key = _req(server, admin, f"/{qc}")["key"]
+    out = _req(server, admin, path, "POST")
+    assert out["rows"] == 1
+    files = _qc_files(root, admin)
+    tsv = f"qc-{key}_outcomes.tsv"
+    assert set(files) == {"dataset_description.json", ".bidsignore", tsv, f"qc-{key}_outcomes.json"}
+    description = json.loads(files["dataset_description.json"])
+    assert description["DatasetType"] == "derivative" and description["GeneratedBy"][0]["Name"] == "BIDS Hive QC"
+    header, line = files[tsv].splitlines()
+    assert header.split("\t")[:2] == ["participant_id", "session_id"]
+    assert line.split("\t")[:6] == ["sub-01", "ses-01", "1", str(rater["_id"]), "fail", "motion"]
+    assert line.split("\t")[-1] == case and "rater_login" not in header
+    assert description["GeneratedBy"][0]["Version"]
+    sidecar = json.loads(files[f"qc-{key}_outcomes.json"])
+    assert set(header.split("\t")) <= set(sidecar) and "not blinded" in sidecar["Description"]
+    assert "secret-note" not in json.dumps(files)
+
+    # seconda scrittura: stessi item, un file ciascuno, descrizione dell'utente intatta
+    item = Item().findOne({"name": "dataset_description.json", "folderId": ObjectId(out["folderId"])})
+    File().remove(next(Item().childFiles(item)))
+    Upload().uploadFromFile(io.BytesIO(b"{}"), 2, "dataset_description.json", "item", item, admin)
+    _req(server, admin, path, "POST")
+    again = _qc_files(root, admin)
+    assert set(again) == set(files) and again["dataset_description.json"] == "{}" and again[tsv] == files[tsv]
+
+
+def _set_text(folder_id, name, text, user):
+    item = Item().findOne({"folderId": ObjectId(folder_id), "name": name})
+    if item:
+        File().remove(next(Item().childFiles(item)))
+    else:
+        item = Item().createItem(name, user, Folder().load(folder_id, force=True))
+    Upload().uploadFromFile(io.BytesIO(text.encode()), len(text), name, "item", item, user)
+
+
+def _closed(server, admin, rater, **params):
+    qc = _create(server, admin, **params)["id"]
+    _req(server, admin, f"/{qc}/raters", "PUT", userIds=json.dumps([str(rater["_id"])]))
+    case = _req(server, admin, f"/{qc}/cases")[0]["id"]
+    _post(server, admin, qc, case, outcome="pass")
+    _req(server, admin, f"/{qc}/close", "PUT")
+    return qc
+
+
+def test_derivatives_rewrite_is_safe(server, admin, rater, ds):
+    from girder_bids_hive.models.qc import DiademaQcSet
+
+    root, sessions, _ = ds
+    qc = _closed(server, admin, rater, key="abc")
+    folder = _folder(_folder(root, "derivatives", admin), "qc", admin)
+    _set_text(str(folder["_id"]), ".bidsignore", "mine/\n", admin)
+    _req(server, admin, f"/{qc}/derivatives", "POST")
+    files = _qc_files(root, admin)
+    assert files[".bidsignore"].splitlines() == ["mine/", "qc-*_outcomes.*"]
+    assert json.loads(files["qc-abc_outcomes.json"])["setId"] == qc
+
+    _set_text(str(folder["_id"]), "qc-abc_outcomes.tsv", "dirty", admin)
+    _req(server, admin, f"/{qc}/derivatives", "POST")
+    assert _qc_files(root, admin) == files
+
+    # ADMIN dell'insieme con WRITE, ma senza un caso: niente file parziale
+    _grant(rater, AccessType.WRITE)
+    DiademaQcSet().setUserAccess(DiademaQcSet().load(qc, force=True), rater, AccessType.ADMIN, save=True)
+    anat = _folder(sessions["sub-01"], "anat", admin)
+    Folder().setUserAccess(Folder().load(anat["_id"], force=True), rater, None, save=True)
+    error = _req(server, rater, f"/{qc}/derivatives", "POST", 403)
+    assert error["message"] == ("You cannot read 1 case of this set, or it no longer exists: "
+                                "nothing was written.")
+    assert _qc_files(root, admin) == files
+
+    # key riusata dopo la cancellazione
+    _req(server, admin, f"/{qc}", "DELETE")
+    other = _closed(server, admin, rater, key="abc")
+    _req(server, admin, f"/{other}/derivatives", "POST", 409)
+    assert _qc_files(root, admin) == files
+
+    # tabella senza sidecar: non si sovrascrive
+    sidecar = Item().findOne({"folderId": folder["_id"], "name": "qc-abc_outcomes.json"})
+    Item().remove(sidecar)
+    error = _req(server, admin, f"/{other}/derivatives", "POST", 409)
+    assert "has no sidecar" in error["message"]

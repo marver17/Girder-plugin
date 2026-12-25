@@ -96,7 +96,7 @@ test('anteprima: conteggi e mancanti con il suffisso dell overlay e il motivo', 
     assert.match(html, /<strong>2<\/strong> cases ready/);
     assert.match(html, /<strong>2<\/strong> missing/);
     assert.ok(html.includes('T2w') && html.includes('FLAIR'));
-    assert.ok(html.includes('No matching image') && html.includes('not guessed'));
+    assert.ok(html.includes('No T2w image for this subject') && html.includes('several base images'));
     assert.ok(!html.includes('<i>x</i>'));
 });
 
@@ -110,4 +110,29 @@ test('anteprima con troppi mancanti: si mostrano al massimo i primi, con il tota
 test('messaggi e righe del form: testi escapati', () => {
     assert.equal(q.alertHtml('danger', '<script>'), '<div class="alert alert-danger" role="alert">&lt;script&gt;</div>');
     assert.ok(q.overlayRowHtml(3).includes('Overlay 3 suffix'));
+});
+
+test('export CSV per riga e testo della scrittura in derivatives', () => {
+    const html = q.setTableHtml([{ set: { id: 's 1', name: 'a', status: 'closed' }, cases: [], error: null }],
+        'me', '/api/v1');
+    assert.ok(html.includes('href="/api/v1/bids_hive/qc/s%201/export"'));
+    assert.match(q.derivativesText({ files: ['a.tsv'], rows: 2 }), /a\.tsv \(2 outcomes\)\.$/);
+    assert.match(q.derivativesText({ files: ['a.tsv'], rows: 1 }), /\(1 outcome\)/);
+});
+
+test('motivo di un overlay mancante o ambiguo: dice cosa cercava', () => {
+    const ov = { suffix: 'FLAIR', entity: 'space = T1w', pipeline: '' };
+    assert.equal(q.reasonText({ ses: 'ses-01', reason: 'missing', count: 0 }, ov),
+        'No FLAIR image (space-T1w) in this session');
+    assert.equal(q.reasonText({ ses: 'ses-01', reason: 'ambiguous', count: 2 }, { suffix: 'FLAIR' }),
+        '2 FLAIR images match: add an entity to choose');
+    assert.match(q.reasonText({ ses: null, reason: 'missing', count: 1 }, { suffix: 'dseg', pipeline: 'lstai' }),
+        /dseg image in derivatives\/lstai with the run\/acq of the base for this subject/);
+});
+
+test('conferma della scrittura in derivatives: file, destinazione e lettori', () => {
+    const html = q.derivativesConfirmHtml('<k>');
+    assert.ok(html.includes('derivatives/qc') && html.includes('qc-&lt;k&gt;_outcomes.tsv'));
+    assert.ok(html.includes('dataset_description.json') && html.includes('can read derivatives/'));
+    assert.ok(html.includes('Write now'));
 });

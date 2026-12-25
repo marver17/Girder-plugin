@@ -297,7 +297,7 @@ def validate_manifest(m, tool=None):
     if not isinstance(name, str) or not _TOOL_RE.match(name) or (tool and name != tool):
         raise ValidationException(f"Manifest {tool or '?'}: tool must be {tool or 'a valid tool name'}", "value")
     _keys(name, m, (*_PUBLIC, "runner", "command", "version_command", "min_version", "exit_codes", "results",
-                  "digest"),
+                  "digest", "qc"),
           "the manifest")
     minimum = m.get("min_version")  # il confronto lo fa il worker all'avvio
     if minimum is not None and not (isinstance(minimum, str) and _MIN_VERSION_RE.fullmatch(minimum)
@@ -396,6 +396,12 @@ def validate_manifest(m, tool=None):
     else:
         out_results = {"per_input": _per_input(name, results)}
 
+    qc = m.get("qc")
+    if qc is not None:
+        from .qc_manifest import validate_qc  # qui: qc_manifest importa gli helper di questo modulo
+
+        qc = validate_qc(name, qc, norm_inputs, out_results)
+
     return {
         "tool": name, "version": version, "runner": m.get("runner", "generic"),
         **({"cli": cli} if cli else {}),
@@ -409,6 +415,7 @@ def validate_manifest(m, tool=None):
         "resources": resources, "results": out_results,
         "display": _display(name, m.get("display") or []),
         "digest": m.get("digest"),  # impronta del manifest grezzo approvato (la mette approveManifest)
+        **({"qc": qc} if qc is not None else {}),
     }
 
 

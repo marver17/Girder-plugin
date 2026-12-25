@@ -5,15 +5,18 @@ L'insieme ha le ACL di Girder (ADMIN il creatore, READ i valutatori), ma un caso
 READ *ora* sulle cartelle di tutti i suoi file. Un caso non leggibile non compare e non rivela sub/ses.
 """
 
+import csv
 import hashlib
+import io
 import json
 import logging
 import re
 import uuid
+from importlib.metadata import version
 
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
-from girder.api.rest import Resource
+from girder.api.rest import Resource, setContentDisposition, setResponseHeader
 from girder.constants import AccessType, SortDir, TokenScope
 from girder.exceptions import RestException, ValidationException
 from girder.models.file import File
@@ -21,9 +24,12 @@ from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.user import User
 
-from .cohort import _filters
+from .cohort import _cell, _filters
 from .models.qc import DiademaQcCase, DiademaQcOutcome, DiademaQcSet, new_set
 from .qc_sources import SOURCES
+from .rest import (
+    _RAW_LINK, _add_missing_lines, _can_write_derivatives, _ensure_text_item, _pipeline_folder,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +41,24 @@ MAX_NOTE = 1000
 MAX_STORED_MISSING = 1000  # il documento Mongo ha un limite; il totale resta in missingCount
 _MAX_EXTRA_REASONS = 20
 _REASON_ID = re.compile(r"[a-z0-9_]{1,32}")
+# mai la nota: resta solo nella revisione (no export, derivati, coorte, log, federazione)
+_COLUMNS = {
+    "participant_id": "BIDS subject label (sub-<label>).",
+    "session_id": "BIDS session label (ses-<label>); n/a without sessions.",
+    "case": "Number of the case in the review set, from 1.",
+    "rater": "Id of the rater (Girder user id, not a login or a name).",
+    "outcome": "Latest outcome of this rater on the case: pass, fail or review.",
+    "reasons": "Reason ids separated by ';'; n/a if none.",
+    "stale": "true if the case files changed after the outcome was recorded.",
+    "date": "Time of the outcome (ISO 8601, UTC).",
+    "case_id": "Id of the reviewed case.",
+}
+_SIDECAR = {
+    "Description": "QC outcomes of one BIDS Hive review set: the latest outcome of each rater on each case. "
+                   "The creator of the set was not blinded (could see all outcomes while the set was open). "
+                   "Raters are identified by id.",
+    **{name: {"Description": text} for name, text in _COLUMNS.items()},
+}
 
 
 def _reasons(extra):
@@ -98,6 +122,43 @@ def _latest(query):
 def _sees_all(qcset, user):
     # l'admin di sito ha ADMIN su ogni insieme: vede tutto anche a insieme aperto
     return qcset["status"] == "closed" or DiademaQcSet().hasAccess(qcset, user, AccessType.ADMIN)
+
+
+def _outcome_table(qcset, user, delimiter, logins=False):
+    """(testo, righe, casi esclusi): esiti correnti dei soli casi leggibili; a insieme aperto la cieca.
+    `logins` (solo CSV): login accanto al valutatore, vuoto se l'utente non lo puo' leggere."""
+    everything = list(DiademaQcCase().find({"setId": qcset["_id"]}, sort=[("order", 1)]))
+    cases = _readable(everything, user)[0]
+    query = {"setId": qcset["_id"]}
+    if not _sees_all(qcset, user):
+        query["userId"] = user["_id"]
+    latest = _latest(query)
+    files = _files(cases)
+    by_case = {}
+    for (case_id, uid), o in latest.items():
+        by_case.setdefault(case_id, []).append((uid, o))
+    names = {}
+    if logins:
+        names = {u["_id"]: u["login"] for u in User().findWithPermissions(
+            {"_id": {"$in": [uid for _, uid in latest]}}, user=user, level=AccessType.READ)}
+    header = list(_COLUMNS)
+    if logins:
+        header.insert(header.index("rater") + 1, "rater_login")
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=delimiter, lineterminator="\n")
+    writer.writerow(header)
+    rows = 0
+    for case in cases:
+        for uid, o in sorted(by_case.get(case["_id"], []), key=lambda pair: pair[0]):
+            row = [case["sub"], case["ses"] or "n/a", case["order"] + 1, uid, o["outcome"],
+                   ";".join(o["reasons"]) or "n/a",
+                   "true" if _view(o, files[case["_id"]])["stale"] else "false", o["created"].isoformat(),
+                   case["_id"]]
+            if logins:
+                row.insert(4, names.get(uid, ""))
+            writer.writerow([_cell(str(v)) for v in row])
+            rows += 1
+    return buffer.getvalue(), rows, len(everything) - len(cases)
 
 
 def _set_view(qcset):
@@ -281,6 +342,73 @@ class QcResource(Resource):
                                      *current)
         return _view(doc, current)
 
+    @access.user(scope=TokenScope.DATA_READ, cookie=True)
+    @autoDescribeRoute(
+        _set_param(Description("Downloads the outcomes as CSV (without notes). While the set is open only your "
+                               "own, unless you are its admin."), AccessType.READ)
+    )
+    def export(self, qcset):
+        text = _outcome_table(qcset, self.getCurrentUser(), ",", logins=True)[0]
+        setResponseHeader("Content-Type", "text/csv")
+        setContentDisposition(f"qc-{qcset['key']}.csv")
+        return lambda: iter([text.encode()])
+
+    @access.user(scope=TokenScope.DATA_WRITE)
+    @autoDescribeRoute(
+        _set_param(Description("Writes the outcomes of a closed set to <dataset>/derivatives/qc/. The folder inherits "
+                               "the permissions of derivatives/: whoever can read it sees subjects, sessions and "
+                               "outcomes."),
+                   AccessType.ADMIN)
+        .errorResponse("Open set, or cases from no or several datasets", 400)
+        .errorResponse("No write permission on derivatives, or some cases cannot be read", 403)
+        .errorResponse("The key was already used in derivatives/qc by another set", 409)
+    )
+    def derivatives(self, qcset):
+        user = self.getCurrentUser()
+        if qcset["status"] != "closed":
+            raise RestException("Close the review set first.", 400)
+        roots = DiademaQcCase().collection.distinct("rootId", {"setId": qcset["_id"]})
+        root = Folder().load(roots[0], force=True, exc=False) if len(roots) == 1 else None
+        if not root:
+            raise RestException("The cases of this set must belong to one existing dataset.", 400)
+        if not _can_write_derivatives(Folder(), root, "folder", "qc", user):
+            raise RestException("No write permission on the derivatives of this dataset.", 403)
+        text, rows, skipped = _outcome_table(qcset, user, "\t")
+        if skipped:  # un file parziale cancellerebbe righe gia' esportate
+            what, gone = ("case", "it no longer exists") if skipped == 1 else ("cases", "they no longer exist")
+            raise RestException(
+                f"You cannot read {skipped} {what} of this set, or {gone}: nothing was written.", 403)
+        folder = _pipeline_folder(root, "folder", "qc", user)
+        stem = f"qc-{qcset['key']}_outcomes"
+        # la key di un insieme cancellato si puo' riusare: le tabelle restano di chi le ha scritte
+        item = Item().findOne({"folderId": folder["_id"], "name": f"{stem}.json"})
+        old = next(Item().childFiles(item, limit=1), None) if item else None
+        if old:
+            with File().open(old) as f:
+                try:
+                    owner = json.loads(f.read())["setId"]
+                except (ValueError, KeyError, TypeError):
+                    owner = None
+            if owner != str(qcset["_id"]):
+                raise RestException(f"{stem}.json in derivatives/qc belongs to another review set.", 409)
+        elif Item().findOne({"folderId": folder["_id"], "name": f"{stem}.tsv"}):
+            # tabella senza sidecar (messa a mano o sidecar cancellato): di chi sia non si sa, non la si sovrascrive
+            raise RestException(f"{stem}.tsv in derivatives/qc has no sidecar: move or delete it first.", 409)
+        description = {"Name": "BIDS Hive QC", "BIDSVersion": "1.9.0", "DatasetType": "derivative",
+                       "GeneratedBy": [{"Name": "BIDS Hive QC", "Version": version("girder-bids-hive")}],
+                       "DatasetLinks": {"raw": _RAW_LINK}}  # come gli altri derivati del plugin
+        _ensure_text_item(folder, "dataset_description.json", json.dumps(description, indent=2) + "\n", user)
+        # le tabelle QC non hanno un nome BIDS: il validatore le deve ignorare
+        ignore = "qc-*_outcomes.*\n"
+        _ensure_text_item(folder, ".bidsignore", ignore, user, lambda old: _add_missing_lines(old, ignore))
+        # il sidecar (con setId) per primo: una scrittura interrotta resta attribuita a questo insieme
+        files = {f"{stem}.json": json.dumps({**_SIDECAR, "setId": str(qcset["_id"])}, indent=2) + "\n",
+                 f"{stem}.tsv": text}
+        for name, content in files.items():
+            _ensure_text_item(folder, name, content, user, lambda _old, new=content: new)
+        logger.info("[qc] set %s written to derivatives folder %s", qcset["_id"], folder["_id"])
+        return {"folderId": folder["_id"], "files": list(files), "rows": rows}
+
 
 def bind_routes(resource):
     DiademaQcSet(), DiademaQcCase(), DiademaQcOutcome()  # indici al load
@@ -294,3 +422,5 @@ def bind_routes(resource):
     resource.route("GET", ("qc", ":id", "cases"), qc.cases)
     resource.route("GET", ("qc", ":id", "case", ":caseId"), qc.case)
     resource.route("POST", ("qc", ":id", "case", ":caseId", "outcome"), qc.outcome)
+    resource.route("GET", ("qc", ":id", "export"), qc.export)
+    resource.route("POST", ("qc", ":id", "derivatives"), qc.derivatives)

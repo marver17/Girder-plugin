@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### QC review sets (v1)
+- **Added:** export of a set as CSV (`GET qc/:id/export`, one row per current outcome: participant_id, session_id,
+  case number, rater id and login, outcome, reasons, stale, date; never the note; own outcomes only while the set is
+  open, all for the creator) and, for the creator of a closed set, a BIDS derivative in `derivatives/qc/`
+  (`qc-<key>_outcomes.tsv` with its JSON sidecar, `dataset_description.json` created if missing, `.bidsignore`).
+  Nothing is written if the creator cannot read every case; tables of another set are never overwritten.
+- **Added:** optional `qc` block in tool manifests (`qc_manifest.py`, closed schema): unit, layers (base, overlay,
+  labels, surface; from outputs or inputs), report pattern, extra reasons. FreeSurfer, LST-AI and MRIQC declare it and
+  their manifest versions are raised (4, 2, 6): **Test and Approve them again**, after updating Girder first.
 - **Added:** generic human quality control. A review set is a list of cases (a base image plus overlays for one
   subject and session), created from a BIDS rule on a dataset (base suffix, overlays by suffix, pipeline, entities):
   missing or ambiguous overlays are listed, never guessed. Routes under `/bids_hive/qc` (create with `dryRun`, list,

@@ -105,10 +105,27 @@ export function toError(xhr) {
     };
 }
 
-/** Testo di un mancante o ambiguo della dryRun (`reason` dal server: missing | ambiguous). */
-export function reasonText(reason) {
-    if (reason === 'ambiguous') return 'More than one candidate: not guessed';
-    if (reason === 'missing') return 'No matching image';
+/**
+ * Testo di un mancante o ambiguo della dryRun: `m` = {ses, reason: missing | ambiguous, count} dal server,
+ * `ov` = l'overlay del form ({suffix, entity, pipeline}).
+ */
+export function reasonText({ ses, reason, count }, ov) {
+    const suffix = (ov?.suffix || '').trim();
+    const image = suffix ? `${suffix} image` : 'image';
+    const entity = (ov?.entity || '').trim().split('=').map((s) => s.trim()).join('-');
+    const pipeline = (ov?.pipeline || '').trim();
+    const what = `${entity ? ` (${entity})` : ''}${pipeline ? ` in derivatives/${pipeline}` : ''}`;
+    const where = ses ? 'in this session' : 'for this subject';
+    if (reason === 'ambiguous') {
+        return count > 1
+            ? `${count} ${image}s${what} match: add an entity to choose`
+            : `One ${image}${what}, but several base images ${where} could own it: add an entity to choose`;
+    }
+    if (reason === 'missing') {
+        return count
+            ? `No ${image}${what} with the run/acq of the base ${where}`
+            : `No ${image}${what} ${where}`;
+    }
     return String(reason || 'Unknown');
 }
 
@@ -124,8 +141,28 @@ export function overlayRowHtml(n) {
       </div>`;
 }
 
+/** Download del CSV: link diretto, autenticato dal cookie come l'export della coorte. */
+export function exportHref(apiRoot, setId) {
+    return `${apiRoot}/bids_hive/qc/${encodeURIComponent(setId)}/export`;
+}
+
+/** Conferma in pagina prima di scrivere: dove, quali file, chi li leggera'. */
+export function derivativesConfirmHtml(key) {
+    const stem = `qc-${key}_outcomes`;
+    return `${alertHtml('warning', `This writes to derivatives/qc of the dataset: ${stem}.tsv and ${stem}.json `
+        + '(replaced if present), plus dataset_description.json and .bidsignore if missing. '
+        + 'Whoever can read derivatives/ will see subject labels, sessions and outcomes.')}
+        <button type="button" class="btn btn-primary btn-sm g-qc-derivatives-yes">Write now</button>
+        <button type="button" class="btn btn-default btn-sm g-qc-derivatives-no">Cancel</button>`;
+}
+
+/** Testo del risultato della scrittura in derivatives/qc. */
+export function derivativesText({ files, rows }) {
+    return `Written to derivatives/qc: ${files.join(', ')} (${rows} ${rows === 1 ? 'outcome' : 'outcomes'}).`;
+}
+
 /** Riga di un insieme nella tabella. `row` = {set, cases, error}; `me` = id dell'utente. */
-export function setRowHtml({ set, cases, error }, me) {
+export function setRowHtml({ set, cases, error }, me, apiRoot) {
     const id = esc(set.id);
     const open = set.status === 'open';
     const status = `<span class="label ${open ? 'label-success' : 'label-default'}">${open ? 'Open' : 'Closed'}</span>`;
@@ -143,20 +180,21 @@ export function setRowHtml({ set, cases, error }, me) {
         <td class="text-right">${cases.length}</td>
         <td class="text-right">${esc(set.hidden ?? 0)}</td>
         <td class="text-right">${mine} / ${cases.length}</td>
-        <td>${action}${manage}</td></tr>`;
+        <td>${action}
+            <a class="btn btn-default btn-xs" href="${esc(exportHref(apiRoot, set.id))}" download>Export CSV</a>${manage}</td></tr>`;
 }
 
 /** Tabella degli insiemi (o messaggio se vuota). */
-export function setTableHtml(rows, me) {
+export function setTableHtml(rows, me, apiRoot) {
     if (!rows.length) {
         return '<p class="text-muted">No QC review sets yet. Create one from a BIDS rule below.</p>';
     }
     return `<div class="table-responsive"><table class="table table-condensed table-hover">
         <caption class="sr-only">QC review sets</caption>
         <thead><tr><th>Set</th><th>Status</th><th class="text-right">Cases</th>
-        <th class="text-right" title="Cases you cannot read">Not visible</th>
+        <th class="text-right" title="Cases you cannot read or that no longer exist">Not visible</th>
         <th class="text-right">My outcomes</th><th></th></tr></thead>
-        <tbody>${rows.map((r) => setRowHtml(r, me)).join('')}</tbody></table></div>`;
+        <tbody>${rows.map((r) => setRowHtml(r, me, apiRoot)).join('')}</tbody></table></div>`;
 }
 
 /** Esito della dryRun: conteggi e l'elenco dei mancanti o ambigui (al massimo `limit` righe). */
@@ -165,7 +203,7 @@ export function previewHtml(preview, overlays, limit = 200) {
     const shown = missing.slice(0, limit).map((m) => {
         const suffix = overlays[m.overlay]?.suffix ?? `overlay ${m.overlay + 1}`;
         return `<tr><td>${esc(m.sub)}</td><td>${esc(m.ses || '—')}</td><td>${esc(suffix)}</td>
-            <td>${esc(reasonText(m.reason))}</td></tr>`;
+            <td>${esc(reasonText(m, overlays[m.overlay]))}</td></tr>`;
     }).join('');
     const more = missing.length > limit ? `<p class="text-muted">…and ${missing.length - limit} more.</p>` : '';
     const table = missing.length ? `<div class="table-responsive">

@@ -7,7 +7,7 @@
 # non ha flag a due argomenti), --segment_only (non si sa quali file e CSV scriva: torna dopo `lst --help`
 # e un run vero).
 tool: lstai
-version: 1
+version: 2
 runner: generic
 cli: lst
 name: LST-AI
@@ -72,6 +72,13 @@ results:
         required: true
       - path: annotated_lesion_stats.csv
         name: space-FLAIR_desc-annotated_stats.tsv
+
+qc:                      # cosa si guarda nella revisione (QC): la FLAIR in ingresso con la maschera
+  unit: session
+  layers:
+    - {role: base, from: input, input: flair}
+    - {role: labels, from: output, name: space-FLAIR_label-lesion_mask.nii.gz, opacity: 0.6}
+  reasons: [missed_lesion, false_lesion]
 
 display:
   - widget: metrics

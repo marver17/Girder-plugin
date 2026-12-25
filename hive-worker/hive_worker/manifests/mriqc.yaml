@@ -2,7 +2,7 @@
 # l'approvazione dell'admin (vale per questo contenuto: ogni modifica va riapprovata); finche'
 # non e' approvato il worker esegue mriqc.py. Il comando resta qui, nell'immagine del worker.
 tool: mriqc
-version: 5
+version: 6
 runner: generic          # "python" = torna a hive_worker/mriqc.py
 cli: mriqc               # nome del comando per il ricercatore (client Python)
 name: MRIQC              # nei messaggi di progresso e di errore
@@ -68,6 +68,12 @@ results:
     # MRIQC 26: gli IQM sono {stem}+iqms.json e .parquet (il gruppo legge il parquet); .html -> radice (report)
     derivatives: ["**/{stem}.html", "**/{stem}*.json", "**/{stem}*.parquet"]
     metrics: "**/{stem}*.json"
+
+qc:                      # cosa si guarda nella revisione (QC): un caso per immagine, col report di MRIQC
+  unit: image
+  layers:
+    - {role: base, from: input}
+  report: "**/{stem}.html"
 
 display:
   - widget: metrics

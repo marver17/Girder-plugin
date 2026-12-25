@@ -70,7 +70,10 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Gestione del creatore: valutatori (login), Close set con conferma in pagina | fatto (v1) | `PUT qc/:id/raters`, `PUT qc/:id/close`; chiusura irreversibile; la lista attuale dei valutatori non è ancora restituita |
 | Pannello QC: pass / fail / review, motivi multipli (fail ne richiede uno), nota, Save (Ctrl+Invio) per nota e motivi, storico | fatto (v1) | `POST qc/:id/case/:caseId/outcome` con `revision` (409 se i file sono cambiati: Reload case che conserva la nota); insieme chiuso 400; cieca: il valutatore vede solo i propri esiti finché l'insieme è aperto, il creatore tutti |
 | Modalità rassegna `#nifti/review?set=&case=`: caso n di N, nomi file e convenzione radiologica visibili, esito bloccato finché gli strati obbligatori non sono caricati, flicker A/B (F) | fatto (v1) | Tasti 1/2/3 salvano senza avanzare, spazio successivo, Z precedente; niente altri file, soggetti, drag and drop né LUT; dati da una sorgente registrata da bids_hive nel registry (`registerReviewSource`) |
-| Rassegna: prefetch, superfici, report, export CSV e `derivatives/qc/`, insiemi da TSV e da batch, preset dal manifest, mosaico di triage | pianificato | Passi S2-S5 e V2 del QC v1 |
+| Export CSV di un insieme (link "Export CSV" per riga) | fatto (v1) | `GET qc/:id/export` col cookie; niente nota; a insieme aperto solo i propri esiti, il creatore tutti; colonna `rater_login` solo se leggibile |
+| Scrittura in `derivatives/qc/` (creatore, insieme chiuso) con conferma in pagina: destinazione, file, chi li leggerà | fatto (v1) | `POST qc/:id/derivatives`; 403 se il creatore non legge tutti i casi, 409 su tabelle di un altro insieme o senza sidecar |
+| Blocco `qc` nei manifest (unità, strati, report, motivi) | fatto (v1, solo server) | `qc_manifest.py`; non ancora usato per creare insiemi (S4) |
+| Rassegna: prefetch, superfici, report, insiemi da TSV e da batch col preset del manifest, mosaico di triage | pianificato | Passi S2, S4 e V2 del QC v1 |
 
 ## Etichette e LUT personalizzata
 

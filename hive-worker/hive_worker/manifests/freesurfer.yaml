@@ -7,7 +7,7 @@
 # Niente testo libero in argv: un'opzione nuova di recon-all va aggiunta qui e il manifest riapprovato.
 # Flag verificati sul sorgente di recon-all dell'immagine freesurfer/freesurfer:8.1.0 (build 20250718-f30dfed).
 tool: freesurfer
-version: 3
+version: 4
 runner: generic
 cli: recon-all
 name: FreeSurfer
@@ -84,6 +84,18 @@ results:
     max_mb: 2048         # oltre: solo stats e log; la cartella resta sul worker solo con keep_subject_dir
     require_summary: [-all, -autorecon3]   # senza statistiche dopo queste direttive il job va in errore
     summary: freesurfer_stats
+
+qc:                      # cosa si guarda nella revisione (QC): file della cartella del soggetto
+  unit: session
+  layers:
+    - {role: base, from: output, path: mri/T1.mgz}
+    - {role: overlay, from: output, path: mri/brainmask.mgz, optional: true, opacity: 0.4}   # skull_strip
+    - {role: labels, from: output, path: "mri/aparc+aseg.mgz", contour: true, opacity: 0.6}
+    - {role: surface, from: output, path: surf/lh.white, optional: true}
+    - {role: surface, from: output, path: surf/rh.white, optional: true}
+    - {role: surface, from: output, path: surf/lh.pial, optional: true}
+    - {role: surface, from: output, path: surf/rh.pial, optional: true}
+  reasons: [skull_strip, white_surface, pial_surface]
 
 display:
   - widget: metrics

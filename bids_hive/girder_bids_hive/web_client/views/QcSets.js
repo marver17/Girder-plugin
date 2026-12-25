@@ -7,10 +7,11 @@ import $ from 'jquery';
 import View from '@girder/core/views/View';
 import events from '@girder/core/events';
 import { getCurrentUser } from '@girder/core/auth';
+import { getApiRoot } from '@girder/core/rest';
 
 import * as api from './qcApi';
 import {
-    MAX_OVERLAYS, alertHtml, buildRule, overlayRowHtml, parseLogins, parseReasons, previewHtml, setTableHtml,
+    MAX_OVERLAYS, alertHtml, buildRule, derivativesConfirmHtml, derivativesText, overlayRowHtml, parseLogins, parseReasons, previewHtml, setTableHtml,
 } from './qcHtml';
 import { esc } from './html';
 
@@ -30,6 +31,9 @@ const QcSetsView = View.extend({
         'click .g-qc-close-ask':         '_onCloseAsk',
         'click .g-qc-close-no':          '_onCloseNo',
         'click .g-qc-close-yes':         '_onClose',
+        'click .g-qc-derivatives':       '_onDerivativesAsk',
+        'click .g-qc-derivatives-no':    '_onDerivativesNo',
+        'click .g-qc-derivatives-yes':   '_onDerivatives',
     },
 
     initialize() {
@@ -111,7 +115,7 @@ const QcSetsView = View.extend({
         ).then((rows) => {
             if (this._gone) return;
             this.rows = rows;
-            this.$('.g-qc-list').html(setTableHtml(rows, this.user.id));
+            this.$('.g-qc-list').html(setTableHtml(rows, this.user.id, getApiRoot()));
             this._renderManage();
         }).catch((err) => {
             if (!this._gone) this.$('.g-qc-list').html(alertHtml('danger', message(err)));
@@ -277,7 +281,9 @@ const QcSetsView = View.extend({
               </div>
               <button type="button" class="btn btn-default btn-sm g-qc-raters-save" data-id="${esc(set.id)}">Save raters</button>
               <button type="button" class="btn btn-danger btn-sm g-qc-close-ask" data-id="${esc(set.id)}">Close set…</button>
-              <div class="g-qc-close-box"></div>` : ''}
+              <div class="g-qc-close-box"></div>` : `
+              <button type="button" class="btn btn-default btn-sm g-qc-derivatives">Write to derivatives/qc</button>
+              <div class="g-qc-derivatives-box"></div>`}
             </div>
           </div>`);
     },
@@ -294,6 +300,29 @@ const QcSetsView = View.extend({
             .then((res) => {
                 if (this._gone) return;
                 this._banner('success', `Raters saved: ${res.raters.length}.`);
+            })
+            .catch((err) => { if (!this._gone) this._banner('danger', message(err)); })
+            .finally(() => $button.prop('disabled', false));
+    },
+
+    _onDerivativesAsk() {
+        const row = this.rows.find((r) => r.set.id === this.managing);
+        this.$('.g-qc-derivatives-box').html(derivativesConfirmHtml(row.set.key));
+        this.$('.g-qc-derivatives-yes').trigger('focus');
+    },
+
+    _onDerivativesNo() {
+        this.$('.g-qc-derivatives-box').empty();
+        this.$('.g-qc-derivatives').trigger('focus');
+    },
+
+    _onDerivatives() {
+        const $button = this.$('.g-qc-derivatives-yes').prop('disabled', true);
+        api.writeDerivatives(this.managing)
+            .then((res) => {
+                if (this._gone) return;
+                this.$('.g-qc-derivatives-box').empty();
+                this._banner('success', derivativesText(res));
             })
             .catch((err) => { if (!this._gone) this._banner('danger', message(err)); })
             .finally(() => $button.prop('disabled', false));

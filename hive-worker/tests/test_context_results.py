@@ -13,6 +13,7 @@ CONTRATTO
     chiamato DENTRO la finestra dell'heartbeat, prima del PUT SUCCESS. Cancellato: nessun PUT finale.
 """
 
+import os
 import pytest
 
 from conftest import ERROR, SUCCESS, JOB_TOKEN
@@ -252,3 +253,20 @@ def test_why_gives_the_http_status_but_never_the_response_text():
     e = girder_client.HttpError(400, "Assetstore sub-01_T1w.nii.gz", "http://x/derivative?name=sub-01", "POST")
     assert dw._why(e) == "HttpError 400"
     assert dw._why(OSError("sub-01")) == "OSError"
+
+
+@pytest.mark.parametrize("labels,name", [
+    ({}, "sub-001_toy-j1.log"),
+    ({"session_label": None}, "sub-001_toy-j1.log"),  # mai "ses-None"
+    ({"session_label": "01"}, "sub-001_ses-01_toy-j1.log"),
+])
+def test_nome_del_log_con_e_senza_sessione(tmp_path, monkeypatch, labels, name):
+    dw = _dw()
+    job = {"_id": "j1", "kwargs": {"participant_label": "001", **labels}}
+    ctx = dw.Context("http://girder.test/api/v1", job, JOB_TOKEN, str(tmp_path))
+    sent = []
+    monkeypatch.setattr(ctx, "upload_derivative", lambda path, datatype: sent.append(os.path.basename(path)))
+    with ctx.open_tool_log() as f:
+        f.write(b"x\n")
+    dw._upload_tool_log(ctx, "toy", job)
+    assert sent == [name]

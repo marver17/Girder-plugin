@@ -1,12 +1,20 @@
 """Helper BIDS usati dalle route (etichette, file e modalita' di una sessione).
 
-Lavorano con un GirderClient sul loopback (`rest._internal_api_url`).
+L'unita' di acquisizione (`is_unit`) lavora sui modelli Girder; le funzioni `bids_*` con un GirderClient
+sul loopback (`rest._internal_api_url`).
 """
 
 import logging
 import re
 
+from girder.models.folder import Folder
+
 logger = logging.getLogger(__name__)
+
+SESSION_FOLDER_NAME_RE = re.compile(r"^ses-([a-zA-Z0-9]+)$", re.IGNORECASE)
+SUBJECT_FOLDER_NAME_RE = re.compile(r"^sub-([a-zA-Z0-9]+)$", re.IGNORECASE)
+DATATYPES = ("anat", "func", "dwi", "fmap", "perf", "pet")
+SKIP_DIRS = ("derivatives", "sourcedata", "code")  # non fanno parte del dataset grezzo
 
 _BIDS_MODALITY_DATATYPE = {
     "t1w": "anat",
@@ -18,6 +26,61 @@ _BIDS_MODALITY_DATATYPE = {
     "dwi": "dwi",
     "asl": "perf",
 }
+
+
+def _in_skipped_dir(folder, max_levels=32):
+    """True se la cartella sta, a qualunque profondita', dentro una di SKIP_DIRS."""
+    for _ in range(max_levels):
+        if folder.get("parentCollection", "folder") != "folder":
+            return False
+        folder = Folder().load(folder["parentId"], force=True, exc=False)
+        if not folder:
+            return False
+        if folder.get("name") in SKIP_DIRS:
+            return True
+    return False
+
+
+def is_unit(folder):
+    """True se la cartella e' un'unita' di acquisizione: ses-*, oppure sub-* con cartelle di datatype
+    e nessuna ses-* (un soggetto misto non e' un'unita'). Mai dentro SKIP_DIRS."""
+    name = folder.get("name") or ""
+    session = SESSION_FOLDER_NAME_RE.match(name)
+    if not (session or SUBJECT_FOLDER_NAME_RE.match(name)) or _in_skipped_dir(folder):
+        return False
+    if session:
+        return True
+    children = [f["name"] for f in Folder().find(
+        {"parentId": folder["_id"], "parentCollection": "folder"}, fields=["name"])]
+    return (not any(SESSION_FOLDER_NAME_RE.match(c) for c in children)
+            and any(c in DATATYPES for c in children))
+
+
+def session_label(folder):
+    """Etichetta di sessione (senza 'ses-') della cartella, o None se non e' una ses-*."""
+    m = SESSION_FOLDER_NAME_RE.match(folder.get("name") or "")
+    return m.group(1) if m else None
+
+
+def ancestor_unit(folder_id, max_levels=8):
+    """L'unita' che contiene la cartella (lei compresa): il primo antenato ses-* o sub-*, se e' un'unita'."""
+    fid = folder_id
+    for _ in range(max_levels):
+        folder = Folder().load(fid, force=True, exc=False) if fid else None
+        if not folder:
+            return None
+        name = folder.get("name") or ""
+        if SESSION_FOLDER_NAME_RE.match(name) or SUBJECT_FOLDER_NAME_RE.match(name):
+            return folder if is_unit(folder) else None
+        if folder.get("parentCollection", "folder") != "folder":
+            return None
+        fid = folder.get("parentId")
+    return None
+
+
+def bids_prefix(pl, sl=None):
+    """Prefisso dei nomi BIDS: `sub-<pl>_` e, se c'e' una sessione, `ses-<sl>_`."""
+    return f"sub-{pl}_" + (f"ses-{sl}_" if sl else "")
 
 
 def get_nifti_file_from_item(gc, item_id):
@@ -108,9 +171,9 @@ def bids_resolve_session_label(gc, folder_id):
         if not fid:
             break
         doc = gc.get(f"folder/{fid}")
-        m = re.match(r"^ses[-_]([a-zA-Z0-9]+)$", doc.get("name", ""), re.IGNORECASE)
-        if m:
-            return m.group(1)
+        label = session_label(doc)
+        if label:
+            return label
         if doc.get("parentCollection", "folder") != "folder":
             break
         fid = str(doc.get("parentId", ""))
@@ -133,7 +196,7 @@ def bids_resolve_participant_label_from_folder(gc, folder_id, hint=None):
             if not fid:
                 break
             doc = gc.get(f"folder/{fid}")
-            m = re.match(r"^sub[-_]([a-zA-Z0-9]+)$", doc.get("name", ""), re.IGNORECASE)
+            m = SUBJECT_FOLDER_NAME_RE.match(doc.get("name", ""))
             if m:
                 return m.group(1)
             if doc.get("parentCollection", "folder") != "folder":

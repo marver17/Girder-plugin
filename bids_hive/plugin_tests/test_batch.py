@@ -47,32 +47,34 @@ def _make_dataset(owner, subjects=("sub-001", "sub-002"), sessions=("ses-01",),
 
     `with_nifti=False` produce sessioni vuote, che non devono comparire fra i
     target: una ses-XX senza dati non ha nulla su cui far girare una pipeline.
+    `sessions=()` produce un dataset senza sessioni: sub-XXX/anat/<sub>_T1w.nii.gz (con sidecar se `with_files`).
     `with_files=True` aggancia a ogni item un file NIfTI (link, nessun byte): MRIQC (consegna
     pull) costruisce gli input dai file, quindi un item senza file non e' un input valido.
     """
     root = Folder().createFolder(
         owner, "BIDSDataset", parentType="user", creator=owner, reuseExisting=True
     )
-    Item().createItem("dataset_description.json", owner, root)
+    Item().createItem("dataset_description.json", owner, root, reuseExisting=True)
 
     for sub in subjects:
         sub_folder = Folder().createFolder(
             root, sub, parentType="folder", creator=owner, reuseExisting=True
         )
-        for ses in sessions:
-            ses_folder = Folder().createFolder(
+        for ses in sessions or (None,):
+            unit = Folder().createFolder(
                 sub_folder, ses, parentType="folder", creator=owner, reuseExisting=True
-            )
+            ) if ses else sub_folder
             if with_nifti:
                 anat = Folder().createFolder(
-                    ses_folder, "anat", parentType="folder",
+                    unit, "anat", parentType="folder",
                     creator=owner, reuseExisting=True,
                 )
-                item = Item().createItem(f"{sub}_{ses}_T1w.nii.gz", owner, anat)
+                stem = "_".join(filter(None, (sub, ses, "T1w")))
+                item = Item().createItem(f"{stem}.nii.gz", owner, anat)
                 if with_files:
-                    File().createLinkFile(
-                        item["name"], item, "item", "http://example.invalid/x", owner
-                    )
+                    names = (item["name"],) if ses else (item["name"], f"{stem}.json")
+                    for name in names:
+                        File().createLinkFile(name, item, "item", "http://example.invalid/x", owner)
     return root
 
 

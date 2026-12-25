@@ -23,6 +23,10 @@ from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 from . import variants
+from .bids import SESSION_FOLDER_NAME_RE as _SESSION_FOLDER_NAME_RE
+from .bids import SUBJECT_FOLDER_NAME_RE as _SUBJECT_FOLDER_NAME_RE
+from .bids import SKIP_DIRS as _SKIP_DIRS
+from .bids import bids_prefix, session_label
 
 from .pull_jobs import HANDLER, PullJobs, reap_expired, release_job
 from .manifest import SESSION_MODES, param_value
@@ -165,10 +169,6 @@ def _validate_participant_label(label):
 # senza questo collegamento, avviare un tool su un item non si riflette mai sul
 # pannello sessione (e viceversa), lasciando i due punti di vista disallineati.
 
-_SESSION_FOLDER_NAME_RE = re.compile(r"^ses[-_][a-zA-Z0-9]+$", re.IGNORECASE)
-_SUBJECT_FOLDER_NAME_RE = re.compile(r"^sub[-_][a-zA-Z0-9]+$", re.IGNORECASE)
-
-
 def _find_ancestor_session_folder(start_folder_id, max_levels=8):
     """Risale da una cartella fino all'antenato 'ses-XX' più vicino, o None."""
     fid = start_folder_id
@@ -194,11 +194,15 @@ def _session_nifti_query(session_folder, extra=None):
     .nii/.nii.gz oppure campo `nifti` (scritto da nifti_viewer).
     """
     fids = [session_folder["_id"]]
+    skip = {"name": {"$nin": list(_SKIP_DIRS)}}
+    # un sub- senza sessioni diventato longitudinale non si porta dietro le ses-*
+    if _SUBJECT_FOLDER_NAME_RE.match(session_folder.get("name") or ""):
+        skip["name"]["$not"] = _SESSION_FOLDER_NAME_RE
     for fid in fids:  # la lista cresce durante l'iterazione: visita in ampiezza
         fids.extend(
             f["_id"]
             for f in Folder().find(
-                {"parentId": fid, "parentCollection": "folder"}, fields=["_id"]
+                {"parentId": fid, "parentCollection": "folder", **skip}, fields=["_id"]
             )
         )
     query = {
@@ -413,8 +417,6 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
 
     Ritorna una lista di dict ordinata per (subject_label, session_label).
     """
-    from .cohort import _SKIP_DIRS  # cohort importa rest: l'import in testa sarebbe circolare
-
     targets = []
 
     def _descend(folder, depth, trail):
@@ -727,6 +729,10 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
         inputs.sort(key=lambda i: i["item_id"])
 
     label = (p.get("participantLabel") or "").strip()
+    if _SUBJECT_FOLDER_NAME_RE.match(folder.get("name") or ""):  # senza sessioni l'unita' e' il soggetto stesso
+        if label and label != folder["name"][4:]:
+            raise RestException(f"participantLabel does not match the subject folder {folder['name']}", 400)
+        label = folder["name"][4:]
     cur = folder
     for _ in range(10):
         if label or cur.get("parentCollection") != "folder":
@@ -752,7 +758,7 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
         raise RestException("No sub-XX folder above the session: launch this session alone with "
                             "participantLabel, or put it inside a sub-XX folder", 400)
     pl = label
-    sl = re.sub(r"^ses[-_]", "", folder["name"], flags=re.IGNORECASE)
+    sl = session_label(folder)
     # figure del report (mosaici, anche del volto) solo se i derivati stanno nel dataset della sessione:
     # chi li legge vede gia' le immagini sorgente; altrove (radice esplicita o collection) no
     embed = _is_source_dataset(root, root_type, folder)
@@ -762,13 +768,13 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
         stem = _bids_stem(name, pl, sl, it["modality"])
         if stem and roles:  # percorso nel dataset, per SpatialReference/Sources (`bids:raw:`) dei derivati
             if embed and real_datatype:  # fuori dal dataset o senza cartella anat/ l'URI non si risolverebbe
-                it["source"] = f"sub-{pl}/ses-{sl}/{it['datatype']}/{name}"
+                it["source"] = "/".join(filter(None, (f"sub-{pl}", sl and f"ses-{sl}", it["datatype"], name)))
         elif stem:
             it["stem"] = stem
     kwargs = {
         "tool_id": tool_id,
         "participant_label": pl,
-        "session_label": sl,
+        **({"session_label": sl} if sl else {}),  # mai null: i worker gia' distribuiti scriverebbero ses-None
         "inputs": inputs,
         "timeout": timeout,
         "embed_report_figures": embed,
@@ -891,6 +897,8 @@ def _bids_stem(name, pl, sl, modality):
     stem = re.sub(r"\.nii(\.gz)?$", "", name or "", flags=re.IGNORECASE)
     ses = f"_ses-{re.escape(sl)}" if sl else ""
     pattern = rf"sub-{re.escape(pl)}{ses}(?:{_BIDS_ENTITY})*_{re.escape(modality)}"
+    if not sl and "_ses-" in stem:  # l'upload rifiuterebbe gli output dopo il calcolo
+        return None
     if modality == "bold" and "_task-" not in stem:  # BIDS: il bold vuole l'entita' task
         return None
     return stem if re.fullmatch(pattern, stem) else None
@@ -938,9 +946,11 @@ def _check_pull_root(user, folder, p, pipeline, force=False):
 
 
 def _session_parts(kwargs):
-    """Cartella della sessione dentro la pipeline: albero `sub-X_ses-Y`, altrimenti `sub-X/ses-Y`."""
-    pl, sl = kwargs["participant_label"], kwargs["session_label"]
-    return (f"sub-{pl}_ses-{sl}",) if kwargs.get("tree") else (f"sub-{pl}", f"ses-{sl}")
+    """Cartella dell'unita' dentro la pipeline: albero `sub-X[_ses-Y]`, altrimenti `sub-X[/ses-Y]`."""
+    pl, sl = kwargs["participant_label"], kwargs.get("session_label")
+    if kwargs.get("tree"):
+        return (bids_prefix(pl, sl)[:-1],)
+    return (f"sub-{pl}", f"ses-{sl}") if sl else (f"sub-{pl}",)
 
 
 def _legacy_results(folder, tool_id, named):
@@ -1397,7 +1407,7 @@ def _write_provenance(pipeline, owner, job, raw_version):
     record = variants.finish(job, raw_version)
     kwargs = variants.job_kwargs(job)
     pl, sl = kwargs.get("participant_label"), kwargs.get("session_label")
-    name = (f"sub-{pl}_ses-{sl}_" if pl and sl else "") + f"{job['tool']}-{job['_id']}_provenance.json"
+    name = (bids_prefix(pl, sl) if pl else "") + f"{job['tool']}-{job['_id']}_provenance.json"
     logs = _writable_folder(pipeline, ("logs",), owner)
     text = json.dumps(record, indent=2) + "\n"
     _ensure_text_item(logs, name, text, owner, lambda current: text)
@@ -1733,11 +1743,12 @@ class DiademaResource(Resource):
                 raise RestException("Invalid name or path", 400)
         elif path or not _DERIVATIVE_NAME_RE.fullmatch(name) or datatype not in _DERIVATIVE_DATATYPES:
             raise RestException("Invalid name or datatype", 400)
-        if not kwargs.get("participant_label") or not kwargs.get("session_label"):
-            raise RestException("sub/ses labels missing from the job", 409)
-        prefix = f"sub-{kwargs['participant_label']}_ses-{kwargs['session_label']}_"
-        if not tree and not name.startswith(prefix) \
-                and not (datatype == "logs" and _RUN_CONFIG_RE.fullmatch(name)):  # nomi BIDS: entita' sub/ses del job in testa
+        pl, sl = kwargs.get("participant_label"), kwargs.get("session_label")
+        if not pl:
+            raise RestException("Subject label missing from the job", 409)
+        prefix = bids_prefix(pl, sl)
+        if not tree and (not name.startswith(prefix) or (not sl and "_ses-" in name)) \
+                and not (datatype == "logs" and _RUN_CONFIG_RE.fullmatch(name)):  # nomi BIDS: entita' sub/ses del job in testa, mai una sessione estranea
             raise RestException(f"The derivative name must start with {prefix}", 400)
         size = _body_size()
         owner = User().load(job["userId"], force=True)
@@ -1748,12 +1759,11 @@ class DiademaResource(Resource):
 
         parent = _pipeline_folder(root, root_type, variants.pipeline_name(tool, kwargs), owner)
         variants.check_version(parent, toolVersion)  # prima di scrivere: mai due versioni nella stessa variante
-        if tree:  # convenzione SUBJECTS_DIR: derivatives/<tool>/sub-<pl>_ses-<sl>/<albero del soggetto>
+        if tree:  # convenzione SUBJECTS_DIR: derivatives/<tool>/sub-<pl>[_ses-<sl>]/<albero del soggetto>
             parts = (prefix[:-1], *subdirs)
         else:
             parts = {"report": (), "logs": ("logs",),
-                     "figures": (f"sub-{kwargs['participant_label']}", "figures")}.get(
-                datatype, (f"sub-{kwargs['participant_label']}", f"ses-{kwargs['session_label']}", datatype))
+                     "figures": (f"sub-{pl}", "figures")}.get(datatype, (*_session_parts(kwargs), datatype))
         parent = _writable_folder(parent, parts, owner)
         item = _store_body(parent, name, size, owner, job)
         variants.stamp(item, job, toolVersion)

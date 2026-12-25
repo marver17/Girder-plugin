@@ -531,3 +531,10 @@ def test_23_report_troppo_grande_resta_senza_figure(girder, run_worker, mq, monk
     run_worker("--max-tasks", "1")
     (report,) = [d["body"].decode() for d in girder.derivatives if d["name"] == "sub-001_ses-01_T1w.html"]
     assert "data:image" not in report and girder.final_statuses("j1") == [SUCCESS]
+
+
+@pytest.mark.parametrize("sl,expected", [(None, "sub-001_T1w"), ("01", "sub-001_ses-01_T1w")])
+def test_input_stem_scarta_una_sessione_estranea(sl, expected):
+    from hive_worker.mriqc import input_stem
+
+    assert input_stem({"modality": "T1w", "stem": "sub-001_ses-01_T1w"}, "001", sl) == expected

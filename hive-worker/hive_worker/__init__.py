@@ -305,7 +305,7 @@ class Context:
 
 
 def _upload_tool_log(ctx, tool, job):
-    """Log completo del tool tra i derivati (`derivatives/<tool>/logs/sub-<pl>_ses-<sl>_<tool>-<job>.log`,
+    """Log completo del tool tra i derivati (`derivatives/<tool>/logs/sub-<pl>_[ses-<sl>_]<tool>-<job>.log`,
     escluso da .bidsignore); un errore qui non cambia l'esito."""
     job_id = job["_id"]
     if not ctx.tool_log or not os.path.exists(ctx.tool_log) or ctx._cancelled:
@@ -319,10 +319,10 @@ def _upload_tool_log(ctx, tool, job):
             ctx.upload_target_file(dest, "logs")
             return
         kw = job.get("kwargs") or {}
-        pl, sl = str(kw.get("participant_label", "")), str(kw.get("session_label", ""))
-        if not (re.fullmatch(r"[A-Za-z0-9]+", pl) and re.fullmatch(r"[A-Za-z0-9]+", sl)):
+        pl, sl = str(kw.get("participant_label", "")), str(kw.get("session_label") or "")
+        if not (re.fullmatch(r"[A-Za-z0-9]+", pl) and re.fullmatch(r"[A-Za-z0-9]*", sl)):  # vuota: senza sessione
             raise ValueError("labels")
-        dest = os.path.join(ctx.tmpdir, f"sub-{pl}_ses-{sl}_{tool}-{job_id}.log")
+        dest = os.path.join(ctx.tmpdir, f"sub-{pl}_" + (f"ses-{sl}_" if sl else "") + f"{tool}-{job_id}.log")
         os.replace(ctx.tool_log, dest)
         ctx.tool_log = None
         ctx.upload_derivative(dest, "logs")

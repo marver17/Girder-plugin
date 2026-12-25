@@ -609,7 +609,7 @@ const DiademaPanel = {
 
     /** Controlla se una stringa nome corrisponde a una sessione BIDS (es. ses-01). */
     _isSessionFolderName(name) {
-        return /^ses[-_][a-zA-Z0-9]+$/i.test((name || '').trim());
+        return /^ses-[a-zA-Z0-9]+$/i.test((name || '').trim());
     },
 
     /** Controlla se un FolderModel corrisponde a una sessione BIDS. */

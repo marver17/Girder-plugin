@@ -95,6 +95,7 @@ def input_stem(it, pl, sl):
     prefix = f"sub-{pl}" + (f"_ses-{sl}" if sl else "")
     mod, stem = it["modality"], it.get("stem")
     if isinstance(stem, str) and re.fullmatch(rf"{prefix}(_[a-z]+-[A-Za-z0-9]+)*_{mod}", stem) \
+            and (sl or "_ses-" not in stem) \
             and (mod != "bold" or "_task-" in stem):  # BIDS: il bold vuole l'entita' task
         return stem
     return f"{prefix}_task-rest_{mod}" if mod == "bold" else f"{prefix}_{mod}"

@@ -28,6 +28,8 @@ from girder.models.item import Item
 from girder.models.setting import Setting
 from girder.models.user import User
 
+from .bids import DATATYPES
+from .bids import SKIP_DIRS as _SKIP_DIRS
 from .manifest import SESSION_MODES
 from .models.cohort import DiademaCohort
 from .rest import (
@@ -41,8 +43,6 @@ from .variants import NAME_RE
 MAX_IMAGES = 20000
 _MAX_TSV_BYTES = 1024 * 1024
 _MAX_DEPTH = 8
-_SKIP_DIRS = ("derivatives", "sourcedata", "code")
-_DATATYPES = ("anat", "func", "dwi", "fmap", "perf", "pet")
 _SUFFIXES = frozenset((
     "T1w", "T2w", "FLAIR", "T2star", "PDw", "T1map", "T2map", "UNIT1", "angio", "bold", "sbref", "dwi",
     "asl", "m0scan", "epi", "magnitude", "magnitude1", "magnitude2", "phasediff", "phase1", "phase2",
@@ -120,7 +120,7 @@ def _start_context(folder, user):
             ctx["session"] = ctx["session"] or cur
         elif _SUBJECT_FOLDER_NAME_RE.match(name):
             ctx["sub"] = ctx["sub"] or name
-        elif name in _DATATYPES:
+        elif name in DATATYPES:
             ctx["datatype"] = ctx["datatype"] or name
         if _is_dataset_root(cur):
             ctx["root"] = cur
@@ -155,7 +155,7 @@ def _walk(user, root):
                 ctx["sub"] = name
             elif _SESSION_FOLDER_NAME_RE.match(name):
                 ctx["session"] = folder
-            elif name in _DATATYPES:
+            elif name in DATATYPES:
                 ctx["datatype"] = name
             contexts[folder["_id"]] = ctx
             found.append(folder["_id"])

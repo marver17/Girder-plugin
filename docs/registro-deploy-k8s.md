@@ -121,3 +121,10 @@ istruzioni stabili in `deploy/k8s/README.md`.
   ma ogni rotazione riavviava tutti i pod.
 - Modifica: copiate in `overlays/minikube/users.env` (ignorato da git, permessi 600). Restano anche in `.env` finché
   non si concorda un riavvio: toglierle da lì cambia il Secret e riavvia i pod.
+
+### B8. Password Keycloak di `researcher1` non accettata dal browser
+- Sintomo: la pagina di Keycloak rispondeva "Invalid username or password" con la password di `users.env`; utente
+  abilitato, email verificata, nessuna azione richiesta.
+- Causa probabile: la password impostata in Keycloak non coincideva più con quella salvata nel file (non verificata).
+- Soluzione: `kcadm.sh set-password` con il valore letto da `users.env` su stdin dentro il pod (mai sulla riga di
+  comando dell'host), poi prova con il token endpoint del realm (200).

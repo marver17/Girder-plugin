@@ -6,6 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### BIDS datasets without sessions (groundwork)
+- **Breaking:** folders named `sub_...` or `ses_...` are no longer recognised as subjects and sessions: only the
+  hyphen, as in BIDS (`sub-...`, `ses-...`).
+- **Changed:** NIfTI files under `derivatives/`, `sourcedata/` and `code/` inside a session are no longer tool inputs.
+- **Internal, not visible yet:** jobs, derivatives and logs can be handled without a session (`sub-<label>/<datatype>/`,
+  no `ses-` in the names). Launching a tool on a subject without sessions is still refused.
+
 ### Participant label, permissions and batch
 - **Breaking:** a session with no `sub-XX` folder above it no longer defaults to participant `001`: without
   `participantLabel` the launch is a 400 "No sub-XX folder above the session: launch this session alone with

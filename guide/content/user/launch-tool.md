@@ -13,6 +13,11 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
 
 1. Open the session folder (`ses-XX`). The **BIDS Hive** panel is at the top. Click its title to open it if it is
    collapsed.
+
+    Folder names follow BIDS: `sub-<label>` and `ses-<label>` with a hyphen. Folders named `sub_01` or `ses_01` are
+    not recognised as subjects or sessions, so they get no panel and a batch skips them. NIfTI files inside
+    `sourcedata/`, `derivatives/` and `code/` are never tool inputs.
+
 2. Select the tool with its radio button (**MRI QC**, **FreeSurfer**, **LST-AI**).
 3. Click **Advanced** to show the parameters. Each parameter comes from the approved manifest, so the names and limits
    are the ones of the command line ([Tools](../tools/mriqc.md)). The **Variant name** field is optional

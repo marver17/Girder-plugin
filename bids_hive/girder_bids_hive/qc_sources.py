@@ -18,6 +18,7 @@ from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 from . import cohort, variants
+from .bids import bids_prefix
 from .models.batch import DISPATCH_SKIPPED, DiademaBatch
 from .rest import _SESSION_FOLDER_NAME_RE, _derivatives_root, _is_foreign_job, _manifest, _session_parts
 
@@ -265,7 +266,7 @@ def from_batch(user, batch_id):
                     found = [Item().load(i["item_id"], force=True, exc=False) for i in group
                              if "input" not in spec or i.get("role") == spec["input"]]
                 else:
-                    found = _output_items(job, folder, kwargs, tool, spec, f"sub-{pl}_ses-{sl}_")
+                    found = _output_items(job, folder, kwargs, tool, spec, bids_prefix(pl, sl))
                 found = _usable(found, user)
                 optional = spec.get("optional", False)
                 if len(found) != 1:  # mai indovinare

@@ -167,7 +167,7 @@ function _tryMountBatchPanel(folderId, cfg) {
     return restRequest({ method: 'GET', url: `folder/${folderId}` })
         .then(folder => {
             const name = folder.name || '';
-            const isSubject = /^sub[-_][a-zA-Z0-9]+$/i.test(name);
+            const isSubject = /^sub-[a-zA-Z0-9]+$/i.test(name);
             if (isSubject) {
                 level = 'subject';
                 return { folder, mount: modeFor(cfg, level) !== 'hidden' };
@@ -233,7 +233,7 @@ function _findSessionAncestor(folderId, levels = 3) {
                 if (remaining <= 0
                     || folder.parentCollection !== 'folder'
                     || !folder.parentId
-                    || /^sub[-_][a-zA-Z0-9]+$/i.test(name)) {
+                    || /^sub-[a-zA-Z0-9]+$/i.test(name)) {
                     return { sessionId: null, sessionName: null };
                 }
                 return checkFolder(folder.parentId, remaining - 1);

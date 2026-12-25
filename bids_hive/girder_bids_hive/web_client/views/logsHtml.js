@@ -6,7 +6,7 @@ import { esc } from './html.js';
 
 /** Id della cartella ses- piu' vicina in un `rootpath` (dalla radice in giu'), o null. */
 export function sessionOfPath(path) {
-    const hit = path.filter((p) => p.type === 'folder' && /^ses[-_][a-zA-Z0-9]+$/i.test(p.object.name)).pop();
+    const hit = path.filter((p) => p.type === 'folder' && /^ses-[a-zA-Z0-9]+$/i.test(p.object.name)).pop();
     return hit ? hit.object._id : null;
 }
 

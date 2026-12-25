@@ -208,7 +208,7 @@ merge into the existing one, at its source. `components/traefik/tlsstore.example
 |---|---|
 | Researcher machines, remote workers | the names → public address, in the institute DNS or `/etc/hosts` |
 | Pods | `hostAliases` in the overlay: `girder` and `keycloak` names → ClusterIP of `kube-system/rke2-traefik`. Kept inside the namespace and keeps the pod as source address, without touching CoreDNS or going out through the load balancer. Redo it if that Service is recreated |
-| KEDA operator | same `hostAliases`, patched on `deploy/keda-operator` in `keda` (again after every `helm upgrade`). A CoreDNS `rewrite` to `rke2-traefik.kube-system.svc.cluster.local`, set in the `rke2-coredns` `HelmChartConfig`, replaces both |
+| KEDA operator | same `hostAliases`, as the chart value `hostAliases` in your KEDA values file (kept across `helm upgrade`). A CoreDNS `rewrite` to `rke2-traefik.kube-system.svc.cluster.local`, set in the `rke2-coredns` `HelmChartConfig`, replaces both |
 | Nodes (kubelet pulling from Harbor) | `/etc/hosts`: `<private address of the load balancer> harbor.neurogirder.internal`, and the node CIDR in `HARBOR_ALLOW` |
 
 **Harbor CA on the nodes** (RKE2 manages containerd: do not edit `certs.d`). On every node that pulls, copy `ca.crt`
@@ -371,6 +371,7 @@ host (OOM). For this reason the component ships paused.
        extraVolumes: [{name: internal-ca, configMap: {name: internal-ca}}]
        extraVolumeMounts: [{name: internal-ca, mountPath: /custom/ca/internal, readOnly: true}]
    certificates: {operator: {caDirs: [/custom/ca/internal]}}   # KEDA salta le sottocartelle di /custom/ca
+   # RKE2 (no dnsmasq): hostAliases: [{ip: <ClusterIP of rke2-traefik>, hostnames: [girder.neurogirder.internal]}]
    EOF
    helm repo add kedacore https://kedacore.github.io/charts
    helm --kube-context <ctx> install keda kedacore/keda --version 2.21.2 -n keda -f keda-values.yaml

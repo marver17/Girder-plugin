@@ -253,3 +253,36 @@ istruzioni stabili in `deploy/k8s/README.md`.
   poi `minikube delete -p neurogirder` (container, volume Docker, contesto kubectl).
 - Restano: il disco `neurogirder-k8s` vuoto (marcatore e `lost+found`), `overlays/minikube/` (i segreti, git-ignorati),
   le righe `*.neurogirder.internal` in `/etc/hosts` della macchina di sviluppo. Disco di sistema: 35 GB liberi.
+
+## H. Deploy sul cluster RKE2 (OpenStack)
+
+Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer, `<CIDR_POD>`, `<CIDR_NODI>`,
+`<ClusterIP_Traefik>`; overlay `overlays/<rke2>/` (git-ignorato). Contesto del kubeconfig del cluster, sempre esplicito.
+
+### H1. Verifica
+- 8 nodi Ready (3 control plane, 5 worker), RKE2 1.36; nessun namespace `neurogirder`, `harbor`, `keda`, nessun PV.
+- `rke2-traefik` e' un NodePort con `externalTrafficPolicy: Cluster`, senza PROXY protocol.
+
+### H2. Overlay e segreti (solo locale)
+- Middleware `allowlist`: `<CIDR_POD>` e `<CIDR_NODI>`. La restrizione vera e' `allowed_cidrs` sul load balancer
+  (configurata dall'utente): Traefik non vede l'indirizzo del client.
+- `gen-secrets.sh <rke2> <FIP>` senza `REGISTRY_*` (niente `registry.json` per ora).
+
+### H3. KEDA 2.21.2 (chart dal tgz locale)
+- `kubectl create namespace keda`; `kubectl -n keda create configmap internal-ca --from-file=ca.crt=...`;
+  `helm install keda <tgz> -n keda -f overlays/<rke2>/keda-values.yaml --wait`.
+- Circa 4,5 minuti; un riavvio per pod in attesa del Secret dei certificati, poi tutto Ready, APIService disponibile.
+- Deviazioni: immagini da `ghcr.io` (Harbor non le contiene ancora); `hostAliases` come valore del chart invece che
+  con una patch. ScaledJob non applicato.
+
+### H4. Harbor 1.20.0
+- `HARBOR_ALLOW=<CIDR_POD>,<CIDR_NODI> HARBOR_CHART=<tgz> components/harbor/install.sh <contesto> <rke2> --traefik`
+  (crea namespace `harbor`, Secret `tls`, due NetworkPolicy, Middleware `allowlist`, release `harbor`).
+- Circa 4 minuti; `jobservice` riavviato 4 volte finche' `core` non era pronto. PVC Cinder `Retain` legati:
+  registry 100Gi, database 2Gi, redis 1Gi, jobservice 1Gi (primo aggancio di redis riuscito dopo alcuni tentativi).
+- Dalla macchina di sviluppo: `/api/v2.0/ping` 200 con la CA interna verificata, `/v2/` 401, porta 80 404.
+- Non verificato: rifiuto da un indirizzo non ammesso; pull dai nodi.
+
+### H5. Da fare (utente)
+- `/etc/hosts` e CA di Docker sulla macchina di build; sui nodi `overlays/<rke2>/nodes-harbor.yaml` (playbook).
+- `readTimeout` di Traefik (60 s) e timeout del load balancer (50 s) da alzare prima del push delle immagini grandi.

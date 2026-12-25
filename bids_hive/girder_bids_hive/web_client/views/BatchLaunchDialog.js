@@ -228,7 +228,7 @@ const BatchLaunchDialog = View.extend({
               </div>`}
             </form>
             <div class="well well-sm" style="margin-top:12px;font-size:12px;">
-              <b>Summary:</b> ${this.selected.size} session${this.selected.size === 1 ? '' : 's'}
+              <b>Summary:</b> ${this.selected.size} session${this.selected.size === 1 ? '' : 's'} or subject${this.selected.size === 1 ? '' : 's'}
               · tool <b>${esc(this.tool.label)}</b>
               <ul style="max-height:110px;overflow-y:auto;margin:6px 0 0;padding-left:18px;">
                 ${selectedList}

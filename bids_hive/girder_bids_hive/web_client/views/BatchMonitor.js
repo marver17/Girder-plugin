@@ -158,7 +158,7 @@ const BatchMonitor = View.extend({
             </div>
 
             ${d.notAccessible ? `<p class="text-muted" style="font-size:11px;margin-bottom:8px;">
-              ${Number(d.notAccessible)} session(s) not shown: not accessible.</p>` : ''}
+              ${Number(d.notAccessible)} session(s) or subject(s) not shown: not accessible.</p>` : ''}
 
             <table class="table table-condensed" style="font-size:12px;margin-bottom:0;">
               <thead><tr>

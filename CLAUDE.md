@@ -151,9 +151,11 @@ service names (they appear in registered worker URLs). `/diadema_pipeline` is st
 
 ## BIDS Hive (DIADEMA tools): how a job actually flows
 
-`bids_hive` is the only non-trivial plugin. Runs are launched only at
-**session level** (`/session/:folderId/run/:toolId`, which fans out over the NIfTI items of a BIDS
-session); there are no item-level run/cancel/reset routes. Workers still write per-item status via
+`bids_hive` is the only non-trivial plugin. Runs are launched on an **acquisition unit**: a BIDS session
+(`ses-*`), or a subject (`sub-*`) with datatype folders and no sessions (`bids.is_unit`). A mixed subject is not a
+unit: its sessions run, its direct data folders are reported by the batch and not processed. The route is
+`/session/:folderId/run/:toolId` for both (it fans out over the NIfTI items of the unit); there are no item-level
+run/cancel/reset routes. Workers still write per-item status via
 `PUT /:id/processing/:toolId`. Status is mirrored between item and session by
 `_propagate_item_status_to_session` / `_propagate_session_status_to_items` in
 [rest.py](bids_hive/girder_bids_hive/rest.py); a change to one path usually needs the

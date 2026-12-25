@@ -115,11 +115,11 @@ A batch runs one session job per session. Choose a dataset or a subject as the t
 1. Open the dataset folder (or the subject folder). The **BIDS Hive – batch analysis** panel lists each tool with its
    counts, for example *MRI QC 1 completed · 0 running · 2 to do · 1 failed (of 4)*.
 2. Click **Run in batch…** on the row of the tool. The dialog title is *Run MRI QC in batch*.
-3. Step **1. Sessions or subjects**: tick the sessions. Shift-click selects a range. Use the filter *Filter by subject or session…*
-   or tick *hide completed*. The footer shows *N session selected*. Click **Next ›**.
-4. Step **2. Parameters**: set the parameters. They apply to every selected session. Click **‹ Back** to change the
+3. Step **1. Sessions or subjects**: tick the sessions (or subjects without sessions). Shift-click selects a range. Use the filter *Filter by subject or session…*
+   or tick *hide completed*. The footer shows *N sessions or subjects selected*. Click **Next ›**.
+4. Step **2. Parameters**: set the parameters. They apply to every selected session or subject. Click **‹ Back** to change the
    sessions.
-5. Click **Run (N)**, where N is the number of selected sessions. The browser shows a confirmation window with the plan.
+5. Click **Run (N)**, where N is the number of selected sessions or subjects. The browser shows a confirmation window with the plan.
    Read it. Click **OK** to start the jobs, or **Cancel** to stop.
 
 **Web, from Cohort:** open **Cohort**, select the sessions and click **Review launch…**. It opens the same dialog.

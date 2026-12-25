@@ -422,13 +422,13 @@ const CohortView = View.extend({
             get('bids_hive/batch/targets', { folderId: rootId, toolId: tool.id }).done((batch) => {
                 if (stale()) return;
                 const targets = batch.targets.filter((t) => sessions.has(t.folder_id));
-                if (!targets.length) return say('You cannot run tools on any session of this cohort.');
+                if (!targets.length) return say('You cannot run tools on any session or subject of this cohort.');
                 // le sessioni con un job attivo non si lanciano: fuori dal conteggio e dal limite
                 const free = targets.filter((t) => !isPending(t.status)).length;
                 if (free > batch.max_targets) {
-                    return say(`${free} sessions: at most ${batch.max_targets} per batch. Narrow the filters.`);
+                    return say(`${free} sessions or subjects: at most ${batch.max_targets} per batch. Narrow the filters.`);
                 }
-                info(`${free} of ${sessions.size} sessions can be launched `
+                info(`${free} of ${sessions.size} sessions or subjects can be launched `
                     + `(limit ${batch.max_targets} per batch). ${notes}`);
                 $button.prop('disabled', false);
                 this._openDialog(tool, rootId, targets, batch.warnings);

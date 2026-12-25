@@ -26,7 +26,7 @@ Kubernetes vero, non su minikube.
 1. **`--mem-gb` decimale** [L]: il 90% del limite (14.4 a 16Gi, 9.9 a 11Gi) veniva rifiutato da MRIQC. Corretto in
    `hive_worker/runner.py` (`_within_limits`: GB interi per difetto); va ricostruita l'immagine. Un valore
    frazionario scelto a mano resta rifiutato da MRIQC.
-2. **Memoria** [L]: lo ScaledJob chiede 6Gi, il picco misurato di MRIQC T1w è 9,7 GiB: request = limit 12Gi.
+2. **Memoria** [L]: lo ScaledJob chiede 6Gi, il picco misurato di MRIQC T1w è 9,7 GiB: request = limit 16Gi (a 11Gi un T1w di ds004199 a 0,8 mm e' andato in OOM, passo 7).
 3. **Manifest** [L]: per il namespace `neurogirder` mancano `imagePullSecrets`, CA interna e `REQUESTS_CA_BUNDLE`,
    `enableServiceLinks: false`, uscita verso ingress-nginx:443; `ipBlock` segnaposto. Fare un componente
    `deploy/k8s/components/mriqc-keda/` con `maxReplicaCount: 4` e `rollout.strategy: gradual`.
@@ -43,8 +43,8 @@ Kubernetes vero, non su minikube.
 
 ## Collo di bottiglia [D]
 La RAM dei nodi, non Girder. Misurato: MRIQC T1w con `nprocs=1` impiega 11 min e ha picco 9,7 GiB (circa 5,4 job/h
-per pod). Con pod da 2 CPU e 12Gi (request = limit; ma un T1w di ds004199 e' andato in OOM a 11Gi: prevedere 14-16Gi) un nodo da 64 GiB e 16 CPU ne regge 4 (48Gi, 8 CPU), circa
-22 job/h se il tempo resta 11 min (con 2 CPU forse meno: da misurare). 190 T1w con 4 pod: circa 9 h. Girder (1 replica, 2 CPU/2 GiB) va misurato con alberi FreeSurfer o
+per pod). Con pod da 2 CPU e 16Gi (request = limit; a 11Gi un T1w di ds004199 e' andato in OOM) un nodo da 64 GiB e 16 CPU ne regge 3 (l'allocatable e' sotto 64), circa
+16 job/h se il tempo resta 11 min (con 2 CPU forse meno: da misurare). 190 T1w con 4 pod su due nodi: circa 9 h. Girder (1 replica, 2 CPU/2 GiB) va misurato con alberi FreeSurfer o
 molti pod. `_MAX_BATCH_TARGETS = 200` limita la richiesta, non il throughput.
 
 ## Piano C5 sul cluster vero
@@ -52,7 +52,7 @@ molti pod. `_MAX_BATCH_TARGETS = 200` limita la richiesta, non il throughput.
 2. KEDA con Helm (`kedacore/keda`, namespace `keda`), versione fissata e compatibile con Kubernetes (matrice da
    controllare), immagini in Harbor, CA in `/custom/ca`, IP di KEDA ammesso dall'Ingress.
 3. Worker pull `mriqc` registrato, push disattivato, un pod a mano, Test e Approve.
-4. ScaledJob: request = limit 2 CPU e 12Gi (4 pod = 8 CPU e 48Gi: un nodo da 64 GiB e 16 CPU, o piu' nodi; verificare
+4. ScaledJob: request = limit 2 CPU e 16Gi (4 pod = 8 CPU e 64Gi: almeno due nodi da 64 GiB; verificare
    l'allocatable prima del giro a 4), pre-pull sui nodi.
 5. Stessi 20 soggetti e parametri, `maxReplicaCount` 1 → 2 → 4 cambiato solo a coda vuota; a ogni giro variante
    nuova o `force` (controllare con `dryRun`). Attesi circa 220, 110, 55 min.

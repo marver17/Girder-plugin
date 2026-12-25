@@ -51,8 +51,8 @@ spec:
               # shortcut: root scrivibile come nel worker push; renderla read-only dopo averlo provato
               readOnlyRootFilesystem: false
             resources:  # request = limit: picco misurato su un T1w 9,7 GiB; 4 pod in un nodo da 16 CPU / 64 GiB
-              requests: {cpu: "2", memory: 12Gi, ephemeral-storage: 5Gi}
-              limits: {cpu: "2", memory: 12Gi, ephemeral-storage: 15Gi}
+              requests: {cpu: "2", memory: 16Gi, ephemeral-storage: 5Gi}
+              limits: {cpu: "2", memory: 16Gi, ephemeral-storage: 15Gi}
             volumeMounts:
               - {name: ca, mountPath: /ca, readOnly: true}
               - {name: tmp, mountPath: /tmp}

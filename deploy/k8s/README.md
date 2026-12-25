@@ -251,7 +251,7 @@ FreeSurfer also needs the licence Secret (see the manifest). Pull workers outsid
 ### MRIQC with KEDA (pull)
 
 `components/mriqc-keda` replaces the push worker on a real cluster: a KEDA `ScaledJob` starts one pod per queued
-MRIQC job (up to 4; 2 CPU and 12Gi each, request = limit), zero pods when the queue is empty. It is enabled in no
+MRIQC job (up to 4; 2 CPU and 16Gi each, request = limit: 4 pods need 64Gi free, so two nodes of 64 GiB or a lower `maxReplicaCount`), zero pods when the queue is empty. It is enabled in no
 overlay and **has not been run on any cluster** (render only).
 
 **Approve the `mriqc` and `mriqc-group` manifests (one pod by hand, Test, Approve) BEFORE activating the ScaledJob.** A tool without
@@ -316,7 +316,7 @@ host (OOM). For this reason the component ships paused.
        - {op: replace, path: /metadata/annotations/autoscaling.keda.sh~1paused, value: "false"}
    ```
 
-With 2 CPU the default is `nprocs=2`: the 12Gi limit was measured only with `nprocs=1` (peak 9.7 GiB), so watch the
+With 2 CPU the default is `nprocs=2`: a T1w of ds004199 at 0.8 mm was OOM-killed at 11Gi even with `nprocs=1` (`synthstrip` 10.8 GiB), hence 16Gi, so watch the
 peak in the first run or launch with `nprocs=1`. After an image update that changes the manifest, pause again (remove the patch) and repeat 7 and 8. The trigger uses
 the worker secret, which also allows claiming jobs. Measurements to run:
 [`docs/valutazione-keda.md`](../../docs/valutazione-keda.md).

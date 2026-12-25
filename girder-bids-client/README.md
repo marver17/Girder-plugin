@@ -21,8 +21,11 @@ run.wait()                                     # JobFailed se error/cancelled; w
 run.results()["modalities"]["T1w"]             # metriche
 run.download("./out")                          # sub-01/ses-01/... e i report alla radice
 
-batch = h.mriqc.run(ds)                        # soggetto o dataset: un job per sessione
+batch = h.mriqc.run(ds)                        # soggetto o dataset: un job per sessione (o soggetto senza sessioni)
 batch.wait(); batch.runs; batch.skipped
+
+for u in ds.units():                           # sessioni, e soggetti senza ses- (u.label is None)
+    h.mriqc.run(u)                             # un job (Run) per unita'
 
 h.datasets(name="study")                       # dataset indicizzati
 v = h.validate(ds).wait()                      # bids-validator
@@ -290,7 +293,9 @@ Limiti:
 
 - i job di vecchie run Celery che non registrano la sessione non si
   riagganciano con `h.job` (usare `ses.run_of`);
-- il server esegue i tool solo su cartelle `ses-XX`: un dataset senza sessioni non e' lanciabile;
+- i tool di sessione girano sulle cartelle `ses-XX` e sui soggetti `sub-XX` senza sessioni (con `anat/`, `func/`,
+  ...): `ds.units()` e `subject.units()` le elencano (`sessions()` elenca solo le `ses-`). `h.<tool>.run(soggetto)`
+  e' sempre un `Batch`, anche di un elemento. Un soggetto con sia `ses-` sia cartelle di dati lancia solo le `ses-`;
 - i tool di livello dataset accettano solo `timeout`; `h.validate` non accetta parametri (la route di
   `bids_import` usa il timeout del manifest);
 - `run.cancel()` e `batch.cancel()` usano route che annullano il job *corrente* della sessione, che puo'

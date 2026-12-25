@@ -4,8 +4,9 @@ from pathlib import Path
 
 from .errors import GirderBidsError, NotFound, PermissionDenied, translate
 
-# come _SUBJECT_FOLDER_NAME_RE di bids_hive/rest.py
-_SUBJECT = re.compile(r"sub[-_][A-Za-z0-9]+", re.IGNORECASE)
+# come SUBJECT_FOLDER_NAME_RE e SESSION_FOLDER_NAME_RE di bids_hive/bids.py
+_SUBJECT = re.compile(r"sub-[A-Za-z0-9]+", re.IGNORECASE)
+_SESSION = re.compile(r"ses-[A-Za-z0-9]+", re.IGNORECASE)
 _WINDOWS_RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.IGNORECASE)
 
 
@@ -67,23 +68,27 @@ def pick_pipeline(gc, root_id, root_type, tool, variant=None):
 
 def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, written=None, tree_job=None,
                       keep=None):
-    """`<root>/derivatives/<tool>/` in `dest`. Con `sub`/`ses` (nomi delle cartelle) solo quella sessione:
+    """`<root>/derivatives/<tool>/` in `dest`. Con `sub`/`ses` (nomi delle cartelle) solo quella sessione (solo
+    `sub`: il soggetto senza sessioni, senza cio' che e' di una ses-):
     il suo sottoalbero piu' i file di radice e di logs/ col suo prefisso (i report HTML di MRIQC).
-    `tree_job` (tool che caricano una cartella per soggetto): sottoalbero `sub-X_ses-Y/` e solo il log di quel job.
+    `tree_job` (tool che caricano una cartella per soggetto): sottoalbero `sub-X[_ses-Y]/` e solo il log di quel job.
     `keep` = (filtro radice, filtro logs/): solo quei file (analisi di gruppo)."""
     pipeline = _child(gc, root_id, root_type, "derivatives")
     pipeline = pipeline and _child(gc, pipeline["_id"], "folder", tool)
     if not pipeline:
         raise NotFound(f"No readable derivatives/{tool} folder under {root_type} {root_id}")
     wanted = None
-    if ses:
+    if sub or ses:
         if not sub:  # l'etichetta e' quella data al lancio, qui ignota: mai indovinarla
             raise GirderBidsError(f"No sub-XX folder above the session: the participant label is unknown, "
                                   f"download derivatives/{tool} of the dataset instead")
         # stesse etichette che il server mette nel job
-        pl = re.sub(r"^sub[-_]", "", sub, flags=re.IGNORECASE)
-        sl = re.sub(r"^ses[-_]", "", ses, flags=re.IGNORECASE)
-        wanted = (f"sub-{pl}", f"ses-{sl}")
+        wanted = (f"sub-{re.sub('^sub-', '', sub, flags=re.IGNORECASE)}",)
+        if ses:
+            if not _SESSION.fullmatch(ses):  # es. vecchia `ses_01`: meglio un errore che scaricare quasi nulla
+                raise GirderBidsError(f"{ses} is not a BIDS session folder (ses-<label>): rename it to download")
+            wanted += (ses,)
+    subject_unit = wanted is not None and len(wanted) == 1
 
     dest = Path(dest).resolve()
     done = []
@@ -112,10 +117,13 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
                 done.append(target)
 
     def tree(folder_id, local):
-        files_of(folder_id, local)
+        # unita' soggetto: cio' che e' di una ses- (soggetto diventato longitudinale) non e' suo
+        files_of(folder_id, local, (lambda n: "_ses-" not in n) if subject_unit else None)
         for child in gc.listFolder(folder_id, parentFolderType="folder"):
             if not safe_name(child["name"]):
                 raise GirderBidsError(f"Unsafe folder name, not downloaded (folder {child['_id']})")
+            if subject_unit and _SESSION.fullmatch(child["name"]):
+                continue
             claim(local / child["name"], child["_id"])
             tree(child["_id"], local / child["name"])
 
@@ -129,8 +137,8 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
         if wanted is None:
             tree(pipeline["_id"], dest)
             return done
-        prefix = f"{wanted[0]}_{wanted[1]}"
-        mine = re.compile(re.escape(prefix) + r"[_.]")
+        prefix = "_".join(wanted)
+        mine = re.compile(re.escape(prefix) + (r"(?!_ses-)" if subject_unit else "") + r"[_.]")
         files_of(pipeline["_id"], dest,
                  lambda n: n in ("dataset_description.json", ".bidsignore") or bool(mine.match(n)))
         logs = _child(gc, pipeline["_id"], "folder", "logs")
@@ -140,7 +148,8 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
                      lambda n: (bool(mine.match(n)) and (not tree_job or n.endswith(f"-{tree_job}.log")))
                      or (not tree_job and n.startswith("config-") and n.endswith(".toml")))
         # figure dei report MRIQC: sub-X/figures/, fuori dalla cartella della sessione
-        subject = None if tree_job else _child(gc, pipeline["_id"], "folder", wanted[0])
+        # per il soggetto senza sessioni le figure stanno gia' nel suo sottoalbero
+        subject = None if tree_job or subject_unit else _child(gc, pipeline["_id"], "folder", wanted[0])
         figures = subject and _child(gc, subject["_id"], "folder", "figures")
         if figures:
             files_of(figures["_id"], dest / wanted[0] / "figures", lambda n: bool(mine.match(n)))

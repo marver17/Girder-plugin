@@ -44,7 +44,7 @@ def bids_path(hive, folder_id=None, doc=None, get=None):
         doc = doc or get(folder_id)
         names = [doc["name"]]
         for _ in range(2):
-            if not re.match(r"(sub|ses)[-_]", names[0], re.IGNORECASE) or doc["parentCollection"] != "folder":
+            if not re.match(r"(sub|ses)-", names[0], re.IGNORECASE) or doc["parentCollection"] != "folder":
                 break
             doc = get(doc["parentId"])
             names.insert(0, doc["name"])
@@ -202,13 +202,14 @@ class Run:
         return state.get("results") or {}
 
     def download(self, dest, _written=None):
-        """Derivati della sessione in `dest`, con il layout di derivatives/<tool>/. Ritorna i percorsi.
-        Per FreeSurfer `dest/sub-<pl>_ses-<sl>/` e' la cartella del soggetto, usabile come in una SUBJECTS_DIR.
+        """Derivati della sessione (o del soggetto senza sessioni) in `dest`, con il layout di derivatives/<tool>/.
+        Ritorna i percorsi. Per FreeSurfer `dest/sub-<pl>[_ses-<sl>]/` e' la cartella del soggetto, usabile come in
+        una SUBJECTS_DIR.
 
         La radice e' il dataset BIDS piu' vicino alla sessione, l'unica che il server accetta. I job di versioni
         precedenti lanciati con un'altra radice non sono riconoscibili."""
         results = self.results()  # solo di un job completato e ancora attuale
-        # mode roles (FreeSurfer): il risultato e' la cartella del soggetto, sub-<pl>_ses-<sl>/
+        # mode roles (FreeSurfer): il risultato e' la cartella del soggetto, sub-<pl>[_ses-<sl>]/
         tool = self.hive.tools().get(self.tool)
         tree = tool and (tool.manifest.get("inputs") or {}).get("mode") == "roles"
         if tree and results.get("tree_uploaded") is False:
@@ -219,7 +220,9 @@ class Run:
             root_id, root_type, sub = derivatives_root(gc, session)
             variant = self._state().get("variant")
             pipeline = f"{self.tool}-{variant}" if variant else self.tool
-            return download_pipeline(gc, root_id, root_type, pipeline, dest, sub, session["name"], _written,
+            # unita' soggetto: niente sessione, la cartella e' gia' `sub`
+            ses = None if session["name"] == sub else session["name"]
+            return download_pipeline(gc, root_id, root_type, pipeline, dest, sub, ses, _written,
                                      tree_job=self.job_id if tree else None)
 
 
@@ -433,14 +436,15 @@ def launch_batch(hive, tool, root, params, force, skip_completed, command="", va
         listing = hive.gc.get("bids_hive/batch/targets", parameters={"folderId": root.id, "toolId": tool})
     targets = listing["targets"]
     if not targets:
-        sessions = root._sessions()
-        if not sessions:
-            raise NotFound(f"No ses- folders under folder {root.id}: the server runs tools only on BIDS sessions")
-        if all(s.doc.get("_accessLevel") == 0 for s in sessions):
-            raise PermissionDenied(f"You have read-only access to the {len(sessions)} session(s) under folder "
-                                   f"{root.id}: WRITE access is needed to launch a tool")
-        raise NotFound(f"No runnable sessions under folder {root.id}: the server needs ses- folders "
-                       "with NIfTI files and WRITE access on them")
+        units = root.units()
+        if not units:
+            raise NotFound(f"Nothing to run under folder {root.id}: the server needs ses- folders, or sub- folders "
+                           "without sessions that contain data folders (anat/, func/, ...)")
+        if all(u.doc.get("_accessLevel") == 0 for u in units):
+            raise PermissionDenied(f"You have read-only access to the {len(units)} session(s) or subject(s) under "
+                                   f"folder {root.id}: WRITE access is needed to launch a tool")
+        raise NotFound(f"Nothing to run under folder {root.id}: the sessions (or subjects without sessions) need "
+                       "NIfTI files and WRITE access")
     body = {
         "rootFolderId": root.id,
         "targets": [{"folderId": t["folder_id"], "subjectLabel": t["subject_label"],

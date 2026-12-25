@@ -71,6 +71,17 @@ print(ds.history()[:1])                                    # the latest jobs lau
 `h.dataset(...)` takes a Girder path such as `/collection/<name>/<dataset>`, or a folder id. A plain name such as
 `synthetic-bids` raises `NotFound`. Use `h.datasets()` to find the name or the id.
 
+A dataset without sessions (`sub-01/anat/...`) has subjects but no `ses-XX` folders: `ds.units()` lists what a tool
+runs on, the sessions and the subjects without sessions (their `label` is `None`). `sessions()` lists only the
+`ses-XX` folders. A subject that has sessions gives only its sessions.
+
+```python
+for u in ds.units():                 # one Run per unit
+    h.mriqc.run(u).wait().download("./out")
+```
+
+Folder names need the hyphen: `sub_01` or `ses_01` are not recognised.
+
 ## List the tools
 
 ```python

@@ -214,6 +214,13 @@ def test_download_without_subject_folder_never_guesses_the_label(gc, tmp_path):
         download_pipeline(gc, "ds", "folder", "mriqc", tmp_path, ses="ses-01")
 
 
+def test_download_rejects_a_non_bids_session_name(gc, tmp_path):
+    gc.folder("d", "derivatives", "ds")
+    gc.folder("m", "mriqc", "d")
+    with pytest.raises(GirderBidsError, match="not a BIDS session folder"):
+        download_pipeline(gc, "ds", "folder", "mriqc", tmp_path, sub="sub-01", ses="ses_01")
+
+
 @pytest.mark.parametrize("evil", ["../../x", "..", "/etc/passwd", "a\\b", "CON.json", "nul", "x.", "x ",
                                   "SUB-01_SES-01_T1W.JSON", "sub-01_ses-01_T1w.json"])
 def test_download_rejects_unsafe_names(h, gc, tmp_path, evil):
@@ -440,3 +447,76 @@ def test_batch_includes_sessions_completed_before_variants(h, gc):
     target = {"folderId": "s" * 24, "jobId": None, "dispatch": "skipped", "message": "m", "code": "legacy_results"}
     batch = girder_bids.jobs.Batch(h, "mriqc", {"batch_id": "b", "variant": "abc", "targets": [target]})
     assert [r.job_id for r in batch._completed_earlier()] == ["old"]
+
+
+def sessionless(gc):
+    gc.folder("s2", "sub-02", "ds")
+    gc.folder("a2", "anat", "s2")
+    gc.folder("bad", "sub_03", "ds")
+    gc.folder("s4", "sub-04", "ds")  # vuoto: non e' un'unita'
+
+
+def test_units_without_sessions(h, gc):
+    sessionless(gc)
+    ds = Dataset(h, gc.folders["ds"])
+    subject = ds.subject("02")
+    assert subject.sessions() == [] and [u.id for u in subject.units()] == ["s2"]
+    assert [u.id for u in ds.units()] == ["e1", "s2"]
+    assert [u.label for u in ds.units()] == ["01", None]
+    with pytest.raises(girder_bids.NotFound, match=r"units\(\)"):
+        subject.session("01")
+
+
+def test_run_unit_and_subject_without_sessions(h, gc):
+    sessionless(gc)
+    subject = Dataset(h, gc.folders["ds"]).subject("02")
+    gc.routes[("POST", "bids_hive/session/s2/run/mriqc")] = {"job_id": "j2"}
+    assert isinstance(h.mriqc.run(subject.units()[0]), jobs.Run)
+    gc.routes[("GET", "bids_hive/batch/targets")] = {"targets": [
+        {"folder_id": "s2", "subject_label": "sub-02", "session_label": None, "path": "sub-02"}]}
+    gc.routes[("POST", "bids_hive/batch/run/mriqc")] = {"batch_id": "b", "targets": [
+        {"folderId": "s2", "jobId": "j2", "dispatch": "queued", "message": None}]}
+    assert isinstance(h.mriqc.run(subject), jobs.Batch)
+    assert gc.calls[-1][2]["targets"][0]["sessionLabel"] is None
+
+
+@pytest.mark.parametrize("folder,message", [("s4", "Nothing to run.*data folders"), ("s2", "NIfTI files")])
+def test_batch_without_targets(h, gc, folder, message):
+    sessionless(gc)
+    gc.routes[("GET", "bids_hive/batch/targets")] = {"targets": []}
+    with pytest.raises(girder_bids.NotFound, match=message):
+        h.mriqc.run(girder_bids.client.Subject(h, gc.folders[folder]))
+
+
+@pytest.mark.parametrize("tree_job", [None, "j1"])
+def test_download_subject_without_sessions(gc, tmp_path, tree_job):
+    gc.folder("der", "derivatives", "ds")
+    gc.folder("pipe", "mriqc", "der")
+    for name in ("dataset_description.json", "sub-01_T1w.html", "sub-01_ses-02_T1w.html", "sub-011_T1w.html"):
+        gc.item("pipe", name)
+    gc.folder("ds1", "sub-01", "pipe")
+    gc.folder("anat", "anat", "ds1")
+    gc.item("anat", "sub-01_T1w.json")
+    gc.folder("fig", "figures", "ds1")
+    gc.item("fig", "sub-01_desc-a_T1w.svg", "sub-01_ses-02_desc-a_T1w.svg")
+    gc.folder("e2", "ses-02", "ds1")
+    gc.item("e2", "other.json")
+    gc.folder("logs", "logs", "pipe")
+    gc.item("logs", "sub-01_mriqc-j1.log", "sub-01_ses-02_mriqc-j1.log")
+    paths = download_pipeline(gc, "ds", "folder", "mriqc", tmp_path, sub="sub-01", tree_job=tree_job)
+    assert sorted(str(p.relative_to(tmp_path)) for p in paths) == [
+        "dataset_description.json", "logs/sub-01_mriqc-j1.log", "sub-01/anat/sub-01_T1w.json",
+        "sub-01/figures/sub-01_desc-a_T1w.svg", "sub-01_T1w.html"]
+
+
+def test_run_download_subject_unit(h, gc, tmp_path):
+    sessionless(gc)
+    gc.folder("der", "derivatives", "ds")
+    gc.folder("pipe", "mriqc", "der")
+    gc.folder("ds2", "sub-02", "pipe")
+    gc.item("ds2", "sub-02_T1w.json")
+    gc.folder("other", "sub-01", "pipe")
+    gc.item("other", "sub-01_ses-01_T1w.json")
+    gc.routes[("GET", "bids_hive/session/s2/results")] = state("completed")
+    paths = jobs.Run(h, "mriqc", "s2", "j1").download(tmp_path)
+    assert [str(p.relative_to(tmp_path)) for p in paths] == ["sub-02/sub-02_T1w.json"]

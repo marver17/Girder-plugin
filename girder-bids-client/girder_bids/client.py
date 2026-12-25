@@ -33,6 +33,8 @@ from .jobs import (
 from .upload import upload
 
 _OBJECT_ID = re.compile(r"[0-9a-fA-F]{24}")
+# come DATATYPES di bids_hive/bids.py
+_DATATYPES = ("anat", "func", "dwi", "fmap", "perf", "pet")
 
 
 def connect(api_url=None, api_key=None, token=None):
@@ -78,8 +80,8 @@ class _Folder:
         return history(self, tool, limit)
 
     def _child(self, cls, prefix, label, children=None):
-        """Sottocartella `<prefix>-<label>`; l'etichetta vale con o senza prefisso."""
-        wanted = re.sub(rf"^{prefix}[-_]", "", str(label), flags=re.IGNORECASE)
+        """Sottocartella `<prefix>-<label>`; l'etichetta vale con o senza il prefisso col trattino."""
+        wanted = re.sub(rf"^{prefix}-", "", str(label), flags=re.IGNORECASE)
         for child in self._children(cls, prefix) if children is None else children:
             if child.label == wanted:
                 return child
@@ -88,13 +90,13 @@ class _Folder:
     def _children(self, cls, prefix):
         with translate():
             docs = list(self.hive.gc.listFolder(self.id, parentFolderType="folder"))
-        pattern = re.compile(rf"{prefix}[-_][A-Za-z0-9]+", re.IGNORECASE)
+        pattern = re.compile(rf"{prefix}-[A-Za-z0-9]+", re.IGNORECASE)
         return [cls(self.hive, d) for d in docs if pattern.fullmatch(d["name"])]
 
     @property
     def label(self):
         """Etichetta BIDS senza prefisso (dal nome della cartella)."""
-        return re.sub(r"^(sub|ses)[-_]", "", self.doc["name"], flags=re.IGNORECASE)
+        return re.sub(r"^(sub|ses)-", "", self.doc["name"], flags=re.IGNORECASE)
 
 
 class Dataset(_Folder):
@@ -104,8 +106,9 @@ class Dataset(_Folder):
     def subjects(self):
         return self._children(Subject, "sub")
 
-    def _sessions(self):
-        return [s for sub in self.subjects() for s in sub.sessions()]
+    def units(self):
+        """Unita' su cui lanciare i tool: le sessioni, e i soggetti senza sessioni (`Subject.units()`)."""
+        return [u for sub in self.subjects() for u in sub.units()]
 
     def download_derivatives(self, tool, dest, variant=None):
         """Tutta `derivatives/<tool>-<variant>/` (senza `variant`: l'unica presente) del dataset in `dest`, con lo stesso layout. Ritorna i percorsi.
@@ -122,19 +125,30 @@ class Subject(_Folder):
     def sessions(self):
         return self._children(Session, "ses")
 
-    def _sessions(self):
-        return self.sessions()
+    def units(self):
+        """Le sessioni; senza ses- ma con cartelle di datatype (anat/, func/...) il soggetto stesso, come `Session`."""
+        sessions = self.sessions()
+        if sessions:
+            return sessions
+        with translate():
+            folders = list(self.hive.gc.listFolder(self.id, parentFolderType="folder"))
+        return [Session(self.hive, self.doc)] if any(f["name"] in _DATATYPES for f in folders) else []
 
     def session(self, label):
         sessions = self.sessions()
         if not sessions:
-            raise NotFound(f"Folder {self.id} has no ses- folders: the server runs tools only on BIDS sessions")
+            raise NotFound(f"Folder {self.id} has no ses- folders: for a subject without sessions use "
+                           "subject.units()")
         return self._child(Session, "ses", label, sessions)
 
 
 class Session(_Folder):
-    def _sessions(self):
-        return [self]
+    """Unita' di acquisizione: una cartella ses-, oppure la sub- di un soggetto senza sessioni."""
+
+    @property
+    def label(self):
+        """Etichetta di sessione, o None se l'unita' e' un soggetto."""
+        return super().label if self.doc["name"].lower().startswith("ses-") else None
 
     def _state(self):
         with translate():

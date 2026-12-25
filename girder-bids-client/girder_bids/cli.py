@@ -346,7 +346,7 @@ def _target(h, ref):
     """Sessione, soggetto o dataset dal nome della cartella."""
     folder = h.dataset(ref)
     for prefix, cls in (("ses", Session), ("sub", Subject)):
-        if re.match(rf"{prefix}[-_]", folder.doc["name"], re.IGNORECASE):
+        if re.match(rf"{prefix}-", folder.doc["name"], re.IGNORECASE):
             return cls(h, folder.doc)
     return Dataset(h, folder.doc)
 

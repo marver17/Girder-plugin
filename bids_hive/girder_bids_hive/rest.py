@@ -413,6 +413,8 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
 
     Ritorna una lista di dict ordinata per (subject_label, session_label).
     """
+    from .cohort import _SKIP_DIRS  # cohort importa rest: l'import in testa sarebbe circolare
+
     targets = []
 
     def _descend(folder, depth, trail):
@@ -440,7 +442,8 @@ def _list_batch_targets(root_folder, user, max_depth=_BATCH_MAX_DEPTH):
         for sub in Folder().find(
             {"parentId": folder["_id"], "parentCollection": "folder"}
         ):
-            _descend(sub, depth - 1, {"subject": subject})
+            if sub["name"] not in _SKIP_DIRS:
+                _descend(sub, depth - 1, {"subject": subject})
 
     _descend(root_folder, max_depth, {"subject": None})
     targets.sort(key=lambda t: (t["subject_label"] or "", t["session_label"] or ""))
@@ -745,7 +748,10 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
     if spec and not spec["min"] <= timeout <= spec["max"]:
         raise RestException(f"timeout must be between {spec['min']} and {spec['max']} seconds", 400)
     timeout = min(timeout, TOKEN_DAYS * 86400 - 3600)
-    pl = label or "001"
+    if not label:  # mai un'etichetta inventata: i derivati finirebbero su un altro soggetto
+        raise RestException("No sub-XX folder above the session: launch this session alone with "
+                            "participantLabel, or put it inside a sub-XX folder", 400)
+    pl = label
     sl = re.sub(r"^ses[-_]", "", folder["name"], flags=re.IGNORECASE)
     # figure del report (mosaici, anche del volto) solo se i derivati stanno nel dataset della sessione:
     # chi li legge vede gia' le immagini sorgente; altrove (radice esplicita o collection) no
@@ -898,6 +904,23 @@ def _can_write_derivatives(model, root, root_type, pipeline, user):
         if found:
             return Folder().hasAccess(found, user=user, level=AccessType.WRITE)
     return model.hasAccess(root, user=user, level=AccessType.WRITE)
+
+
+def _writable_folder(parent, parts, owner):
+    """`parent/<parts...>` (create se mancano) solo con WRITE sulla destinazione: si controlla prima di ogni
+    creazione, perche' chi crea una cartella ne diventa ADMIN."""
+    def require(folder):
+        if not Folder().hasAccess(folder, user=owner, level=AccessType.WRITE):
+            raise RestException("The owner has no WRITE permission on the destination folder", 403)
+
+    for part in parts:
+        child = Folder().findOne({"parentId": parent["_id"], "parentCollection": "folder", "name": part})
+        if not child:
+            require(parent)
+            child = Folder().createFolder(parent, part, parentType="folder", creator=owner, reuseExisting=True)
+        parent = child
+    require(parent)
+    return parent
 
 
 def _check_pull_root(user, folder, p, pipeline, force=False):
@@ -1063,12 +1086,18 @@ _HISTORY_DEPTH = 4
 
 def _readable_folder_ids(folder, user):
     """La cartella e le sottocartelle leggibili dall'utente (dataset -> sub -> ses)."""
+    def readable(parents):
+        return [f for f in Folder().find({"parentId": {"$in": parents}, "parentCollection": "folder"})
+                if Folder().hasAccess(f, user=user, level=AccessType.READ)]
+
     ids, frontier = [str(folder["_id"])], [folder["_id"]]
     for _ in range(_HISTORY_DEPTH):
-        children = [f for f in Folder().find({"parentId": {"$in": frontier}, "parentCollection": "folder"})
-                    if Folder().hasAccess(f, user=user, level=AccessType.READ)]
-        frontier = [f["_id"] for f in children]
-        ids += map(str, frontier)
+        children = readable(frontier)
+        # di derivatives/ servono solo le pipeline (bersagli dei job sul dataset, es. la validazione di un
+        # derivato): sotto non ci sono job e gli alberi FreeSurfer pesano
+        pipelines = readable([f["_id"] for f in children if f["name"] == "derivatives"])
+        frontier = [f["_id"] for f in children if f["name"] != "derivatives"]
+        ids += [str(f["_id"]) for f in children + pipelines]
     return ids
 
 
@@ -1369,7 +1398,7 @@ def _write_provenance(pipeline, owner, job, raw_version):
     kwargs = variants.job_kwargs(job)
     pl, sl = kwargs.get("participant_label"), kwargs.get("session_label")
     name = (f"sub-{pl}_ses-{sl}_" if pl and sl else "") + f"{job['tool']}-{job['_id']}_provenance.json"
-    logs = Folder().createFolder(pipeline, "logs", parentType="folder", creator=owner, reuseExisting=True)
+    logs = _writable_folder(pipeline, ("logs",), owner)
     text = json.dumps(record, indent=2) + "\n"
     _ensure_text_item(logs, name, text, owner, lambda current: text)
 
@@ -1725,8 +1754,7 @@ class DiademaResource(Resource):
             parts = {"report": (), "logs": ("logs",),
                      "figures": (f"sub-{kwargs['participant_label']}", "figures")}.get(
                 datatype, (f"sub-{kwargs['participant_label']}", f"ses-{kwargs['session_label']}", datatype))
-        for part in parts:
-            parent = Folder().createFolder(parent, part, parentType="folder", creator=owner, reuseExisting=True)
+        parent = _writable_folder(parent, parts, owner)
         item = _store_body(parent, name, size, owner, job)
         variants.stamp(item, job, toolVersion)
         if not tree and name.endswith("+iqms.json"):
@@ -1871,17 +1899,24 @@ class DiademaResource(Resource):
         _record_version(str(job["_id"]), tool, results)
         # Gli item saltati dal worker (ancora attivi) tornano senza stato
         _propagate_session_status_to_items(folder["_id"], tool, {"status": "completed"})
-        try:
-            _ensure_derivative_dataset(job, folder, tool, results,
-                                       _TREE_BIDSIGNORE if kwargs.get("tree") else _BIDSIGNORE)
-        except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
-            logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"], type(e).__name__)
-        try:
+        try:  # permessi del proprietario ricontrollati: puo' aver perso WRITE sulla pipeline dopo il lancio
             owner = User().load(job["userId"], force=True)
-            _, root, root_type = _write_root(job, folder)
-            _write_provenance(_pipeline_folder(root, root_type, pipeline, owner), owner, job, raw_version)
-        except Exception as e:  # la provenienza resta sugli item
-            logger.warning("[diadema] provenance file not written (job=%s): %s", job["_id"], type(e).__name__)
+            model, root, root_type = _write_root(job, folder)
+            if not _can_write_derivatives(model, root, root_type, pipeline, owner):
+                raise AccessException("no WRITE on the derivatives")
+        except Exception as e:
+            logger.warning("[diadema] derivative files not written (job=%s): %s", job["_id"], type(e).__name__)
+        else:
+            try:
+                _ensure_derivative_dataset(job, folder, tool, results,
+                                           _TREE_BIDSIGNORE if kwargs.get("tree") else _BIDSIGNORE)
+            except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
+                logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"],
+                               type(e).__name__)
+            try:
+                _write_provenance(_pipeline_folder(root, root_type, pipeline, owner), owner, job, raw_version)
+            except Exception as e:  # la provenienza resta sugli item
+                logger.warning("[diadema] provenance file not written (job=%s): %s", job["_id"], type(e).__name__)
         # con l'albero non caricato per intero (tree_uploaded false) i file vecchi restano;
         # results.files (tree False) arriva qui solo a upload completato
         if kwargs.get("tree") is False or (
@@ -2333,7 +2368,7 @@ class DiademaResource(Resource):
         gc.token = str(token["_id"])
 
         folder_id = str(folder["_id"])
-        label = bids_resolve_participant_label_from_folder(gc, folder_id, hint or None)
+        label = bids_resolve_participant_label_from_folder(gc, folder_id, hint or None) or None
         try:
             session = bids_resolve_session_label(gc, folder_id)
         except HttpError:
@@ -2341,7 +2376,7 @@ class DiademaResource(Resource):
 
         return {
             "label": label,
-            "subject_id": f"sub-{label}",
+            "subject_id": f"sub-{label}" if label else None,
             "session_label": session,
             "session_id": f"ses-{session}" if session else None,
         }
@@ -2395,7 +2430,7 @@ class DiademaResource(Resource):
                 "file_id": str(nifti_file["_id"]),
             })
 
-        participant_label = bids_resolve_participant_label_from_folder(gc, folder_id)
+        participant_label = bids_resolve_participant_label_from_folder(gc, folder_id) or None
         try:
             session_label = bids_resolve_session_label(gc, folder_id)
         except HttpError:
@@ -2410,14 +2445,20 @@ class DiademaResource(Resource):
 
     @access.user(scope=TokenScope.DATA_WRITE)
     @autoDescribeRoute(
-        Description("Cancels a running DIADEMA job on a BIDS session").modelParam(
-            "folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path"
+        Description("Cancels a running DIADEMA job on a BIDS session (WRITE on the session, or your own job)")
+        .modelParam(
+            "folderId", model=Folder, force=True, destName="folder", paramType="path"  # permesso nel corpo
         ).param("toolId", "Tool ID (see GET bids_hive/tools)", paramType="path")
         .param("jobId", "Cancel only if this is still the current job of the folder", required=False)
         .errorResponse("The job is not the current one", 409)
     )
     def cancelSessionJob(self, folder, toolId, jobId, params):
-        _require_launcher(self.getCurrentUser())
+        user = self.getCurrentUser()
+        _require_launcher(user)
+        # come cancelBatch: WRITE sulla sessione, oppure il job corrente e' di chi chiede
+        folder = _load_folder(folder["_id"], user) or _own_job_folder(str(folder["_id"]), toolId, user)
+        if not folder:
+            raise AccessException("Write access denied for the session folder.")
         _require_tool_or_state(folder, toolId)
         # si annulla l'id letto da questo documento: un rilancio successivo al load non viene toccato
         if jobId and jobId != ((folder.get("diadema") or {}).get(toolId) or {}).get("job_id"):

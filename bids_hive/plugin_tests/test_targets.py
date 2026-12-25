@@ -478,3 +478,39 @@ def test_target_job_over_its_time_limit_is_an_error(target, owner):
                  {"$set": {"diademaDeadline": limit - datetime.timedelta(days=1)}}, multi=False)
     pull_jobs.reap_expired()
     assert _job(out)["status"] == JobStatus.ERROR and _state(folder)["status"] == "error"
+
+
+@pytest.mark.parametrize("locked", [("derivatives",), ("derivatives", TOOL)])
+def test_launch_needs_write_on_the_destination(target, owner, outsider, locked):
+    folder = _dataset(owner)
+    Folder().setUserAccess(folder, outsider, AccessType.WRITE, save=True)
+    parent = folder
+    for name in locked:
+        parent = Folder().createFolder(parent, name, creator=owner)
+    Folder().setUserAccess(parent, outsider, AccessType.READ, save=True)
+    with pytest.raises(RestException, match="No write permission"):
+        targets.launch(KIND, folder, TOOL, outsider)
+    assert _state(folder) == {} and Job().find().count() == 0
+
+
+@pytest.mark.parametrize("locked", [(), ("reports",)])
+def test_target_upload_respects_acl_of_destination(server, running, owner, locked):
+    folder, job, token, _ = running
+    parent = folder
+    for name in ("derivatives", TOOL, *locked):
+        parent = Folder().createFolder(parent, name, creator=owner)
+    User().update({"_id": owner["_id"]}, {"$set": {"admin": False}})
+    Folder().setUserAccess(parent, owner, AccessType.READ, save=True)
+    assert _code(_file(server, job["_id"], token)) == 403
+    assert not Folder().findOne({"parentId": parent["_id"]})
+
+
+def test_target_provenance_respects_acl_of_logs(server, running, owner):
+    folder, job, token, _ = running
+    parent = folder
+    for name in ("derivatives", TOOL, "logs"):
+        parent = Folder().createFolder(parent, name, creator=owner)
+    User().update({"_id": owner["_id"]}, {"$set": {"admin": False}})
+    Folder().setUserAccess(parent, owner, AccessType.READ, save=True)
+    assert _code(_post_results(server, job["_id"], token, {"results": {}})) == 200
+    assert not Item().findOne({"folderId": parent["_id"]})

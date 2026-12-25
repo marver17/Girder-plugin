@@ -41,6 +41,13 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
     A session inside `derivatives/<pipeline>/`, or inside a dataset whose `DatasetType` is `derivative`, is refused with
     HTTP 400 (skipped in a batch). Launch session tools on the raw BIDS dataset. Dataset-level tools are not affected.
 
+!!! warning "A session without a sub-XX folder above it needs a participant label"
+    The server never invents a subject label. If no `sub-XX` folder is above the session, set **participantLabel** in
+    the advanced options of the panel, or the launch fails with HTTP 400: *No sub-XX folder above the session: launch
+    this session alone with participantLabel, or put it inside a sub-XX folder*. A batch cannot set it, so it skips
+    those sessions with the same message. Next to the field the panel shows *(from folder)* when the label comes from
+    the `sub-XX` folder, *(manual)* when you typed it.
+
 !!! warning "To verify"
     The refusals above come from the server code and were not triggered on the stack, because a launch on a real session
     starts a job. Check them on the development stack with a synthetic session outside a dataset, before the dataset
@@ -80,7 +87,8 @@ Use `--force` only to start a job while another job of the same tool is active o
 
 ## Batch
 
-A batch runs one session job per session. Choose a dataset or a subject as the target.
+A batch runs one session job per session. Choose a dataset or a subject as the target. It does not look inside
+`sourcedata/`, `derivatives/` or `code/`.
 
 !!! danger "A batch starts one real job per session"
     Read the list of sessions and the parameters before you click **Run**. Cancel if they are wrong.

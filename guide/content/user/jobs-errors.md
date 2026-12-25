@@ -36,7 +36,7 @@ of each tool, with the values below.
 | running | Executing on the worker | Wait |
 | completed (job: *Success*) | Finished, results written | Open the results |
 | error (job: *Error*) | The tool or the worker failed | Read the log tail, then the cause below |
-| cancelling, cancelled (job: *Canceled*) | Stopped by you or an admin | Launch again if needed |
+| cancelling, cancelled (job: *Canceled*) | Stopped by you or an admin. You can cancel your own job even with read-only access to the session; reset needs write access | Launch again if needed |
 
 !!! warning "To verify"
     *Queued* and *Running* as job labels on **My jobs** were not seen on the stack for this pass. *Success*, *Error* and
@@ -53,6 +53,9 @@ of each tool, with the values below.
 | `ResultsExist` on launch | The variant already has results. See [Variants](variants.md) |
 | `This session is not inside a BIDS dataset: ...` (400) | No folder above the session has a `dataset_description.json`. Move the subjects into a dataset folder. See [Launch a tool](launch-tool.md) |
 | `Tools cannot run on a derivative dataset yet (...)` (400) | The session is inside `derivatives/<pipeline>/` or a derivative dataset. Launch on the raw BIDS dataset |
+| `No sub-XX folder above the session: launch this session alone with participantLabel, or put it inside a sub-XX folder` (400) | The session is not inside a `sub-XX` folder. Launch it alone with the participant label in the advanced options, or move it into a `sub-XX` folder |
+| `No write permission on the derivatives folder` or `No write permission on the derivatives root` (403) | You cannot write in `derivatives/<pipeline>/` (dataset-level tools such as MRIQC group) or in `derivatives/` (session launch). Ask the dataset owner |
+| `The owner has no WRITE permission on the destination folder` (403, in the job log) | The results could not be written: a folder inside `derivatives/` is read-only for you. Ask for write access and launch again. Without write access on the pipeline folder the provenance file and `dataset_description.json` are not written either |
 | `N failed` in the batch panel | Sessions that ended in *error*. Open each one and read its log with **Logs** |
 
 !!! warning "To verify"

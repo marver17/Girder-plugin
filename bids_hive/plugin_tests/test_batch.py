@@ -520,3 +520,15 @@ def test_derivatives_root_must_contain_the_session(server, fsAssetstore, admin_u
                       params={"derivativesRootId": str(root["_id"])}, dryRun=True)
     assert resp.json["targets"][0]["dispatch"] == "would_queue"
     assert _pull_jobs() == []
+
+
+def test_batch_targets_skip_sourcedata_derivatives_and_code(server, admin_user):
+    root = _make_dataset(admin_user, subjects=("sub-001",))
+    for name in ("sourcedata", "derivatives", "code"):
+        parent = Folder().createFolder(root, name, parentType="folder", creator=admin_user)
+        for part in ("sub-009", "ses-01"):
+            parent = Folder().createFolder(parent, part, parentType="folder", creator=admin_user)
+        Item().createItem("sub-009_ses-01_T1w.nii.gz", admin_user, parent)
+    resp = server.request(path="/bids_hive/batch/targets", user=admin_user,
+                          params={"folderId": str(root["_id"]), "toolId": "mriqc"})
+    assert [t["path"] for t in resp.json["targets"]] == ["sub-001/ses-01"]

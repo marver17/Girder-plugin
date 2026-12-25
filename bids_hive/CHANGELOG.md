@@ -6,6 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Participant label, permissions and batch
+- **Breaking:** a session with no `sub-XX` folder above it no longer defaults to participant `001`: without
+  `participantLabel` the launch is a 400 "No sub-XX folder above the session: launch this session alone with
+  participantLabel, or put it inside a sub-XX folder" (in a batch the session is skipped with that message). The
+  label preview returns `null` and the panel does not prefill the field.
+- **Fixed:** you can cancel your own session job with only READ on the session (reset still needs WRITE).
+- **Security:** derivative uploads need WRITE on the actual destination folder, not only on `derivatives/<pipeline>`;
+  dataset level tools need WRITE on `derivatives/<pipeline>` at launch and at upload; `dataset_description.json` and
+  provenance files are not written where the job owner has no WRITE.
+- **Fixed:** the batch no longer lists sessions under `sourcedata/`, `derivatives/` and `code/`.
+- **Changed:** the job history does not search below the pipeline folders of `derivatives/`.
+
 ### Researcher test: logs and dataset root
 - **Added:** "Logs" at the top of the session panel, of the item panel and of the viewer results widget: for the last
   run of each tool its date, state, short job id, the log file in `derivatives/<tool>[-<variant>]/logs/` (item page)

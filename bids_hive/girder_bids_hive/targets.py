@@ -37,6 +37,7 @@ from .rest import (
     _derivatives_root,
     _RUN_CONFIG_RE,
     _body_size,
+    _can_write_derivatives,
     _ensure_derivative_dataset,
     _has_unsafe_keys,
     _is_dataset_root,
@@ -46,6 +47,7 @@ from .rest import (
     _require_launcher,
     _running_pull_job,
     _store_body,
+    _writable_folder,
     _write_provenance,
     update_folder_from_job,
 )
@@ -167,6 +169,9 @@ def launch(kind, folder, tool, user, *, timeout=None, force=False, variant=None)
     if target["max_bytes"] is not None and size > target["max_bytes"]:
         raise RestException(
             f"The dataset is too large for '{tool}' ({size} bytes, limit {target['max_bytes']}).", 413)
+
+    if not _can_write_derivatives(Folder(), folder, "folder", derivative or tool, user):
+        raise RestException("No write permission on the derivatives folder", 403)
 
     # claim atomico (anti doppio lancio), come _claim_session per le sessioni
     query = {"_id": folder["_id"]}
@@ -296,11 +301,14 @@ def _kwargs(job):
 
 
 def _owner_with_write(job, folder):
-    """Il proprietario del job, con WRITE ricontrollato adesso: puo' averlo perso dopo il lancio."""
+    """Il proprietario del job, con WRITE su bersaglio e derivati ricontrollato adesso: puo' averlo perso
+    dopo il lancio."""
     from girder.models.user import User
 
     owner = User().load(job["userId"], force=True)
-    if not Folder().hasAccess(folder, user=owner, level=AccessType.WRITE):
+    pipeline = _kwargs(job).get("derivative") or job["tool"]
+    if not (Folder().hasAccess(folder, user=owner, level=AccessType.WRITE)
+            and _can_write_derivatives(Folder(), folder, "folder", pipeline, owner)):
         raise RestException("The owner no longer has WRITE on the target", 403)
     return owner
 
@@ -331,8 +339,7 @@ class TargetResults(Resource):
         size = _body_size()
         owner = _owner_with_write(job, folder)
         parent = _pipeline_folder(folder, "folder", derivative or tool, owner)
-        if dir != "root":
-            parent = Folder().createFolder(parent, dir, parentType="folder", creator=owner, reuseExisting=True)
+        parent = _writable_folder(parent, () if dir == "root" else (dir,), owner)
         item = _store_body(parent, name, size, owner, job)
         variants.stamp(item, job)
         return {"item_id": str(item["_id"])}

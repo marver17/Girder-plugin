@@ -8,6 +8,7 @@ from girder_client import HttpError
 import girder_bids
 from girder_bids import GirderBidsError, ResultsExist, jobs
 from girder_bids.client import Dataset, Session
+from girder_bids.download import download_pipeline
 
 
 @pytest.fixture
@@ -204,6 +205,13 @@ def test_download_layout(h, gc, tmp_path):
     assert sorted(str(p.relative_to(tmp_path)) for p in paths) == [
         ".bidsignore", "dataset_description.json", "sub-01/ses-01/anat/sub-01_ses-01_T1w.json",
         "sub-01/ses-01/anat/sub-01_ses-01_T1w.txt", "sub-01_ses-01_T1w.html"]
+
+
+def test_download_without_subject_folder_never_guesses_the_label(gc, tmp_path):
+    gc.folder("d", "derivatives", "ds")
+    gc.folder("m", "mriqc", "d")
+    with pytest.raises(GirderBidsError, match="participant label is unknown"):
+        download_pipeline(gc, "ds", "folder", "mriqc", tmp_path, ses="ses-01")
 
 
 @pytest.mark.parametrize("evil", ["../../x", "..", "/etc/passwd", "a\\b", "CON.json", "nul", "x.", "x ",

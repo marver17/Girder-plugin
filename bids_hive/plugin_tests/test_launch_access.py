@@ -22,9 +22,11 @@ from girder_jobs.models.job import Job
 
 from girder_bids_hive.manifest import validate_manifest
 from girder_bids_hive.models.batch import DiademaBatch
+from girder_bids_hive.rest import _readable_folder_ids
 
 from .test_batch import MANIFESTS, _make_dataset, _pull_jobs, _run_batch
 from .test_pull_jobs import _claim, _worker_api_url, outsider, owner  # noqa: F401
+from .test_pull_results import _results
 from .test_pull_switch import _assetstore, _run, mri_session  # noqa: F401
 
 
@@ -206,3 +208,67 @@ def test_batch_status_with_a_hidden_target(server, owner, reader, mri_session):
     Job().update({"_id": ObjectId(hidden_job)}, {"$set": {"status": JobStatus.SUCCESS}}, multi=False)
     Folder().update({"_id": other["_id"]}, {"$set": {"diadema.mriqc.status": "running"}}, multi=False)
     assert _status()["done"] is True
+
+
+def test_launcher_cancels_own_session_job_without_session_write(server, owner, reader, mri_session):
+    ses = mri_session[0]
+    _derivatives(ses, owner, reader)
+
+    def _cancel():
+        return server.request(path=f"/bids_hive/session/{ses['_id']}/cancel/mriqc", method="POST", user=reader,
+                              exception=True)
+
+    assert _run(server, owner, ses).status == "200 OK"
+    assert _cancel().status.startswith("403")  # job di un altro
+    Job().cancelJob(Job().findOne({}))
+    assert _run(server, reader, ses).status == "200 OK"
+    assert _cancel().status == "200 OK"
+    assert Folder().load(ses["_id"], force=True)["diadema"]["mriqc"]["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("locked", [("sub-001",), ("sub-001", "ses-01", "anat"), ("logs",)])
+def test_upload_respects_acl_of_destination_subfolder(server, owner, reader, mri_session, locked):
+    ses = mri_session[0]
+    parent = _variant_dir(ses, owner, "x")
+    _grant(parent, reader, AccessType.WRITE)
+    for name in locked:
+        parent = Folder().createFolder(parent, name, creator=owner)
+    _grant(parent, reader, AccessType.READ)
+    assert _run(server, reader, ses, variant="x").status == "200 OK"
+    claim = _claim(server, "w1").json
+    kw = claim["job"]["kwargs"]
+    datatype = "logs" if locked == ("logs",) else "anat"
+    up = server.request(
+        path=f"/bids_hive/job/{claim['job']['_id']}/derivative", method="POST", token=claim["jobToken"],
+        params={"name": f"sub-{kw['participant_label']}_ses-{kw['session_label']}_T1w.json", "datatype": datatype,
+                "toolVersion": "1.0.0"},
+        body=b"{}", type="application/octet-stream", exception=True)
+    assert up.status.startswith("403"), up.json
+    # nessuna cartella creata sotto quella in sola lettura
+    assert len(locked) == 3 or not Folder().findOne({"parentId": parent["_id"]})
+
+
+def test_history_folders_skip_derivatives(server, owner, mri_session):
+    ses = mri_session[0]
+    pipeline = _variant_dir(ses, owner, "x")  # bersaglio possibile di un job sul dataset
+    deeper = Folder().createFolder(pipeline, "sub-001", creator=owner)
+    ids = _readable_folder_ids(_root(ses), owner)
+    assert str(ses["_id"]) in ids and str(pipeline["_id"]) in ids and str(deeper["_id"]) not in ids
+
+
+@pytest.mark.parametrize("locked", ["pipeline", "logs"])
+def test_session_results_do_not_write_where_the_owner_cannot(server, owner, reader, mri_session, locked):
+    ses = mri_session[0]
+    pipeline = _variant_dir(ses, owner, "x")
+    _grant(pipeline, reader, AccessType.WRITE)
+    logs = Folder().createFolder(pipeline, "logs", creator=owner)
+    assert _run(server, reader, ses, variant="x").status == "200 OK"
+    claim = _claim(server, "w1").json
+    _grant(logs if locked == "logs" else pipeline, reader, AccessType.READ)
+    item = claim["job"]["kwargs"]["inputs"][0]["item_id"]
+    resp = _results(server, claim["job"]["_id"], claim["jobToken"],
+                    {"results": {"mriqc_version": "1.0.0"}, "items": {item: {}}})
+    assert resp.status == "200 OK", resp.json  # i risultati restano
+    assert not Item().findOne({"folderId": logs["_id"]})
+    description = Item().findOne({"folderId": pipeline["_id"], "name": "dataset_description.json"})
+    assert bool(description) == (locked == "logs")

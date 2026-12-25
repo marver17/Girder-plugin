@@ -77,8 +77,11 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
         raise NotFound(f"No readable derivatives/{tool} folder under {root_type} {root_id}")
     wanted = None
     if ses:
-        # stesse etichette che il server mette nel job: "001" se manca la cartella soggetto
-        pl = re.sub(r"^sub[-_]", "", sub, flags=re.IGNORECASE) if sub else "001"
+        if not sub:  # l'etichetta e' quella data al lancio, qui ignota: mai indovinarla
+            raise GirderBidsError(f"No sub-XX folder above the session: the participant label is unknown, "
+                                  f"download derivatives/{tool} of the dataset instead")
+        # stesse etichette che il server mette nel job
+        pl = re.sub(r"^sub[-_]", "", sub, flags=re.IGNORECASE)
         sl = re.sub(r"^ses[-_]", "", ses, flags=re.IGNORECASE)
         wanted = (f"sub-{pl}", f"ses-{sl}")
 

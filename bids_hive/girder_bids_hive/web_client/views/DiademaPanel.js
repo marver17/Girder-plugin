@@ -469,28 +469,24 @@ const DiademaPanel = {
             data,
             error: null,
         }).then((resp) => {
-            const sourceMap = {
-                manual:   { color: '#2a5a99', icon: 'icon-pencil',    label: 'manual' },
-                filename: { color: '#2a7a2a', icon: 'icon-doc-text',  label: 'from file name' },
-                folder:   { color: '#7a5a00', icon: 'icon-folder',    label: 'from folder' },
-                fallback: { color: '#999',    icon: 'icon-attention', label: 'fallback' },
-            };
-
-            // Se è il caricamento iniziale (campo vuoto o valore di fallback salvato)
-            // e il valore è stato rilevato con certezza, pre-compila il campo
+            // Al caricamento iniziale si pre-compila il campo con l'etichetta della cartella sub-XX
             const $input = $form.find('[data-param="participantLabel"]');
-            const isInitialLoad = !hint;
-            if (isInitialLoad && resp.source !== 'fallback') {
+            if (!hint && resp.label) {
                 $input.val(resp.label);
             }
 
-            const s = sourceMap[resp.source] || sourceMap.fallback;
+            if (!resp.label) {
+                $text.html(hint
+                    ? '<span style="color:#a05000;">Invalid participant label</span>'
+                    : '<span style="color:#a05000;">No sub-XX folder above the session: enter the participant label</span>');
+                return;
+            }
             $text.html(`
-                <span style="color:${s.color}; font-weight:600;">
-                    <i class="${s.icon}"></i>
+                <span style="color:${hint ? '#2a5a99' : '#7a5a00'}; font-weight:600;">
+                    <i class="${hint ? 'icon-pencil' : 'icon-folder'}"></i>
                     sub-<strong>${resp.label}</strong>
                 </span>
-                <span style="color:#999; margin-left:6px;">(${s.label})</span>
+                <span style="color:#999; margin-left:6px;">(${hint ? 'manual' : 'from folder'})</span>
             `);
         }).catch(() => {
             $text.html('<span style="color:#999;">Preview not available</span>');

@@ -39,6 +39,9 @@ run.results()["modalities"]["T1w"]          # metrics, for MRIQC
 `download_derivatives` takes `variant=` when the dataset has more than one MRIQC variant. Without it, the call works
 only if there is one variant.
 
+The download of one session needs a `sub-XX` folder above the session (the subject label comes from it). Without
+it the client raises an error: download the derivatives of the whole dataset instead.
+
 ## Download (command line)
 
 ```bash

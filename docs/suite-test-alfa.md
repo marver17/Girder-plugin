@@ -74,7 +74,7 @@ MRIQC accetta T1w, T2w, bold, dwi: **non FLAIR**. "MRIQC su tutti" = le T1w (`mo
 |---|---|---|---|---|
 | C1 | Un job per tool (MRIQC, recon-all, LST-AI) su una sessione | successo, log completo, risultati nel viewer | tempo, RAM e CPU di picco, GB prodotti | R |
 | C2 | Batch MRIQC sulle 100 T1w di A e le 90 di B (tetto 200 per richiesta) | ≥98% successo; ogni fallimento ha causa leggibile; nessun job resta RUNNING/QUEUED | job/ora, attesa in coda, cause | A |
-| C3 | recon-all su 10 soggetti (poi 30), LST-AI su 10 SM + 5 di A | ≥90% recon-all; 100% LST-AI sugli SM | ore/soggetto, disco | A, R |
+| C3 | recon-all su **1 soggetto** (esperimento che ne mostra il funzionamento: decisione del 2026-12-25; più soggetti si valutano al deploy vero), LST-AI su 10 SM + 5 di A | recon-all completato e risultati nel viewer; 100% LST-AI sugli SM | ore, RAM di picco, disco | A, R |
 | C4 | Rilancio dello stesso batch; variante con parametri diversi; stesso nome variante con parametri diversi | completati saltati; variante separata; rifiuto con messaggio dei parametri diversi | | A |
 | C5 | Scalabilità: worker **pull** con KEDA, 1, 2, 4 pod sugli stessi 20 soggetti | throughput a 4 ≥ 3 volte quello a 1; si torna a 0 pod a coda vuota | job/ora, avvio pod | M, A |
 | C6 | Uccidere il pod worker durante un job | entro la scadenza del lease il job è chiuso o rimesso in coda, mai appeso; nessun derivato a metà | minuti al recupero | A |
@@ -82,7 +82,7 @@ MRIQC accetta T1w, T2w, bold, dwi: **non FLAIR**. "MRIQC su tutti" = le T1w (`mo
 | C8 | Riavviare il pod di Girder a batch in corso | 0 job persi o doppi | | A |
 | C9 | Annullare 1 job e un intero batch | stato annullato entro 60 s (soglia proposta), processo del tool terminato, niente derivati | secondi | A, R |
 | C10 | Disco assetstore quasi pieno (PVC piccolo su minikube) | rifiuto con messaggio chiaro, dati intatti | | M |
-| C11 | **Equivalenza con la CLI**: stessa immagine per digest, stessa riga di comando, stessa CPU; MRIQC su 10, recon-all su 3, LST-AI su 5. Prima si misura CLI contro CLI (due corse) | piattaforma vs CLI non peggio di CLI vs CLI. Se la CLI è deterministica: IQM identici (tolleranza relativa 1e-6), volumi aseg/aparc identici, Dice 1. Altrimenti soglie dichiarate prima: volumi entro 1%, Dice ≥0,99 | tabella di differenze, Bland-Altman | R |
+| C11 | **Equivalenza con la CLI**: stessa immagine per digest, stessa riga di comando, stessa CPU; MRIQC su 10, recon-all su 1 (vedi C3), LST-AI su 5. Prima si misura CLI contro CLI (due corse) | piattaforma vs CLI non peggio di CLI vs CLI. Se la CLI è deterministica: IQM identici (tolleranza relativa 1e-6), volumi aseg/aparc identici, Dice 1. Altrimenti soglie dichiarate prima: volumi entro 1%, Dice ≥0,99 | tabella di differenze, Bland-Altman | R |
 
 ### L3. Conformità BIDS dei derivati
 
@@ -150,7 +150,7 @@ Nota per la bozza: la frase "tens of sessions" e la riga "Proven at thousands of
 2. Cluster: L0.
 3. L1 completa.
 4. C2 (MRIQC, notte), C4, C6, C8, C9.
-5. C3 (recon-all, più notti), C11.
+5. C3 (recon-all su 1 soggetto, una notte), C11.
 6. L3, V1-V2, P1-P2, L5.
 7. C5, Q1-Q2.
 8. L6, poi raccolta L7.

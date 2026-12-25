@@ -120,13 +120,13 @@ def bids_resolve_session_label(gc, folder_id):
 def bids_resolve_participant_label_from_folder(gc, folder_id, hint=None):
     """
     Determina il BIDS participant label partendo da una cartella anziché da un item.
-    Risale la gerarchia cercando sub-XXX.
+    Risale la gerarchia cercando sub-XXX; "" se non c'e' (mai un'etichetta inventata).
     """
     hint = (hint or "").strip()
     if hint:
         if hint.lower().startswith("sub-"):
             hint = hint[4:]
-        return re.sub(r"[^a-zA-Z0-9]", "", hint) or "001"
+        return re.sub(r"[^a-zA-Z0-9]", "", hint)
     try:
         fid = folder_id
         for _ in range(10):
@@ -141,4 +141,4 @@ def bids_resolve_participant_label_from_folder(gc, folder_id, hint=None):
             fid = str(doc.get("parentId", ""))
     except Exception as exc:
         logger.warning("[bids] bids_resolve_participant_label_from_folder failed: %s", exc)
-    return "001"
+    return ""

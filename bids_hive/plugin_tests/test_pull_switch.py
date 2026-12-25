@@ -283,17 +283,25 @@ def test_participant_label_from_subject_folder(server, owner, subject, label):
     assert _only_job()["kwargs"]["participant_label"] == label
 
 
-def test_participant_label_defaults_to_001_without_subject_folder(server, owner):
-    """3: nessun antenato sub-* e nessun suggerimento -> "001" (regola di _helpers)."""
+def test_no_subject_folder_needs_participant_label(server, owner):
+    """3: nessun antenato sub-* e nessun suggerimento -> 400, mai "001"; l'anteprima non inventa etichette."""
     # radice dataset implicita necessaria al lancio (dataset_description.json nell'antenato)
     ds = Folder().createFolder(owner, "ds", parentType="user", creator=owner)
     Item().createItem("dataset_description.json", owner, ds)
     ses = Folder().createFolder(ds, "ses-02", parentType="folder", creator=owner)
     _add_item(ses, owner, "x_T1w.nii.gz")
-    assert _run(server, owner, ses).status == "200 OK"
-    kwargs = _only_job()["kwargs"]
-    assert kwargs["participant_label"] == "001"
-    assert kwargs["session_label"] == "02"
+    resp = _run(server, owner, ses)
+    assert resp.status.startswith("400"), resp.json
+    assert resp.json["message"] == ("No sub-XX folder above the session: launch this session alone with "
+                                    "participantLabel, or put it inside a sub-XX folder")
+    assert not list(Job().find({})) and _diadema(ses) is None
+    preview = server.request(path=f"/bids_hive/session/{ses['_id']}/participant_label", user=owner)
+    assert preview.status == "200 OK" and preview.json["label"] is None
+    preview = server.request(path=f"/bids_hive/session/{ses['_id']}/participant_label", user=owner,
+                             params={"hint": "!!"})
+    assert preview.json["label"] is None
+    assert _run(server, owner, ses, participantLabel="042").status == "200 OK"
+    assert _only_job()["kwargs"]["participant_label"] == "042"
 
 
 # ── 4: nessun input -> 400, sessione intatta (kwargs costruiti PRIMA del claim) ──

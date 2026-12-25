@@ -28,7 +28,7 @@ from girder.models.item import Item
 from girder.models.setting import Setting
 from girder.models.user import User
 
-from .bids import DATATYPES
+from .bids import DATATYPES, is_unit
 from .bids import SKIP_DIRS as _SKIP_DIRS
 from .manifest import SESSION_MODES
 from .models.cohort import DiademaCohort
@@ -112,7 +112,7 @@ def _parent_name(root, user):
 
 def _start_context(folder, user):
     """Contesto di una radice scelta dall'utente (dataset, sub o ses): sub/ses/dataset dagli antenati leggibili."""
-    ctx = {"root": None, "sub": None, "session": None, "datatype": None}
+    ctx = {"root": None, "sub": None, "subject": None, "session": None, "datatype": None}
     cur = folder
     for _ in range(_MAX_DEPTH):
         name = cur["name"]
@@ -120,6 +120,7 @@ def _start_context(folder, user):
             ctx["session"] = ctx["session"] or cur
         elif _SUBJECT_FOLDER_NAME_RE.match(name):
             ctx["sub"] = ctx["sub"] or name
+            ctx["subject"] = ctx["subject"] or cur
         elif name in DATATYPES:
             ctx["datatype"] = ctx["datatype"] or name
         if _is_dataset_root(cur):
@@ -139,7 +140,7 @@ def _walk(user, root):
     if root:
         contexts = {root["_id"]: _start_context(root, user)}
     else:
-        contexts = {r["_id"]: {"root": r, "sub": None, "session": None, "datatype": None}
+        contexts = {r["_id"]: {"root": r, "sub": None, "subject": None, "session": None, "datatype": None}
                     for r in _dataset_roots(user)}
     frontier = list(contexts)
     for _ in range(_MAX_DEPTH):
@@ -152,7 +153,7 @@ def _walk(user, root):
                 continue
             ctx = dict(contexts[folder["parentId"]])
             if _SUBJECT_FOLDER_NAME_RE.match(name):
-                ctx["sub"] = name
+                ctx["sub"], ctx["subject"] = name, folder
             elif _SESSION_FOLDER_NAME_RE.match(name):
                 ctx["session"] = folder
             elif name in DATATYPES:
@@ -202,15 +203,22 @@ def _rows(user, root, tools):
     items = list(Item().find(query, fields=["name", "folderId", "diadema"], limit=MAX_IMAGES + 1))
     if len(items) > MAX_IMAGES:
         raise RestException(f"More than {MAX_IMAGES} images: narrow the search with rootId.", 400)
-    tables, rows = {}, []
+    tables, units, rows = {}, {}, []
     for item in items:
         ctx = contexts[item["folderId"]]
         dataset, session = ctx["root"], ctx["session"]
         if dataset and dataset["_id"] not in tables:
             tables[dataset["_id"]] = _participants(dataset, user)
         own = item.get("diadema") or {}
-        # lo stato e' quello della sessione (fonte di verita'); senza sessione, quello dell'immagine
-        state = (session.get("diadema") or {}) if session else own
+        # unita' di acquisizione: la sessione, o il soggetto senza sessioni (un soggetto misto non lo e')
+        unit, subject = session, ctx["subject"]
+        if not unit and subject:
+            # shortcut: is_unit risale gli antenati per ogni soggetto (migliaia di query a 500 soggetti); cache per richiesta se la coorte e' lenta
+            if subject["_id"] not in units:
+                units[subject["_id"]] = is_unit(subject)
+            unit = subject if units[subject["_id"]] else None
+        # lo stato e' quello dell'unita' (fonte di verita'); fuori da un'unita', quello dell'immagine
+        state = (unit.get("diadema") or {}) if unit else own
         suffix = item["name"].split(".")[0].rsplit("_", 1)[-1]
         name = _BIDS_NAME.fullmatch(item["name"])
         entities = dict(p.split("-", 1) for p in item["name"].split(".")[0].split("_")[:-1]) if name else {}
@@ -230,7 +238,7 @@ def _rows(user, root, tools):
             "datatype": ctx["datatype"],
             "suffix": suffix if suffix in _SUFFIXES else None,
             "itemId": str(item["_id"]),
-            "sessionFolderId": str(session["_id"]) if session else None,
+            "sessionFolderId": str(unit["_id"]) if unit else None,
             **{f"status_{t}": (state.get(t) or {}).get("status") or "none" for t in tools},
             # variante dei risultati mostrati; il campo e' del server, ma esce solo se di forma chiusa
             **{f"variant_{t}": v if NAME_RE.fullmatch(v := str((state.get(t) or {}).get("variant") or ""))

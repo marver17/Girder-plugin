@@ -25,6 +25,9 @@ Two search tools exist, and they do different jobs:
 
 Do not put patient data in a cohort name.
 
+In a dataset without sessions (`sub-01/anat/...`) the images of a subject have an empty session and show the status of
+the subject folder, and the session count includes these subjects.
+
 !!! warning "To verify"
     The field labels were read from the web client code. The cohort page was not captured on screen for this pass.
     Check the labels and the saved-cohort list on the development stack.

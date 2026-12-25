@@ -44,13 +44,21 @@ test('lancio: immagini fuori da ses-, dataset esclusi, motivo quando non c\'e\' 
     const row = (rootId, ses) => ({ rootId, dataset: rootId.toUpperCase(), sessionFolderId: ses });
     const one = c.launchPlan([row('a', 's1'), row('a', null), row('b', null)]);
     assert.equal(one.rootId, 'a');
-    assert.ok(one.notes.includes('2 images outside a ses- folder cannot be launched'));
+    assert.ok(one.notes.includes('2 images outside a session or a subject without sessions'));
     assert.ok(one.notes.includes('Excluded datasets (no session to launch): B'));
     const two = c.launchPlan([row('a', 's1'), row('b', 's2')]);
     assert.equal(two.rootId, null);
     assert.ok(two.error.includes('A: 1, B: 1'));
     assert.match(c.launchPlan([]).error, /no image matches/);
-    assert.match(c.launchPlan([row('a', null)]).error, /inside a ses- folder/);
+    assert.match(c.launchPlan([row('a', null)]).error, /subject without sessions/);
+});
+
+test('soggetto senza sessioni: "—" in Session, link sul soggetto, niente null', () => {
+    const html = c.tableHtml(['sub', 'ses', 'sessionFolderId'],
+        [{ sub: 'sub-01', ses: null, sessionFolderId: 'f1' }], 'sub', 1);
+    assert.ok(html.includes('<a href="#folder/f1">sub-01</a>'));
+    assert.ok(html.includes('<td>—</td>'));
+    assert.doesNotMatch(html, /null|undefined|ses-/);
 });
 
 test('filtri della coorte salvata', () => {

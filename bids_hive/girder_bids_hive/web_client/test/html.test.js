@@ -102,3 +102,22 @@ test('file di un ruolo obbligatorio: niente "none" se la modalita\' c\'e\', mai 
     assert.ok(missing.startsWith('<option value="">') && !missing.includes('selected'));
     assert.ok(h.roleOptionsHtml(files, 'T2w', false).startsWith('<option value="">'));
 });
+
+test('anteprima participant label: valore diverso dalla cartella sub- non valido', () => {
+    assert.match(h.participantPreviewHtml('01', '', '01'), /sub-<strong>01.*from folder/s);
+    assert.match(h.participantPreviewHtml('01', '01', '01'), /manual/);
+    assert.match(h.participantPreviewHtml('02', '02', '01'), /does not match the subject folder sub-01/);
+    assert.match(h.participantPreviewHtml('ab1', 'ab_1', ''), /Invalid participant label/);
+    assert.match(h.participantPreviewHtml('02', 'sub-02', ''), /Invalid participant label/);
+    assert.doesNotMatch(h.participantPreviewHtml('<b>', '', '<b>'), /<b>/);
+    assert.match(h.participantPreviewHtml('01', 'sub-01', '01'), /does not match/);
+    assert.match(h.participantPreviewHtml('02', '02', ''), /manual/);
+    assert.match(h.participantPreviewHtml('', '', ''), /enter the participant label/);
+});
+
+test('riga batch di un soggetto senza sessioni: "—" in Session, link sul soggetto', () => {
+    const html = h.batchRowHtml({ folderId: 'f1', subjectLabel: 'sub-01', sessionLabel: null, status: 'running' });
+    assert.ok(html.includes('<a href="#folder/f1">sub-01</a>'));
+    assert.ok(html.includes('<td><span class="text-muted">—</span></td>'));
+    assert.doesNotMatch(html, /null|undefined/);
+});

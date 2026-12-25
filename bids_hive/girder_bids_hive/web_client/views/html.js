@@ -102,13 +102,33 @@ export function batchRowHtml(t) {
         progress = `<small class="text-muted">${esc(t.message)}</small>`;
     }
 
-    const label = t.sessionLabel || t.subjectLabel || t.folderId;
+    const dash = '<span class="text-muted">—</span>';
+    const link = (text) => `<a href="#folder/${esc(t.folderId)}">${esc(text)}</a>`;
+    // soggetto senza sessioni: il link alla cartella sta sul soggetto
+    const bySubject = !t.sessionLabel && t.subjectLabel;
     return `<tr>
-            <td>${t.subjectLabel ? esc(t.subjectLabel) : '<span class="text-muted">—</span>'}</td>
-            <td><a href="#folder/${esc(t.folderId)}">${esc(label)}</a></td>
+            <td>${bySubject ? link(t.subjectLabel) : (t.subjectLabel ? esc(t.subjectLabel) : dash)}</td>
+            <td>${bySubject ? dash : link(t.sessionLabel || t.folderId)}</td>
             <td>${badgeHtml(t.status) || esc(t.status || '')}</td>
             <td>${progress}</td>
           </tr>`;
+}
+
+/** Anteprima del participant label; `folderLabel` e' quello della cartella sub- (il server rifiuta un valore diverso). */
+export function participantPreviewHtml(label, hint, folderLabel) {
+    const warn = (text) => `<span style="color:#a05000;">${text}</span>`;
+    if (hint && folderLabel && hint !== folderLabel) {
+        return warn(`Invalid participant label: it does not match the subject folder sub-${esc(folderLabel)}`);
+    }
+    if (!label || (hint && !/^[a-zA-Z0-9]{1,64}$/.test(hint))) {  // stessa regola di _validate_participant_label
+        return warn(hint ? 'Invalid participant label'
+            : 'No sub-XX folder above the session: enter the participant label');
+    }
+    return `<span style="color:${hint ? '#2a5a99' : '#7a5a00'}; font-weight:600;">
+                    <i class="${hint ? 'icon-pencil' : 'icon-folder'}"></i>
+                    sub-<strong>${esc(label)}</strong>
+                </span>
+                <span style="color:#999; margin-left:6px;">(${hint ? 'manual' : 'from folder'})</span>`;
 }
 
 // ── ResultsWidget ────────────────────────────────────────────────────────────

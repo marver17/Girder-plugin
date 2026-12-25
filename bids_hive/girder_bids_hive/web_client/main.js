@@ -94,7 +94,7 @@ function _onFolderRoute({ route }) {
     _mountInFlight = true;
     _pendingFolderId = null;
 
-    // Risale la gerarchia (max 2 livelli) finché non trova ses-XX / sub-XX,
+    // Risale la gerarchia fino a ses-XX (o sub-XX senza sessioni),
     // poi verifica che la sessione contenga davvero almeno un item NIfTI
     // (il nome cartella da solo non basta: una ses-XX vuota o senza dati
     // BIDS non deve mostrare il pannello, altrimenti "Run" appare senza
@@ -216,30 +216,28 @@ function _mountBatchPanel(folder, cfg, mode) {
 }
 
 /**
- * Cerca la cartella ses-XX più vicina risalendo la gerarchia BIDS.
- * Controlla la cartella corrente e poi i suoi parent (max `levels` volte).
- * Il pannello appare solo a partire dal livello ses-XX (non sub-XX).
+ * Cerca l'unità di lancio risalendo la gerarchia BIDS (cartella corrente e max `levels` parent):
+ * la prima ses-XX, oppure la sub-XX se il server la dichiara unità (soggetto senza sessioni).
  * Ritorna Promise<{ sessionId, sessionName }> o Promise<{ sessionId: null }>.
  */
 function _findSessionAncestor(folderId, levels = 3) {
+    const none = { sessionId: null, sessionName: null };
     function checkFolder(id, remaining) {
         return restRequest({ method: 'GET', url: `folder/${id}` })
             .then(function (folder) {
                 const name = folder.name || '';
-                if (DiademaPanel._isSessionFolderName(name)) {
-                    return { sessionId: folder._id, sessionName: name };
+                const found = { sessionId: folder._id, sessionName: name };
+                if (DiademaPanel._isSessionFolderName(name)) return found;
+                if (/^sub-[a-zA-Z0-9]+$/i.test(name)) {
+                    // la regola sta nel server: non si duplica qui
+                    return restRequest({ method: 'GET', url: `bids_hive/session/${folder._id}/files`, error: null })
+                        .then((data) => (data.unit ? found : none));
                 }
-                // Fermati se raggiungiamo la radice o il livello sub-XX
-                if (remaining <= 0
-                    || folder.parentCollection !== 'folder'
-                    || !folder.parentId
-                    || /^sub-[a-zA-Z0-9]+$/i.test(name)) {
-                    return { sessionId: null, sessionName: null };
-                }
+                if (remaining <= 0 || folder.parentCollection !== 'folder' || !folder.parentId) return none;
                 return checkFolder(folder.parentId, remaining - 1);
             });
     }
-    return checkFolder(folderId, levels).catch(() => ({ sessionId: null, sessionName: null }));
+    return checkFolder(folderId, levels).catch(() => none);
 }
 
 // voci di menu per coorte e QC (servono un utente: ricerca e revisione non sono anonime)

@@ -93,7 +93,7 @@ const BatchPanel = View.extend({
         const anyTargets = launchable().some(t => (this.targetsByTool[t.id] || []).length);
         if (!anyTargets) {
             this.$('.g-batch-summary').html(
-                '<span class="text-muted">No BIDS session with NIfTI files under this folder.</span>'
+                '<span class="text-muted">No BIDS session or subject without sessions with NIfTI files under this folder.</span>'
             );
             return;
         }

@@ -4,11 +4,12 @@ import { sessionOfPath, latestPerTool, logFiles, logsHtml, collectLogs, resultsR
 
 const folder = (id, name) => ({ type: 'folder', object: { _id: id, name } });
 
-test('sessione = ultima cartella ses- del percorso', () => {
+test('sessione = ultima cartella ses- del percorso, altrimenti la sub-', () => {
     const path = [{ type: 'collection', object: { _id: 'c', name: 'ses-no' } }, folder('s', 'sub-01'),
         folder('e', 'ses-01'), folder('a', 'anat')];
     assert.equal(sessionOfPath(path), 'e');
-    assert.equal(sessionOfPath([folder('s', 'sub-01')]), null);
+    assert.equal(sessionOfPath([folder('s', 'sub-01'), folder('a', 'anat')]), 's');
+    assert.equal(sessionOfPath([folder('a', 'anat')]), null);
 });
 
 test('un job per tool, il piu\' recente (lo storico arriva dal piu\' nuovo)', () => {

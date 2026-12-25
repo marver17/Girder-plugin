@@ -4,9 +4,10 @@
 
 import { esc } from './html.js';
 
-/** Id della cartella ses- piu' vicina in un `rootpath` (dalla radice in giu'), o null. */
+/** Id della cartella ses- piu' vicina in un `rootpath` (dalla radice in giu'), altrimenti della sub-, o null. */
 export function sessionOfPath(path) {
-    const hit = path.filter((p) => p.type === 'folder' && /^ses-[a-zA-Z0-9]+$/i.test(p.object.name)).pop();
+    const last = (re) => path.filter((p) => p.type === 'folder' && re.test(p.object.name)).pop();
+    const hit = last(/^ses-[a-zA-Z0-9]+$/i) || last(/^sub-[a-zA-Z0-9]+$/i);
     return hit ? hit.object._id : null;
 }
 

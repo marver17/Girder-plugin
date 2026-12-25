@@ -146,7 +146,7 @@ const BatchLaunchDialog = View.extend({
     _templateTargets() {
         if (!this.targets.length) {
             return `<div class="alert alert-warning" style="margin:15px;">
-                No BIDS session with NIfTI files found under this folder.
+                No BIDS session or subject without sessions with NIfTI files found under this folder.
             </div>`;
         }
         const rows = this.targets.map((t, i) => {
@@ -162,7 +162,7 @@ const BatchLaunchDialog = View.extend({
                            ${pending ? 'disabled' : ''}>
                   </td>
                   <td>${t.subject_label ? esc(t.subject_label) : '<span class="text-muted">—</span>'}</td>
-                  <td>${esc(t.session_label || '')}</td>
+                  <td>${esc(t.session_label || '—')}</td>
                   <td class="text-muted">${t.nifti_count} files</td>
                   <td>${badgeHtml(t.status) || '<span class="text-muted">—</span>'}</td>
                 </tr>`;
@@ -293,7 +293,7 @@ const BatchLaunchDialog = View.extend({
     _syncSelectionUI() {
         const n = this.selected.size;
         this.$('.g-batch-count').text(
-            n ? `${n} session${n === 1 ? '' : 's'} selected` : 'No session selected'
+            n ? `${n} session${n === 1 ? '' : 's'} or subject${n === 1 ? '' : 's'} selected` : 'Nothing selected'
         );
         this.$('.g-batch-next').prop('disabled', n === 0);
 

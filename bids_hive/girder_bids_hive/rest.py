@@ -2394,6 +2394,9 @@ class DiademaResource(Resource):
         gc.token = str(token["_id"])
 
         folder_id = str(folder["_id"])
+        if unit_error(folder):  # non lanciabile: il client chiede solo `unit`, niente scansione delle sessioni
+            return {"folder_id": folder_id, "participant_label": None, "session_label": None,
+                    "unit": False, "files": []}
         items = bids_list_session_files(gc, folder_id)
 
         files = []
@@ -2428,7 +2431,7 @@ class DiademaResource(Resource):
             "folder_id": folder_id,
             "participant_label": participant_label,
             "session_label": session_label,
-            "unit": unit_error(folder) is None,
+            "unit": True,
             "files": files,
         }
 

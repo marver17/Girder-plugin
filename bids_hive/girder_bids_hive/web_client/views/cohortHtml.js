@@ -66,14 +66,14 @@ export function launchPlan(rows, filterRoot) {
     });
     const all = [...roots].map(([id, r]) => ({ id, name: r.name, count: r.sessions.size }));
     const usable = all.filter((r) => r.count && r.id);
-    const notes = outside ? [`${outside} images outside a ses- folder cannot be launched.`] : [];
+    const notes = outside ? [`${outside} images outside a session or a subject without sessions cannot be launched.`] : [];
     const excluded = all.filter((r) => !usable.includes(r));
     if (all.length > 1 && excluded.length) {
         notes.push(`Excluded datasets (no session to launch): ${excluded.map((r) => r.name).join(', ')}.`);
     }
     let error = '';
     if (!rows.length) error = 'No session in this cohort: no image matches these filters.';
-    else if (!sessions.size) error = 'No session in this cohort: no image is inside a ses- folder.';
+    else if (!sessions.size) error = 'No session in this cohort: no image is inside a session or a subject without sessions.';
     else if (!usable.length) error = 'The dataset of these sessions cannot be determined: select a dataset.';
     else if (usable.length > 1) {
         error = `Sessions come from ${usable.length} datasets (${usable.map((r) => `${r.name}: ${r.count}`)
@@ -112,7 +112,8 @@ export function tableHtml(columns, rows, sort, sortdir, all = false) {
         ${c.startsWith('lstai_research_') ? '<div><small class="text-warning">research</small></div>' : ''}</th>`).join('');
     const cell = (row, c) => {
         const text = esc(formatValue(c, row[c]));
-        return c === 'ses' && row.sessionFolderId ? `<a href="#folder/${esc(row.sessionFolderId)}">${text}</a>` : text;
+        // senza sessione la cartella dell'unita' e' il soggetto: il link sta li'
+        return c === (row.ses ? 'ses' : 'sub') && row.sessionFolderId ? `<a href="#folder/${esc(row.sessionFolderId)}">${text}</a>` : text;
     };
     const body = rows.map((row) => `<tr>
         <td>${row.itemId ? `<a href="#item/${esc(row.itemId)}">Open</a>` : ''}</td>

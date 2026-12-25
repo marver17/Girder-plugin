@@ -237,7 +237,7 @@ const CohortView = View.extend({
         const xhr = get('bids_hive/cohort', data);
         this._xhr = xhr;
         xhr.done((resp) => {
-            this.$('.g-cohort-count').text(`${resp.total} images · ${resp.sessions} sessions`);
+            this.$('.g-cohort-count').text(`${resp.total} images · ${resp.sessions} sessions or subjects`);
             this._resp = resp;
             this._renderTable();
             this._updateHints(resp.rows);

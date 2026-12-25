@@ -17,7 +17,8 @@ import events from '@girder/core/events';
 
 import { TOOLS } from './tools/index';
 
-import { esc, sessionFileRowHtml, roleOptionsHtml, statusFallbackBadgeHtml } from './html';
+import { esc, sessionFileRowHtml, roleOptionsHtml, statusFallbackBadgeHtml,
+    participantPreviewHtml } from './html';
 import { renderParamForm, buildParamFieldHTML, applyParamValues } from './paramForm';
 import { fieldValue, launchParams, confirmText, variantFormValues } from './manifest';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
@@ -349,7 +350,7 @@ const DiademaPanel = {
                 margin-top: 12px; padding: 8px 10px; border-radius: 4px;
                 background: #fdf8f0; border: 1px solid #e8d5a0; font-size: 12px;">
                 <div style="font-weight: 600; color: #7a5a00; margin-bottom: 6px;">
-                    <i class="icon-docs"></i> Files in the session
+                    <i class="icon-docs"></i> Files to process
                 </div>
                 <div class="g-session-files-content">
                     <i class="icon-spin3 animate-spin"></i> Loading files…
@@ -394,7 +395,7 @@ const DiademaPanel = {
             .then(data => {
                 const files = data.files || [];
                 if (!files.length) {
-                    $content.html('<span class="text-muted">No NIfTI file found in the session.</span>');
+                    $content.html('<span class="text-muted">No NIfTI file found.</span>');
                     return;
                 }
                 $content.html(DiademaPanel._buildSessionFilesHTML(tool.id, files));
@@ -475,19 +476,8 @@ const DiademaPanel = {
                 $input.val(resp.label);
             }
 
-            if (!resp.label) {
-                $text.html(hint
-                    ? '<span style="color:#a05000;">Invalid participant label</span>'
-                    : '<span style="color:#a05000;">No sub-XX folder above the session: enter the participant label</span>');
-                return;
-            }
-            $text.html(`
-                <span style="color:${hint ? '#2a5a99' : '#7a5a00'}; font-weight:600;">
-                    <i class="${hint ? 'icon-pencil' : 'icon-folder'}"></i>
-                    sub-<strong>${resp.label}</strong>
-                </span>
-                <span style="color:#999; margin-left:6px;">(${hint ? 'manual' : 'from folder'})</span>
-            `);
+            if (!hint) $form.data('folderLabel', resp.label);
+            $text.html(participantPreviewHtml(resp.label, hint, $form.data('folderLabel')));
         }).catch(() => {
             $text.html('<span style="color:#999;">Preview not available</span>');
         });
@@ -496,7 +486,7 @@ const DiademaPanel = {
     _refreshDerivativesPreview(view, $form) {
         // In sessione il derivatives_root si risolve lato server dalla session label.
         $form.find('.g-deriv-path-text')
-            .html('<span class="text-muted">Auto-detected from the BIDS session</span>');
+            .html('<span class="text-muted">Auto-detected from the BIDS folders</span>');
     },
 
     // Delega al generatore condiviso (views/paramForm.js), usato anche dalla
@@ -665,7 +655,7 @@ const DiademaPanel = {
         $panel.data('diadema-mode', 'session');
         $panel.data('diadema-id', folderId);
         $panel.find('small.text-muted').first()
-            .text(`BIDS session (${folderName}) — select a tool and press Run`);
+            .text(`BIDS ${/^sub-/i.test(folderName) ? 'subject' : 'session'} (${folderName}) — select a tool and press Run`);
 
         const $anchor = $('.g-hierarchy-breadcrumb-bar').first();
         if ($anchor.length) {

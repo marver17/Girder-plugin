@@ -16,7 +16,10 @@ pytestmark = [
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
+from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
+
+from girder_bids_hive.models.batch import DiademaBatch
 
 from .test_batch import _make_dataset
 from .test_pull_dispatch import TOOL, _bind
@@ -36,6 +39,7 @@ from .test_pull_results import (  # noqa: F401
     _text_of,
     _walk,
 )
+from .test_qc_batch import _approve, _create, _image, _output
 
 
 def _mk(parent, *names, ptype="folder", creator):
@@ -341,7 +345,7 @@ def test_files_route_says_if_unit(server, owner):
         return server.request(path=f"/bids_hive/session/{folder['_id']}/files", user=owner).json
 
     assert get(sub)["unit"] is True
-    assert get(_named("ds"))["unit"] is False
+    assert get(_named("ds"))["unit"] is False and get(_named("ds"))["files"] == []
 
 
 def test_batch_from_dataset_root(server, owner):
@@ -359,3 +363,79 @@ def test_batch_from_dataset_root(server, owner):
     assert Job().collection.count_documents({"handler": "diadema_pull"}) == 2
     assert [(t["subjectLabel"], t["sessionLabel"]) for t in resp.json["targets"]] == [
         ("sub-00001", None), ("sub-00002", None)]
+
+
+# ── coorte, export, QC da batch ──
+
+
+def _cohort(server, user, **params):
+    resp = server.request(path="/bids_hive/cohort", user=user, params=params)
+    assert resp.status == "200 OK", resp.json
+    return resp.json
+
+
+def test_cohort_rows_and_export_without_sessions(server, owner):
+    root = _fcd(owner)
+    sub = _named("sub-00001")
+    Folder().update({"_id": sub["_id"]}, {"$set": {f"diadema.{TOOL}.status": "completed"}})
+
+    out = _cohort(server, owner)
+    assert (out["total"], out["sessions"]) == (4, 2)
+    row = next(r for r in out["rows"] if r["sub"] == "sub-00001" and r["suffix"] == "T1w")
+    assert (row["ses"], row["sessionFolderId"], row[f"status_{TOOL}"]) == (None, str(sub["_id"]), "completed")
+    assert row["path"] == "sub-00001/anat/sub-00001_acq-sag111_T1w.nii.gz"
+
+    # stesse righe partendo dal soggetto o dalla cartella anat, e col filtro sullo stato
+    for folder in (sub, _mk(sub, "anat", creator=owner)):
+        rows = _cohort(server, owner, rootId=str(folder["_id"]))["rows"]
+        assert [(r["sessionFolderId"], r[f"status_{TOOL}"]) for r in rows] == [(str(sub["_id"]), "completed")] * 2
+    assert _cohort(server, owner, status=f"{TOOL}:completed", rootId=str(root["_id"]))["total"] == 2
+
+    resp = server.request(path="/bids_hive/cohort/export", user=owner, isJson=False)
+    text = "".join(c.decode() for c in resp.body)
+    assert str(sub["_id"]) in text and "None" not in text and "ses-" not in text
+
+
+def test_cohort_mixed_dataset_and_mixed_subject(server, owner):
+    root = _fcd(owner, subjects=("sub-00001",))
+    mixed = _mk(root, "sub-00002", creator=owner)
+    Item().createItem("sub-00002_T1w.nii.gz", owner, _mk(mixed, "anat", creator=owner))
+    ses = _mk(mixed, "ses-01", creator=owner)
+    Item().createItem("sub-00002_ses-01_T1w.nii.gz", owner, _mk(ses, "anat", creator=owner))
+    Folder().update({"_id": mixed["_id"]}, {"$set": {f"diadema.{TOOL}.status": "completed"}})
+
+    rows = {r["path"]: r for r in _cohort(server, owner)["rows"]}
+    direct = rows["sub-00002/anat/sub-00002_T1w.nii.gz"]
+    assert (direct["ses"], direct["sessionFolderId"], direct[f"status_{TOOL}"]) == (None, None, "none")
+    assert rows["sub-00002/ses-01/anat/sub-00002_ses-01_T1w.nii.gz"]["sessionFolderId"] == str(ses["_id"])
+    assert rows["sub-00001/anat/sub-00001_acq-sag111_T1w.nii.gz"]["sessionFolderId"] == str(_named("sub-00001")["_id"])
+
+
+def test_qc_batch_on_subjects(server, admin, fsAssetstore):
+    _approve("lstai")
+    root = _mk(admin, "DS", ptype="user", creator=admin)
+    Item().createItem("dataset_description.json", admin, root)
+    targets = []
+    for sub in ("01", "02"):
+        subject = _mk(root, f"sub-{sub}", creator=admin)
+        item = _image(_mk(subject, "anat", creator=admin), admin, f"sub-{sub}_FLAIR.nii.gz")
+        job = Job().createJob(title="t", type="t", user=admin, handler="diadema_pull", kwargs={
+            "participant_label": sub, "variant": "v1",
+            "inputs": [{"item_id": str(item["_id"]), "role": "flair"}]})
+        Job().update({"_id": job["_id"]}, {"$set": {"status": JobStatus.SUCCESS}}, multi=False)
+        targets.append((subject, str(job["_id"])))
+    targets.append((_mk(root, "sub-03", creator=admin), None))
+    mask = _output(root, admin, "lstai-v1", ("sub-01", "anat"), "sub-01_space-FLAIR_label-lesion_mask.nii.gz")
+    batch = str(DiademaBatch().createBatch(admin, "lstai", root, {}, [
+        {"folderId": str(f["_id"]), "subjectLabel": f["name"], "sessionLabel": None, "jobId": j,
+         "dispatch": "queued" if j else "skipped"} for f, j in targets])["_id"])
+
+    out = _create(server, admin, batch, dryRun=True)
+    (case,) = out["cases"]
+    assert (case["sub"], case["ses"], case["sessionFolderId"]) == ("sub-01", None, str(targets[0][0]["_id"]))
+    assert case["layers"][1]["itemId"] == str(mask["_id"])
+    assert [(m["sub"], m["ses"], m["reason"]) for m in out["missing"]] == [
+        ("sub-02", None, "missing"), ("sub-03", None, "not_run")]
+    created = _create(server, admin, batch)
+    cases = server.request(path=f"/bids_hive/qc/{created['id']}/cases", user=admin).json
+    assert [(c["sub"], c["ses"]) for c in cases] == [("sub-01", None)]

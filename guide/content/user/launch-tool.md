@@ -9,8 +9,9 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
     In a dataset without `ses-XX` folders (for example `sub-01/anat/...`), the subject folder plays the role of the
     session: launch on the `sub-XX` folder, and a batch from the dataset makes one job per subject. A subject that
     mixes `ses-XX` folders and data folders (`anat/`, `func/`, ...) is refused with HTTP 400: move its data folders
-    into a `ses-XX` folder. A subject that has sessions is launched session by session. In this release the subject
-    page still shows the batch panel (with one target) instead of the session panel; the launch works the same.
+    into a `ses-XX` folder. A subject that has sessions is launched session by session. On the page of a subject
+    without sessions the panel says *BIDS subject (sub-XX)* and works as on a session; the **Cohort view** link is on
+    the dataset page.
 
 !!! danger "Do not launch on real data by accident"
     A launch starts a job that uses worker CPU and writes results to the dataset. Read the confirmation window before you

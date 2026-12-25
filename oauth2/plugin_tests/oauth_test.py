@@ -1634,6 +1634,28 @@ class OauthTest(base.TestCase):
         self.assertEqual(user['oauth'][0]['provider'], 'keycloak')
         self.assertEqual(user['oauth'][0]['id'], 'kc-sub-1')
 
+    def testKeycloakEmailOfAnotherUserRejected(self):
+        """
+        Se il provider restituisce l'email di un altro utente Girder, il login fallisce
+        e l'email dell'utente collegato resta invariata.
+        """
+        from girder.exceptions import RestException
+
+        user, _ = self._keycloakGetUser(self._keycloakInfo(email_verified=True))
+        info = self._keycloakInfo(email='Rocky@phila.pa.us', email_verified=True)
+        with self.assertRaisesRegex(RestException, 'belongs to another account'):
+            self._keycloakGetUser(info)
+        user = User().load(user['_id'], force=True)
+        self.assertEqual(user['email'], 'nuovo@example.test')
+
+    def testKeycloakFirstLinkIgnoresEmailCase(self):
+        """Il primo collegamento trova l'account esistente anche se il provider usa maiuscole diverse."""
+        rocky = User().findOne({'email': 'rocky@phila.pa.us'})
+        user, _ = self._keycloakGetUser(
+            self._keycloakInfo(sub='kc-rocky', email='Rocky@Phila.pa.us', email_verified=True))
+        self.assertEqual(user['_id'], rocky['_id'])
+        self.assertEqual(User().load(rocky['_id'], force=True)['email'], 'rocky@phila.pa.us')
+
     def testKeycloakDoesNotDisableTlsVerification(self):
         """Il client Keycloak non deve essere costruito con verify=False."""
         _, built = self._keycloakGetUser(self._keycloakInfo(email_verified=True))

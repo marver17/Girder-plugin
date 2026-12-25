@@ -74,23 +74,20 @@ client ID and the client secret of a confidential client; and the CA that signed
 3. Make sure each Keycloak user has a **verified** email. Girder refuses a login with an unverified email.
 4. With closed registration, create the Girder account for each Keycloak user before they sign in (see the note below).
 5. Open the **Keycloak** panel in **Admin console → Plugins → OAuth2 Login → Configure Plugin** and enter:
-    - **Keycloak server URL (internal):** the address of Keycloak that users open in the browser, for example
+    - **Keycloak server URL (external, browser):** the address of Keycloak that users open in the browser, for example
       `https://keycloak.<your-domain>`. Do not add `/realms`.
-    - **Keycloak provider URL (external):** leave empty.
+    - **Keycloak provider URL (internal):** leave empty. Fill it only if Girder must reach Keycloak at a different
+      address from the browser (for example `http://keycloak:8080` inside the cluster).
     - **Keycloak realm:** the realm name, for example `<your-realm>`.
     - **Keycloak client ID:** the client ID, for example `<your-client-id>`.
     - **Keycloak client secret:** the secret of that client, copied from Keycloak.
 6. Click **Save** in the Keycloak panel. The Keycloak button appears on the sign-in page.
 
-!!! warning "Field labels"
-    The form labels say "server URL (internal)" and "provider URL (external)", but Girder uses the server URL for the
-    browser redirect and the provider URL only for calls from Girder to Keycloak. Enter the address that the browser
-    uses in the server URL field, and leave the provider URL empty.
-
 !!! warning "Who controls the accounts"
     Girder links a Keycloak user to a Girder account by **email**. Whoever administers the Keycloak realm therefore
     decides which Girder account a user gets. Girder also copies the email from Keycloak at each login, so a change
-    in Keycloak changes the Girder email at the next login.
+    in Keycloak changes the Girder email at the next login. If that email already belongs to another
+    Girder account, the login is refused.
 
     - Create the Keycloak-linked Girder accounts as **non-admin** users.
     - Never give a Keycloak user the email address of a Girder administrator.

@@ -43,15 +43,15 @@ p Only fill in the information for the OAuth2 providers you wish to enable.
                     type="text", placeholder="Tenant ID, e.g., 885af973-684f-2561-7a74-5bedd6a0d901")
             if provider.isKeycloak
               .form-group
-                label.control-label(for=`g-oauth-provider-${provider.id}-server-url`) #{provider.name} server URL (internal)
+                label.control-label(for=`g-oauth-provider-${provider.id}-server-url`) #{provider.name} server URL (external, browser)
                 input.input-sm.form-control(id=`g-oauth-provider-${provider.id}-server-url`,
-                    type="text", placeholder="Internal server URL, e.g., http://keycloak:8080/auth")
-                small.form-text.text-muted Used for backend communication (container-to-container)
+                    type="text", placeholder="Public Keycloak URL, e.g., https://sso.example.org/auth")
+                small.form-text.text-muted Used for browser redirects; its host is also sent as the Host header on Girder's calls to Keycloak
               .form-group
-                label.control-label(for=`g-oauth-provider-${provider.id}-provider-url`) #{provider.name} provider URL (external)
+                label.control-label(for=`g-oauth-provider-${provider.id}-provider-url`) #{provider.name} provider URL (internal)
                 input.input-sm.form-control(id=`g-oauth-provider-${provider.id}-provider-url`,
-                    type="text", placeholder="External provider URL, e.g., http://localhost/auth")
-                small.form-text.text-muted Used for browser redirects (leave empty to use server URL)
+                    type="text", placeholder="Internal Keycloak URL, e.g., http://keycloak:8080/auth")
+                small.form-text.text-muted Used by Girder for backend calls to Keycloak (leave empty to use server URL)
               .form-group
                 label.control-label(for=`g-oauth-provider-${provider.id}-realm`) #{provider.name} realm
                 input.input-sm.form-control(id=`g-oauth-provider-${provider.id}-realm`,

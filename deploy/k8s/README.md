@@ -228,6 +228,7 @@ LoadBalancer, DNS from an outside machine, the Keycloak button clicked in a real
 - Any change to `.env` changes the Secret name, so every pod that reads the Secret restarts on `apply -k` (first
   `kubectl -n neurogirder delete job girder-bootstrap`, or apply fails with `field is immutable`): Girder (one
   replica) answers `503` for one or two minutes. Warn users first.
+  The old Secret is not deleted (kustomize does not prune): remove it by hand, or the old values stay in the cluster.
 - The assetstore PVC is bound to a static PV: it cannot be resized in place. Scale Girder and celery-worker to 0,
   delete the bootstrap Job, the PVC and the PV (`Retain`: files stay), change both sizes and apply.
 - The Mongo user `girder` is created only on an empty data volume (`mongo-init.js`). If the first start failed, or a

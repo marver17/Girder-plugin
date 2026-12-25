@@ -122,6 +122,8 @@ class ProviderBase:
     def _createOrReuseUser(cls, oauthId, email, firstName, lastName,
                            userName=None):
         providerName = cls.getProviderName()
+        # Girder salva le email in minuscolo: si normalizza subito, cosi' anche il primo collegamento le trova
+        email = email.lower().strip()
 
         # Try finding by ID first, since a user can change their email address
         query = {
@@ -163,6 +165,10 @@ class ProviderBase:
                 dirty = True
             # Update user data from provider
             if email != user['email']:
+                if User().findOne({'email': email, '_id': {'$ne': user['_id']}}):
+                    raise RestException(
+                        'The email address returned by the provider already belongs to '
+                        'another account. Contact an administrator.', code=403)
                 user['email'] = email
                 dirty = True
             # Don't set names to empty string

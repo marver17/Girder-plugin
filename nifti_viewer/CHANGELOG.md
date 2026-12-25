@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Version 1.1.0b1 (beta)
+- **Changed:** the next version is `1.1.0b1` (beta): the single viewer with linked panels is a large change over
+  `1.0.0`. The rest of the suite moves to `1.0.0b1`.
+
 ### Added
 - QC review mode (`#nifti/review?set=&case=`): the cases of a BIDS Hive QC set, one at a time, with an outcome panel
   (1/2/3 pass/fail/review, reasons, note, Save with Ctrl+Enter), file names and the radiological convention always

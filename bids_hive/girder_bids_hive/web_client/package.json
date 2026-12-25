@@ -1,6 +1,6 @@
 {
   "name": "@girder/bids-hive",
-  "version": "0.1.0",
+  "version": "1.0.0-beta.1",
   "description": "BIDS Hive web client – MRI QC, FreeSurfer, LST-AI",
   "type": "module",
   "files": ["dist", "package.json"],

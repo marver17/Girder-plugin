@@ -59,7 +59,7 @@ const QcSetsView = View.extend({
         }
         this.$el.html(`
           <div class="g-qc-page">
-            <h3>BIDS Hive – QC review sets</h3>
+            <h3>BIDS Hive – QC review sets <span class="label label-warning" title="Alpha: the QC features may change and are not covered by the beta.">Alpha</span></h3>
             <div class="g-qc-banner" aria-live="polite"></div>
             <div class="g-qc-list"><p class="text-muted" role="status">Loading…</p></div>
             <div class="g-qc-manage-box"></div>

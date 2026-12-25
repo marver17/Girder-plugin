@@ -1,6 +1,6 @@
 {
   "name": "@girder/bids-import",
-  "version": "0.1.0",
+  "version": "1.0.0-beta.1",
   "description": "BIDS Import web client – dataset card",
   "type": "module",
   "files": ["dist", "package.json"],

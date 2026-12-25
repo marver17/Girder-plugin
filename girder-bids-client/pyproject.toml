@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "girder-bids-client"
-version = "0.4.0"
+version = "1.0.0b1"
 description = "Client Python per lanciare i tool BIDS Hive sui worker di Girder"
 readme = "README.md"
 license = "Apache-2.0"

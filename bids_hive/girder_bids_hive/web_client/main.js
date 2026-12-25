@@ -251,7 +251,7 @@ wrap(GlobalNavView, 'render', function (render) {
             <i class="icon-search"></i><span>Cohort</span></a></li>`);
         this.$('.g-global-nav').append(`<li class="g-global-nav-li">
             <a class="g-nav-link" g-target="bids_hive/qc" g-name="QC" href="#bids_hive/qc">
-            <i class="icon-ok"></i><span>QC</span></a></li>`);
+            <i class="icon-ok"></i><span>QC (alpha)</span></a></li>`);
     }
     return this;
 });

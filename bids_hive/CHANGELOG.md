@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Version 1.0.0b1 (beta)
+- **Changed:** the plugin moves to beta (`1.0.0b1`, Development Status 4 - Beta): launch, workers, manifests, batch,
+  variants, cohort and logs. The QC review sets stay **alpha**: marked "QC (alpha)" in the menu and "Alpha" on the
+  QC page; they may still change without notice.
+
 ### Deployment stacks
 - **Breaking:** the testing and full stacks no longer default `GIRDER_ADMIN_PASSWORD` to `changeme_admin`. If the
   admin has to be created or reset and the password is empty or `changeme_admin`, Girder does not start. Existing

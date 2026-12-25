@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "girder-bids-import"
-version = "0.1.0"
+version = "1.0.0b1"
 description = "Upload BIDS datasets to Girder through a private staging folder, then promote them"
 requires-python = ">=3.10"
 license = {text = "Apache Software License 2.0"}

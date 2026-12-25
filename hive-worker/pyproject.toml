@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hive-worker"
-version = "0.1.0"
+version = "1.0.0b1"
 description = "Worker pull DIADEMA: prende i job da Girder via HTTPS (opzione B)"
 requires-python = ">=3.9"
 dependencies = ["girder-client", "pyyaml"]

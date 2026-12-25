@@ -27,7 +27,8 @@ commands below are the ones to start with; the repository guide has the details.
 
 2. **Image.** Write a `Dockerfile.push` on top of `hive-worker`, following `freesurfer-worker/` or `lst-worker/`.
 3. **Server.** Add the entry in `_TOOL_CONFIG` in `bids_hive/girder_bids_hive/rest.py`. The session route goes through the
-   shared helpers, so batch launches work too. Status changes go through `update_diadema_tool` and `update_diadema_tool_on_folder`,
+   shared helpers, so batch launches work too. A subject without sessions has no `session_label` in the job kwargs (the key
+   is omitted, never `null`): read it with `kwargs.get("session_label")`, and build names without `_ses-` when it is missing. Status changes go through `update_diadema_tool` and `update_diadema_tool_on_folder`,
    and any change to the status propagation must be mirrored in both directions.
 4. **Register and approve.** Start the worker, add it in the admin page ([Workers](../admin/workers.md)), run **Test**, then
    **Approve** each manifest.

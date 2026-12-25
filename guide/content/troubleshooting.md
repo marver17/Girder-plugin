@@ -17,6 +17,8 @@
 | The command line says *No credentials* | Neither `GIRDER_API_KEY` nor `GIRDER_TOKEN` is set | Export one of them. Never pass the key as an argument |
 | An upload of a dataset name fails with *The destination already contains ...* (409) | A dataset with the same name is already in the destination | Use another name (`--name` or **Dataset name at the destination**), or delete the old folder first |
 | Upload stops with `Conflict` | The staging folder has files that are not in your local folder | Check the local folder. Use `--prune` only if you are sure |
+| A `sub_01` or `ses_01` folder gets no BIDS Hive panel and is skipped by a batch | Folder names use an underscore: BIDS uses a hyphen | Rename the folders to `sub-01` and `ses-01`. See [Launch a tool](user/launch-tool.md) |
+| A yellow warning `anat/ is outside the ses-* folders` in the batch panel | A subject has `ses-*` folders and data folders next to them | Move the data folders into a `ses-*` folder. The sessions still run meanwhile. See [Launch a tool](user/launch-tool.md) |
 | The browser shows an old page after an update | The image was not rebuilt, or the browser cache holds the old bundle | Rebuild the stack with `docker compose up -d --build`, then reload the page without the cache |
 
 If nothing here matches, collect the job ID, the time and the exact message, and ask the administrator. Do not send patient

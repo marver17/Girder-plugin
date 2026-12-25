@@ -72,8 +72,12 @@ print(ds.history()[:1])                                    # the latest jobs lau
 `synthetic-bids` raises `NotFound`. Use `h.datasets()` to find the name or the id.
 
 A dataset without sessions (`sub-01/anat/...`) has subjects but no `ses-XX` folders: `ds.units()` lists what a tool
-runs on, the sessions and the subjects without sessions (their `label` is `None`). `sessions()` lists only the
-`ses-XX` folders. A subject that has sessions gives only its sessions.
+runs on, the sessions and the subjects without sessions (their `label` is `None`). `subject.sessions()` lists only
+the `ses-XX` folders of a subject (`Dataset` has no `sessions()`); `subject.units()` gives its sessions, or the subject
+itself when it has none.
+
+!!! danger "This loop starts real jobs"
+    One job per unit. Print `ds.units()` first and check the list; practise on synthetic data.
 
 ```python
 for u in ds.units():                 # one Run per unit

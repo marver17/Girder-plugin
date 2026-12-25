@@ -121,6 +121,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Elenco dei tool a scelta singola con badge di stato | fatto | Tool senza manifest approvato nascosti (tranne MRIQC) se la sessione non ha già un loro stato (#10) |
 | Tool da manifest approvato (`GET bids_hive/tools`), anche quelli non storici | fatto | Una richiesta per pagina; errore = definizioni statiche; i tool `level: session` solo da manifest in coda |
 | Run / Cancel / Force reset / Advanced | fatto | `POST bids_hive/session/:id/run/:tool`, `.../cancel/:tool`, `.../reset/:tool` (reset solo per job bloccato in cancelling, con conferma); Run bloccato se il tool è attivo |
+| Lancio sul soggetto senza sessioni: pannello "BIDS subject (sub-XX)" con gli stessi comandi della sessione | fatto | Stesso modulo di lancio; l'anteprima del participant label usa la regola del server; 400 mostrati col messaggio del server (`bids.py` `unit_error`) |
 | Form dei parametri dal manifest (enum, enum multiplo, integer/float con min/max, boolean, flags) | fatto | Mai testo libero (`extraFlags` tolto se il manifest non lo dichiara); liste come JSON; Advanced chiuso = default del manifest |
 | File della sessione: caselle per MRIQC, scelta T1w/T2w (FreeSurfer) e T1w/FLAIR (LST-AI) | fatto | `GET bids_hive/session/:id/files`; obbligatori marcati con `*` |
 | Anteprima del participant label (manuale, da nome file, da cartella, fallback) | fatto | `GET bids_hive/session/:id/participant_label?hint=`; vuoto = lo risolve il server |
@@ -150,6 +151,8 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 |---|---|---|
 | Riepilogo per tool: completate, in corso, da fare, fallite (a parte, non fra quelle da fare) | fatto | `GET bids_hive/batch/targets?folderId&toolId`, solo tool lanciabili (#28) |
 | Dialogo di lancio in 2 passi: sessioni, poi parametri | fatto | Filtro per soggetto/sessione, "hide completed", seleziona tutto, Shift per intervalli; sessioni attive non selezionabili |
+| Soggetto misto nel batch (`ses-*` e cartelle di dati dirette): avviso giallo nel pannello e nella finestra, le sessioni partono | fatto | `GET bids_hive/batch/targets` restituisce `warnings`; l'elenco delle cartelle escluse è nel messaggio |
+| Soggetto senza sessioni nel batch: una riga per soggetto, colonna Session "—" | fatto | `targets[].session_label` null; stessa regola in coorte e nel log |
 | Parametri come nel pannello di sessione, senza scelta dei file per sessione | fatto | "Skip sessions already completed" (default sì), "Force a re-run" |
 | Variante e dry-run con conferma di sostituzione anche nel batch | in corso | Nel batch le sessioni con risultati si saltano senza `replace` |
 | Esito del lancio: in coda, saltate, fallite (riepilogo che resta nel dialogo) | fatto | `POST bids_hive/batch/run/:tool` (JSON); tetto `_MAX_BATCH_TARGETS` dal server (`max_targets`) |
@@ -167,6 +170,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Tabella paginata (50 righe), ordinamento per colonna, link a immagine e sessione | fatto | Colonne primarie a 1280 px, "Show all columns" per metriche, entità, percorso e `variant_<tool>` (#29) |
 | Colonne LST-AI marcate "research" e dicitura "Research results, not a diagnosis" | fatto | |
 | Export CSV e TSV dei filtri correnti | fatto | `GET bids_hive/cohort/export?format=` (streaming) |
+| Soggetto senza sessioni in coorte: riga con sessione "—", stato letto dalla cartella del soggetto | fatto | `cohort.py`; l'export è uguale alla tabella |
 | Coorti salvate: salva con nome, elenco, riapri, elimina con conferma | fatto | `POST|GET bids_hive/cohort/saved`, `DELETE .../saved/:id`; riapertura con `cohortId` (accessi ricontrollati); "Do not use patient data in the name" |
 | Coorte salvata come query condivisa col gruppo | pianificato | #38 |
 | Lancio dalla coorte ("Review launch…") nel dialogo batch con le sessioni preselezionate | fatto | Un solo dataset per batch; immagini fuori da `ses-` escluse; sessioni attive fuori dal conteggio; oltre `max_targets` = "Narrow the filters"; monitor sotto la tabella |

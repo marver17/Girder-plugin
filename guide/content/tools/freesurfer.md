@@ -1,6 +1,6 @@
 # FreeSurfer (recon-all)
 
-Cortical and subcortical reconstruction. Runs on a session. Needs a valid `freesurfer_license.txt` on the worker.
+Cortical and subcortical reconstruction. Runs on a session, or on a subject without sessions. Needs a valid `freesurfer_license.txt` on the worker.
 Source: `hive-worker/hive_worker/manifests/freesurfer.yaml`.
 
 **Main parameters** (Python name, flag, default). Full list: `h.freesurfer.usage()`.
@@ -28,7 +28,7 @@ Source: `hive-worker/hive_worker/manifests/freesurfer.yaml`.
     A run without `flair=` is a T1w (and T2w, if present) reconstruction. It does not use the FLAIR of the session.
     Check the **Files** list in the launch form before you run.
 
-**Output:** `derivatives/freesurfer-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/freesurfer-<fingerprint>/` without a variant), with the subject folders. The client downloads them as a SUBJECTS_DIR. See [Variants](../user/variants.md).
+**Output:** `derivatives/freesurfer-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/freesurfer-<fingerprint>/` without a variant), with the subject folders. A subject without sessions has a `sub-XX/` folder with no `ses-` level. The client downloads them as a SUBJECTS_DIR. See [Variants](../user/variants.md).
 
 ```python
 run = h.freesurfer.recon_all(ses, directive="-all", openmp=8, three_t=True, flags=["-qcache"])

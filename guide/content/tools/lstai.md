@@ -1,6 +1,6 @@
 # LST-AI
 
-MS white matter lesion segmentation from T1w and FLAIR. **Research result, not a diagnosis.** Runs on a session.
+MS white matter lesion segmentation from T1w and FLAIR. **Research result, not a diagnosis.** Runs on a session, or on a subject without sessions (files then have no `ses-` in their folder or name).
 Source: `hive-worker/hive_worker/manifests/lstai.yaml` (manifest v3 on the development stack).
 
 **Parameters** (Python name, flag, default). Full list: `h.lstai.usage()`.

@@ -45,6 +45,21 @@ Aggiornamento: Girder e le immagini dei worker vanno aggiornati insieme. Un work
 dell'assetstore ha meno di 10 GB liberi: vedi "Spazio libero riservato dall'assetstore" nei README di
 `deploy/testing` e `deploy/full`.
 
+## Unità senza sessioni (`sub-XX` senza `ses-*`)
+
+Un soggetto con cartelle di datatype e nessuna `ses-*` è un'unità di acquisizione lanciabile come una sessione.
+Per il worker cambiano tre cose:
+
+- `session_label` manca dai kwargs del job (la chiave non è inviata, mai `null`): leggerla con
+  `kwargs.get("session_label")`, non con `kwargs["session_label"]`.
+- Nomi dei file e dei derivati senza `_ses-`: `sub-01_T1w.html`, `sub-01_<tool>-<job>.log`. Il server rifiuta
+  con 400 un nome che contiene `_ses-` quando manca la sessione (eccetto l'albero e la run config in `logs/`).
+- Cartelle senza livello `ses-`: `sub-01/<datatype>/` (input e derivati).
+
+Il soggetto misto (`ses-*` e cartelle di dati dirette) non è un'unità: il lancio diretto è un 400, nel batch le sessioni
+partono e le cartelle dirette restano fuori (avviso nel pannello). Derivati e log: `ctx.open_tool_log()` e i
+`results.files` del manifest seguono lo stesso schema.
+
 ## Blocco `qc` del manifest (facoltativo)
 
 Dice come valutare a mano il risultato del tool nella pagina QC di BIDS Hive (insiemi di revisione). Nessun

@@ -7,6 +7,9 @@ Results go to `derivatives/<tool>-<variant>/` in the nearest BIDS dataset above 
 `derivatives/<tool>-<fingerprint>/` ([Variants](variants.md)). Each derivative keeps its provenance: which job and which
 parameters made it.
 
+A subject without sessions (`sub-01/anat/...`, no `ses-*` folder) has no session level. Its derivatives follow the
+subject folder, and their names have no `_ses-`, for example the MRIQC report `derivatives/mriqc-<variant>/sub-01_T1w.html` and its metrics in `sub-01/anat/`.
+
 ## See the log in the web client
 
 Open the session folder or the item. The **Logs** command is at the top of the **BIDS Hive** panel, under its title (open
@@ -15,8 +18,6 @@ with its date, state, short job id, its `.log` file in
 `derivatives/<tool>-<variant>/logs/` and a **Job log** link. When the results shown come from an earlier run, a
 "Results shown here: run of ..." line lists that run too. The job log and the link are shown to the owner of the job and
 to admins.
-
-![The BIDS Hive panel of a session, with its tools](../img/user-launch-form.jpg)
 
 ## Download (Python)
 
@@ -40,7 +41,8 @@ run.results()["modalities"]["T1w"]          # metrics, for MRIQC
 only if there is one variant.
 
 The download of one session needs a `sub-XX` folder above the session (the subject label comes from it). Without
-it the client raises an error: download the derivatives of the whole dataset instead.
+it the client raises an error: download the derivatives of the whole dataset instead. A subject without sessions
+downloads the same way with `run.download`: its files have no `ses-` in their names.
 
 ## Download (command line)
 

@@ -16,6 +16,7 @@ Decisioni successive al design:
 Solo dati sintetici (sub-001/ses-01, file link senza byte).
 """
 
+import io
 import json
 import os
 
@@ -33,6 +34,7 @@ from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.setting import Setting
 from girder.models.token import Token
+from girder.models.upload import Upload
 from girder.models.user import User
 from girder_jobs.models.job import Job
 
@@ -397,20 +399,20 @@ def test_batch_kwargs_failure_leaves_target_untouched(server, owner, monkeypatch
     assert Job().find({}).count() == 0
 
 
-# ── 5: derivativesRootId non scrivibile -> 403 prima del claim ──────────────
+# ── 5: radice non scrivibile -> 403 prima del claim ─────────────────────────
 
 
-@pytest.mark.parametrize("level", [None, AccessType.READ], ids=["nessun-accesso", "solo-READ"])
-def test_unwritable_derivatives_root_is_403_before_claim(server, owner, outsider, mri_session, level):
-    """5: l'utente senza WRITE sulla radice dei derivati riceve 403; sessione intatta, nessun job."""
+@pytest.mark.parametrize("explicit", [False, True], ids=["automatica", "esplicita"])
+def test_unwritable_derivatives_root_is_403_before_claim(server, owner, mri_session, explicit):
+    """5: WRITE sulla sessione ma non sulla radice dei derivati: 403; sessione intatta, nessun job."""
     folder, files = mri_session
     # il primo utente creato e' admin: per un admin WRITE e' sempre vero
     User().update({"_id": owner["_id"]}, {"$set": {"admin": False}})
-    root = Folder().createFolder(outsider, "deriv-altrui", parentType="user", creator=outsider)
-    if level is not None:
-        Folder().setUserAccess(root, owner, level, save=True)
+    subject = Folder().load(folder["parentId"], force=True)
+    root = Folder().load(subject["parentId"], force=True)
+    Folder().setUserAccess(root, owner, AccessType.READ, save=True)
 
-    resp = _run(server, owner, folder, derivativesRootId=str(root["_id"]))
+    resp = _run(server, owner, folder, **({"derivativesRootId": str(root["_id"])} if explicit else {}))
     assert resp.status == "403 Forbidden", resp.json
     assert _diadema(folder) is None
     assert _item_status(files["T1w"][0]) is None
@@ -437,7 +439,8 @@ def test_unwritable_derivatives_root_rejects_whole_batch(server, owner, outsider
 def test_writable_derivatives_root_is_kept_on_job_only(server, owner, mri_session):
     """5/2: la radice valida va sul job (`diademaDerivativesRootId`), mai nei kwargs; assente -> None."""
     folder, _ = mri_session
-    root = Folder().createFolder(owner, "deriv-mia", parentType="user", creator=owner)
+    subject = Folder().load(folder["parentId"], force=True)
+    root = Folder().load(subject["parentId"], force=True)  # la radice BIDS
     assert _run(server, owner, folder, derivativesRootId=str(root["_id"])).status == "200 OK"
     job = _only_job()
     assert job["diademaDerivativesRootId"] == str(root["_id"])
@@ -677,15 +680,17 @@ def test_invalid_timeout_is_400(server, owner, mri_session, timeout):
 
 # ── BIDS: radice del dataset ─────────────────────────────────────────────────
 
+NOT_BIDS = ("This session is not inside a BIDS dataset: dataset_description.json not found above it "
+            "(put the subjects in a dataset folder with dataset_description.json)")
+NOT_ROOT = "derivativesRootId must be the BIDS dataset folder of the session"
 
-def test_run_without_bids_root_warns_but_launches(server, owner, mri_session):
-    """Senza dataset_description.json fra gli antenati il lancio parte, con un avviso nella risposta;
-    con la radice BIDS nessun avviso."""
+
+def test_session_outside_a_bids_dataset_is_400_at_launch(server, owner, mri_session):
+    """Senza dataset_description.json fra gli antenati non si lancia e non si scrive nulla nella collection."""
     from girder.models.collection import Collection
 
     folder, _ = mri_session
-    resp = _run(server, owner, folder)
-    assert resp.status == "200 OK" and "warnings" not in resp.json
+    assert _run(server, owner, folder).status == "200 OK"
     # derivati nel dataset della sessione: il report puo' incorporare le figure
     assert _only_job()["kwargs"]["embed_report_figures"] is True
 
@@ -694,20 +699,147 @@ def test_run_without_bids_root_warns_but_launches(server, owner, mri_session):
     ses = Folder().createFolder(sub, "ses-01", parentType="folder", creator=owner)
     anat = Folder().createFolder(ses, "anat", parentType="folder", creator=owner)
     _add_item(anat, owner, "sub-002_ses-01_T1w.nii.gz")
-    resp = _run(server, owner, ses)
+    for params in ({}, {"dryRun": True}, {"force": True}):
+        resp = _run(server, owner, ses, **params)
+        assert resp.status == "400 Bad Request", resp.json
+        assert resp.json["message"] == NOT_BIDS
+    resp = _run_batch(server, owner, "mriqc", sub, [{"folderId": str(ses["_id"])}])
     assert resp.status == "200 OK", resp.json
-    (warning,) = resp.json["warnings"]
-    assert "dataset_description.json" in warning and "raw-no-bids/derivatives" in warning
-    job = _decoded(Job().load(resp.json["job_id"], force=True))
-    assert job["kwargs"]["embed_report_figures"] is False  # fuori dal dataset: niente figure dei pazienti
+    assert resp.json["queued"] == 0 and NOT_BIDS in resp.json["targets"][0]["message"]
+    assert _diadema(ses) is None and Job().find({}).count() == 1
+    assert Folder().findOne({"parentId": coll["_id"], "name": "derivatives"}) is None
 
-    # batch: stesso avviso, una volta sola
-    ses2 = Folder().createFolder(sub, "ses-02", parentType="folder", creator=owner)
-    anat2 = Folder().createFolder(ses2, "anat", parentType="folder", creator=owner)
-    _add_item(anat2, owner, "sub-002_ses-02_T1w.nii.gz")
-    resp = _run_batch(server, owner, "mriqc", sub, [{"folderId": str(ses2["_id"])}])
+
+def test_session_with_its_own_dataset_description_is_the_root(server, owner, mri_session):
+    folder, _ = mri_session
+    resp = _run(server, owner, folder, derivativesRootId=str(folder["_id"]))
+    assert resp.status == "400 Bad Request" and NOT_ROOT in resp.json["message"]
+    Item().createItem("dataset_description.json", owner, folder)
+    resp = _run(server, owner, folder, derivativesRootId=str(folder["_id"]))
     assert resp.status == "200 OK", resp.json
-    assert resp.json["warnings"] == [warning.replace("ses-01", "ses-02")] or len(resp.json["warnings"]) == 1
+
+
+def test_only_the_nearest_dataset_is_an_explicit_root(server, owner, mri_session):
+    """Un antenato, anche con dataset_description.json, non e' la radice: vale solo il piu' vicino."""
+    folder, _ = mri_session
+    subject = Folder().load(folder["parentId"], force=True)
+    dataset = Folder().load(subject["parentId"], force=True)
+    above = Folder().createFolder(owner, "above", parentType="user", creator=owner)
+    Folder().move(dataset, above, "folder")
+    Item().createItem("dataset_description.json", owner, above)
+    resp = _run(server, owner, folder, derivativesRootId=str(above["_id"]))
+    assert resp.status == "400 Bad Request" and NOT_ROOT in resp.json["message"]
+    assert _diadema(folder) is None
+    assert _run(server, owner, folder, derivativesRootId=str(dataset["_id"])).status == "200 OK"
+
+
+def test_unreadable_intermediate_ancestor_does_not_break_the_containment(server, owner, outsider, mri_session):
+    folder, _ = mri_session
+    subject = Folder().load(folder["parentId"], force=True)
+    dataset = Folder().load(subject["parentId"], force=True)
+
+    def grant(doc):
+        Folder().setUserAccess(doc, outsider, AccessType.WRITE, save=True)
+        for child in Folder().find({"parentId": doc["_id"], "parentCollection": "folder"}):
+            grant(child)
+
+    grant(dataset)
+    Folder().setUserAccess(Folder().load(subject["_id"], force=True), outsider, None, save=True)
+    resp = _run(server, outsider, folder, derivativesRootId=str(dataset["_id"]))
+    assert resp.status == "200 OK", resp.json
+
+
+def test_reader_of_the_dataset_with_write_on_derivatives_can_choose_it(server, owner, outsider, mri_session):
+    folder, _ = mri_session
+    subject = Folder().load(folder["parentId"], force=True)
+    dataset = Folder().load(subject["parentId"], force=True)
+
+    def grant(doc):
+        Folder().setUserAccess(doc, outsider, AccessType.READ, save=True)
+        for child in Folder().find({"parentId": doc["_id"], "parentCollection": "folder"}):
+            grant(child)
+
+    grant(dataset)
+    derivatives = Folder().createFolder(dataset, "derivatives", parentType="folder", creator=owner)
+    Folder().setUserAccess(derivatives, outsider, AccessType.WRITE, save=True)
+    resp = _run(server, outsider, folder, derivativesRootId=str(dataset["_id"]))
+    assert resp.status == "200 OK", resp.json
+
+
+DERIVATIVE = "Tools cannot run on a derivative dataset yet (a folder named derivatives is on the path, or DatasetType is derivative): launch them on the raw BIDS dataset"
+
+
+def _describe(owner, dataset, content):
+    item = Item().findOne({"folderId": dataset["_id"], "name": "dataset_description.json"})
+    Upload().uploadFromFile(io.BytesIO(content), len(content), "dataset_description.json", "item", item, owner)
+
+
+@pytest.mark.parametrize("case", ["cartella", "indice", "file"])
+def test_session_in_a_derivative_dataset_is_400(server, owner, fsAssetstore, mri_session, case):
+    folder, _ = mri_session
+    subject = Folder().load(folder["parentId"], force=True)
+    dataset = Folder().load(subject["parentId"], force=True)
+    if case == "cartella":  # derivati senza dataset_description.json: la ricerca risalirebbe al grezzo
+        derivatives = Folder().createFolder(dataset, "derivatives", parentType="folder", creator=owner)
+        pipeline = Folder().createFolder(derivatives, "fmriprep", parentType="folder", creator=owner)
+        Folder().move(subject, pipeline, "folder")
+    elif case == "indice":
+        Folder().update({"_id": dataset["_id"]}, {"$set": {"bids.description.DatasetType": "derivative"}},
+                        multi=False)
+    else:
+        _describe(owner, dataset, b'{"DatasetType": "derivative"}')
+
+    for params in ({}, {"dryRun": True}, {"force": True}, {"derivativesRootId": str(dataset["_id"])}):
+        resp = _run(server, owner, folder, **params)
+        assert resp.status == "400 Bad Request", resp.json
+        assert resp.json["message"] == DERIVATIVE
+    resp = _run_batch(server, owner, "mriqc", dataset, [{"folderId": str(folder["_id"])}])
+    assert resp.status == "200 OK", resp.json
+    assert resp.json["queued"] == 0 and DERIVATIVE in resp.json["targets"][0]["message"]
+    assert _diadema(folder) is None and Job().find({}).count() == 0
+
+
+@pytest.mark.parametrize("content", [b"{rotto", b"[1]", b'{"DatasetType": "raw"}'])
+def test_unreadable_or_raw_description_is_not_derivative(server, owner, fsAssetstore, mri_session, content):
+    folder, _ = mri_session
+    subject = Folder().load(folder["parentId"], force=True)
+    _describe(owner, Folder().load(subject["parentId"], force=True), content)
+    assert _run(server, owner, folder).status == "200 OK"
+
+
+@pytest.mark.parametrize("index", [None, "raw"], ids=["senza-tipo", "indice-raw"])
+def test_pipeline_with_its_own_description_is_derivative(server, owner, mri_session, index):
+    """derivatives/<pipeline>/sub-*: vale la cartella `derivatives` sopra la radice, qualunque sia il DatasetType."""
+    folder, _ = mri_session
+    subject = Folder().load(folder["parentId"], force=True)
+    dataset = Folder().load(subject["parentId"], force=True)
+    derivatives = Folder().createFolder(dataset, "derivatives", parentType="folder", creator=owner)
+    pipeline = Folder().createFolder(derivatives, "fmriprep", parentType="folder", creator=owner)
+    Item().createItem("dataset_description.json", owner, pipeline)
+    if index:
+        Folder().update({"_id": pipeline["_id"]}, {"$set": {"bids.description.DatasetType": index}}, multi=False)
+    Folder().move(subject, pipeline, "folder")
+    resp = _run(server, owner, folder)
+    assert resp.status == "400 Bad Request" and resp.json["message"] == DERIVATIVE, resp.json
+
+
+def test_a_distant_folder_named_derivatives_does_not_count(server, owner, mri_session):
+    folder, _ = mri_session
+    subject = Folder().load(folder["parentId"], force=True)
+    parent = Folder().createFolder(owner, "derivatives", parentType="user", creator=owner)
+    for name in ("lab", "study"):
+        parent = Folder().createFolder(parent, name, parentType="folder", creator=owner)
+    Folder().move(Folder().load(subject["parentId"], force=True), parent, "folder")
+    assert _run(server, owner, folder).status == "200 OK"
+
+
+def test_the_newest_description_file_wins(server, owner, fsAssetstore, mri_session):
+    folder, _ = mri_session
+    subject = Folder().load(folder["parentId"], force=True)
+    dataset = Folder().load(subject["parentId"], force=True)
+    _describe(owner, dataset, b'{"DatasetType": "raw"}')
+    _describe(owner, dataset, b'{"DatasetType": "derivative"}')
+    assert _run(server, owner, folder).status == "400 Bad Request"
 
 
 def test_bold_without_task_gets_no_stem(server, owner):

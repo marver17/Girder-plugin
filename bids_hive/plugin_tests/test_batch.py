@@ -493,3 +493,30 @@ def test_batch_run_rejects_participant_label(server, fsAssetstore, admin_user):
                       params={"participantLabel": "001"})
     assert resp.status == "400 Bad Request" and "participantLabel" in resp.json["message"]
     assert _pull_jobs() == []
+
+
+def test_derivatives_root_must_contain_the_session(server, fsAssetstore, admin_user):
+    """La radice scelta e' la radice BIDS che contiene la sessione: un'altra cartella scrivibile e' 400
+    (lancio di sessione) o target saltato (batch), anche un antenato senza dataset_description.json."""
+    root = _make_dataset(admin_user, subjects=("sub-001", "sub-002"), with_files=True)
+    sub1 = Folder().findOne({"parentId": root["_id"], "name": "sub-001"})
+    sub2 = Folder().findOne({"parentId": root["_id"], "name": "sub-002"})
+    ses2 = Folder().findOne({"parentId": sub2["_id"], "name": "ses-01"})
+
+    def run(chosen):
+        return server.request(path=f"/bids_hive/session/{ses2['_id']}/run/mriqc", method="POST",
+                              user=admin_user, params={"derivativesRootId": str(chosen["_id"]), "dryRun": True})
+
+    for wrong in (sub1, ses2, sub2):
+        resp = run(wrong)
+        assert resp.status == "400 Bad Request"
+        assert "derivativesRootId must be" in resp.json["message"]
+    assert run(root).status == "200 OK"
+
+    resp = _run_batch(server, admin_user, "mriqc", root, [{"folderId": str(ses2["_id"])}],
+                      params={"derivativesRootId": str(sub1["_id"])}, dryRun=True)
+    assert "derivativesRootId must be" in resp.json["targets"][0]["message"]
+    resp = _run_batch(server, admin_user, "mriqc", root, [{"folderId": str(ses2["_id"])}],
+                      params={"derivativesRootId": str(root["_id"])}, dryRun=True)
+    assert resp.json["targets"][0]["dispatch"] == "would_queue"
+    assert _pull_jobs() == []

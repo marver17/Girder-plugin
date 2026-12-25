@@ -6,6 +6,34 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Researcher test: logs and dataset root
+- **Added:** "Logs" at the top of the session panel, of the item panel and of the viewer results widget: for the last
+  run of each tool its date, state, short job id, the log file in `derivatives/<tool>[-<variant>]/logs/` (item page)
+  and the job log (owner and administrators only). When the results shown come from an earlier run, a "Results shown
+  here: run of ..." line lists that one too. Read with the user's own permissions; no manifest change, no new route.
+- **Changed:** the cohort page says that "Quick search" searches all of Girder; the batch summary counts failed
+  sessions apart from "to do".
+
+### Derivatives only in `<BIDS dataset>/derivatives/`
+- **Added:** a new `dataset_description.json` of a derivative also has `SourceDatasets: [{"URL": "../.."}]`
+  (existing files are not rewritten).
+- **Breaking:** derivatives are written only in the nearest BIDS dataset above the session (the first folder, from
+  the session up, with `dataset_description.json`).
+  - A session that is not inside a BIDS dataset can no longer be launched: 400 "This session is not inside a BIDS
+    dataset: ..." (in a batch the session is skipped with that message). Nothing is written under the collection any
+    more, and the `warnings` field of the launch responses is gone.
+  - The "Dataset root" field is removed from the launch form. The API still accepts `derivativesRootId`, only if it
+    is that same folder; anything else (another folder, an outer dataset) is a 400.
+  - **Drain the queue before deploying:** jobs queued before the update with another root fail at upload.
+  - **Session tools cannot run on a derivative dataset:** a session inside `derivatives/<pipeline>/` (a
+    `derivatives` folder between the session and its dataset, or right above the dataset: parent or grandparent),
+    or whose dataset has `DatasetType: "derivative"`, is a 400 at launch (skipped in a batch), at upload and when
+    posting results. Dataset-level tools are still allowed. This will reopen for session tools that declare it in
+    their manifest.
+  - QC review no longer finds old results written under `<collection>/derivatives`: move them into the dataset.
+  - A dataset imported directly into a collection (`sub-*` right below it) must be moved into a dataset folder with
+    `dataset_description.json`.
+
 ### Version 1.0.0b1 (beta)
 - **Changed:** the plugin moves to beta (`1.0.0b1`, Development Status 4 - Beta): launch, workers, manifests, batch,
   variants, cohort and logs. The QC review sets stay **alpha**: marked "QC (alpha)" in the menu and "Alpha" on the

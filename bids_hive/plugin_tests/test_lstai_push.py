@@ -186,6 +186,7 @@ def _description():
 def test_description_links_the_source_dataset(server, owner, mri_session, approved):
     _job_run(server, owner, mri_session[0], [])
     assert _description()["DatasetLinks"] == {"raw": "../.."}
+    assert _description()["SourceDatasets"] == [{"URL": "../.."}]
 
 
 @pytest.mark.parametrize("links,expected", [
@@ -207,11 +208,12 @@ def test_existing_description_gets_the_link_without_losing_fields(
     assert (new["Name"], new["License"], new["DatasetLinks"]) == ("mine", "CC0", expected)
 
 
-def test_outside_the_source_dataset_there_is_no_raw_uri(server, owner, mri_session, approved):
-    elsewhere = Folder().createFolder(owner, "elsewhere", parentType="user", creator=owner)
-    resp = _lst(server, owner, mri_session[0], derivativesRootId=str(elsewhere["_id"]))
-    assert resp.status == "200 OK", resp.json
-    assert not any("source" in i for i in _only_job()["kwargs"]["inputs"])
+def test_only_the_source_dataset_is_an_explicit_root(server, owner, mri_session, approved):
+    above = Folder().createFolder(owner, "above", parentType="user", creator=owner)
+    Folder().move(_dataset_root(), above, "folder")
+    Item().createItem("dataset_description.json", owner, above)  # dataset BIDS che ne annida un altro
+    assert _lst(server, owner, mri_session[0], derivativesRootId=str(above["_id"])).status.startswith("400")
+    assert Job().find({}).count() == 0
 
 
 def test_threshold_default_comes_from_the_manifest(server, owner, mri_session):

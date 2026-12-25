@@ -60,15 +60,6 @@ const MriqcTool = {
             max: 7200,
             hint: 'MRIQC typically takes 5-30 min. Default: 30 min.',
         },
-        {
-            name: 'derivativesRootId',
-            label: 'Dataset root (folder ID)',
-            type: 'text',
-            default: '',
-            hint: 'Girder ID of the BIDS dataset root folder (e.g. 64a1b2c3...). '
-                + 'Leave empty to estimate it automatically: walks up the hierarchy looking for '
-                + 'dataset_description.json.',
-        },
     ],
 };
 

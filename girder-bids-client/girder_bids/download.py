@@ -18,9 +18,9 @@ def safe_name(name):
 
 
 def derivatives_root(gc, session):
-    """(id, tipo, etichetta sub) risalendo dalla sessione. Stessa regola di `_derivatives_root` in
-    bids_hive/rest.py (senza override): il primo antenato con dataset_description.json, altrimenti la
-    collection. `sub` e' il nome della cartella soggetto."""
+    """(id, tipo, etichetta sub) risalendo dalla sessione: il primo antenato con dataset_description.json,
+    altrimenti la collection. Il ripiego sulla collection resta solo per scaricare i risultati vecchi: il
+    server non ci scrive piu' e rifiuta il lancio. `sub` e' il nome della cartella soggetto."""
     doc, sub = session, None
     try:
         with translate():

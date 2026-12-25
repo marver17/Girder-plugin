@@ -76,12 +76,11 @@ def _error_text(state):
 class Run:
     """Un job di un tool su una sessione. Lo stato e' `folder.diadema.<tool>` finche' e' del nostro job."""
 
-    def __init__(self, hive, tool, folder_id, job_id, warnings=(), command=""):
+    def __init__(self, hive, tool, folder_id, job_id, command=""):
         self.hive = hive
         self.tool = tool
         self.folder_id = folder_id
         self.job_id = job_id
-        self.warnings = list(warnings)
         self._command = command
         self._path = None
 
@@ -206,8 +205,8 @@ class Run:
         """Derivati della sessione in `dest`, con il layout di derivatives/<tool>/. Ritorna i percorsi.
         Per FreeSurfer `dest/sub-<pl>_ses-<sl>/` e' la cartella del soggetto, usabile come in una SUBJECTS_DIR.
 
-        La radice e' quella che il server sceglie senza `derivativesRootId`: un job lanciato (non da questo
-        client) con una radice esplicita non e' riconoscibile, perche' il server non la espone."""
+        La radice e' il dataset BIDS piu' vicino alla sessione, l'unica che il server accetta. I job di versioni
+        precedenti lanciati con un'altra radice non sono riconoscibili."""
         results = self.results()  # solo di un job completato e ancora attuale
         # mode roles (FreeSurfer): il risultato e' la cartella del soggetto, sub-<pl>_ses-<sl>/
         tool = self.hive.tools().get(self.tool)
@@ -279,7 +278,6 @@ class Batch:
         self.hive = hive
         self.tool = tool
         self.id = response["batch_id"]
-        self.warnings = response.get("warnings") or []
         self.variant = response.get("variant")
         targets = response["targets"]
         self._command = command
@@ -415,9 +413,7 @@ def launch_run(hive, tool, session, params, force, command="", variant=None, rep
             out = hive.gc.post(f"bids_hive/session/{session.id}/run/{tool}", parameters={**query, "force": force})
     except JobAlreadyActive as e:
         raise already_active(e, Run(hive, tool, session.id, None)) from None
-    if out.get("warnings"):
-        log.warning("job %s: the server returned warnings, see run.warnings", out["job_id"])
-    return Run(hive, tool, session.id, out["job_id"], out.get("warnings") or (), command)
+    return Run(hive, tool, session.id, out["job_id"], command)
 
 
 def launch_dataset(hive, tool, dataset, timeout, force, command="", variant=None):
@@ -456,6 +452,4 @@ def launch_batch(hive, tool, root, params, force, skip_completed, command="", va
     }
     with translate(conflict=JobAlreadyActive):
         batch = Batch(hive, tool, hive.gc.post(f"bids_hive/batch/run/{tool}", json=body), command, root.doc)
-    if batch.warnings:
-        log.warning("batch %s: the server returned warnings, see batch.warnings", batch.id)
     return batch

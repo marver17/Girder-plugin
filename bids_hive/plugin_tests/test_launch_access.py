@@ -94,7 +94,7 @@ def test_without_session_write_no_force_and_no_other_root(server, owner, reader,
     ne' annulla il job di un altro con force."""
     ses = mri_session[0]
     mine = Folder().createFolder(reader, "scratch", parentType="user", creator=reader)
-    assert _run(server, reader, ses, derivativesRootId=mine["_id"]).status.startswith("403")
+    assert _run(server, reader, ses, derivativesRootId=mine["_id"]).status.startswith("400")
     _derivatives(ses, owner, reader)
     job_id = _run(server, owner, ses).json["job_id"]
     assert _run(server, reader, ses, force=True, replace=True).status.startswith("403")

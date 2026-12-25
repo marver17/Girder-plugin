@@ -380,10 +380,6 @@ const BatchLaunchDialog = View.extend({
         };
         const launch = () => post(payload).done((resp) => {
             this.trigger('g:batchLaunched', resp);
-            // es. dataset senza dataset_description.json: i job partono, i derivati escono dal dataset
-            (resp.warnings || []).forEach((w) => events.trigger('g:alert', {
-                icon: 'attention', text: w, type: 'warning', timeout: 12000,  // g:alert fa gia' l'escape
-            }));
             if (resp.skipped || resp.failed) {
                 // Non far sparire l'informazione in un alert a scomparsa: se
                 // qualcosa non è partito l'utente deve poter leggere perché.

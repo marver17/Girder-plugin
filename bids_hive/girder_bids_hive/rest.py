@@ -545,10 +545,10 @@ def _validate_run_params(user, tool_id, p):
     _validate_choice(p.get("hemi"), _ALLOWED_HEMI, "hemi")
     root_id = p.get("derivativesRootId")
     if root_id:
-        # radice dei derivati: l'utente deve poterci scrivere (il worker carica con i suoi permessi)
+        # radice dei derivati: qui basta leggerla; la scrittura la controlla _check_pull_root
         if not ObjectId.is_valid(root_id):
             raise RestException("invalid derivativesRootId", 400)
-        if not Folder().load(root_id, user=user, level=AccessType.WRITE, exc=False):
+        if not Folder().load(root_id, user=user, level=AccessType.READ, exc=False):
             raise RestException("derivativesRootId not found", 400)
 
 
@@ -901,27 +901,17 @@ def _can_write_derivatives(model, root, root_type, pipeline, user):
 
 
 def _check_pull_root(user, folder, p, pipeline, force=False):
-    """La radice effettiva dei derivati (esplicita o implicita) deve esistere e
-    essere scrivibile dall'utente, cosi' l'errore emerge al lancio e non dopo l'esecuzione.
-    Ritorna un avviso (o None) se la radice e' la collection: nessun dataset BIDS trovato."""
-    model, root, root_type = _derivatives_root(
+    """La radice dei derivati (un `derivativesRootId` diverso dall'automatica e' 400) deve essere scrivibile
+    dall'utente, cosi' l'errore emerge al lancio e non dopo l'esecuzione."""
+    model, root, root_type = _write_root(
         {"diademaDerivativesRootId": p.get("derivativesRootId") or None}, folder
     )
     if not _can_write_derivatives(model, root, root_type, pipeline, user):
         raise RestException("No write permission on the derivatives root", 403)
-    # Lo stato diadema.<tool> su sessione e item grezzi lo scrive il server. Senza WRITE sulla sessione
-    # non si annulla il job di un altro (force), ne' si porta lo stato altrove: una cartella propria
-    # come radice basterebbe a chiunque abbia READ.
-    if not Folder().hasAccess(folder, user=user, level=AccessType.WRITE):
-        if force:
-            raise RestException("force requires WRITE permission on the session", 403)
-        if root["_id"] != _derivatives_root({}, folder)[1]["_id"]:
-            raise RestException("Another derivatives root requires WRITE permission on the session", 403)
-    if root_type == "collection":
-        # nessun dataset_description.json fra gli antenati: si lancia lo stesso, ma lo si dice
-        return ("No BIDS dataset root (dataset_description.json) found: the derivatives will be written "
-                f"under {root.get('name', 'the collection')}/derivatives, outside the dataset.")
-    return None
+    # Lo stato diadema.<tool> su sessione e item grezzi lo scrive il server: senza WRITE sulla sessione
+    # non si annulla il job di un altro (force).
+    if force and not Folder().hasAccess(folder, user=user, level=AccessType.WRITE):
+        raise RestException("force requires WRITE permission on the session", 403)
 
 
 def _session_parts(kwargs):
@@ -1301,8 +1291,8 @@ _RAW_LINK = "../.."
 
 
 def _is_source_dataset(root, root_type, folder):
-    """True se la radice dei derivati e' il dataset BIDS che contiene `folder`."""
-    return root_type == "folder" and _is_dataset_root(root) and _is_ancestor(root, folder)
+    """True se la radice dei derivati e' il dataset BIDS che contiene `folder` (il piu' vicino: gli URI `bids:raw:` sono relativi a quello)."""
+    return root_type == "folder" and _is_dataset_root(root) and _derivatives_root({}, folder)[1]["_id"] == root["_id"]
 
 
 def _update_description(current, description, new_version=False):
@@ -1329,7 +1319,7 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
     from .settings import PluginSettings
 
     owner = User().load(job["userId"], force=True)
-    model, root, root_type = _derivatives_root(job, folder)
+    model, root, root_type = _write_root(job, folder)
     kwargs = variants.job_kwargs(job)
     pipeline = _pipeline_folder(root, root_type, variants.pipeline_name(tool, kwargs), owner)
     manifest = (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).get(tool) or {}
@@ -1351,6 +1341,7 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
             f"{json.dumps(kwargs.get('variant_params') or {}, sort_keys=True)}")
     if _is_source_dataset(root, root_type, folder):
         description["DatasetLinks"] = {"raw": _RAW_LINK}
+        description["SourceDatasets"] = [{"URL": _RAW_LINK}]  # solo nei file nuovi
     _ensure_text_item(pipeline, "dataset_description.json", json.dumps(description, indent=2) + "\n", owner,
                       lambda current: _update_description(current, description, new_version))
     _ensure_text_item(pipeline, ".bidsignore", bidsignore, owner,
@@ -1511,30 +1502,78 @@ def _has_unsafe_keys(obj):
 
 
 def _derivatives_root(job, folder):
-    """Radice dei derivati: `diademaDerivativesRootId`, poi antenato con dataset_description.json, poi collection."""
-    from girder.models.collection import Collection
-
+    """Radice dei derivati: `diademaDerivativesRootId`, altrimenti l'antenato BIDS piu' vicino (con
+    dataset_description.json). Fuori da un dataset BIDS non si scrive (400)."""
     root_id = job.get("diademaDerivativesRootId")
     if root_id:
         root = Folder().load(root_id, force=True, exc=False)
-        if root:
-            return Folder(), root, "folder"
-    else:
-        cur = folder
-        for _ in range(16):
-            if _is_dataset_root(cur):
-                return Folder(), cur, "folder"
-            if cur.get("parentCollection") == "collection":
-                coll = Collection().load(cur["parentId"], force=True, exc=False)
-                if coll:
-                    return Collection(), coll, "collection"
-                break
-            if cur.get("parentCollection") != "folder":
-                break
-            cur = Folder().load(cur["parentId"], force=True, exc=False)
-            if not cur:
-                break
-    raise RestException("Cannot determine the derivatives root", 400)
+        if not root:
+            raise RestException("Cannot determine the derivatives root", 400)
+        return Folder(), root, "folder"
+    cur = folder
+    for _ in range(16):
+        if _is_dataset_root(cur):
+            return Folder(), cur, "folder"
+        if cur.get("parentCollection") != "folder":
+            break
+        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        if not cur:
+            break
+    raise RestException("This session is not inside a BIDS dataset: dataset_description.json not found above it "
+                        "(put the subjects in a dataset folder with dataset_description.json)", 400)
+
+
+def _in_derivative_dataset(folder):
+    """True se la sessione sta in un dataset derivato: una cartella `derivatives` fino alla radice BIDS (anche senza
+    dataset_description.json) o subito sopra (layout `derivatives/<pipeline>/`), o la radice piu' vicina con
+    DatasetType "derivative"."""
+    cur = folder
+    for _ in range(16):
+        if cur["name"] == "derivatives":
+            return True
+        if _is_dataset_root(cur):
+            break
+        if cur.get("parentCollection") != "folder":
+            return False
+        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        if not cur:
+            return False
+    up = cur
+    for _ in range(2):  # genitore e nonno della radice: un antenato piu' lontano non conta
+        if up.get("parentCollection") != "folder":
+            break
+        up = Folder().load(up["parentId"], force=True, exc=False)
+        if not up:
+            break
+        if up["name"] == "derivatives":
+            return True
+    # DatasetType: l'indice di bids_import sulla cartella, altrimenti il file
+    description = (cur.get("bids") or {}).get("description")
+    if not description:
+        item = Item().findOne({"folderId": cur["_id"], "name": "dataset_description.json"})
+        # il file piu' recente, come bids_import; un errore di lettura (assetstore) non fa passare il lancio
+        file = item and File().findOne({"itemId": item["_id"]}, sort=[("created", -1)])
+        if not file:
+            return False
+        try:
+            with File().open(file) as f:
+                description = json.loads(f.read(1 << 20))
+        except ValueError:  # JSON o codifica rotti: non derivato
+            return False
+    return isinstance(description, dict) and description.get("DatasetType") == "derivative"
+
+
+def _write_root(job, folder):
+    """`_derivatives_root` per lanciare o scrivere. Per i job di sessione (ricontrollati anche se gia' accodati):
+    niente dataset derivati e la radice esplicita deve essere quella automatica. I job sul bersaglio no."""
+    model, root, root_type = _derivatives_root(job, folder)
+    if not job.get("diademaTarget") and _in_derivative_dataset(folder):
+        raise RestException("Tools cannot run on a derivative dataset yet (a folder named derivatives is on the path, or DatasetType is derivative): launch them on the raw BIDS dataset", 400)
+    if (job.get("diademaDerivativesRootId") and not job.get("diademaTarget")
+            and root["_id"] != _derivatives_root({}, folder)[1]["_id"]):
+        raise RestException("derivativesRootId must be the BIDS dataset folder of the session (the nearest one "
+                            "above it with dataset_description.json): leave it out", 400)
+    return model, root, root_type
 
 
 def _prune_tree(job, folder, tool):
@@ -1545,7 +1584,7 @@ def _prune_tree(job, folder, tool):
     from girder.models.user import User
 
     owner = User().load(job["userId"], force=True)
-    model, root, root_type = _derivatives_root(job, folder)
+    model, root, root_type = _write_root(job, folder)
     kwargs = json.loads(job["kwargs"]) if isinstance(job.get("kwargs"), str) else job["kwargs"]
     if not _can_write_derivatives(model, root, root_type, variants.pipeline_name(tool, kwargs), owner):
         return
@@ -1673,7 +1712,7 @@ class DiademaResource(Resource):
             raise RestException(f"The derivative name must start with {prefix}", 400)
         size = _body_size()
         owner = User().load(job["userId"], force=True)
-        model, root, root_type = _derivatives_root(job, folder)
+        model, root, root_type = _write_root(job, folder)
         # Permesso verificato al momento dell'upload: il proprietario puo' averlo perso dopo il lancio
         if not _can_write_derivatives(model, root, root_type, variants.pipeline_name(tool, kwargs), owner):
             raise RestException("The owner no longer has WRITE on the derivatives root", 403)
@@ -1804,12 +1843,9 @@ class DiademaResource(Resource):
         key = f"diadema.{tool}"
         raw_version, variant = results.get(f"{tool}_version"), kwargs.get("variant")
         pipeline = variants.pipeline_name(tool, kwargs)
-        try:
-            _, root, root_type = _derivatives_root(job, folder)
-        except RestException:  # i risultati si registrano lo stesso, come senza varianti
-            root = None
-        if root:
-            variants.check_version(variants.find_path(root, root_type, ("derivatives", pipeline)), raw_version)
+        # radice e dataset derivati ricontrollati prima di scrivere stato e risultati
+        _, root, root_type = _write_root(job, folder)
+        variants.check_version(variants.find_path(root, root_type, ("derivatives", pipeline)), raw_version)
         stamp = {f"{key}.variant": variant} if variant else {}
         # un job senza variante (accodato prima delle varianti) toglie quella di un run precedente, come targets.py
         clear = {} if variant else {"$unset": {f"{key}.variant": ""}}
@@ -1842,7 +1878,7 @@ class DiademaResource(Resource):
             logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"], type(e).__name__)
         try:
             owner = User().load(job["userId"], force=True)
-            _, root, root_type = _derivatives_root(job, folder)
+            _, root, root_type = _write_root(job, folder)
             _write_provenance(_pipeline_folder(root, root_type, pipeline, owner), owner, job, raw_version)
         except Exception as e:  # la provenienza resta sugli item
             logger.warning("[diadema] provenance file not written (job=%s): %s", job["_id"], type(e).__name__)
@@ -2054,7 +2090,7 @@ class DiademaResource(Resource):
                required=False, dataType="integer")
         .param(
             "derivativesRootId",
-            "BIDS dataset root folder ID for the derivatives",
+            "Deprecated: accepted only if it is the BIDS dataset folder of the session",
             required=False,
             default="",
         )
@@ -2142,11 +2178,11 @@ class DiademaResource(Resource):
 
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
         task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, current_user)
-        warning = _check_pull_root(current_user, folder, run_params,
-                                   variants.pipeline_name(toolId, task_kwargs), force)
+        _check_pull_root(current_user, folder, run_params,
+                         variants.pipeline_name(toolId, task_kwargs), force)
         plan = _plan_run(folder, toolId, task_kwargs, derivativesRootId or None, variant)
         if dryRun:
-            return {"dryRun": True, **plan, **({"warnings": [warning]} if warning else {})}
+            return {"dryRun": True, **plan}
         if plan["existing"] and not replace:
             raise RestException(variants.replace_message(plan["folder"].split("/")[1], plan["existing"]), 409,
                                 extra={"code": "results_exist", "existing": plan["existing"],
@@ -2178,8 +2214,6 @@ class DiademaResource(Resource):
             )
             if force:
                 _mark_superseded(((folder.get("diadema") or {}).get(toolId) or {}).get("job_id"), out["job_id"])
-            if warning:
-                out["warnings"] = [warning]
             out.update(variant=plan["variant"], folder=plan["folder"])
             return out
         except Exception:
@@ -2542,7 +2576,7 @@ class DiademaResource(Resource):
         skip_completed = bool(body.get("skipCompleted", True))
         replace, dry_run = body.get("replace") is True, body.get("dryRun") is True
 
-        results, warnings, variant, parameters, exists, effective = [], [], None, None, False, None
+        results, variant, parameters, exists, effective = [], None, None, False, None
         for raw in raw_targets:
             folder_id = raw.get("folderId") if isinstance(raw, dict) else raw
             entry = {
@@ -2582,10 +2616,8 @@ class DiademaResource(Resource):
             # kwargs PRIMA del claim: un target senza input o con kwargs non costruibili resta intatto
             try:
                 task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, user)
-                warning = _check_pull_root(user, folder, run_params,
-                                           variants.pipeline_name(toolId, task_kwargs), force)
-                if warning and warning not in warnings:
-                    warnings.append(warning)
+                _check_pull_root(user, folder, run_params,
+                                 variants.pipeline_name(toolId, task_kwargs), force)
                 plan = _plan_run(folder, toolId, task_kwargs, run_params.get("derivativesRootId") or None,
                                  run_params.get("variant"))
             except (RestException, AccessException) as exc:  # variants.resolve: WRITE mancante sulla variante
@@ -2667,7 +2699,6 @@ class DiademaResource(Resource):
                 "wouldQueue": sum(e["dispatch"] == "would_queue" for e in results),
                 "wouldSkip": sum(e["dispatch"] == DISPATCH_SKIPPED for e in results),
                 "replaces": sum(e["dispatch"] == "would_queue" and bool(e.get("existing")) for e in results),
-                **({"warnings": warnings} if warnings else {}),
             }
 
         batch = DiademaBatch().createBatch(
@@ -2699,8 +2730,6 @@ class DiademaResource(Resource):
             "targets": results,
             "variant": variant,
         }
-        if warnings:
-            out["warnings"] = warnings
         return out
 
     @access.user(scope=TokenScope.DATA_READ)

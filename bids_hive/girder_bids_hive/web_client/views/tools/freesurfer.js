@@ -48,14 +48,6 @@ const FreesurferTool = {
             default: '',
             hint: 'E.g. -no-isrunning -cw256. Leave empty for the default.',
         },
-        {
-            name: 'derivativesRootId',
-            label: 'Dataset root (folder ID)',
-            type: 'text',
-            default: '',
-            hint: 'Girder ID of the BIDS dataset root folder. '
-                + 'Leave empty to estimate it automatically.',
-        },
     ],
 };
 

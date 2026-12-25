@@ -102,13 +102,14 @@ const BatchPanel = View.extend({
             const targets = this.targetsByTool[tool.id] || [];
             const done = targets.filter(t => t.status === 'completed').length;
             const active = targets.filter(t => isPending(t.status)).length;
-            const todo = targets.length - done - active;
+            const failed = targets.filter(t => t.status === 'error').length;
+            const todo = targets.length - done - active - failed;
 
             return `
                 <tr>
                   <td style="font-weight:600;">${esc(tool.label)}</td>
                   <td class="text-muted">
-                    ${done} completed · ${active} running · ${todo} to do
+                    ${done} completed · ${active} running · ${todo} to do${failed ? ` · ${failed} failed` : ''}
                     <span class="text-muted">(of ${targets.length})</span>
                   </td>
                   <td style="text-align:right;">

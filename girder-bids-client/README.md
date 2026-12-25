@@ -295,8 +295,8 @@ Limiti:
   `bids_import` usa il timeout del manifest);
 - `run.cancel()` e `batch.cancel()` usano route che annullano il job *corrente* della sessione, che puo'
   essere stato rilanciato da altri (le route non accettano `job_id`);
-- `download` cerca i derivati nella radice predefinita del server: un job lanciato altrove con una radice
-  esplicita (`derivativesRootId`) non e' riconoscibile. Serve READ sulle cartelle fino alla radice del dataset.
+- `download` cerca i derivati nel dataset BIDS piu' vicino alla sessione: i job di versioni precedenti del
+  server lanciati con un'altra radice non sono riconoscibili. Serve READ sulle cartelle fino alla radice del dataset.
 
 ## Test
 

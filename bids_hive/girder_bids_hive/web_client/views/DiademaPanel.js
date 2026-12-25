@@ -22,6 +22,7 @@ import { renderParamForm, buildParamFieldHTML, applyParamValues } from './paramF
 import { fieldValue, launchParams, confirmText, variantFormValues } from './manifest';
 import { STATUS_CLASSES, ACTIVE_STATUSES, isPending } from './status';
 import { makeCollapsible, refreshSummary } from './panelMode';
+import { mountLogs } from './logs';
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -104,6 +105,7 @@ const DiademaPanel = {
         }
 
         DiademaPanel._refreshBadges(itemView);
+        mountLogs($panel, 'item', itemView.model.id);
         if (mode === 'collapsed') makeCollapsible($panel);
         DiademaPanel._resumeActiveJobs(itemView, $panel);
     },
@@ -686,6 +688,7 @@ const DiademaPanel = {
         };
 
         DiademaPanel._bindEvents(proxy, $panel);
+        mountLogs($panel, 'folder', folderId);
 
         // Carica lo stato corrente dal server (job in corso al ricaricamento pagina)
         restRequest({ method: 'GET', url: `bids_hive/session/${folderId}/results`, error: null })
@@ -807,11 +810,6 @@ const DiademaPanel = {
                 type: 'success',
                 timeout: 5000,
             });
-            // es. dataset senza dataset_description.json: il job parte, ma i derivati escono dal dataset BIDS
-            (response.warnings || []).forEach((w) => events.trigger('g:alert', {
-                icon: 'attention', text: w, type: 'warning', timeout: 12000,  // g:alert fa gia' l'escape del testo
-            }));
-
             const curDiadema = Object.assign({}, DiademaPanel._getViewModel(view).get('diadema') || {});
             curDiadema[tool.id] = Object.assign({}, curDiadema[tool.id] || {}, { status: 'queued' });
             DiademaPanel._getViewModel(view).set('diadema', curDiadema);

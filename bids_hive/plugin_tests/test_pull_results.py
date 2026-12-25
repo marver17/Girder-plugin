@@ -30,7 +30,6 @@ pytestmark = [
 
 from bson import ObjectId
 from girder.constants import AccessType
-from girder.models.collection import Collection
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
@@ -436,30 +435,74 @@ def test_root_is_nearest_dataset_description_ancestor(server, owner, worker, ses
     assert _walk(root, ["derivatives"]) is None
 
 
-def test_root_falls_back_to_collection(server, owner, worker):
-    """16: senza dataset_description.json in nessun antenato i derivati vanno nella collection."""
-    coll = Collection().createCollection("raw", creator=owner, public=False)
-    sub = Folder().createFolder(coll, "sub-001", parentType="collection", creator=owner)
-    ses = Folder().createFolder(sub, "ses-01", parentType="folder", creator=owner)
-    Item().createItem("sub-001_ses-01_T1w.nii.gz", owner, ses)
-    job, body = _running(server, owner, worker, ses)
-
-    assert _derivative(server, job["_id"], body["jobToken"]).status == "200 OK"
-
-    assert _walk(coll, ["derivatives", "mriqc", "sub-001", "ses-01", "anat"],
-                 parent_type="collection") is not None
-
-
-def test_derivatives_root_id_is_honored(server, owner, worker, session):
-    """16: `diademaDerivativesRootId` del job prevale sulla risoluzione automatica."""
+def test_job_outside_a_bids_dataset_cannot_upload(server, owner, worker, session):
+    """16: un job il cui dataset non ha piu' dataset_description.json non scrive nulla altrove."""
     folder, _ = session
-    custom = Folder().createFolder(owner, "ElsewhereRoot", parentType="user", creator=owner)
-    job, body = _running(server, owner, worker, folder, root_id=custom["_id"])
+    job, body = _running(server, owner, worker, folder)
+    Item().remove(Item().findOne({"folderId": _dataset_root()["_id"], "name": "dataset_description.json"}))
+
+    resp = _derivative(server, job["_id"], body["jobToken"])
+
+    assert resp.status == "400 Bad Request", resp.json
+    assert "not inside a BIDS dataset" in resp.json["message"]
+    assert Folder().findOne({"name": "derivatives"}) is None
+
+
+def test_derivatives_root_id_equal_to_the_automatic_one_is_accepted(server, owner, worker, session):
+    """16: `diademaDerivativesRootId` del job uguale alla radice automatica."""
+    job, body = _running(server, owner, worker, session[0], root_id=_dataset_root()["_id"])
 
     assert _derivative(server, job["_id"], body["jobToken"]).status == "200 OK"
 
-    assert _walk(custom, ["derivatives", "mriqc", "sub-001", "ses-01", "anat"]) is not None
-    assert _walk(_dataset_root(), ["derivatives"]) is None
+    assert _walk(_dataset_root(), ["derivatives", "mriqc", "sub-001", "ses-01", "anat"]) is not None
+
+
+@pytest.mark.parametrize("where", ["altrove", "antenato"])
+def test_invalid_derivatives_root_id_is_400_at_upload(server, owner, worker, session, where):
+    """La radice esplicita si ricontrolla all'upload (job accodati prima della regola)."""
+    folder, _ = session
+    if where == "antenato":  # dataset annidato: la radice del job non e' piu' la piu' vicina
+        other = _dataset_root()
+        Item().createItem("dataset_description.json", owner, Folder().load(folder["parentId"], force=True))
+    else:
+        other = Folder().createFolder(owner, "ElsewhereRoot", parentType="user", creator=owner)
+        Item().createItem("dataset_description.json", owner, other)
+    job, body = _running(server, owner, worker, folder, root_id=other["_id"])
+    before = _state()
+
+    resp = _derivative(server, job["_id"], body["jobToken"])
+
+    assert resp.status == "400 Bad Request", resp.json
+    assert "derivativesRootId must be" in resp.json["message"]
+    assert _state() == before
+
+
+def test_derivative_dataset_is_400_at_upload(server, owner, worker, session):
+    """Job di sessione accodato prima della regola: niente scrittura in un dataset derivato."""
+    job, body = _running(server, owner, worker, session[0])
+    Folder().update({"_id": _dataset_root()["_id"]},
+                    {"$set": {"bids.description.DatasetType": "derivative"}}, multi=False)
+    before = _state()
+
+    resp = _derivative(server, job["_id"], body["jobToken"])
+
+    assert resp.status == "400 Bad Request", resp.json
+    assert "derivative dataset" in resp.json["message"]
+    assert _state() == before
+
+
+def test_derivative_dataset_rejects_results_before_writing(server, owner, worker, session):
+    folder, items = session
+    job, body = _running(server, owner, worker, folder)
+    Folder().update({"_id": _dataset_root()["_id"]},
+                    {"$set": {"bids.description.DatasetType": "derivative"}}, multi=False)
+    before = _state()
+
+    resp = _results(server, job["_id"], body["jobToken"], _payload(items[0]))
+
+    assert resp.status == "400 Bad Request", resp.json
+    assert "derivative dataset" in resp.json["message"]
+    assert _state() == before
 
 
 def test_owner_lost_write_on_root_is_403(server, owner, outsider, worker, session):
@@ -481,7 +524,7 @@ def test_owner_lost_write_on_root_is_403(server, owner, outsider, worker, sessio
 def test_owner_lost_write_on_derivatives_root_id_is_403(server, owner, outsider, worker, session):
     """Come sopra con radice esplicita: il controllo e' sul permesso al momento dell'upload."""
     folder, _ = session
-    custom = Folder().createFolder(owner, "Custom", parentType="user", creator=owner)
+    custom = _dataset_root()
     job, body = _running(server, owner, worker, folder, root_id=custom["_id"])
     Folder().setUserAccess(custom, owner, AccessType.READ, save=True)
     # owner e' il primo utente creato, quindi admin: per un admin WRITE e' sempre vero

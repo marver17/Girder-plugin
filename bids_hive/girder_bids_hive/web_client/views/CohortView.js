@@ -96,6 +96,8 @@ const CohortView = View.extend({
         this.$el.html(`
           <div class="g-cohort-page">
             <h3>BIDS Hive – cohort</h3>
+            <p class="text-muted">"Quick search" at the top searches all of Girder. To filter this table,
+              use the fields below.</p>
             <div class="g-cohort-banner"></div>
             <form class="g-cohort-filters">
               <div class="row">

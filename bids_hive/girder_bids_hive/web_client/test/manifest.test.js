@@ -11,7 +11,6 @@ const BASE = {
         { name: 'participantLabel', type: 'text', default: '' },
         { name: 'modality', type: 'select', default: '', options: [{ value: '', label: 'All (auto-detected)' }, { value: 'T1w', label: 'T1-weighted (T1w)' }] },
         { name: 'timeout', type: 'number', default: 1800, min: 300, max: 7200 },
-        { name: 'derivativesRootId', type: 'text', default: '' },
     ],
 };
 const M = {
@@ -24,7 +23,7 @@ const M = {
 
 test('il form tiene i parametri comuni e prende dal manifest modality e timeout', () => {
     const t = toolFromManifest(M, BASE);
-    assert.deepEqual(t.params.map(p => p.name), ['participantLabel', 'modality', 'timeout', 'derivativesRootId']);
+    assert.deepEqual(t.params.map(p => p.name), ['participantLabel', 'modality', 'timeout']);
     const mod = t.params[1];
     assert.deepEqual(mod.options, [
         { value: '', label: 'All (auto-detected)' },

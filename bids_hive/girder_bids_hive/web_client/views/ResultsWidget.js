@@ -18,6 +18,7 @@ import View from '@girder/core/views/View';
 import { esc, statusBadgeHtml, freesurferSectionHtml, lstaiSectionHtml, emptyAlertHtml } from './html';
 import { metricsWidgetHtml, filesWidgetHtml } from './manifest';
 import { loadToolManifests } from './tools/index';
+import { mountLogs } from './logs';
 
 // ── Etichette per chiavi metriche ────────────────────────────────────────────
 const MRIQC_LABELS = {
@@ -159,6 +160,7 @@ const DiademaResultsWidget = View.extend({
         html += '</div>';
         if (html === '<div class="g-diadema-results"></div>') return this._renderEmpty({ message: 'No results to show.' });  // niente da mostrare
         this.$el.html(html);
+        mountLogs(this.$('.g-diadema-results'), 'item', this.item.id);
         filled.forEach(([tool, display, results]) => this._fillFiles(tool, display, results));
     },
 

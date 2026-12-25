@@ -72,7 +72,9 @@ entry point is `oauth`), and `server.request(path=...)` paths are relative to `/
 **Reinstalling.** The dev `girder` container serves the plugins installed in the image (`/opt/venv`), not
 `/workspace`, and the install is not editable: after a change reinstall the plugin inside the container
 (`docker compose exec girder pip install --no-deps --force-reinstall /workspace/<plugin>`), or tests and the
-UI run stale code. A new web bundle is served at once; Python changes also need `docker compose restart girder`.
+UI run stale code. Then `docker compose restart girder` in every case: Python is loaded once, and the bundle URL
+carries a hash (`?h=`) computed when the plugin loads, so without a restart browsers keep the old bundle even after a
+hard reload.
 A restart keeps the reinstall, recreating the container goes back to the image (`docker compose up -d --build`
 bakes the current code). The deploy entrypoints (`deploy/testing`, `deploy/full`) reinstall from `/workspace`
 on boot. Do not reinstall or restart while someone else's pytest is running.

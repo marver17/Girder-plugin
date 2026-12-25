@@ -48,8 +48,9 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Indietro del browser riporta al soggetto precedente con i suoi strati | in corso | |
 | Strati richiesti ricordati: uno strato assente in una sessione non si perde, torna appena un soggetto successivo lo ha | pianificato | Decisione dell'utente 2026-12-24; serve alla rassegna QC |
 | Cursore relativo fra soggetti con avviso; in mm solo per lo stesso soggetto o uno `space-` comune | deciso | |
-| Vista affiancata (pannelli con immagini diverse e cursore comune) | primo giro fatto | Immagini nei pannelli (max 4) dal dialogo "Open image", cursore in mm per lo stesso soggetto, relativo con avviso per soggetti diversi; il pannello attivo (evidenziato e numerato) riceve "Overlay". Escluse superfici (avviso), cambio soggetto, strati ricordati, 3D e zoom nei pannelli. Passi 4-7 di #41; un NVImage per pannello con `Object.create(vol)` + `hdr` proprio |
-| Dialogo "Open image" (O): soggetto e sessione, filtro, elenco con il tipo di ogni immagine; "New panel" e "Overlay on panel N" (vista affiancata) o "Overlay on this view" (viewer singolo) | fatto | `views/OpenImageDialog.js` sul contenitore modale del core; sostituisce il menu "Add layer" e i selettori per pannello. Invio sull'elenco = azione predefinita; il doppio clic non è ancora collegato |
+| Un solo viewer con 1-4 pannelli (immagini, etichette, superfici), colonna unica sul pannello attivo | fatto | `LayerView.js`: `this.panes`, un NiiVue per pannello; `nv/layers/surfaces` sono getter sul pannello attivo. Ogni pannello ha una copia del volume in cache (`sharedCopy`). Link: `items=`/`layers=` con un pannello, `panels=` (+`surfaces=`) con piu'. Il 3D solo con un pannello. P/N muove tutti i pannelli del soggetto attuale |
+| Scala, zoom, pan e cursore collegati fra i pannelli | fatto | `linkedPans`/`sharedFromPan` in `utils/panels.js`: stessi pixel per mm via `pan2Dxyzmm` di ogni pannello; `broadcastTo` di NiiVue non basta (copia lo zoom relativo al volume) |
+| Dialogo "Open image" (O): soggetto e sessione, filtro, elenco con il tipo di ogni immagine; "New panel" e "Overlay on panel N" ("Overlay on this view" con un pannello solo) | fatto | `views/OpenImageDialog.js` sul contenitore modale del core; sostituisce il menu "Add layer" e i selettori per pannello. Invio sull'elenco = azione predefinita; il doppio clic non è ancora collegato |
 | Testo del canvas senza immagini: "Open an image to start", "Loading…", motivo del mancato caricamento | fatto | `loadingText` di NiiVue (`opts`), al posto di "loading ..."; messaggio da `loadFailedText` in `utils/layers.js` |
 
 ## Superfici FreeSurfer
@@ -57,7 +58,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Funzione | Stato | Note per il porting |
 |---|---|---|
 | `lh/rh.white` gialle e `lh/rh.pial` rosse come contorno sulle fette | fatto | `NVMesh.readMesh` + shader `Crosscut` 0,5 mm nelle fette, `Phong` pieno nel 3D (scelto a ogni `drawMesh3D` dal flag is2D, `meshXRay` 0,4 tranne durante il picking); solo base allineata agli assi, solo stesso sub/ses; controllo del magic del file |
-| Superfici come freeview: tutte quelle della sessione, su qualunque base | fatto | Col `cras` valido nel footer in coordinate scanner su ogni base allineata (anche il T1w grezzo), con nota; senza `cras` solo sulla base FreeSurfer della propria ricostruzione (`c_ras` della base); accese da sole solo sulla propria ricostruzione; niente su base obliqua (da provare `setSliceMM(true)`) |
+| Superfici come freeview: tutte quelle della sessione, su qualunque base | fatto | Col `cras` valido nel footer in coordinate scanner su ogni base allineata (anche il T1w grezzo), con nota; senza `cras` solo sulla base FreeSurfer della propria ricostruzione (`c_ras` della base); accese da sole solo sulla propria ricostruzione; su base obliqua, con superfici accese, fette nello spazio scanner (`setSliceMM(true)`) con nota; in ogni pannello, solo del suo sub/ses |
 | Clic nel 3D sposta il mirino | fatto | Clic senza trascinare (< 4 px) nel riquadro 3D → `uiData.mouseDepthPicker`; NiiVue 0.65 lo fa solo col doppio tocco |
 
 ## QC e rassegna (#42, #43)
@@ -122,6 +123,8 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Form dei parametri dal manifest (enum, enum multiplo, integer/float con min/max, boolean, flags) | fatto | Mai testo libero (`extraFlags` tolto se il manifest non lo dichiara); liste come JSON; Advanced chiuso = default del manifest |
 | File della sessione: caselle per MRIQC, scelta T1w/T2w (FreeSurfer) e T1w/FLAIR (LST-AI) | fatto | `GET bids_hive/session/:id/files`; obbligatori marcati con `*` |
 | Anteprima del participant label (manuale, da nome file, da cartella, fallback) | fatto | `GET bids_hive/session/:id/participant_label?hint=`; vuoto = lo risolve il server |
+| Scelta della radice dei derivati | tolta (non da portare) | La radice e' solo il dataset BIDS piu' vicino alla sessione; niente campo nel modulo di lancio; il server accetta `derivativesRootId` solo se coincide (compatibilita' API) e rifiuta il lancio fuori da un dataset BIDS o dentro un dataset derivato |
+| "Logs" in testa: per l'ultimo job di ogni tool data, stato, id breve, file in `derivatives/<tool>[-<variante>]/logs/` (pagina item) e log del job; riga "Results shown here" se i risultati sono di un run precedente | fatto | `views/logs.js`; `GET bids_hive/folder/:id/jobs` + REST del core (permessi dell'utente); log del job solo a proprietario e admin; anche nel pannello item e nel widget risultati; il job si apre in cima alla pagina |
 | Nome della variante (campo comune a tutti i tool) | in corso | F4: alfanumerico, vuoto = impronta; con nome si mandano solo i parametri cambiati (`launchParams`); nome già usato con parametri diversi = 400 con le differenze |
 | Dry-run prima del lancio e conferma di sostituzione | in corso | `dryRun: true`; se ci sono risultati: sessioni, cartella, data e job dell'ultimo run, file modificati fuori dai job; conferma = `replace: true` |
 | Messaggi del lancio: job id e cartella dei risultati; avvisi del server come alert gialli | in corso (cartella) | Errore = `message` del server per 12 s |
@@ -135,7 +138,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 |---|---|---|
 | Widget "BIDS Hive" nel `NiftiWidgetRegistry` (priorità 15) se l'item ha `results` di un tool | fatto | |
 | Widget `metrics` del manifest: campi con unità e formato, avviso ⚠ oltre `warn_above`/`warn_below`, "Lower/Higher is better", altre metriche in "All metrics" | fatto | Insieme chiuso di widget: `metrics`, `files` |
-| Widget `files`: link alle pagine Girder dei derivati per suffisso (report HTML MRIQC, `.stats` e log recon-all, maschere e TSV LST-AI) | fatto | Mai aperti inline; i log si vedono solo come file (`.log` solo FreeSurfer) |
+| Widget `files`: link alle pagine Girder dei derivati per suffisso (report HTML MRIQC, `.stats` e log recon-all, maschere e TSV LST-AI) | fatto | Mai aperti inline; i log di ogni tool sono in "Logs" |
 | Viste scritte a mano per i risultati vecchi (Celery, senza `metrics`) | fatto | Da portare solo finché esistono quei risultati |
 | Dicitura "Research results, not a diagnosis" per LST-AI | fatto (parziale) | Presente nella vista vecchia e in coorte, assente nel widget `metrics` del manifest LST-AI |
 | Stato esteso per tool (Completed, Running, Error...) | fatto | Vocabolario unico in `status.js` |
@@ -144,7 +147,7 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 
 | Funzione | Stato | Note per il porting |
 |---|---|---|
-| Riepilogo per tool: completate, in corso, da fare | fatto | `GET bids_hive/batch/targets?folderId&toolId`, solo tool lanciabili (#28) |
+| Riepilogo per tool: completate, in corso, da fare, fallite (a parte, non fra quelle da fare) | fatto | `GET bids_hive/batch/targets?folderId&toolId`, solo tool lanciabili (#28) |
 | Dialogo di lancio in 2 passi: sessioni, poi parametri | fatto | Filtro per soggetto/sessione, "hide completed", seleziona tutto, Shift per intervalli; sessioni attive non selezionabili |
 | Parametri come nel pannello di sessione, senza scelta dei file per sessione | fatto | "Skip sessions already completed" (default sì), "Force a re-run" |
 | Variante e dry-run con conferma di sostituzione anche nel batch | in corso | Nel batch le sessioni con risultati si saltano senza `replace` |

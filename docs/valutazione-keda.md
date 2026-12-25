@@ -26,7 +26,7 @@ Kubernetes vero, non su minikube.
 1. **`--mem-gb` decimale** [L]: il 90% del limite (14.4 a 16Gi, 9.9 a 11Gi) veniva rifiutato da MRIQC. Corretto in
    `hive_worker/runner.py` (`_within_limits`: GB interi per difetto); va ricostruita l'immagine. Un valore
    frazionario scelto a mano resta rifiutato da MRIQC.
-2. **Memoria** [L]: lo ScaledJob chiede 6Gi, il picco misurato di MRIQC T1w è 9,7 GiB: request = limit 16Gi (a 11Gi un T1w di ds004199 a 0,8 mm e' andato in OOM, passo 7).
+2. **Memoria** [L]: lo ScaledJob chiede 6Gi, il picco misurato di MRIQC T1w è 9,7 GiB su un soggetto, oltre 11 GiB su un altro: request = limit 16Gi (a 11Gi un T1w di ds004199 a 0,8 mm e' andato in OOM, passo 7).
 3. **Manifest** [L]: per il namespace `neurogirder` mancano `imagePullSecrets`, CA interna e `REQUESTS_CA_BUNDLE`,
    `enableServiceLinks: false`, uscita verso ingress-nginx:443; `ipBlock` segnaposto. Fare un componente
    `deploy/k8s/components/mriqc-keda/` con `maxReplicaCount: 4` e `rollout.strategy: gradual`.
@@ -42,7 +42,7 @@ Kubernetes vero, non su minikube.
    `safe-to-evict: "false"` con l'autoscaler dei nodi.
 
 ## Collo di bottiglia [D]
-La RAM dei nodi, non Girder. Misurato: MRIQC T1w con `nprocs=1` impiega 11 min e ha picco 9,7 GiB (circa 5,4 job/h
+La RAM dei nodi, non Girder. Misurato: MRIQC T1w con `nprocs=1` impiega 11 min e ha picco 9,7 GiB su un soggetto, oltre 11 GiB su un altro (circa 5,4 job/h
 per pod). Con pod da 2 CPU e 16Gi (request = limit; a 11Gi un T1w di ds004199 e' andato in OOM) un nodo da 64 GiB e 16 CPU ne regge 3 (l'allocatable e' sotto 64), circa
 16 job/h se il tempo resta 11 min (con 2 CPU forse meno: da misurare). 190 T1w con 4 pod su due nodi: circa 9 h. Girder (1 replica, 2 CPU/2 GiB) va misurato con alberi FreeSurfer o
 molti pod. `_MAX_BATCH_TARGETS = 200` limita la richiesta, non il throughput.

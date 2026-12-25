@@ -242,3 +242,7 @@ istruzioni stabili in `deploy/k8s/README.md`.
   attive, 0 traceback; keycloak, Mongo, RabbitMQ e PostgreSQL non riavviati. Vecchia immagine rimossa dal nodo.
 - Disco di sistema (liberi, `df -BM`): 17,1 GiB prima, minimo 15,5 GiB, 18,4 GiB alla fine. Disco dati: 35 GB liberi su 49.
 - Interrompe: **sì** (meno di un minuto).
+
+### Login Keycloak dal browser (conferma dell'utente)
+- Con l'immagine `68d21aa-kc` l'utente conferma che l'accesso funziona ("funziona"). Il problema aperto in B8
+  (password non accettata dal browser) e' chiuso.

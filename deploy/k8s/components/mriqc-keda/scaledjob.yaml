@@ -50,7 +50,7 @@ spec:
               capabilities: {drop: [ALL]}
               # shortcut: root scrivibile come nel worker push; renderla read-only dopo averlo provato
               readOnlyRootFilesystem: false
-            resources:  # request = limit: picco misurato su un T1w 9,7 GiB; 4 pod in un nodo da 16 CPU / 64 GiB
+            resources:  # request = limit: un T1w a 0,8 mm va in OOM a 11Gi; 4 pod = 64Gi, un nodo da 64 GiB ne regge 3
               requests: {cpu: "2", memory: 16Gi, ephemeral-storage: 5Gi}
               limits: {cpu: "2", memory: 16Gi, ephemeral-storage: 15Gi}
             volumeMounts:

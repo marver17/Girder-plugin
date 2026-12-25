@@ -44,4 +44,4 @@ password. Le misure sono quelle viste davvero, con lo strumento usato; le stime 
 |---|---|---|---|
 | 2026-12-25 | D3 (preparazione) | ds004199 non ha sessioni: lancio e batch accettavano solo cartelle `ses-` | Supporto alle sessioni facoltative pianificato (piano di girder-architect) |
 | 2026-12-25 | D2 | `participants.tsv` di ds004199 inizia con un BOM UTF-8: possibile causa dell'unico `TSV_VALUE_INCORRECT_TYPE` | Da confermare sul rapporto del validatore |
-| 2026-12-25 | passo 7 | MRIQC T1w a 0,8 mm può superare 11Gi in `synthstrip` (2 OOM su `sub-00003`, `sub-00002` riuscito) | Aperto: alzare il limite del pod (serve memoria sul nodo) |
+| 2026-12-25 | passo 7 | MRIQC T1w a 0,8 mm può superare 11Gi in `synthstrip` (2 OOM su `sub-00003`, `sub-00002` riuscito) | Rimandato al cluster vero (decisione dell'utente): pod MRIQC a 16Gi (componente mriqc-keda); alzare il limite del pod (serve memoria sul nodo) |

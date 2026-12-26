@@ -1,0 +1,14 @@
+# Da applicare UNA VOLTA da chi amministra il cluster: lascia entrare il builder in harbor-core (solo quello).
+# Si aggiunge alle NetworkPolicy di components/harbor/install.sh, non le sostituisce.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: harbor-build, namespace: harbor}
+spec:
+  podSelector: {matchLabels: {component: core}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: neurogirder-build}}
+          podSelector: {matchLabels: {app: buildkitd}}
+      ports:
+        - {protocol: TCP, port: 8080}

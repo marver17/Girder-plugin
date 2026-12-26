@@ -51,9 +51,13 @@ RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel "uvicorn[standard]"
 
-RUN mkdir /girder && \
+RUN mkdir /girder /plugins && \
     mkdir -p /home/girder/.local/share/girder /workspace /data/assetstore && \
-    chown -R girder:girder /girder /home/girder /workspace /data /opt/venv
+    chown -R girder:girder /girder /plugins /home/girder /workspace /data /opt/venv
+
+# Da qui in poi tutto gira come `girder`: venv, dist-info e sorgenti dei plugin nascono suoi, cosi' l'entrypoint
+# puo' reinstallare i plugin da /workspace senza un `chown -R` finale (che ricopiava tutto il venv in un nuovo strato).
+USER girder
 
 # Girder (pinned commit)
 RUN git config --global --add safe.directory /girder && \
@@ -63,25 +67,25 @@ RUN cd /girder/girder/web && npm i && npm run build
 RUN pip install --no-cache-dir /girder
 
 # ── Plugin: oauth2 ───────────────────────────────────────────────────────────
-COPY ./oauth2 /plugins/oauth2
+COPY --chown=girder:girder ./oauth2 /plugins/oauth2
 RUN cd /plugins/oauth2/girder_oauth/web_client && \
     npm install && npm run build
 RUN pip install --no-cache-dir /plugins/oauth2
 
 # ── Plugin: nifti_viewer (with frontend build) ───────────────────────────────
-COPY ./nifti_viewer /plugins/nifti_viewer
+COPY --chown=girder:girder ./nifti_viewer /plugins/nifti_viewer
 RUN cd /plugins/nifti_viewer/girder_nifti_viewer/web_client && \
     npm install && npm run build
 RUN pip install --no-cache-dir /plugins/nifti_viewer
 
 # ── Plugin: bids_hive (with frontend build) ───────────────────────────
-COPY ./bids_hive /plugins/bids_hive
+COPY --chown=girder:girder ./bids_hive /plugins/bids_hive
 RUN cd /plugins/bids_hive/girder_bids_hive/web_client && \
     npm install && npm run build
 RUN pip install --no-cache-dir /plugins/bids_hive
 
 # ── Plugin: bids_import (staging, indice dei dataset, scheda del dataset) ────
-COPY ./bids_import /plugins/bids_import
+COPY --chown=girder:girder ./bids_import /plugins/bids_import
 RUN cd /plugins/bids_import/girder_bids_import/web_client && \
     npm install && npm run build
 RUN pip install --no-cache-dir /plugins/bids_import
@@ -96,15 +100,7 @@ RUN if [ "$INSTALL_TEST_DEPS" = "true" ]; then \
         pip install --no-cache-dir pytest "pytest-girder==5.0.27" httmock; \
     fi
 
-# I plugin sopra sono installati come root: le rispettive dist-info nel venv
-# risultano root-owned. A runtime l'entrypoint reinstalla i plugin da /workspace
-# come utente `girder` (live-edit) e non potrebbe sovrascriverle. Riallinea la
-# proprietà del venv (e dei sorgenti baked) a `girder` DOPO le installazioni.
-RUN chown -R girder:girder /opt/venv /plugins
-
 EXPOSE 8080
-
-USER girder
 
 # tini as PID 1; default command serves Girder's ASGI app via uvicorn.
 # (deploy/* compose files override `command` to run the entrypoint script,

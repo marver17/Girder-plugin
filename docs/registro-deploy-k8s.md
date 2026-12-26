@@ -286,3 +286,21 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
 ### H5. Da fare (utente)
 - `/etc/hosts` e CA di Docker sulla macchina di build; sui nodi `overlays/<rke2>/nodes-harbor.yaml` (playbook).
 - `readTimeout` di Traefik (60 s) e timeout del load balancer (50 s) da alzare prima del push delle immagini grandi.
+
+### H6. Build nel cluster (2026-12-26)
+- Push dal PC via Ingress non praticabile (upload circa 500 kB/s, `readTimeout` di Traefik 60 s): scelta la build
+  nel cluster, `components/build/` e `build.sh --cluster` (guida `docs/build-nel-cluster.md`).
+- Applicato con `builder.sh up`: namespace `neurogirder-build`, ConfigMap, NetworkPolicy e StatefulSet `buildkitd`.
+  Nessun pod ne' volume: kube-controller-manager non attivo (2 istanze su 3 non ready, lease non rinnovata).
+  Prove fermate li'; nessuna modifica a `kube-system` o `harbor`.
+- Da fare: ripristinare il control plane, `builder.sh up`, build di prova senza push (validator, girder); utente:
+  `harbor-netpol.yaml` e `harbor-robot-push.sh <rke2>`, poi `build.sh --cluster`.
+- Poi, col control plane ripristinato: build interattive riuscite (validator, MRIQC, LST-AI), ma le lunghe cadono col
+  riavvio di un kube-apiserver (websocket 1006 di `kubectl exec`).
+- Job autonomi: `components/build/job.sh`, segreto `harbor-robot-push.sh <rke2> --secret`. Verificato con `NOPUSH=1`:
+  validator (2 min 28 s) e redis; forme con volume effimero in dry-run server. Con `Host: harbor-core:80` il realm
+  del token e' `http://harbor-core:80/service/token`.
+- Con il segreto creato dall'utente: build e push dai Job riusciti per dnsmasq, mongo, redis, rabbitmq, postgres,
+  keycloak e freesurfer-worker (8 Job in parallelo sui worker). Girder fermo oltre 40 min al `chown -R /opt/venv
+  /plugins` (copia di tutto il venv su volume Cinder, CPU quasi a zero): Dockerfile corretto (installazioni gia' come
+  `girder`, niente `chown -R` finale), build completa in 7 min, proprietari e reinstallazione come `girder` verificati.

@@ -1,0 +1,92 @@
+# BuildKit rootless nel cluster per costruire le immagini e caricarle in Harbor (docs/build-nel-cluster.md).
+# Si applica con builder.sh, che sostituisce HARBOR_CORE_IP; non fa parte della kustomization di Girder.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: neurogirder-build
+  labels:
+    # BuildKit rootless vuole seccomp/AppArmor Unconfined: ne' baseline ne' restricted lo ammettono.
+    # Il namespace contiene solo il builder, senza token di ServiceAccount ne' segreti.
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: buildkitd, namespace: neurogirder-build}
+data:
+  buildkitd.toml: |
+    # Il nome pubblico di Harbor punta (hostAliases) al Service harbor-core, che parla HTTP: stessi nomi delle
+    # immagini che i nodi tirano, ma i blob non passano da Traefik ne' dal load balancer.
+    [registry."harbor.neurogirder.internal"]
+      http = true
+    [worker.oci]
+      gc = true
+      maxUsedSpace = "45GB"  # sotto i 60Gi del volume
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: buildkitd, namespace: neurogirder-build}
+spec:
+  serviceName: buildkitd  # nessun Service: il client entra con kubectl exec (kube-pod://)
+  replicas: 1
+  selector:
+    matchLabels: {app: buildkitd}
+  template:
+    metadata:
+      labels: {app: buildkitd}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostAliases:
+        - ip: HARBOR_CORE_IP
+          hostnames: [harbor.neurogirder.internal]
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+      containers:
+        - name: buildkitd
+          image: moby/buildkit:rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
+          args: [--oci-worker-no-process-sandbox, --config=/etc/buildkit/buildkitd.toml]
+          securityContext:
+            seccompProfile: {type: Unconfined}
+            appArmorProfile: {type: Unconfined}
+          readinessProbe:
+            exec: {command: [buildctl, debug, workers]}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+            limits: {cpu: "8", memory: 16Gi}
+          volumeMounts:
+            - {name: cache, mountPath: /home/user/.local/share/buildkit}
+            - {name: config, mountPath: /etc/buildkit}
+      volumes:
+        - name: config
+          configMap: {name: buildkitd}
+  volumeClaimTemplates:
+    - metadata: {name: cache}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: csi-cinder-sc-delete  # solo cache: si puo' perdere
+        resources:
+          requests: {storage: 60Gi}
+---
+# Nessun ingresso; in uscita DNS, harbor-core e internet (immagini base, apt, pip, npm), non le reti private
+# ne' il servizio metadata di OpenStack (169.254.169.254).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: buildkitd, namespace: neurogirder-build}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: harbor}}
+          podSelector: {matchLabels: {component: core}}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]

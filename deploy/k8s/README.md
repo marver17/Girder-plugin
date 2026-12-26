@@ -193,6 +193,11 @@ lets everyone through: only `allowed_cidrs` protects Harbor (admin login include
 pod-network address after Cilium SNAT (not measured): complete PROXY protocol before relying on Harbor, or add the pod
 CIDR temporarily, only with `allowed_cidrs` already active.
 
+**Building in the cluster** (slow upload from your machine): `build.sh --cluster` runs the build on a BuildKit pod
+and pushes to Harbor from inside the cluster, see [`docs/build-nel-cluster.md`](../../docs/build-nel-cluster.md)
+(in Italian). Long builds go as Kubernetes Jobs (`components/build/job.sh`), which keep running if the connection
+from your machine drops. Tried on an RKE2 cluster on 2026-12-26.
+
 `overlays/<name>/harbor-values.yaml`, if present, is added to the chart values (StorageClass, registry size,
 `updateStrategy: {type: Recreate}` for RWO volumes).
 

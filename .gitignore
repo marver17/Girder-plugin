@@ -36,6 +36,7 @@ __pycache__/
 # Distribution / packaging
 .Python
 build/
+!deploy/k8s/components/build/
 develop-eggs/
 dist/
 downloads/

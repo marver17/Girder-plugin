@@ -24,7 +24,8 @@ e alla promozione; `POST /bids_import/dataset/:id/index` lo rifà a mano.
 ```python
 import girder_client
 gc = girder_client.GirderClient(apiUrl="https://<girder>/api/v1")
-gc.authenticate(apiKey="...")
+# la chiave nel corpo, non nella query come farebbe authenticate(apiKey=): non finisce nei log di accesso
+gc.setToken(gc.post("api_key/token", data={"key": "..."})["authToken"]["token"])
 gc.get("bids_import/datasets", parameters={"datasetType": "derivative", "generatedBy": "MRIQC"})
 gc.get("bids_import/datasets", parameters={"name": "study", "limit": 50, "offset": 0})
 gc.getFolder(folder_id)["bids"]["description"]["Name"]

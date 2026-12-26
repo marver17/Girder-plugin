@@ -12,3 +12,5 @@
 
 - Only `sub-<label>` and `ses-<label>` folders (with a hyphen) are recognised, as on the server: `sub_01` and
   `ses_01` are no longer listed.
+- `connect(api_key=...)` sends the key in the request body instead of the query string, so it no longer appears
+  in HTTP access logs.

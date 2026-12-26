@@ -65,6 +65,18 @@ def test_connect_needs_url_and_credentials(monkeypatch):
         girder_bids.connect("http://x/api/v1")
 
 
+def test_connect_sends_api_key_in_body_not_query(monkeypatch):
+    seen = {}
+
+    def post(self, path, parameters=None, data=None, **kw):
+        seen.update(path=path, parameters=parameters, data=data)
+        return {"authToken": {"token": "T"}}
+    monkeypatch.setattr(girder_bids.client.girder_client.GirderClient, "post", post)
+    h = girder_bids.connect("http://x/api/v1", api_key="K" * 40)
+    assert seen == {"path": "api_key/token", "parameters": None, "data": {"key": "K" * 40}}
+    assert h.gc.token == "T"
+
+
 def test_catalog(h):
     assert h.mriqc.id == "mriqc" and h.bids_validator.id == "bids-validator"
     assert not hasattr(h, "freesurfer")

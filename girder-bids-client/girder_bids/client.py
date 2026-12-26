@@ -51,7 +51,8 @@ def connect(api_url=None, api_key=None, token=None):
             raise GirderBidsError("No credentials: pass api_key or token, or set GIRDER_API_KEY")
         try:
             with translate():
-                gc.authenticate(apiKey=api_key)
+                # come authenticate(apiKey=), ma la chiave va nel corpo e non nella query: non finisce nei log HTTP
+                gc.setToken(gc.post("api_key/token", data={"key": api_key})["authToken"]["token"])
         except GirderBidsError as e:
             raise PermissionDenied("Authentication with the API key failed", status=e.status) from None
     return Hive(gc)

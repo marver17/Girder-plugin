@@ -24,8 +24,10 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Remote workers, push and pull, variables | install/remote-workers.md | Read | 2026-12-25 | compose files and `hive_worker/__init__.py`; not started |
 | Worker secret in `deploy/remote-worker/.env` (600, created once), `WORKER_MAX_JOBS` and `WORKER_MAX_IDLE` in pull mode | install/remote-workers.md | Read | 2026-12-25 | `compose.pull.yml`, `docs/aggiungere-un-worker.md`; not started |
 | Kubernetes and KEDA | install/remote-workers.md | Read | 2026-12-25 | not run |
-| Kubernetes install (ingress-nginx path, Harbor, Keycloak, smoke test, 403 check) | install/kubernetes.md | Read | 2026-12-25 | from `deploy/k8s/README.md`, scripts and `docs/requisiti-cluster-k8s.md`; not run on a cluster |
-| RKE2 overlay (Traefik, allow list, StorageClass, host aliases) | install/kubernetes.md | Run | 2026-12-25 | `kubectl kustomize` on a scratch copy with synthetic addresses; render only, never applied; load balancer, registries.yaml and HelmChartConfig only read |
+| Kubernetes install (ingress-nginx path, Harbor, Keycloak, smoke test, 403 check) | install/kubernetes.md | Read | 2026-12-25 | from `deploy/k8s/README.md`, scripts and `docs/requisiti-cluster-k8s.md`; the ingress-nginx path is not run on a cluster (the RKE2 path is, see the rows below) |
+| RKE2 install on OpenStack: base, Keycloak, Traefik applied; Harbor and KEDA installed; Girder, Celery and bids-validator running; bootstrap completed | install/kubernetes.md | Run | 2026-12-26 | applied on an RKE2 cluster (synthetic data, no job); Keycloak configured and OAuth login reached Girder; from `deploy/k8s/README.md` RKE2 section and `docs/registro-deploy-k8s.md` H7 |
+| RKE2 not yet run: refusal from a non-allowed address, MRIQC, FreeSurfer and LST-AI jobs, `freesurfer-keda` and `lstai-keda` | install/kubernetes.md | Read | 2026-12-26 | render only for the KEDA components (paused); step 10 not run on RKE2 |
+| Cinder volume quota (Pending, `exceeded quota`) and slow image pulls on the nodes | install/kubernetes.md | Run | 2026-12-26 | observed on the RKE2 deploy (assetstore PVC resized while empty) |
 | Upgrade (order, `--remove-orphans`) | install/upgrade-backup.md | Read | 2026-12-25 | not run |
 | Rollback | install/upgrade-backup.md | Read | 2026-12-25 | no procedure exists; none run |
 | Backup | install/upgrade-backup.md | Read | 2026-12-25 | written as a procedure to try (`!!! warning`); not run |

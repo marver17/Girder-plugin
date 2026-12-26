@@ -5,7 +5,7 @@ kind: NetworkPolicy
 metadata:
   name: traefik-egress
 spec:
-  podSelector: {matchExpressions: [{key: app, operator: In, values: [girder, celery-worker, girder-bootstrap, mriqc-pull]}]}
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [girder, celery-worker, girder-bootstrap, mriqc-pull, freesurfer-pull, lstai-pull]}]}
   policyTypes: [Egress]
   egress:
     - to:

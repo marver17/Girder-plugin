@@ -5,7 +5,7 @@ real test cluster are in [`docs/deploy-test.md`](../../docs/deploy-test.md).
 
 ```
 base/                  MongoDB, Redis, RabbitMQ, Girder, bootstrap Job, celery-worker, bids-validator, Ingress, NetworkPolicy
-components/            optional: keycloak, traefik, dnsmasq, local-storage, harbor (Helm), mriqc, mriqc-keda, freesurfer, lstai
+components/            optional: keycloak, traefik, dnsmasq, local-storage, harbor (Helm), mriqc, mriqc-keda, freesurfer, freesurfer-keda, lstai, lstai-keda
 overlays/minikube      local trial
 overlays/example       copy it for a real cluster (registry, sizes, allowed IP)
 build.sh               build (and push) the project images
@@ -167,8 +167,8 @@ RabbitMQ and PostgreSQL volumes (`Retain`) keep the passwords they were created 
 ## RKE2 (e.g. OpenStack)
 
 RKE2 (new installations from 1.36; older ones may still run ingress-nginx) ships Traefik instead of ingress-nginx and its own CoreDNS. Start from the steps in
-[Real cluster](#real-cluster) with these differences; **nothing here has been applied to a cluster yet** (render
-only).
+[Real cluster](#real-cluster) with these differences. Applied on an RKE2 cluster on
+2026-12-26 (base, Keycloak, Traefik; KEDA ScaledJob paused; no job run, refusal of a non-allowed address not checked).
 
 **Overlay.** Add `../../components/traefik` after `keycloak`: Ingresses get class `traefik`, answer on `websecure`
 only (no redirect: port 80 returns 404 for these hosts), and are closed by the `Middleware` `allowlist`, which the
@@ -416,6 +416,56 @@ With 2 CPU the default is `nprocs=2`: a T1w of ds004199 at 0.8 mm was OOM-killed
 peak in the first run or launch with `nprocs=1`. After an image update that changes the manifest, pause again (remove the patch) and repeat 7 and 8. The trigger uses
 the worker secret, which also allows claiming jobs. Measurements to run:
 [`docs/valutazione-keda.md`](../../docs/valutazione-keda.md).
+
+### FreeSurfer and LST-AI with KEDA (pull)
+
+`components/freesurfer-keda` and `components/lstai-keda` are the pull, scale-to-zero versions of the two push
+components, on the model of `mriqc-keda`: one pod per queued job, at most 2 each, paused until activated. **Render
+only, never run on a cluster.**
+
+| | pod (request = limit) | node ephemeral storage | secrets |
+|---|---|---|---|
+| `freesurfer-keda` | 4 CPU, 16Gi (the manifest says 8 GB; peak to be measured) | 5Gi requested, 15Gi limit | `FREESURFER_PULL_SECRET` in `.env`, Secret `freesurfer-license` |
+| `lstai-keda` | 8 CPU, 16Gi (as the manifest) | 5Gi requested, 15Gi limit | `LSTAI_PULL_SECRET` in `.env` |
+
+**Dedicated nodes.** The images (26.5 GB and 19.3 GB) do not fit together on a node with about 45 GB of allocatable
+ephemeral storage, so each pod requires the node label `neurogirder.io/tool`. Without labelled nodes the pods stay
+`Pending`. Proposed: two workers each (run by the cluster administrator):
+
+```bash
+kubectl --context <ctx> label node <worker-1> <worker-2> neurogirder.io/tool=freesurfer
+kubectl --context <ctx> label node <worker-3> <worker-4> neurogirder.io/tool=lstai
+```
+
+The label attracts these pods but does not keep others off: an MRIQC pod or an image build on the same node also
+uses its disk. Watch for evictions.
+
+**FreeSurfer subjects** live in an `emptyDir` (10Gi limit; a recon-all subject is below the 2 GB upload cap): no
+Cinder quota used, patient data gone with the pod. Consequence: **`keep_subject_dir` and the later stages
+(`-autorecon2`, `-autorecon3`, ...) do not work here**, a later stage fails with "needs the outputs of a previous run".
+
+To enable one of them, follow the steps of [MRIQC with KEDA](#mriqc-with-keda-pull) (KEDA, CoreDNS or
+`hostAliases` on the new ScaledJob), with these differences:
+
+1. Image in Harbor (`freesurfer-worker:8.1.0`, `lstai-worker:1.2.0`) and its entry in the overlay `images`.
+2. FreeSurfer only, the licence Secret (never in the repository):
+
+   ```bash
+   kubectl --context <ctx> -n neurogirder create secret generic freesurfer-license --from-file=license.txt=<file>
+   ```
+
+3. Do not run the push component for the same tool: remove it from the overlay, delete its Deployment and Service
+   (and the PVC `freesurfer-subjects`: with a `Retain` StorageClass also delete its PV and the Cinder volume, which hold patient data and quota), disable its registration.
+4. Register a **pull** worker with tool `freesurfer` (or `lstai`), put its secret in `.env` under the key above, add
+   the component before `tag` and apply.
+5. First pod by hand (same command as for MRIQC, with `scaledjob freesurfer-pull` or `lstai-pull`), **Test**,
+   **Approve**, then set the annotation `autoscaling.keda.sh/paused` to `"false"` with a patch in the overlay. The
+   first pull of these images takes long: the pod exits 2 minutes after it starts polling an empty queue.
+
+**If the first pod disables the tool** (wrong licence, startup check over 60 s on a cold node), the worker reports
+itself with no tools and the queue metric drops to 0: KEDA starts no more pods, even after the fix, and jobs stay
+`QUEUED` with no error. After every fix (licence, image) start a pod by hand again and check **Test**.
+The pods run as the image's `worker` user: uid 997/gid 995 for FreeSurfer, 999/999 for LST-AI (checked 2026-12-26).
 
 ## Tried on minikube
 

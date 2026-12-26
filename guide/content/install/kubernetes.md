@@ -24,7 +24,7 @@ The details are in `docs/requisiti-cluster-k8s.md` (in Italian).
 
 | Item | Requirement |
 |---|---|
-| Kubernetes | 1.34 to 1.36 with KEDA 2.21.2. The manifests were tried only on 1.37 (minikube) |
+| Kubernetes | 1.34 to 1.36 with KEDA 2.21.2. The manifests were tried on 1.37 (minikube) and on RKE2 1.36 (see [RKE2](#rke2-for-example-on-openstack)) |
 | Nodes | amd64 with AVX (MongoDB 7). The namespace uses Pod Security `restricted` |
 | Sizing (proposal) | One platform node with 4 CPU and 16 GiB. Two compute nodes with 16 CPU and 64 GiB for MRIQC |
 | Ingress | ingress-nginx with `externalTrafficPolicy: Local` and `--default-ssl-certificate=neurogirder/tls`. RKE2: Traefik |
@@ -290,8 +290,20 @@ Do this **before loading any data**, and again after every change to the ingress
 
 ## RKE2 (for example on OpenStack)
 
-!!! warning "Not yet tried on a real cluster"
-    The RKE2 path has only been rendered (`kubectl kustomize`). Nothing has been applied to a real cluster yet.
+!!! warning "Tried on an RKE2 cluster on OpenStack (2026-12-26): what is proven and what is not"
+    Proven: the base manifests, Keycloak and Traefik are applied. Harbor and KEDA are installed in the cluster.
+    Girder, the Celery worker and the bids-validator worker are running, and the bootstrap job completed. Keycloak is
+    configured, and a login through OAuth reached Girder.
+
+    Not tried yet: the refusal from an address that is not allowed (step 10), jobs of MRIQC, FreeSurfer or LST-AI on
+    the cluster, and the `freesurfer-keda` and `lstai-keda` components. They exist and stay paused; they were only
+    rendered.
+
+!!! warning "Two practical limits on RKE2"
+    The OpenStack project has a volume quota. Size the assetstore to what is left: if its claim stays `Pending` with
+    `exceeded quota`, delete the claim and the pods waiting for it while the assetstore is still empty, then apply again
+    with a smaller size. Pulls of large images from Harbor are slow on the nodes (Girder, 718 MB compressed, took
+    9 min 30 s; the tool images are larger), so pull them on the nodes before you launch jobs.
 
 RKE2 (new installations from 1.36; older ones may still run ingress-nginx) ships Traefik instead of ingress-nginx, and manages its own CoreDNS and containerd. Follow [Install](#install)
 with the changes below.

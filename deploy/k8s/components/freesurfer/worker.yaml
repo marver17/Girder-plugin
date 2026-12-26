@@ -25,7 +25,8 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
       terminationGracePeriodSeconds: 60
-      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999,
+      # uid/gid dell'utente worker nell'immagine FreeSurfer (useradd --system: 997/995, verificato 2026-12-26)
+      securityContext: {runAsNonRoot: true, runAsUser: 997, runAsGroup: 995, fsGroup: 995,
                         seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: worker

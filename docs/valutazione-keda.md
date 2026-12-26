@@ -41,6 +41,18 @@ Kubernetes vero, non su minikube.
 7. **FreeSurfer** [D]: il PVC dei soggetti è RWO; con ScaledJob si perde la ripresa. Job lunghi:
    `safe-to-evict: "false"` con l'autoscaler dei nodi.
 
+## FreeSurfer e LST-AI (2026-12-26, solo render)
+Componenti `deploy/k8s/components/freesurfer-keda/` e `lstai-keda/`: stesso schema di `mriqc-keda`, in pausa,
+`maxReplicaCount: 2`.
+- **Nodi separati** [D]: etichetta `neurogirder.io/tool`; le immagini (26,5 e 19,3 GB) insieme non stanno nel disco
+  effimero di un nodo (circa 45 GB allocabili).
+- **Soggetti di recon-all** [D]: `emptyDir` da 10Gi invece di un volume Cinder (quota residua circa 53 GB); si perde
+  la ripresa (`keep_subject_dir`, `-autorecon2`...), che resta solo sul worker push.
+- **Risorse**: FreeSurfer 4 CPU e 16Gi (manifest: 8 GB), LST-AI 8 CPU e 16Gi (manifest); request = limit.
+- **Da misurare**: picco di RAM e durata di recon-all `-all` e di LST-AI su T1w reali, disco effimero usato,
+  tempo di pull delle immagini, read-only del filesystem. LST-AI gira con la HOME dell'immagine non scrivibile
+  (i modelli di HD-BET sono li'), come nel run vero su Docker.
+
 ## Collo di bottiglia [D]
 La RAM dei nodi, non Girder. Misurato: MRIQC T1w con `nprocs=1` impiega 11 min e ha picco 9,7 GiB su un soggetto, oltre 11 GiB su un altro (circa 5,4 job/h
 per pod). Con pod da 2 CPU e 16Gi (request = limit; a 11Gi un T1w di ds004199 e' andato in OOM) un nodo da 64 GiB e 16 CPU ne regge 3 (l'allocatable e' sotto 64), circa

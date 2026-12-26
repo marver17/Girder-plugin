@@ -1,0 +1,66 @@
+# Modello: i valori __X__ li mette run.sh (immagine, pull secret, CA e hostAliases presi dal Deployment girder).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openneuro-import
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 43200
+  template:
+    metadata:
+      labels: {app: openneuro-import}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # OnFailure: l'emptyDir resta e il download non si ripete
+      restartPolicy: OnFailure
+      hostAliases: __HOST_ALIASES__
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: ca-bundle
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+      containers:
+        - name: import
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [python3, -B, /opt/script/openneuro_import.py]
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
+            - {name: PYTHONPATH, value: /opt/lib}
+            - {name: DATASET, value: "__DATASET__"}
+            - {name: SUBJECTS, value: "__SUBJECTS__"}
+            - {name: DATATYPES, value: "__DATATYPES__"}
+            - {name: DATASET_NAME, value: "__DATASET_NAME__"}
+            - {name: DESTINATION, value: "__DESTINATION__"}
+            - name: GIRDER_API_KEY
+              valueFrom: {secretKeyRef: {name: openneuro-uploader, key: api-key}}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 5Gi}
+            limits: {cpu: "1", memory: 512Mi, ephemeral-storage: 7Gi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: girder-bids, mountPath: /opt/lib/girder_bids}
+            - {name: bundle, mountPath: /bundle}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: script
+          configMap: {name: openneuro-import-script}
+        # creata da run.sh dai sorgenti di girder-bids-client/ (kustomize non legge fuori dalla cartella)
+        - name: girder-bids
+          configMap: {name: openneuro-girder-bids}
+        - name: ca
+          configMap: {name: __CA__}
+        - name: bundle
+          emptyDir: {}
+        - name: data
+          emptyDir: {sizeLimit: 6Gi}  # ds004199 intero: 4,15 GB

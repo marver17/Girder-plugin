@@ -304,3 +304,30 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
   keycloak e freesurfer-worker (8 Job in parallelo sui worker). Girder fermo oltre 40 min al `chown -R /opt/venv
   /plugins` (copia di tutto il venv su volume Cinder, CPU quasi a zero): Dockerfile corretto (installazioni gia' come
   `girder`, niente `chown -R` finale), build completa in 7 min, proprietari e reinstallazione come `girder` verificati.
+
+### H7. Deploy di NeuroGirder (2026-12-26)
+- Tag `ab7d726`: `build.sh --tag-only`, render e dry-run sul server, `apply -k deploy/k8s/overlays/<rke2>`, poi
+  `tlsstore.example.yaml` (nessun TLSStore presente prima). Il dry-run sul server di tutto l'overlay richiede che il
+  namespace esista gia'.
+- Quota Cinder (500G, 297G gia' consumati, circa 125G non nostri): il PVC dell'assetstore da 250Gi restava Pending
+  (`VolumeSizeExceedsAvailableQuota`). Cancellato il Job concluso di build di FreeSurfer, che teneva un volume
+  effimero da 80Gi (immagine gia' in Harbor). Il PVC da 250Gi si e' poi agganciato da solo; per decisione
+  dell'utente l'assetstore e' 150Gi: volume ancora vuoto (nessun container partito), PV messo a `Delete`, cancellati
+  PVC, pod in attesa e Job di bootstrap, poi di nuovo `apply -k`. La cache di build (60Gi) resta.
+- Pull lenti dai nodi: girder (718 MB compressi) 9 min 30 s, keycloak (250 MB) 3 min. Le immagini dei tool sono
+  molto piu' grandi: scaricarle in anticipo, prima di lanciare job.
+- Keycloak riavviato una volta al primo avvio (startup probe esaurita), poi Ready.
+- Esito: tutti i pod Ready, bootstrap completato in 3 min 39 s, ScaledJob in pausa. Dalla macchina di sviluppo, con la
+  CA interna verificata: `system/version` 200, Keycloak 302 verso `/admin/`, porta 80 404. Dai pod: Girder raggiunge
+  `keycloak.` e `girder.` via `hostAliases` con `REQUESTS_CA_BUNDLE`, e il validator sulla 8000.
+- Keycloak configurato dall'utente con `setup-keycloak.sh`: `/api/v1/oauth/provider` elenca Keycloak, realm 200. Primo
+  login: Keycloak riuscito, Girder risponde "Registration on this instance is closed" (nessun utente Girder con quella
+  email; voluto con la registrazione chiusa). Da decidere: registrazione via Keycloak con approvazione dell'admin.
+- Velocita' di pull misurata di nuovo a build ferme (pod di prova, poi cancellati): girder 718 MB in 5 min 9 s
+  (2,3 MB/s), mriqc-worker 1457 MB in 4 min 48 s (5,1 MB/s). Il tempo del kubelet comprende l'estrazione sul disco del
+  nodo: la rete da sola non e' misurata (secondo l'utente fino a 310 MB/s), il disco dei nodi e' il sospetto.
+- Import di ds004199 con `deploy/k8s/jobs/openneuro-import`: primo tentativo fermo a 250/771 file (download senza
+  timeout), corretto con `socket.setdefaulttimeout(60)` e container riavviato; misure in `docs/registro-test-alfa.md`.
+- Non verificato: rifiuto da un indirizzo non ammesso, registrazione dei worker, job.
+- Da fare (utente): `overlays/<rke2>/setup-keycloak.sh`, utenti, `smoke-test.py --register-only`, poi MRIQC (README,
+  "MRIQC with KEDA", passi 5-8).

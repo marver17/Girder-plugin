@@ -1,0 +1,18 @@
+# Nessun ingresso (default-deny della base). Uscita: DNS (policy "dns" della base), S3 in HTTPS e l'Ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openneuro-import
+spec:
+  podSelector: {matchLabels: {app: openneuro-import}}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443}]
+    # Traefik di RKE2 (porta del pod) oppure ingress-nginx
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rke2-traefik}}
+      ports: [{port: 8443}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]
+      ports: [{port: 443}]

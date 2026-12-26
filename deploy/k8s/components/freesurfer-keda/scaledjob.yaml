@@ -1,0 +1,114 @@
+# FreeSurfer pull scalato da KEDA: un Job (un pod, un job di Girder) per ogni job in coda, zero pod a coda vuota.
+# Prerequisiti e attivazione: README, "FreeSurfer and LST-AI with KEDA". Mai insieme al componente freesurfer (push).
+# FREESURFER_PULL_SECRET (nel .env dell'overlay) e' il secret del worker pull registrato in Girder; la licenza e'
+# il Secret freesurfer-license (chiave license.txt), creato a mano.
+# NON supportati: le fasi successive (-autorecon2, ... con keep_subject_dir), la cartella del soggetto muore col pod.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: freesurfer-pull
+  annotations:
+    # parte in pausa: si attiva a mano dopo Test e Approve del manifest (senza, i job restano contati in coda)
+    autoscaling.keda.sh/paused: "true"
+spec:
+  jobTargetRef:
+    parallelism: 1
+    completions: 1
+    backoffLimit: 0  # i ritentativi li gestisce Girder (lease, max 3)
+    activeDeadlineSeconds: 86400  # timeout massimo del manifest freesurfer (82800 s) + 1 h per download e upload
+    template:
+      metadata:
+        labels: {app: freesurfer-pull}
+        annotations:
+          cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+      spec:
+        restartPolicy: Never
+        imagePullSecrets: [{name: registry}]
+        # nodi dedicati: le immagini di FreeSurfer (26,5 GB) e LST-AI (19,3 GB) insieme saturano il disco effimero
+        # di un nodo (circa 45 GB allocabili). Etichette: README, "FreeSurfer and LST-AI with KEDA".
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions: [{key: neurogirder.io/tool, operator: In, values: [freesurfer]}]
+        # se l'admin mette anche un taint sui nodi dedicati, questi pod lo tollerano
+        tolerations: [{key: neurogirder.io/tool, operator: Equal, value: freesurfer, effect: NoSchedule}]
+        automountServiceAccountToken: false
+        enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+        terminationGracePeriodSeconds: 60  # SIGTERM: ferma il tool e restituisce il job
+        # uid/gid dell'utente worker nell'immagine FreeSurfer (useradd --system: 997/995, verificato 2026-12-26)
+        securityContext: {runAsNonRoot: true, runAsUser: 997, runAsGroup: 995, fsGroup: 995,
+                          seccompProfile: {type: RuntimeDefault}}
+        containers:
+          - name: worker
+            image: freesurfer-worker
+            imagePullPolicy: Always  # stesso tag dopo una ricostruzione: i nodi non devono tenere quella vecchia
+            env:
+              - {name: WORKER_MODE, value: pull}
+              - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+              - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
+              - {name: WORKER_TOOLS, value: "freesurfer"}
+              - {name: WORKER_MAX_JOBS, value: "1"}  # il pod termina dopo un job
+              - {name: WORKER_MAX_IDLE, value: "120"}  # o dopo 2 minuti a vuoto
+              - {name: WORKER_READY_FILE, value: /tmp/claimed}  # creato al claim
+              - name: WORKER_SECRET
+                valueFrom: {secretKeyRef: {name: neurogirder, key: FREESURFER_PULL_SECRET}}
+            readinessProbe:  # "Ready" solo con un job preso: vedi pendingPodConditions
+              exec: {command: [test, -f, /tmp/claimed]}
+              periodSeconds: 5
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
+              # shortcut: root scrivibile come nel worker push; renderla read-only dopo averlo provato
+              readOnlyRootFilesystem: false
+            resources:  # request = limit: recon-all dura ore, un OOM le fa perdere (fino a 3 volte). Il manifest
+              # dice 4 CPU e 8 GB; 16Gi di margine finche' il picco non e' misurato (FreeSurfer 8, synthseg/synthstrip)
+              requests: {cpu: "4", memory: 16Gi, ephemeral-storage: 5Gi}
+              limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 15Gi}
+            volumeMounts:
+              - {name: ca, mountPath: /ca, readOnly: true}
+              - {name: tmp, mountPath: /tmp}
+              - {name: subjects, mountPath: /data/subjects}  # DIADEMA_SUBJECTS_DIR dell'immagine
+              - {name: license, mountPath: /license, readOnly: true}
+        volumes:
+          - name: ca
+            configMap: {name: ca}
+          - name: tmp
+            emptyDir: {sizeLimit: 5Gi}  # solo i NIfTI in ingresso
+          # emptyDir e non Cinder: un soggetto di recon-all sta sotto i 2 GB (results.tree.max_mb), non serve
+          # oltre la vita del pod, non consuma quota di volumi e i dati del paziente spariscono col pod
+          - name: subjects
+            emptyDir: {sizeLimit: 10Gi}
+          - name: license
+            secret: {secretName: freesurfer-license}
+  pollingInterval: 30
+  maxReplicaCount: 2
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  rollout:
+    strategy: gradual  # un apply non cancella i Job in corso
+  scalingStrategy:
+    # la coda conta solo i QUEUED (un job preso non c'e' piu'): e' il caso di "accurate"
+    strategy: accurate
+    # un pod senza claim conta come "in attesa": altrimenti KEDA ne creerebbe altri per lo stesso job
+    pendingPodConditions: [Ready]
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: https://girder.neurogirder.internal/api/v1/bids_hive/workers/queue
+        format: json
+        valueLocation: queued
+        targetValue: "1"
+        authMode: apiKey
+        method: header
+        keyParamName: X-Diadema-Worker-Secret
+      authenticationRef:
+        name: freesurfer-pull-queue
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: freesurfer-pull-queue
+spec:
+  secretTargetRef:
+    - {parameter: apiKey, name: neurogirder, key: FREESURFER_PULL_SECRET}

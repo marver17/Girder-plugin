@@ -1,0 +1,106 @@
+# LST-AI (CPU) pull scalato da KEDA: un Job (un pod, un job di Girder) per ogni job in coda, zero pod a coda vuota.
+# Prerequisiti e attivazione: README, "FreeSurfer and LST-AI with KEDA". Mai insieme al componente lstai (push).
+# LSTAI_PULL_SECRET (nel .env dell'overlay) e' il secret del worker pull registrato in Girder.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: lstai-pull
+  annotations:
+    # parte in pausa: si attiva a mano dopo Test e Approve del manifest (senza, i job restano contati in coda)
+    autoscaling.keda.sh/paused: "true"
+spec:
+  jobTargetRef:
+    parallelism: 1
+    completions: 1
+    backoffLimit: 0  # i ritentativi li gestisce Girder (lease, max 3)
+    activeDeadlineSeconds: 86400  # timeout massimo del manifest lstai (82800 s) + 1 h per download e upload
+    template:
+      metadata:
+        labels: {app: lstai-pull}
+        annotations:
+          cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+      spec:
+        restartPolicy: Never
+        imagePullSecrets: [{name: registry}]
+        # nodi dedicati: le immagini di FreeSurfer (26,5 GB) e LST-AI (19,3 GB) insieme saturano il disco effimero
+        # di un nodo (circa 45 GB allocabili). Etichette: README, "FreeSurfer and LST-AI with KEDA".
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions: [{key: neurogirder.io/tool, operator: In, values: [lstai]}]
+        # se l'admin mette anche un taint sui nodi dedicati, questi pod lo tollerano
+        tolerations: [{key: neurogirder.io/tool, operator: Equal, value: lstai, effect: NoSchedule}]
+        automountServiceAccountToken: false
+        enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+        terminationGracePeriodSeconds: 60  # SIGTERM: ferma il tool e restituisce il job
+        securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999,
+                          seccompProfile: {type: RuntimeDefault}}
+        containers:
+          - name: worker
+            image: lstai-worker
+            imagePullPolicy: Always  # stesso tag dopo una ricostruzione: i nodi non devono tenere quella vecchia
+            env:
+              - {name: WORKER_MODE, value: pull}
+              - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+              - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
+              - {name: WORKER_TOOLS, value: "lstai"}
+              - {name: WORKER_MAX_JOBS, value: "1"}  # il pod termina dopo un job
+              - {name: WORKER_MAX_IDLE, value: "120"}  # o dopo 2 minuti a vuoto
+              - {name: WORKER_READY_FILE, value: /tmp/claimed}  # creato al claim
+              - name: WORKER_SECRET
+                valueFrom: {secretKeyRef: {name: neurogirder, key: LSTAI_PULL_SECRET}}
+            readinessProbe:  # "Ready" solo con un job preso: vedi pendingPodConditions
+              exec: {command: [test, -f, /tmp/claimed]}
+              periodSeconds: 5
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
+              # shortcut: filesystem scrivibile come nel worker push; HOME resta quella dell'immagine (i modelli di HD-BET
+              # sono li', in sola lettura) e il run vero su Docker e' riuscito cosi'. Read-only dopo averlo provato
+              readOnlyRootFilesystem: false
+            resources:  # risorse del manifest (8 CPU, 16 GB), request = limit; picco non ancora misurato
+              requests: {cpu: "8", memory: 16Gi, ephemeral-storage: 5Gi}
+              limits: {cpu: "8", memory: 16Gi, ephemeral-storage: 15Gi}
+            volumeMounts:
+              - {name: ca, mountPath: /ca, readOnly: true}
+              - {name: tmp, mountPath: /tmp}
+              - {name: shm, mountPath: /dev/shm}
+        volumes:
+          - name: ca
+            configMap: {name: ca}
+          - name: tmp
+            emptyDir: {sizeLimit: 10Gi}
+          - name: shm  # nnU-Net; conta nel limite di memoria
+            emptyDir: {medium: Memory, sizeLimit: 2Gi}
+  pollingInterval: 30
+  maxReplicaCount: 2
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  rollout:
+    strategy: gradual  # un apply non cancella i Job in corso
+  scalingStrategy:
+    # la coda conta solo i QUEUED (un job preso non c'e' piu'): e' il caso di "accurate"
+    strategy: accurate
+    # un pod senza claim conta come "in attesa": altrimenti KEDA ne creerebbe altri per lo stesso job
+    pendingPodConditions: [Ready]
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: https://girder.neurogirder.internal/api/v1/bids_hive/workers/queue
+        format: json
+        valueLocation: queued
+        targetValue: "1"
+        authMode: apiKey
+        method: header
+        keyParamName: X-Diadema-Worker-Secret
+      authenticationRef:
+        name: lstai-pull-queue
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: lstai-pull-queue
+spec:
+  secretTargetRef:
+    - {parameter: apiKey, name: neurogirder, key: LSTAI_PULL_SECRET}

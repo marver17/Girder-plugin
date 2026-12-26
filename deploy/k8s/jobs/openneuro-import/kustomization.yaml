@@ -1,0 +1,12 @@
+# Non applicare direttamente: run.sh sostituisce i valori __X__ di job.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: neurogirder
+resources:
+  - job.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: openneuro-import-script
+    files: [openneuro_import.py]
+generatorOptions:
+  disableNameSuffixHash: true

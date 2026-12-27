@@ -26,6 +26,10 @@ class DiademaPlugin(GirderPlugin):
     def load(self, info):
         from girder.plugin import getPlugin
 
+        from . import log_redact
+
+        log_redact.install()  # prima di tutto: niente token nei log di accesso (#89)
+
         # Dipendenze: job (modello Job) e worker (da cui il job pull si distacca)
         getPlugin("jobs").load(info)
         getPlugin("worker").load(info)

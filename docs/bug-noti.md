@@ -100,6 +100,17 @@ Ultimo aggiornamento: 2026-12-27.
   (`pull_jobs._eligible`, `_fits`). Accettato per l'alfa (revisione del 2026-12-27).
 
 ## Corretti
+- [x] **#89 Token di sessione nei log di accesso di Girder** (S5 sul cluster, 2026-12-27): il log del pod girder
+  contiene il token in chiaro in `GET /?girderToken=…` (ritorno dall'OAuth della UI classica, anche come Referer della
+  richiesta successiva) e in `WebSocket /notifications/me?token=…` (notifiche del core, loggate da uvicorn); compare anche
+  il `code` del callback Keycloak (monouso, rischio minore). Chi legge i log del namespace può riusare una sessione
+  valida. Rimedi: `oauth.token_in_redirect` falso (già previsto per l'app nuova) e un filtro dei log di accesso che
+  tolga i valori della query (cherrypy e uvicorn), o i log di accesso spenti in produzione. Nel log di mongodb una
+  stringa di 64 caratteri da attribuire (S5 "token_like": 1).
+  Corretto: `bids_hive/girder_bids_hive/log_redact.py` redige i valori di quei parametri in ogni record di log del
+  processo Girder (cherrypy, uvicorn, notifiche); l'nginx di `deploy/full` registra il percorso senza query né Referer.
+  Resta: il log dell'Ingress controller del cluster (configurazione del cluster, fuori dal repository) e i log già
+  scritti prima della correzione (token di sessione, scadono).
 - [x] **#80 Motivo della coda poco visibile**: ora in `girder-bids job` (testo e `--json`), nel timeout di `wait` e
   nel pannello della sessione (solo per chi ha lanciato o un admin).
 - [x] **#81 Avviso del job annullato che resta** ("22.0% MRIQC running"): era la notifica di progresso di Girder, che

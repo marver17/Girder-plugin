@@ -11,6 +11,7 @@
 **/.env
 freesurfer_license.txt
 **/freesurfer_license.txt
+freesurfer-worker/license.txt
 **/.venv
 # segreti e certificati generati dei deploy Kubernetes
 deploy/k8s/overlays/

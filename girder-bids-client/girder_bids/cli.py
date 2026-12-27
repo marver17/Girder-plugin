@@ -399,8 +399,14 @@ def _cmd_tools(h, args):
         _emit(args, {"id": tool.id, "params": tool.params()}, tool._usage(cli=True))
     else:
         tools = h.tools()
-        _emit(args, {t: x.manifest.get("description") for t, x in tools.items()},
-              *(f"{t:<20} {x.manifest.get('description') or ''}" for t, x in tools.items()))
+        def row(name, tool, indent=""):
+            return f"{indent}{name:<20} {tool.manifest.get('description') or ''}"
+
+        lines = [row(t, x) for t, x in tools.items() if not x.manifest.get("suite")]
+        for suite in h.suites().values():
+            lines += ["", f"{suite.title} (h.{suite.id.replace('-', '_')}):"]
+            lines += [row(x.cli or x.id, x, "  ") for x in suite.commands.values()]
+        _emit(args, {t: x.manifest.get("description") for t, x in tools.items()}, *lines)
     return OK
 
 

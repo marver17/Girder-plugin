@@ -289,6 +289,16 @@ h.freesurfer.recon_all(ses, t1w=file_id, t2w=item_id)
 h.freesurfer.recon_all(ses, t1w=[id1, id2])    # con piu' file si usano solo quelli passati, in ogni ruolo
 ```
 
+I tool di una suite (campo `suite` del manifest) si chiamano anche per suite; `h.<tool>` resta valido:
+
+```python
+h.ants                                            # elenca i comandi
+h.ants.N4BiasFieldCorrection.run(ses).wait()
+getattr(h.afni, "3dSkullStrip").run(ses)          # nomi che non sono identificatori Python
+```
+
+`girder-bids tools` li raggruppa per suite.
+
 I parametri si passano col nome Python (`openmp`), non col flag (`-openmp`): `usage()` li mostra affiancati e
 un nome sbagliato suggerisce quello giusto. `command()` e' indicativa (segnaposto per soggetto e file, flag nell'ordine
 del manifest, niente percorsi; `[...]` = solo se la sessione ha quel file): il comando vero lo compone il worker. I valori si controllano prima del lancio,

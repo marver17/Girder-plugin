@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -60,7 +61,7 @@ def fs(girder, run_worker, registry, monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("DIADEMA_SUBJECTS_DIR", str(tmp_path / "subjects"))
     monkeypatch.setattr(runner, "POLL_SECONDS", 0.05)
-    kept = tmp_path / "subjects" / SESSION_ID / "sub-001_ses-01"
+    kept = tmp_path / "subjects" / f"{SESSION_ID}.freesurfer" / "sub-001_ses-01"
 
     def run(job="j1", manifest=M, roles=("t1w",), params=None, **kwargs):
         registry["freesurfer"] = functools.partial(runner.run_manifest, manifest=manifest)
@@ -101,7 +102,7 @@ def test_command_line_like_the_cli(fs, girder):
              params={"openmp": 2, "parallel": True, "three_t": True, "flags": ["-qcache", "-parallel"], "hemi": "lh"})
     assert girder.final_statuses("j1") == [dw.SUCCESS], log
     argv = _argv(log)
-    assert argv[:2] == ["-s", "sub-001_ses-01"] and argv[2] == "-sd" and argv[3].endswith(SESSION_ID)
+    assert argv[:2] == ["-s", "sub-001_ses-01"] and argv[2] == "-sd" and argv[3].endswith(f"{SESSION_ID}.freesurfer")
     rest = argv[4:]
     assert rest[0:6:2] == ["-i", "-i", "-T2"] and rest[6] == "-T2pial" and "-FLAIR" not in rest
     assert rest[7:] == ["-all", "-hemi", "lh", "-openmp", "2", "-parallel", "-3T", "-no-isrunning", "-qcache"]
@@ -306,7 +307,7 @@ def test_clean_env_drops_the_worker_cwd(monkeypatch):
 
 def test_each_variant_keeps_its_own_subject(fs, girder, tmp_path):
     fs(params={"keep_subject_dir": True}, variant="a")
-    assert (tmp_path / "subjects" / f"{SESSION_ID}-a" / "sub-001_ses-01").is_dir()
+    assert (tmp_path / "subjects" / f"{SESSION_ID}-a.freesurfer" / "sub-001_ses-01").is_dir()
     log = fs("j2", params={"directive": "-autorecon2", "keep_subject_dir": True}, variant="b")
     assert girder.final_statuses("j2") == [dw.ERROR], log  # niente soggetto di un'altra variante
 
@@ -321,3 +322,29 @@ def test_another_tool_version_stops_before_computing(fs, girder):
     fs(tool_version="1.0.0")
     assert girder.final_statuses("j1") == [dw.ERROR] and not girder.derivatives
     assert any("new variant name" in str(p["params"].get("log")) for p in girder.puts)
+
+
+def test_another_tool_of_the_session_never_deletes_the_kept_recon_all_subject(fs, girder, run_worker, registry):
+    """Perdita di dati: un altro comando della suite sulla stessa sessione usava (e rimuoveva) la stessa cartella."""
+    fs(params={"directive": "-autorecon1", "keep_subject_dir": True})
+    assert girder.final_statuses("j1") == [dw.SUCCESS]
+    other = runner.load_manifests(Path(__file__).parent / "fixtures" / "suite")["toybox-mask"]
+    registry["toybox-mask"] = functools.partial(runner.run_manifest, manifest=other)
+    girder.add_job("j2", "toybox-mask", participant_label="001", session_label="01", session_id=SESSION_ID,
+                   timeout=60, manifest_digest=runner.digest(other), inputs=[
+                       {"item_id": f"{11:024x}", "file_id": f"{1:024x}", "role": "t1w", "modality": "T1w",
+                        "datatype": "anat"}])
+    run_worker()
+    assert girder.final_statuses("j2") == [dw.SUCCESS], girder.put_text()
+    assert any(fs.kept.rglob("*"))
+
+
+def test_a_subject_kept_by_a_previous_worker_is_resumed(fs, girder):
+    old = fs.kept.parents[1] / SESSION_ID / "sub-001_ses-01"
+    fs("j0", params={"directive": "-autorecon1", "keep_subject_dir": True})
+    old.parent.mkdir()
+    fs.kept.rename(old)  # come la lasciava il worker senza il nome del tool nel percorso
+    os.utime(old, (0, 0))  # anche scaduta: si sposta prima della purga
+    log = fs("j1", params={"directive": "-autorecon2", "keep_subject_dir": True})
+    assert girder.final_statuses("j1") == [dw.SUCCESS], log
+    assert fs.kept.is_dir() and not old.exists()

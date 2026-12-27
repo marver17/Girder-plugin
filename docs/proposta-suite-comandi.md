@@ -208,3 +208,24 @@ e con manifest finti nei test, senza un'immagine nuova:
 
 La prova finale della facilità è aggiungere un tool nuovo scrivendo solo il manifest (come LST-AI ha misurato il
 worker), annotando il costo in `docs/lezioni-worker.md`.
+
+## Parere del researcher-tester (2026-12-27, da lettura del codice)
+
+- Gli input dai derivati servono presto: applyTransforms, eddy, dtifit e quasi ogni catena li richiedono.
+- `cli` deve ammettere nomi che iniziano con una cifra o con `@` (`3dSkullStrip`, `@SSwarper`).
+- Raggruppamento per compito (vocabolario chiuso in `suite.group`), con la suite come filtro e badge.
+- Ricerca per nome (anche parziale), poi descrizione e sinonimi; per flag quasi mai.
+- Opzioni che cambiano il risultato subito; in "avanzate" seed, precisione, verbose, timeout; default visibile e
+  "N modificate" sul gruppo chiuso.
+- Anteprima copiabile ed eseguibile in locale, con percorsi BIDS relativi, versione e immagine; nel log resta mascherata.
+- Più T1w: mai scelta silenziosa; il dry-run elenca le sessioni ambigue e si sceglie una regola o il file.
+- Catene in Python con `wait()`; in interfaccia basta scegliere il derivato di un run precedente.
+- Cartella per comando (`ants-n4/`), con `Sources` e `GeneratedBy` corretti.
+- Matrice: colonne solo per ciò che si è lanciato, nascondibili e raggruppabili per compito.
+- Catalogo a pagina intera: ricerca con il focus, filtri (compito, suite, applicabile), riga con comando, frase, input,
+  output, versione; non applicabili visibili e disabilitati con il motivo; recenti e preferiti in cima; "riapri con
+  questi parametri".
+- Prova di facilità: un manifest finto con due ruoli multipli, un input da derivato, un nome come `3dSkullStrip` e 30
+  parametri, gestito da app e client senza codice.
+- Opzioni senza le quali tornerebbe alla CLI: maschere d'ingresso, template e prior propri, preset di metrica/schema per
+  `antsRegistration`, file di `eddy` (`--acqp`, `--index`, `--slspec`), seed.

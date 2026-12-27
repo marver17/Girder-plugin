@@ -11,6 +11,9 @@ COPY --from=python /opt/conda /opt/conda
 COPY hive-worker /opt/hive-worker
 # fuori dal PATH: gli script di FreeSurfer devono continuare a trovare i propri interpreti
 RUN /opt/conda/bin/pip install --no-cache-dir /opt/hive-worker
+# i comandi offerti dall'immagine: un manifest per comando in questa cartella (WORKER_MANIFEST_DIR); un comando
+# nuovo della suite e' un file in piu', copiato qui
+COPY hive-worker/hive_worker/manifests/freesurfer.yaml /opt/freesurfer-manifests/
 
 # mris_volmask 8.1.0: con --parallel (recon-all lo passa sempre) i due thread leggono la licenza insieme,
 # la dichiarano invalida e poi va in segfault (fix upstream ad53c019, non in 8.1.0). Il wrapper, prima nel
@@ -28,7 +31,8 @@ RUN useradd --system --create-home --home-dir /home/worker worker \
     && mkdir -p /data/subjects && chown worker /data/subjects
 USER worker
 WORKDIR /home/worker
-ENV HOME=/home/worker PYTHONUNBUFFERED=1 WORKER_PORT=8000 WORKER_TOOLS=freesurfer \
+ENV HOME=/home/worker PYTHONUNBUFFERED=1 WORKER_PORT=8000 \
+    WORKER_MANIFEST_DIR=/opt/freesurfer-manifests \
     FS_LICENSE=/license/license.txt DIADEMA_SUBJECTS_DIR=/data/subjects FREESURFER_KEEP_DAYS=2
 EXPOSE 8000
 ENTRYPOINT []

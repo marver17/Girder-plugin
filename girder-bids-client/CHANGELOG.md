@@ -4,6 +4,8 @@
 
 ### Added
 
+- Suites of commands: `h.<suite>` lists them, `h.<suite>.<Command>.run(...)` launches one; `girder-bids tools` groups
+  by suite. `h.<tool>` is unchanged.
 - `girder-bids cancel ID` (job or batch). `girder-bids job ID` and `h.job(ID)` accept a batch id; new `h.batch(ID)` (#72).
 - `girder-bids run` and `job` print subject/session, folder and job id of each job of a batch; `--mask` hides the
   labels (#72). A tool parameter called `mask` can only be passed from Python.

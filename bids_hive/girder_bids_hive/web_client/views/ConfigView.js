@@ -15,7 +15,7 @@ import events from '@girder/core/events';
 import View from '@girder/core/views/View';
 import PluginConfigBreadcrumbWidget from '@girder/core/views/widgets/PluginConfigBreadcrumbWidget';
 
-import { workerRowHtml } from './html';
+import { workerManifestsHtml, workerRowHtml } from './html';
 import { resetUiConfig } from './panelMode';
 
 // ── Catalogo completo dei campi disponibili ────────────────────────────────────
@@ -291,6 +291,7 @@ var ConfigView = View.extend({
             this._renderWorkers();
         },
         'click .g-diadema-manifest-approve': '_onApproveManifest',
+        'click .g-diadema-tool-assign': '_onAssignTool',
         'focus .g-dw-secret': function (e) { e.currentTarget.select(); },
         'click .g-diadema-launch-remove': function (e) {
             const id = $(e.currentTarget).data('id');
@@ -395,28 +396,20 @@ var ConfigView = View.extend({
                 const state = r.lastContact
                     ? `last contact ${new Date(r.lastContact).toLocaleString()}, version ${r.version}` : r.status;
                 const detail = r.ok ? `${state}, tools: ${(r.tools || []).join(', ')}` : r.message;
-                // manifest offerti (F1.h): uno nuovo o cambiato vale solo dopo Approve
-                const manifests = Object.entries(r.manifests || {}).map(([tool, m]) => {
-                    // `current`: il contenuto coincide con quello approvato (impronta), non solo la versione
-                    const current = m.current;
-                    const state = current ? `manifest v${m.version} approved`
-                        : m.approved ? `manifest v${m.version} changed since the approved v${m.approved}: `
-                            + `${tool} jobs are not sent to this worker until it is approved`
-                            : `manifest v${m.version} not approved (`
-                                + `${tool === 'mriqc' ? 'the worker runs its built-in task' : 'the tool cannot be launched'})`;
-                    const details = `<details style="display:inline-block"><summary>details</summary>`
-                        + `<code>${_escAttr((m.command || []).join(' '))}</code><br>`
-                        + `<small>digest ${_escAttr(String(m.digest || '').slice(0, 12))}</small></details>`;
-                    const approve = current ? '' : ` <button class="btn btn-warning btn-xs g-diadema-manifest-approve" `
-                        + `data-tool="${_escAttr(tool)}" data-digest="${_escAttr(m.digest || '')}">Approve</button>`;
-                    const cls = current ? '' : ' class="text-warning"';
-                    return `<br><small${cls}>${_escAttr(tool)}: ${_escAttr(state)}${approve} ${details}</small>`;
-                }).join('');
+                const manifests = workerManifestsHtml(r);
                 const manifestError = r.manifestError
                     ? `<br><small class="text-warning">Manifests not available: ${_escAttr(r.manifestError)}</small>` : '';
                 $res.html(`<span class="${r.ok ? 'text-success' : 'text-danger'}">${_escAttr(detail)}</span>${manifests}${manifestError}`);
             })
             .fail((err) => $res.html(`<span class="text-danger">${_escAttr(err.responseJSON?.message || 'Request failed')}</span>`));
+    },
+
+    // solo nel modulo: l'assegnazione vale dopo Save, poi il Test ripete e propone Approve
+    _onAssignTool: function (e) {
+        const $btn = $(e.currentTarget).prop('disabled', true);
+        const $tools = $btn.closest('tr').find('.g-dw-tools');
+        $tools.val([$tools.val().trim(), String($btn.data('tool'))].filter(Boolean).join(', '));
+        $btn.after(' <span class="text-muted">added: save the configuration, then approve</span>');
     },
 
     _onApproveManifest: function (e) {

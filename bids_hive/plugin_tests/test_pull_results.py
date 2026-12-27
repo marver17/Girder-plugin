@@ -322,7 +322,7 @@ def test_derivative_name_without_the_job_sub_ses_is_400(server, owner, worker, s
     assert _state() == before
 
 
-@pytest.mark.parametrize("datatype", ["bogus", "", "ANAT", "../anat", "anat/x", "fmap"])
+@pytest.mark.parametrize("datatype", ["bogus", "", "ANAT", "../anat", "anat/x", "swi"])
 def test_derivative_invalid_datatype_is_400(server, owner, worker, session, datatype):
     """18: datatype fuori da {anat, func, dwi, perf, report, logs} -> 400, nulla scritto."""
     folder, _ = session

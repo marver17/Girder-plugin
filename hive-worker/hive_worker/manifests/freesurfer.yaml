@@ -10,6 +10,7 @@ tool: freesurfer
 version: 5
 runner: generic
 cli: recon-all
+suite: {id: freesurfer, title: FreeSurfer, group: surface}
 name: FreeSurfer
 title: DIADEMA FreeSurfer
 description: recon-all – cortical and subcortical reconstruction

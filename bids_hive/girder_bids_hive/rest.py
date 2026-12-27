@@ -655,6 +655,11 @@ def _role_inputs(folder, manifest, p, selected):
             if len(picks) != len(overrides[role]):
                 raise RestException(f"The {role} files must be NIfTI files of the session, used by one role only",
                                     400)
+            # una modalita' non riconosciuta dal nome (_UNIT1, mprage.nii.gz) resta scelta di chi lancia
+            wrong = [c[1]["name"] for c in picks if c[2] and not _fits(c, spec)]
+            if wrong:
+                raise RestException(f"The {role} input takes {'/'.join(spec['modalities'])} images, not "
+                                    f"{', '.join(wrong)}", 400)
         elif selected:
             picks = [c for c in candidates if str(c[1]["_id"]) in selected and c[0] not in used and _fits(c, spec)]
         elif spec.get("after") and explicit:
@@ -670,8 +675,11 @@ def _role_inputs(folder, manifest, p, selected):
         used.update(c[0] for c in picks)
         picked[role] = picks
     unused = selected - {str(c[1]["_id"]) for picks in picked.values() for c in picks}
-    if unused:
-        raise RestException(f"Selected files not usable by {manifest['name']}: {', '.join(sorted(unused))}", 400)
+    if unused:  # per nome: un id non dice niente a chi ha scelto il file
+        names = sorted(by_file[f][1]["name"] for f in unused if f in by_file)
+        if len(names) < len(unused):
+            names.append(f"{len(unused) - len(names)} file(s) that are not NIfTI files of the session")
+        raise RestException(f"Selected files not usable by {manifest['name']}: {', '.join(names)}", 400)
 
     inputs = []
     for role, spec in roles.items():
@@ -769,11 +777,12 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
     for it in inputs:  # nome BIDS originale (entita' acq-/run-/task-...) se coerente con sub/ses/modalita'
         name, real_datatype = it.pop("_name"), it.pop("_real_datatype", False)
         stem = _bids_stem(name, pl, sl, it["modality"])
-        if stem and roles:  # percorso nel dataset, per SpatialReference/Sources (`bids:raw:`) dei derivati
-            if embed and real_datatype:  # fuori dal dataset o senza cartella anat/ l'URI non si risolverebbe
-                it["source"] = "/".join(filter(None, (f"sub-{pl}", sl and f"ses-{sl}", it["datatype"], name)))
-        elif stem:
+        if stem:  # per i ruoli serve a `{entities}` nei nomi degli output
             it["stem"] = stem
+        # percorso nel dataset, per SpatialReference/Sources (`bids:raw:`) dei derivati; fuori dal dataset o
+        # senza cartella anat/ l'URI non si risolverebbe
+        if stem and roles and embed and real_datatype:
+            it["source"] = "/".join(filter(None, (f"sub-{pl}", sl and f"ses-{sl}", it["datatype"], name)))
     kwargs = {
         "tool_id": tool_id,
         "participant_label": pl,
@@ -1272,7 +1281,7 @@ _MAX_DERIVATIVE_BYTES = 100 * 1024 * 1024
 _DERIVATIVE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # MRIQC 26: <nome>+iqms.json
 # report: HTML nella radice della pipeline (come MRIQC); logs: derivatives/<tool>/logs/, escluso da .bidsignore
 # figures: sub-<pl>/figures/ (figure dei report, layout di MRIQC)
-_DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "report", "logs", "figures")
+_DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "fmap", "pet", "report", "logs", "figures")
 # config del run di MRIQC: tiene il suo nome (unico per run) in logs/
 _RUN_CONFIG_RE = re.compile(r"config-[0-9]{8}-[0-9]{6}_[0-9a-f-]{36}\.toml")
 _BIDSIGNORE = "logs/\n*.html\nfigures\n*+iqms.json\n*+iqms.parquet\ngroup_*.tsv\n*_stats.tsv\n"  # come MRIQC 26, + LST-AI
@@ -1803,7 +1812,7 @@ class DiademaResource(Resource):
         .param("jobId", "Job ID", paramType="path")
         .param("name", "Derivative file name", required=True)
         .param("path", "Only with datatype 'tree': folder inside the subject folder.", required=False, default="")
-        .param("datatype", "anat | func | dwi | perf", required=True)
+        .param("datatype", "anat | func | dwi | perf | fmap | pet", required=True)
         .param("toolVersion", "Version of the tool that produced the file", required=False, default="")
         .errorResponse("Invalid name or datatype", 400)
         .errorResponse("Invalid token or permissions lost", 403)

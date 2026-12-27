@@ -82,7 +82,7 @@ def _set(path, value):
 
 
 @pytest.mark.parametrize("change", [
-    _set(("cli",), "Recon-all"),
+    _set(("cli",), "bin/recon-all"),
     _set(("cli",), "rm -rf"),
     _set(("cli",), 3),
     _set(("params", "parallel", "flag"), "-x; ls"),
@@ -193,10 +193,11 @@ def test_file_overrides_win_over_auto_detection(approved, server, owner, mri_ses
     ses, files = mri_session
     anat = Folder().findOne({"name": "anat", "parentId": ses["_id"]})
     _, second = _add_item(anat, owner, "sub-001_ses-01_run-2_T1w.nii.gz")
-    assert _fs(server, owner, ses, t1wFileId=second["_id"], flairFileId=files["PDw"][1]["_id"]).status == "200 OK"
+    _, flair = _add_item(anat, owner, "sub-001_ses-01_run-2_FLAIR.nii.gz")
+    assert _fs(server, owner, ses, t1wFileId=second["_id"], flairFileId=flair["_id"]).status == "200 OK"
     inputs = _only_job()["kwargs"]["inputs"]
     assert [i["file_id"] for i in inputs if i["role"] == "t1w"] == [str(second["_id"])]
-    assert [i["file_id"] for i in inputs if i["role"] == "flair"] == [str(files["PDw"][1]["_id"])]
+    assert [i["file_id"] for i in inputs if i["role"] == "flair"] == [str(flair["_id"])]
 
 
 def _anat(ses, owner, name):
@@ -242,7 +243,8 @@ def test_selected_files_are_used_or_refused(approved, server, owner, mri_session
     ses, files = mri_session
     t1, flair, bold = (str(files[m][1]["_id"]) for m in ("T1w", "FLAIR", "bold"))
     resp = _fs(server, owner, ses, selectedFileIds=f"{t1},{bold}")
-    assert resp.status.startswith("400") and bold in resp.json["message"]
+    assert resp.status.startswith("400") and files["bold"][1]["name"] in resp.json["message"]
+    assert bold not in resp.json["message"]
     assert _fs(server, owner, ses, selectedFileIds=f"{t1},{flair}").status == "200 OK"
     assert _picked() == [("t1w", t1), ("flair", flair)]
 

@@ -125,6 +125,15 @@ girder-bids tools
 girder-bids tools mriqc
 ```
 
+Tools that belong to a suite are also grouped under the suite name. `girder-bids tools` lists them under the suite
+title, and in Python:
+
+```python
+h.<suite>                                   # lists the commands of the suite
+h.<suite>.<Command>.run(session).wait()
+getattr(h.<suite>, "3dSkullStrip")          # a name that is not a Python identifier
+```
+
 ## Launch, wait, download
 
 Launching starts a real job. Use synthetic data here.

@@ -222,6 +222,61 @@ function secretCell(w) {
     return '<span class="text-muted small">generated on save</span>';
 }
 
+// Cio' che l'admin legge prima di approvare un manifest (F1.h): testo del worker, sempre escapato.
+function manifestDetailsHtml(m) {
+    const lines = [];
+    const add = (label, value) => { if (value) lines.push(`<small><strong>${label}</strong> ${value}</small>`); };
+    const code = (v) => `<code>${esc(v)}</code>`;
+    add('command', code((m.command || []).join(' ')));
+    add('version command', m.version_command && code(m.version_command.join(' ')));
+    add('parameters', Object.entries(m.params || {}).map(([name, p]) => {
+        const accepted = p.values || p.allowed
+            || (p.min !== undefined ? [`${p.min}..${p.max}`] : p.type === 'boolean' ? ['true', 'false'] : []);
+        return `${code(name)} ${p.flag ? code(p.flag) : ''} ${esc(accepted.join(', '))}`;
+    }).join('; '));
+    const inputs = m.inputs || {};
+    add('inputs', inputs.roles
+        ? Object.entries(inputs.roles).map(([role, r]) => `${code(role)} ${code(r.flag)} `
+            + `${esc((r.modalities || []).join('/'))} (${esc(r.min)}..${esc(r.max)})`
+            + (r.after ? ` then ${code(r.after)}` : '')).join('; ')
+        : esc(`${inputs.mode || ''} ${(inputs.modalities || []).join(', ')}`.trim()));
+    add('resume', inputs.resume && `${code(inputs.resume.flags.join(' '))} without `
+        + `${esc(inputs.resume.skip_roles.join(', ') || 'no role')}`);
+    add('derivative', inputs.derivative && `reads and writes ${code(inputs.derivative)}`);
+    add('outputs', m.results && code(JSON.stringify(m.results)));
+    add('resources', m.resources && code(JSON.stringify(m.resources)));
+    add('exit codes', m.exit_codes && esc(m.exit_codes.join(', ')));
+    add('digest', esc(String(m.digest || '').slice(0, 12)));
+    return `<details style="display:inline-block"><summary>details</summary>${lines.join('<br>')}</details>`;
+}
+
+// Manifest sotto la riga di un worker dopo Test: quelli dei tool assegnati (Approve) e quelli offerti ma non
+// assegnati (Assign).
+export function workerManifestsHtml(r) {
+    const line = (tool, m, state, button, warn) => {
+        const suite = m.suite ? `${esc(m.suite.title)} / ` : '';
+        const error = m.error ? `<br><small class="text-danger">${esc(m.error)}</small>` : '';
+        return `<br><small${warn ? ' class="text-warning"' : ''}>${suite}${esc(tool)}: ${esc(state)}${button} `
+            + `${manifestDetailsHtml(m)}</small>${error}`;
+    };
+    const assigned = Object.entries(r.manifests || {}).map(([tool, m]) => {
+        // `current`: il contenuto coincide con quello approvato (impronta), non solo la versione
+        const state = m.current ? `manifest v${m.version} approved`
+            : m.approved ? `manifest v${m.version} changed since the approved v${m.approved}: `
+                + `${tool} jobs are not sent to this worker until it is approved`
+                : `manifest v${m.version} not approved (`
+                    + `${tool === 'mriqc' ? 'the worker runs its built-in task' : 'the tool cannot be launched'})`;
+        const approve = m.current || m.error ? '' : ` <button class="btn btn-warning btn-xs g-diadema-manifest-approve" `
+            + `data-tool="${esc(tool)}" data-digest="${esc(m.digest || '')}">Approve</button>`;
+        return line(tool, m, state, approve, !m.current);
+    });
+    const offered = Object.entries(r.available || {}).map(([tool, m]) => line(tool, m,
+        `manifest v${m.version} offered, not assigned`,
+        ` <button class="btn btn-default btn-xs g-diadema-tool-assign" data-tool="${esc(tool)}">Assign</button>`,
+        false));
+    return assigned.join('') + offered.join('');
+}
+
 // Riga della tabella Workers (pagina admin). `pull`: il worker chiede i job, niente URL.
 export function workerRowHtml(w, i) {
     const pull = w.mode === 'pull';

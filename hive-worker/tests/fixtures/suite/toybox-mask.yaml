@@ -1,0 +1,16 @@
+version: 1
+tool: toybox-mask
+cli: "@toyMask.sh"
+suite: {id: toybox, title: Toybox}
+title: Toybox toyMask.sh
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    t1w: {modalities: [T1w], min: 1, max: 1, flag: "-i"}
+command: ["sh", "-c", 'cp "$3" "$1/mask.nii.gz" && echo "{{}}" > "$1/mask.json"', "sh", "{work_dir}/{subject}"]
+results:
+  files:
+    outputs:
+      - {path: mask.nii.gz, name: "{entities}_desc-brain_mask.nii.gz", required: true}
+      - {path: mask.json, name: "{entities}_desc-brain_mask.json", required: true}

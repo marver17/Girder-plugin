@@ -175,6 +175,35 @@ class Session(_Folder):
         raise NotFound(f"No {wanted} job on session folder {self.id}")
 
 
+def _attr(name):
+    """Id di suite o nome di comando come attributo Python (antsBrainExtraction.sh -> antsBrainExtraction_sh)."""
+    return re.sub(r"[-.]", "_", name)
+
+
+class Suite:
+    """I comandi di una suite (campo `suite` dei manifest): `h.<suite>.<Comando>.run(sessione, ...)`.
+    Un nome che comincia con una cifra o con @ si prende con `getattr(h.<suite>, "3dSkullStrip")`."""
+
+    def __init__(self, info):
+        self.id = info["id"]
+        self.title = info.get("title") or info["id"]
+        self.commands = {}  # nome Python del comando -> Tool
+
+    def __getattr__(self, name):
+        commands = self.__dict__.get("commands", {})
+        if name in commands:
+            return commands[name]
+        raise ToolNotAvailable(f"No command '{name}' in {self.__dict__.get('id')}. Available: {sorted(commands)}")
+
+    def __dir__(self):
+        return [*super().__dir__(), *self.commands]
+
+    def __repr__(self):
+        lines = [f"<Suite {self.id}: {self.title}>"]
+        lines += [f"  {name:<28} {tool.manifest.get('description') or ''}" for name, tool in self.commands.items()]
+        return "\n".join(lines)
+
+
 class Tool:
     """Un tool del catalogo (manifest approvato): `run(sessione | soggetto | dataset, **parametri)`.
 
@@ -193,7 +222,13 @@ class Tool:
         self._method = re.sub(r"[-.]", "_", self.cli) if self.cli else None
 
     def __getattr__(self, name):
-        if name.startswith("_") or name != self.__dict__.get("_method"):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if name != self.__dict__.get("_method"):
+            # suite con lo stesso nome di questo tool (es. freesurfer): h.<tool>.<altro comando>
+            suite = self.hive.suites().get(_attr(self.__dict__.get("id", "")))
+            if suite:
+                return getattr(suite, name)
             raise AttributeError(name)
 
         def command(target, /, *, force=False, skip_completed=True, variant=None, replace=False, **params):
@@ -204,8 +239,13 @@ class Tool:
         command.__doc__ = self._usage()  # help(h.<tool>.<comando>) fa da --help
         return command
 
+    def _siblings(self):
+        """Comandi della suite con lo stesso nome di questo tool (es. freesurfer), raggiungibili da h.<tool>."""
+        suite = self.hive.suites().get(_attr(self.id))
+        return suite.commands if suite else {}
+
     def __dir__(self):
-        return [*super().__dir__(), *([self._method] if self._method else [])]
+        return list({*super().__dir__(), *([self._method] if self._method else []), *self._siblings()})
 
     def __repr__(self):
         parts = []
@@ -215,7 +255,9 @@ class Tool:
             else:
                 limits = f" [{spec.get('min')}..{spec.get('max')}]" if "min" in spec else ""
                 parts.append(f"{name}: {spec['type']}{limits}")
-        return f"<Tool {self.id}: {self.manifest.get('description', '')} ({', '.join(parts)})>"
+        more = [name for name, tool in self._siblings().items() if tool is not self]
+        commands = f"; suite commands: {', '.join(more)}" if more else ""
+        return f"<Tool {self.id}: {self.manifest.get('description', '')} ({', '.join(parts)}){commands}>"
 
     def params(self):
         """{nome Python: specifica del manifest} (type, default, min/max, values/allowed, flag, hint)."""
@@ -231,7 +273,12 @@ class Tool:
 
     def _usage(self, cli=False):
         """Testo di `usage()`; `cli=True` per `girder-bids tools TOOL` (opzioni della riga di comando)."""
-        call = f"h.{self.id.replace('-', '_')}.run"
+        suite = self.manifest.get("suite")
+        if suite:
+            owner, command = f"h.{_attr(suite['id'])}", _attr(self.cli or self.id)
+            call = f"{owner}.{command}.run" if command.isidentifier() else f'getattr({owner}, "{command}").run'
+        else:
+            call = f"h.{self.id.replace('-', '_')}.run"
         if cli:
             options = "[--force] [--variant NAME]" if self._dataset_level() else \
                 "[--force] [--no-skip-completed] [--variant NAME] [--replace]"
@@ -446,6 +493,17 @@ class Hive:
             self._catalog = {t: Tool(self, t, m) for t, m in manifests.items()}
         return self._catalog
 
+    def suites(self):
+        """{nome Python: Suite} dei tool che dichiarano `suite`; i comandi col nome `cli` (o l'id del tool)."""
+        out = {}
+        for tool in self.tools().values():
+            info = tool.manifest.get("suite")
+            if info:
+                commands = out.setdefault(_attr(info["id"]), Suite(info)).commands
+                name = _attr(tool.cli or tool.id)
+                commands[_attr(tool.id) if name in commands else name] = tool  # due comandi omonimi
+        return out
+
     def __getattr__(self, name):
         if name.startswith("_") or name == "gc":
             raise AttributeError(name)
@@ -456,11 +514,15 @@ class Hive:
         for tool_id, tool in tools.items():
             if tool_id.replace("-", "_") == name:
                 return tool
-        raise ToolNotAvailable(
-            f"No approved tool named '{name}'. Available: {[t.replace('-', '_') for t in tools]}")
+        suites = self.suites()
+        if name in suites:
+            return suites[name]
+        raise ToolNotAvailable(f"No approved tool or suite named '{name}'. "
+                               f"Available: {[*(t.replace('-', '_') for t in tools), *suites]}")
 
     def __dir__(self):
-        return [*super().__dir__(), *(t.replace("-", "_") for t in self._catalog or {})]
+        catalog = self._catalog or {}
+        return [*super().__dir__(), *(t.replace("-", "_") for t in catalog), *(self.suites() if catalog else ())]
 
     def _tool_id(self, name):
         """Id del tool da id, nome con `_` o nome del comando (recon_all -> freesurfer)."""

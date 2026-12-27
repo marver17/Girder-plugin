@@ -60,7 +60,6 @@ spec:
               - {name: WORKER_MODE, value: pull}
               - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
               - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
-              - {name: WORKER_TOOLS, value: "freesurfer"}
               - {name: WORKER_MAX_JOBS, value: "1"}  # il pod termina dopo un job
               - {name: WORKER_MAX_IDLE, value: "120"}  # o dopo 2 minuti a vuoto
               - {name: WORKER_READY_FILE, value: /tmp/claimed}  # creato al claim

@@ -177,10 +177,13 @@ def reserve(root, root_type, tool, kwargs, user):
     """Registra la variante sulla sua cartella (atomico: chi arriva secondo deve avere gli stessi parametri)."""
     name, pipeline = kwargs["variant"], pipeline_name(tool, kwargs)
     new = find_path(root, root_type, ("derivatives", pipeline)) is None
+    new_derivatives = find_path(root, root_type, ("derivatives",)) is None
     parent, parent_type = root, root_type
     for part in ("derivatives", pipeline):
         parent = Folder().createFolder(parent, part, parentType=parent_type, creator=user, reuseExisting=True)
         parent_type = "folder"
+        if part == "derivatives" and new_derivatives:  # anche questa e' di BIDS Hive (discard_if_empty)
+            Folder().update({"_id": parent["_id"]}, {"$set": {"diademaOwnFolder": True}}, multi=False)
     # dopo la creazione: due prenotazioni concorrenti `Mine`/`mine` si vedono a vicenda (al peggio 400 a entrambe)
     _case_clash(root, root_type, pipeline, user, default=not name)
     doc = {"tool": tool, "name": name or DEFAULT, "params": kwargs["variant_params"], "creatorId": str(user["_id"]),
@@ -194,7 +197,8 @@ def reserve(root, root_type, tool, kwargs, user):
 
 
 def discard_if_empty(root, root_type, pipeline):
-    """Toglie `derivatives/<pipeline>` se l'ha creata BIDS Hive e non ha nessun item nel sottoalbero."""
+    """Toglie `derivatives/<pipeline>` se l'ha creata BIDS Hive e non ha nessun item nel sottoalbero; poi
+    `derivatives/`, se creata da BIDS Hive e rimasta del tutto vuota."""
     top = find_path(root, root_type, ("derivatives", pipeline))
     if not top or not (top.get("diademaVariant") or {}).get("ownFolder"):
         return
@@ -202,8 +206,14 @@ def discard_if_empty(root, root_type, pipeline):
     for folder_id in ids:  # la lista cresce mentre la si scorre: visita tutto il sottoalbero
         ids += [f["_id"] for f in Folder().find({"parentId": folder_id, "parentCollection": "folder"},
                                                 fields=["_id"])]
-    if not Item().findOne({"folderId": {"$in": ids}}):
-        Folder().remove(top)
+    if Item().findOne({"folderId": {"$in": ids}}):
+        return
+    Folder().remove(top)
+    derivatives = Folder().load(top["parentId"], force=True, exc=False)
+    if derivatives and derivatives.get("diademaOwnFolder") \
+            and not Folder().findOne({"parentId": derivatives["_id"], "parentCollection": "folder"}) \
+            and not Item().findOne({"folderId": derivatives["_id"]}):
+        Folder().remove(derivatives)
 
 
 def check_version(folder, raw):

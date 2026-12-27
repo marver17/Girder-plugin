@@ -46,6 +46,43 @@ Aggiornamento: Girder e le immagini dei worker vanno aggiornati insieme. Un work
 dell'assetstore ha meno di 10 GB liberi: vedi "Spazio libero riservato dall'assetstore" nei README di
 `deploy/testing` e `deploy/full`.
 
+## Nuovo tool o suite: solo manifest e immagine
+
+Per un tool o una suite che il runner generico sa eseguire non si tocca il codice di server, worker o client.
+
+1. **Manifest**, uno per comando, in una cartella (es. `ants-worker/manifests/<tool>.yaml`). `tool` e' l'id
+   (minuscole, cifre, `-`, `_`); `cli` il nome del comando (`N4BiasFieldCorrection`, `3dSkullStrip`, `@SSwarper`,
+   `antsBrainExtraction.sh`: niente spazi ne' `/`); `suite: {id, title, group}` raggruppa i comandi (`group`,
+   facoltativo, tra `bias-correction`, `brain-extraction`, `registration`, `segmentation`, `diffusion`,
+   `quality-control`, `surface`, `lesion`, `statistics`, `conversion`, `other`); `advanced: true` su un parametro lo mette in secondo piano.
+2. **Nomi degli output** (`results.files`): `{entities}` (solo in testa) sono le entita' BIDS dell'immagine in
+   ingresso, sub e ses compresi; `{suffix}` il suo suffisso. `{entities}_desc-n4_{suffix}.nii.gz` diventa
+   `sub-01_ses-01_acq-mprage_desc-n4_T1w.nii.gz`. Senza `{entities}` davanti si mette `sub-XX_ses-YY_`. L'immagine
+   di riferimento e' il primo file del primo ruolo nell'ordine del manifest, che da' anche il datatype della
+   cartella. Estensioni: `.nii.gz .tsv .csv .json .txt
+   .h5 .mat .bval .bvec .mgz .stats .annot .label .lta` (un `.json` dichiarato vince sul sidecar
+   generato).
+3. **Immagine**: sopra quella del tool, con `hive_worker` come in `lst-worker/Dockerfile.push`, piu':
+
+   ```dockerfile
+   COPY ants-worker/manifests /opt/manifests
+   ENV WORKER_MANIFEST_DIR=/opt/manifests
+   ```
+
+   Con `WORKER_MANIFEST_DIR` il worker offre solo quei manifest (`WORKER_TOOLS` li restringe ancora). Un file non
+   valido, un tool dichiarato due volte o la cartella mancante fermano l'avvio.
+4. **Thread**: per i manifest con `suite` e senza parametri `limit: cpus` il runner imposta `OMP_NUM_THREADS`, `ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS`, `MKL_NUM_THREADS` e
+   `OPENBLAS_NUM_THREADS` alle CPU del contenitore. Per fissarle: `ENV` nell'immagine, o `env NOME=valore` in testa
+   a `command`.
+5. Registrare il worker, **Test**, **Assign** sui tool offerti, **Save**, **Approve** (dopo aver letto i
+   **details**).
+
+Esempio funzionante (la shell come tool): `hive-worker/tests/fixtures/suite/`, con i test
+`hive-worker/tests/test_suite_manifest.py` e `bids_hive/plugin_tests/test_suite_manifest.py`.
+
+Cosa richiede ancora codice: gli input presi dai derivati, gli argomenti posizionali dei file in ingresso (ogni
+ruolo ha il suo flag), i riassunti numerici (`summary` e' un parser Python) e la coorte, che legge solo i tool storici.
+
 ## Unità senza sessioni (`sub-XX` senza `ses-*`)
 
 Un soggetto con cartelle di datatype e nessuna `ses-*` è un'unità di acquisizione lanciabile come una sessione.

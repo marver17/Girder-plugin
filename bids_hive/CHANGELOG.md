@@ -6,6 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Requires Test + Approve:** the FreeSurfer manifest declares `suite: freesurfer`, so its digest changed.
+- **Added:** a new tool or suite needs only manifests and an image. Manifest fields `suite: {id, title, group}` and
+  `advanced: true`; `cli` accepts upper case, digits, `.`, `_`, `-` and a leading `@`; `results.files` names accept
+  `{entities}` and `{suffix}` from the input image, the datatype of the input, and `.h5 .mat .json .bval .bvec .txt .mgz .stats .annot .label .lta .csv`.
+  Existing manifests keep their digest: no new approval.
+- **Added:** the worker **Test** also lists the tools the worker offers but that are not assigned, with **Assign**, and
+  shows command, parameters, inputs, outputs and resources before approval.
+- **Changed:** a file chosen by hand for an input role is refused (400) when its name shows a modality that the role
+  does not take. The "not usable" error
+  names the files instead of their ids.
+- **Fixed:** removing the empty derivative folder of a cancelled or failed job also removes an empty `derivatives/`
+  created by BIDS Hive (folders created before this version are left as they are).
 - **Changed:** a run with default parameters and no variant name writes to `derivatives/<tool>/`, as the command line
   does; only real variants get a `-<name or fingerprint>` suffix (#96). Existing `<tool>-<fingerprint>` folders are not
   moved. A default run stays on the fingerprint folder when `derivatives/<tool>/` was not created by BIDS Hive or holds

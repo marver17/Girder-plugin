@@ -25,6 +25,9 @@ Third-party software and licenses are listed in the `NOTICE` file at the root of
 
 ## Unreleased (guide)
 
+- A new tool or suite needs only manifests and an image ([Add a tool](developer/add-a-tool.md)); **Assign** on the
+  [Workers](admin/workers.md) page. The FreeSurfer manifest changed (`suite: freesurfer`): run **Test** and **Approve**
+  again after the update.
 - New admin page: [Customize the instance](admin/customize.md). It covers the name, contact, privacy link and banner
   color (Server configuration), the front page with the Homepage plugin, and the BIDS Hive banner and landing
   collection (`diadema.instance`, read with `GET /api/v1/bids_hive/instance`).

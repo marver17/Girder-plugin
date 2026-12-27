@@ -34,7 +34,6 @@ spec:
           env:
             - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
             - {name: REQUESTS_CA_BUNDLE, value: /ca/ca.crt}
-            - {name: WORKER_TOOLS, value: "freesurfer"}
             - name: WORKER_SECRET
               valueFrom: {secretKeyRef: {name: neurogirder, key: FREESURFER_WORKER_SECRET}}
             - {name: FREESURFER_KEEP_DAYS, value: "2"}

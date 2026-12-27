@@ -29,6 +29,9 @@ Hive → Configure Plugin**, in the section **Workers**. Container setup is in [
 
 Until you save, **Test** is disabled and its tooltip says *Save first*. Save the row before you start the worker.
 
+A worker image can offer many tools, for example the commands of one software suite. You do not need to type their
+names: see [Assign the tools a worker offers](#assign-the-tools-a-worker-offers).
+
 ## Test and Approve
 
 The page tests workers by itself, when it opens and after **Save configuration**: every saved push worker that is
@@ -46,10 +49,24 @@ The page tests workers by itself, when it opens and after **Save configuration**
     | Yellow line `<tool>: manifest v<N> not approved (...)` | Never approved. MRIQC runs its built-in task; the other tools cannot be launched | Read **details**, then click **Approve** |
     | `Unreachable (ConnectionError)` | Girder cannot reach the URL | Start the container, check the URL and the Docker network |
 
-3. Click **Approve** on each yellow line you accept. **details** shows the command and the digest of the manifest.
+3. Click **Approve** on each yellow line you accept. Before you do, read **details**: command, parameters with their
+   flags and accepted values, input files, outputs, resources and digest.
 4. Approve again after any change to a manifest, including a new image.
 
 You should now see `manifest v<N> approved` for each tool.
+
+## Assign the tools a worker offers
+
+The **Test** result also lists the tools that the worker offers but that are not in its **Tools** column, as
+`<suite> / <tool>: manifest v<N> offered, not assigned`.
+
+1. Read **details**.
+2. Click **Assign**. The tool name is added to the **Tools** column.
+3. Click **Save configuration**. The page tests the worker again.
+4. Click **Approve** on the tool.
+
+A red message under a tool means that the manifest is not valid. The message names the field. Such a tool has no
+**Approve** button: fix the manifest in the worker image.
 
 ## Revoke a worker
 

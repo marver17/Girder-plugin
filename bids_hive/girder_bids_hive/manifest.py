@@ -12,7 +12,10 @@ tipo `flags` (un sottoinsieme di `allowed`). Flag solo nella forma `_FLAG_RE`: n
 Tre modi di input: `all_matching` (i NIfTI di una sessione, risultati per input), `roles` (i file di una sessione
 assegnati per ruolo, ognuno col suo flag; risultato: la cartella del soggetto, `results.tree`) e `dataset`
 (I3: l'intera cartella bersaglio, per esempio uno staging da validare; un report, niente etichette BIDS).
-`cli`: nome del comando come lo conosce il ricercatore (serve al client Python).
+`cli`: nome del comando come lo conosce il ricercatore (serve al client Python). `suite: {id, title, group}`
+raggruppa i comandi (solo catalogo e client;
+`group` da SUITE_GROUPS); `advanced: true` su un parametro lo mette in secondo piano.
+`results.files`: nei nomi `{entities}` (in testa) e `{suffix}` vengono dall'immagine in ingresso.
 """
 
 import hashlib
@@ -30,9 +33,13 @@ _GLOB_RE = re.compile(r"^[A-Za-z0-9_.*{}/-]{1,128}$")
 _PLACEHOLDERS = {"input_dir", "output_dir", "work_dir", "participant", "session"}
 _DATASET_PLACEHOLDERS = {"input_dir", "output_dir", "work_dir"}
 _FORMATS = ("0", "0.0", "0.00", "0.000", "0.0000")
-_PUBLIC = ("tool", "version", "cli", "name", "title", "description", "inputs", "params", "resources", "display")
+_PUBLIC = ("tool", "version", "cli", "name", "title", "description", "inputs", "params", "resources", "display", "suite")
 SESSION_MODES = ("all_matching", "roles")
-_CLI_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+_CLI_RE = re.compile(r"[A-Za-z0-9@][A-Za-z0-9._-]{0,63}")  # come hive_worker.runner
+_SUITE_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # come hive_worker.runner
+# `suite.group`: il compito, per il catalogo; vocabolario chiuso (copia in hive_worker.runner)
+SUITE_GROUPS = ("bias-correction", "brain-extraction", "registration", "segmentation", "diffusion",
+                "quality-control", "surface", "lesion", "statistics", "conversion", "other")
 _MIN_VERSION_RE = re.compile(r"\d{1,9}(\.\d{1,9}){0,3}")  # come hive_worker.runner
 _FLAG_RE = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
 _ROLE_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -42,8 +49,10 @@ _FREESURFER_ROUTE_PARAMS = {"directive", "hemi", "mprage", "wsatlas", "deface"}
 _MAX_TREE_MB = 10240
 # come sopra, per LST-AI: `threshold` resta riservato agli altri tool (registro §7, #11)
 _ROUTE_PARAMS = {"freesurfer": _FREESURFER_ROUTE_PARAMS, "lstai": {"threshold"}}
-# results.files: nome BIDS in coda a `sub-<pl>_ses-<sl>_`
-_OUTPUT_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,100}\.(nii\.gz|tsv)")
+# results.files: nome BIDS in coda a `sub-<pl>_ses-<sl>_`, oppure con `{entities}_` (entita' dell'input, sub/ses
+# comprese) al suo posto; come hive_worker.runner
+_OUTPUT_NAME_RE = re.compile(r"(\{entities\}_)?(?:[A-Za-z0-9_-]|\{suffix\}){1,100}"
+                             r"\.(nii\.gz|tsv|h5|mat|json|bval|bvec|txt|mgz|stats|annot|label|lta|csv)")
 _LABEL_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 
 
@@ -71,6 +80,15 @@ def _keys(tool, obj, allowed, where):
     extra = set(obj) - set(allowed)
     if extra:
         _fail(tool, f"unknown keys in {where}: {', '.join(sorted(extra))}")
+
+
+def _advanced(tool, p, where):
+    """{"advanced": True} o niente: la chiave assente resta assente."""
+    if "advanced" not in p:
+        return {}
+    if p["advanced"] is not True:
+        _fail(tool, f"{where}.advanced must be true or absent")
+    return {"advanced": True}
 
 
 def _number(tool, value, field, optional=True, integer=False):
@@ -154,9 +172,9 @@ def _generic_param(tool, name, p):
         _fail(tool, f"{where}: type must be enum, integer, float, boolean or flags")
     extra = {"enum": ("values", "flag", "as_flag", "optional"), "integer": ("min", "max", "flag", "optional", "limit"),
              "float": ("min", "max", "flag", "optional", "limit"), "boolean": ("flag",), "flags": ("allowed", "variant_false")}[kind]
-    _keys(tool, p, ("type", "default", "label", "hint", "variant", *extra), where)
+    _keys(tool, p, ("type", "default", "label", "hint", "variant", "advanced", *extra), where)
     spec = {"type": kind, "label": _text(tool, p.get("label"), "label", 64),
-            "hint": _text(tool, p.get("hint"), "hint", optional=True)}
+            "hint": _text(tool, p.get("hint"), "hint", optional=True), **_advanced(tool, p, where)}
     # le chiavi assenti non entrano nella forma normalizzata: il client e la rivalidazione si basano su questo
     if "flag" in p:
         if not _is_flag(p["flag"]):
@@ -225,7 +243,7 @@ def _params(tool, params, dataset=False):
     out = {name: _generic_param(tool, name, p) for name, p in params.items() if name not in _SPECIAL_PARAMS}
     if "modality" in params:
         p = params["modality"]
-        _keys(tool, p, ("type", "values", "optional", "multiple", "label", "hint"), "params.modality")
+        _keys(tool, p, ("type", "values", "optional", "multiple", "label", "hint", "advanced"), "params.modality")
         values = p.get("values")
         if p.get("type") != "enum" or not isinstance(values, list) or not values or not all(
             isinstance(v, str) and _MOD_RE.match(v) for v in values
@@ -235,10 +253,11 @@ def _params(tool, params, dataset=False):
                            "label": _text(tool, p.get("label"), "label", 64),
                            "hint": _text(tool, p.get("hint"), "hint", optional=True),
                            # piu' modalita' insieme (lista JSON o CSV); la chiave assente resta assente
-                           **({"multiple": True} if p.get("multiple") is True else {})}
+                           **({"multiple": True} if p.get("multiple") is True else {}),
+                           **_advanced(tool, p, "params.modality")}
     if "timeout" in params:
         p = params["timeout"]
-        _keys(tool, p, ("type", "default", "min", "max", "label", "hint"), "params.timeout")
+        _keys(tool, p, ("type", "default", "min", "max", "label", "hint", "advanced"), "params.timeout")
         lo, hi, default = (_number(tool, p.get(k), f"params.timeout.{k}", False, True)
                            for k in ("min", "max", "default"))
         if p.get("type") != "integer" or not 0 < lo <= default <= hi <= 7 * 86400:
@@ -246,7 +265,8 @@ def _params(tool, params, dataset=False):
             _fail(tool, "params.timeout must be an integer with 0 < min <= default <= max <= 604800")
         out["timeout"] = {"type": "integer", "default": default, "min": lo, "max": hi,
                           "label": _text(tool, p.get("label"), "label", 64),
-                          "hint": _text(tool, p.get("hint"), "hint", optional=True)}
+                          "hint": _text(tool, p.get("hint"), "hint", optional=True),
+                          **_advanced(tool, p, "params.timeout")}
     return out
 
 
@@ -306,6 +326,14 @@ def validate_manifest(m, tool=None):
     cli = m.get("cli")
     if cli is not None and not (isinstance(cli, str) and _CLI_RE.fullmatch(cli)):
         _fail(name, "cli must be a command name such as recon-all")
+    suite = m.get("suite")
+    if suite is not None:
+        _keys(name, suite, ("id", "title", "group"), "suite")
+        if not (isinstance(suite.get("id"), str) and _SUITE_RE.fullmatch(suite["id"])):
+            _fail(name, "suite.id must be a lowercase name such as ants")
+        _text(name, suite.get("title"), "suite.title", 64)
+        if "group" in suite and suite["group"] not in SUITE_GROUPS:
+            _fail(name, f"suite.group must be one of {', '.join(SUITE_GROUPS)}")
     exit_codes = m.get("exit_codes", [0])
     if not isinstance(exit_codes, list) or not exit_codes or not all(
             isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in exit_codes):
@@ -405,6 +433,7 @@ def validate_manifest(m, tool=None):
     return {
         "tool": name, "version": version, "runner": m.get("runner", "generic"),
         **({"cli": cli} if cli else {}),
+        **({"suite": suite} if suite else {}),
         **({"min_version": minimum} if minimum else {}),
         "name": _text(name, m.get("name") or name, "name", 64),
         "title": _text(name, m.get("title"), "title", 64),
@@ -493,12 +522,15 @@ def _files(name, results):
         if not _glob(path) or set(path) & set("*{}"):
             _fail(name, "results.files.outputs.path must be a relative file path")
         if not isinstance(target, str) or not _OUTPUT_NAME_RE.fullmatch(target):
-            _fail(name, "results.files.outputs.name must be a .nii.gz or .tsv file name")
+            _fail(name, "results.files.outputs.name must end with .nii.gz, .tsv, .csv, .json, .txt, .h5, .mat, .bval, "
+                        ".bvec, .mgz, .stats, .annot, .label or .lta; placeholders {entities} (at the start) and {suffix}")
         if labels is not None and not (isinstance(labels, list) and labels and all(
                 isinstance(v, str) and _LABEL_NAME_RE.fullmatch(v) for v in labels)):
             _fail(name, "results.files.outputs.labels must be a list of simple names")
         _text(name, o.get("description"), "description", optional=True)
         out.append(dict(o))
+    if len({o["name"] for o in out}) != len(out):
+        _fail(name, "results.files.outputs: two outputs have the same name")
     return {"outputs": out, "summary": summary}
 
 

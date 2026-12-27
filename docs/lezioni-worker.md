@@ -44,6 +44,15 @@ Da ridurre: ogni voce è un punto in cui "aggiungere un worker" non è solo scri
 | FreeSurfer | Lista fissa dei tool in `rest.py` (`tool_id == "freesurfer"`), mappatura dei vecchi parametri, parser delle statistiche nel worker | La lista fissa è una ridondanza da togliere |
 | LST-AI | Stessa lista fissa in `_tool_config`, `threshold` ammesso solo per `lstai` in `manifest.py`, parser dei risultati `lstai_results.py` (con controllo delle unità), percorso BIDS degli input, `*_stats.tsv` in `.bidsignore` e potatura in `rest.py`, widget in `ResultsWidget.js`, FLAIR obbligatoria in `DiademaPanel.js` | La lista fissa e `threshold` andrebbero derivati dal manifest; potatura e percorso degli input valgono per ogni `results.files` |
 
+## Suite di comandi: solo manifest (2026-12-27)
+
+Prova con due comandi finti (`hive-worker/tests/fixtures/suite/`, il tool e' `sh`): dal YAML al derivato servono
+due file di circa 25 righe, `WORKER_MANIFEST_DIR` e, nella pagina admin, Test, Assign, Save, Approve. Nessuna riga
+di codice per tool. Per arrivarci e' servito codice generico (nomi dalle entita' dell'input, `suite`, `cli`,
+tool offerti al Test, thread dal cgroup). La prova ha trovato un presupposto nascosto: `results.files` leggeva
+`manifest["params"]` e falliva con `KeyError` per un tool senza parametri (tutti i tool veri ne hanno).
+Non provato: un'immagine vera di una suite, ne' il run completo con Girder e worker in esecuzione insieme.
+
 ## Da misurare nel porting di LST-AI
 
 - Tempo e passi dal pull dell'immagine al primo job riuscito.

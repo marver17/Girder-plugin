@@ -1,0 +1,21 @@
+# Manifest finto di una suite di test: il "tool" e' la shell. Aggiungere un comando = solo un file come questo.
+version: 1
+tool: toybox-copy
+cli: ToyCopy
+suite: {id: toybox, title: Toybox, group: bias-correction}
+title: Toybox ToyCopy
+description: Copies the T1w
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    t1w: {modalities: [T1w], min: 1, max: 1, flag: "-i"}
+params:
+  level: {type: integer, min: 1, max: 8, default: 2, flag: "-s", label: Level, advanced: true}
+command: ["sh", "-c", 'cp "$3" "$1/out.nii.gz" && echo "$OMP_NUM_THREADS $ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS" > "$1/threads.txt"', "sh", "{work_dir}/{subject}"]
+resources: {cpu: 1}
+results:
+  files:
+    outputs:
+      - {path: out.nii.gz, name: "{entities}_desc-copy_{suffix}.nii.gz", required: true}
+      - {path: threads.txt, name: "{entities}_desc-threads_{suffix}.txt", required: true}

@@ -154,9 +154,12 @@ def test_invalid_manifests_are_rejected(m):
 
 
 def test_test_button_reports_offered_and_approved_versions(server, owner, worker_offers):
+    keys = ("version", "digest", "command", "approved", "current")  # il resto sono i dettagli del manifest
+
     def test():
-        return server.request(path="/bids_hive/workers/test", method="POST", user=owner,
-                              params={"name": "w1"}, exception=True).json["manifests"]
+        offered = server.request(path="/bids_hive/workers/test", method="POST", user=owner,
+                                 params={"name": "w1"}, exception=True).json["manifests"]
+        return {t: {k: m[k] for k in keys} for t, m in offered.items()}
 
     seen = digest(MANIFEST)
     common = {"version": 7, "digest": seen, "command": MANIFEST["command"]}

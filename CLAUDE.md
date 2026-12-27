@@ -188,17 +188,21 @@ job-scoped token.
 
 ### Adding a new pipeline tool — checklist
 
-1. **Manifest**: `hive-worker/hive_worker/manifests/<tool>.yaml` (params as on the CLI, command, results,
-   display widgets), validated by `girder_bids_hive/manifest.py`. Write a Python `run(ctx, params)` only
+1. **Manifest**: `hive-worker/hive_worker/manifests/<tool>.yaml`, or the image's own folder (`WORKER_MANIFEST_DIR`)
+   (params as on the CLI, command, results, display widgets), validated by `girder_bids_hive/manifest.py`. `suite`
+   groups the commands of a suite (one manifest per command); `{entities}`/`{suffix}` in output names come from the
+   input. Write a Python `run(ctx, params)` only
    if the manifest cannot express the tool. Tool output goes through `ctx.open_tool_log()`.
-2. **Image**: a `Dockerfile.push` on top of `hive-worker`, following `freesurfer-worker/` or `lst-worker/`.
+2. **Image**: a `Dockerfile.push` on top of `hive-worker`, following `freesurfer-worker/` or `lst-worker/`. A new
+   tool or suite is only manifests plus an image, no code. The `_run_tree` work folder carries the tool name;
+   `DIADEMA_SUBJECTS_DIR` is used only with `keep_subject_dir`.
 3. **Server**: nothing to add for a session tool with an approved manifest — `_tool_config` gives it the
    job type `bids_hive.<tool>`, and the session route and batch go through the shared helpers.
    `_TOOL_CONFIG` in `rest.py` keeps the historical tools (job types `diadema_*`); the cohort (`cohort.py`
    `_TOOLS`) still reads only `_TOOL_CONFIG`, so a new tool is not in the cohort yet. If status writes
    change, update `_propagate_session_status_to_items` and keep the writers listed above.
-4. **Register** the worker's URL and tools in the admin page (Workers), then **Test** and **Approve** the
-   manifest: any manifest change needs Test + Approve again.
+4. **Register** the worker's URL in the admin page (Workers), **Test**, **Assign** the offered tools, **Save**,
+   **Approve**: any manifest change needs Test + Approve again.
 5. **Tests**: `hive-worker/tests/` for the tool and a `plugin_tests/` module for the server side.
 6. **Docs**: `docs/aggiungere-un-worker.md`, the lessons in `docs/lezioni-worker.md`, and the tool page in
    `guide/content/tools/`.

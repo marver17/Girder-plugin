@@ -32,7 +32,7 @@ from girder.models.token import Token
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
-from .manifest import digest
+from .manifest import _TOOL_RE, digest, validate_manifest
 from .manifest import digest as manifest_digest  # il parametro `digest` di approveManifest lo nasconde
 from .models.worker_contact import WorkerContact, worker_key
 
@@ -418,6 +418,25 @@ def _str_list(value):
     return value if isinstance(value, list) and all(isinstance(v, str) for v in value) else None
 
 
+def _offer(tool, m, approved):
+    """Un manifest offerto, per la pagina admin: impronta e cio' che l'admin deve leggere prima di approvare.
+    Il testo arriva dal worker: i dettagli solo dalla forma validata (schema chiuso), altrimenti l'errore."""
+    current = digest(m)
+    out = {"version": m.get("version"), "approved": (approved.get(tool) or {}).get("version"),
+           "current": (approved.get(tool) or {}).get("digest") == current,
+           "digest": current, "command": _str_list(m.get("command"))}
+    try:
+        norm = validate_manifest(m, tool)
+    except ValidationException as exc:
+        out["error"] = str(exc)[:500]
+    except Exception:  # noqa: BLE001 (tipi assurdi dal worker: il Test deve rispondere lo stesso)
+        out["error"] = "Invalid manifest"
+    else:
+        out.update({k: norm[k] for k in ("title", "description", "suite", "cli", "inputs", "params", "resources",
+                                         "results", "version_command", "exit_codes") if k in norm})
+    return out
+
+
 def _pull_worker():
     """Il worker pull abilitato col secret dell'header (confronto a tempo costante), altrimenti 401."""
     from .settings import PluginSettings
@@ -565,13 +584,10 @@ class PullJobs(Resource):
         missing = [t for t in worker["tools"] if t not in tools]
         approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
         offered = contact["manifests"] if contact else _worker_get(worker, "/manifest")
-        manifests = {
-            t: {"version": m.get("version"), "approved": (approved.get(t) or {}).get("version"),
-                "current": (approved.get(t) or {}).get("digest") == digest(m),
-                # per l'admin: cosa approverebbe (impronta da rimandare ad Approve, comando eseguito)
-                "digest": digest(m), "command": _str_list(m.get("command"))}
-            for t, m in offered.items() if t in worker["tools"] and isinstance(m, dict)
-        }
+        # nomi validi: finiscono tra i tool del worker se l'admin li assegna
+        offers = {t: _offer(t, m, approved) for t, m in offered.items()
+                  if isinstance(m, dict) and _TOOL_RE.match(t)}
+        manifests = {t: o for t, o in offers.items() if t in worker["tools"]}
         why = body.get("disabled")  # {tool: motivo}: testo del worker, si mostra solo se stringa e troncato
         why = why if isinstance(why, dict) else {}
         missing = [f"{t} ({why[t][:200]})" if isinstance(why.get(t), str) else t for t in missing]
@@ -580,6 +596,7 @@ class PullJobs(Resource):
             "status": body.get("status"),
             "tools": tools,
             "manifests": manifests,
+            "available": {t: o for t, o in offers.items() if t not in worker["tools"]},
             "message": f"Missing tools on the worker: {', '.join(missing)}" if missing else "OK",
         }
         if contact:

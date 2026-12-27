@@ -43,11 +43,14 @@ from hive_worker.report import inline_html_reports
 
 log = logging.getLogger("hive_worker")
 
-MANIFEST_DIR = Path(__file__).parent / "manifests"
+# WORKER_MANIFEST_DIR: i manifest dell'immagine di un tool o di una suite, senza toccare il codice
+MANIFEST_DIR = Path(os.environ.get("WORKER_MANIFEST_DIR") or Path(__file__).parent / "manifests")
+THREAD_VARS = ("OMP_NUM_THREADS", "ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
 POLL_SECONDS = 10
 MAX_TIMEOUT = 23 * 3600  # il job token dura 24 h
 PROGRESS_EVERY = 6
 DATATYPES = {"anat", "func", "dwi", "perf"}
+OUTPUT_DATATYPES = DATATYPES | {"fmap", "pet"}  # results.files: il datatype e' quello dell'input
 PLACEHOLDERS = {"input_dir", "output_dir", "work_dir", "participant", "session"}
 TREE_PLACEHOLDERS = PLACEHOLDERS | {"subject"}  # mode roles: nome della cartella del soggetto
 DATASET_PLACEHOLDERS = {"input_dir", "output_dir", "work_dir"}  # mode dataset: niente etichette BIDS
@@ -55,7 +58,11 @@ MAX_ISSUES = 50  # problemi elencati nel riassunto (il report completo e' tra i 
 MAX_CODES = 100
 _LABEL = re.compile(r"[A-Za-z0-9]+")
 _MIN_VERSION = re.compile(r"\d{1,9}(\.\d{1,9}){0,3}")  # come Girder (manifest._MIN_VERSION_RE)
-_CLI = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+_CLI = re.compile(r"[A-Za-z0-9@][A-Za-z0-9._-]{0,63}")  # come Girder (manifest._CLI_RE)
+_SUITE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+SUITE_GROUPS = ("bias-correction", "brain-extraction", "registration", "segmentation", "diffusion",
+                "quality-control", "surface", "lesion", "statistics",
+                "conversion", "other")  # come Girder (manifest.SUITE_GROUPS)
 _FLAG = re.compile(r"-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*")
 _TREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # come Girder (rest._TREE_NAME_RE)
 TREE_MAX_DEPTH = 6  # cartelle dentro quella del soggetto
@@ -104,7 +111,9 @@ SUMMARIES = {"bids_validator": summarize_bids_validator}
 TREE_SUMMARIES = {"freesurfer_stats": freesurfer_stats.collect}
 FILE_SUMMARIES = {"lstai_lesions": lstai_results.collect}
 DISCLAIMER = "Research result, not a diagnosis."
-_OUTPUT_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}\.(nii\.gz|tsv)")  # in coda a sub-<pl>_ses-<sl>_
+# nome in coda a sub-<pl>_ses-<sl>_, o con `{entities}_` al suo posto; come Girder (manifest._OUTPUT_NAME_RE)
+_OUTPUT_NAME = re.compile(r"(\{entities\}_)?(?:[A-Za-z0-9_-]|\{suffix\}){1,100}"
+                          r"\.(nii\.gz|tsv|h5|mat|json|bval|bvec|txt|mgz|stats|annot|label|lta|csv)")
 
 
 def _is_flag(spec):
@@ -195,9 +204,20 @@ def _check_flags(path, manifest):
 def load_manifests(directory=MANIFEST_DIR):
     """{tool: manifest} dai file YAML. Segnaposto sconosciuti nel comando o glob dei risultati non
     relative (o con segnaposto diversi da {modality} e {stem}) bloccano l'avvio, non un job dopo ore di calcolo."""
+    if not Path(directory).is_dir():
+        raise ValueError(f"manifest directory not found: {directory}")
     out = {}
     for path in sorted(Path(directory).glob("*.yaml")):
         m = yaml.safe_load(path.read_text())
+        if m["tool"] in out:
+            raise ValueError(f"{path.name}: tool {m['tool']} is declared twice")
+        suite = m.get("suite")
+        if suite is not None and not (isinstance(suite, dict) and set(suite) <= {"id", "title", "group"}
+                                      and _SUITE.fullmatch(str(suite.get("id"))) and suite.get("title")
+                                      and suite.get("group", "other") in SUITE_GROUPS):
+            raise ValueError(f"{path.name}: invalid suite")
+        if any(p.get("advanced", True) is not True for p in (m.get("params") or {}).values()):
+            raise ValueError(f"{path.name}: advanced must be true or absent")
         mode = (m.get("inputs") or {}).get("mode")
         dataset = mode == "dataset"
         allowed = DATASET_PLACEHOLDERS if dataset else \
@@ -253,7 +273,7 @@ def install(manifests=None):
     finche' l'admin non approva il manifest.
     shortcut: runner e mriqc.py duplicano download e poll; togliere mriqc.py dopo un periodo di parita' in produzione."""
     for tool, m in (MANIFESTS if manifests is None else manifests).items():
-        if m.get("runner") == "generic":
+        if m.get("runner", "generic") == "generic":  # default come in Girder
             TASKS[tool] = functools.partial(run_manifest, manifest=m, fallback=TASKS.get(tool))
 
 
@@ -287,6 +307,15 @@ def _download_bids(ctx, inputs, inp, pl, sl):
     return done
 
 
+def _thread_env(manifest):
+    """Thread dei comandi di una suite = CPU del contenitore (non del nodo), salvo le variabili gia' fissate
+    dall'immagine o dal deploy; il comando del manifest puo' sovrascriverle con `env NOME=valore`. Non per i tool
+    senza `suite` ne' per chi ha gia' un parametro `limit: cpus` (recon-all): i loro risultati non cambiano."""
+    own = any(p.get("limit") == "cpus" for p in (manifest.get("params") or {}).values())
+    cpus = limits.cpus() if manifest.get("suite") and not own else None
+    return {key: str(cpus) for key in THREAD_VARS if key not in os.environ} if cpus else {}
+
+
 def _run_command(ctx, manifest, values, timeout, extra=()):
     """Esegue il comando del manifest; False se il job e' stato cancellato. Codici di uscita accettati:
     `exit_codes` del manifest (default [0]; bids-validator esce con 16 quando trova errori)."""
@@ -304,7 +333,7 @@ def _run_command(ctx, manifest, values, timeout, extra=()):
     with ctx.open_tool_log() as out_log:  # su file, non pipe: niente stallo
         log_command(out_log, shown)
         proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True,
-                                env=clean_env())
+                                env=clean_env() | _thread_env(manifest))
     try:
         ctx.progress(20, 100, f"{name} running")
         start, n = time.monotonic(), 0
@@ -464,7 +493,7 @@ def purge_subjects(current_session=None):
         return
     limit = time.time() - _keep_days() * 86400
     for session in Path(root).iterdir():
-        if not re.fullmatch(r"[0-9a-f]{24}(-[A-Za-z0-9]+)?", session.name) or session.name == current_session \
+        if not re.fullmatch(r"[0-9a-f]{24}(-[A-Za-z0-9]+)?(\.[a-z0-9_-]+)?", session.name) or session.name == current_session \
                 or session.is_symlink() or not session.is_dir():
             continue
         for subject in session.iterdir():
@@ -524,7 +553,7 @@ def _run_tree(ctx, params, manifest, timeout):
     sent = params.get("params") or {}
     values, flags = _param_args(manifest, sent), _flag_args(manifest, sent, ctx)
     resuming = bool(set(flags) & set(resume.get("flags") or []))
-    keep = sent.get("keep_subject_dir") is True
+    keep = sent.get("keep_subject_dir") is True and "keep_subject_dir" in (manifest.get("params") or {})
     given = {it["role"] for it in inputs}
     skipped_roles = resume.get("skip_roles") or [] if resuming else []
     missing = [r for r, s in inputs_spec["roles"].items() if s.get("min") and r not in given | set(skipped_roles)]
@@ -538,10 +567,20 @@ def _run_tree(ctx, params, manifest, timeout):
     variant = str(params.get("variant") or "")
     if variant and not _LABEL.fullmatch(variant):
         raise ValueError("invalid variant")
-    kept = f"{session_id}-{variant}" if variant else session_id
-    subjects = Path(os.environ.get("DIADEMA_SUBJECTS_DIR") or base / "subjects") / kept
+    session_dir = f"{session_id}-{variant}" if variant else session_id
+    # il volume dei soggetti solo per chi dichiara keep_subject_dir; la cartella porta il nome del tool: un altro
+    # comando della suite sulla stessa sessione non deve mai rimuovere il soggetto tenuto
+    declares = "keep_subject_dir" in (manifest.get("params") or {})
+    root = os.environ.get("DIADEMA_SUBJECTS_DIR") if declares else None
+    kept = f"{session_dir}.{tool}"
+    subjects = Path(root or base / "subjects") / kept
     subject_dir = subjects / subject
-    purge_subjects(kept)
+    old = Path(root or base) / session_dir / subject  # tenuta da un worker precedente (senza nome del tool)
+    if tool == "freesurfer" and root and old.is_dir() and not subject_dir.exists():
+        subjects.mkdir(parents=True, exist_ok=True)
+        old.rename(subject_dir)
+        os.utime(subject_dir)  # in uso da ora: la purga di un altro job non la deve vedere scaduta
+    purge_subjects(kept)  # dopo lo spostamento: la cartella vecchia, scaduta, verrebbe cancellata
     if resuming and not subject_dir.is_dir():
         raise RuntimeError(f"This stage needs the outputs of a previous run of the session on this worker: run "
                            f"{name} -all or -autorecon1 first with keep_subject_dir")
@@ -613,7 +652,7 @@ def _run_tree(ctx, params, manifest, timeout):
         results = {**summary, "timestamp": now_iso(), f"{tool}_version": version, "files_count": passed,
                    "tree_files": len(files), "skipped_files": sum(skipped.values()), "tree_uploaded": not oversize,
                    "derivative_item_ids": report_ids}
-        if "directive" in manifest["params"]:
+        if "directive" in (manifest.get("params") or {}):
             results["directive"] = sent.get("directive", manifest["params"]["directive"].get("default"))
         if oversize:
             results["message"] = message
@@ -629,7 +668,8 @@ def _run_tree(ctx, params, manifest, timeout):
 
 
 def _upload_files(ctx, params, manifest, out_dir):
-    """results.files: gli output dichiarati, rinominati in BIDS-Derivatives e caricati in anat/. Prima si
+    """results.files: gli output dichiarati, rinominati in BIDS-Derivatives e caricati nel datatype del primo
+    input (ordine dei ruoli del manifest), da cui vengono anche `{entities}` e `{suffix}`. Prima si
     controlla tutto (obbligatori e riassunto), poi si carica: un output inatteso non lascia derivati a meta'."""
     name, tool, spec = manifest.get("name", manifest["tool"]), manifest["tool"], manifest["results"]["files"]
     real_root = out_dir.resolve()
@@ -650,6 +690,22 @@ def _upload_files(ctx, params, manifest, out_dir):
 
     pl, sl = params["participant_label"], params.get("session_label")
     prefix = f"sub-{pl}_" + (f"ses-{sl}_" if sl else "")
+    primary = next(it for role in manifest["inputs"]["roles"] for it in params["inputs"] if it["role"] == role)
+    datatype, suffix = primary.get("datatype") or "anat", str(primary.get("modality") or "")
+    if datatype not in OUTPUT_DATATYPES:
+        raise ValueError("invalid input")
+    names = []
+    for output, _ in found:
+        template = output["name"]
+        if "{suffix}" in template and not _LABEL.fullmatch(suffix):
+            raise ValueError("invalid input")
+        if "{entities}" in template:  # input_stem controlla il nome originale contro sub/ses/modalita'
+            entities = input_stem(primary, pl, sl).removesuffix(f"_{suffix}")
+            names.append(template.replace("{entities}", entities).replace("{suffix}", suffix))
+        else:
+            names.append(prefix + template.replace("{suffix}", suffix))
+    if len(set(names)) != len(names):
+        raise RuntimeError(f"{name}: two outputs of the manifest have the same file name")
     dest = Path(ctx.tmpdir) / "derivatives"
     dest.mkdir()
     # input con il percorso BIDS mandato da Girder -> URI nei sidecar
@@ -658,8 +714,8 @@ def _upload_files(ctx, params, manifest, out_dir):
     space = {"SpatialReference": sources.get("flair", "orig"),
              **({"Sources": list(sources.values())} if sources else {})}
     staged = []
-    for output, path in found:
-        target = dest / f"{prefix}{output['name']}"
+    for (output, path), filename in zip(found, names):
+        target = dest / filename
         if target.suffix == ".tsv":
             with open(path, newline="") as src, open(target, "w", newline="") as out:
                 csv.writer(out, delimiter="\t", lineterminator="\n").writerows(csv.reader(src))
@@ -669,26 +725,28 @@ def _upload_files(ctx, params, manifest, out_dir):
         if target.name.endswith(".nii.gz"):  # sidecar: la maschera e' nello spazio della FLAIR di origine
             stem = target.name[: -len(".nii.gz")]
             sidecar = dest / f"{stem}.json"
+            # un .json o .tsv dichiarato dal manifest con lo stesso nome vince su quello generato qui
             # BIDS: per le maschere `Type` (Brain, Lesion, Face, ROI) e' raccomandato, dall'entita' label-
             label = re.search(r"_label-([a-zA-Z0-9]+)_mask$", stem)
             kind = {"brain": "Brain", "lesion": "Lesion", "face": "Face", "roi": "ROI"}.get(
                 label.group(1).lower()) if label else None
-            sidecar.write_text(json.dumps({"Description": f"{output.get('description', '')} {DISCLAIMER}".strip(),
-                                           **({"Type": kind} if kind else {}), **space}, indent=2) + "\n")
-            staged.append(sidecar)
-            if output.get("labels"):
+            if sidecar.name not in names:
+                sidecar.write_text(json.dumps({"Description": f"{output.get('description', '')} {DISCLAIMER}".strip(),
+                                               **({"Type": kind} if kind else {}), **space}, indent=2) + "\n")
+                staged.append(sidecar)
+            if output.get("labels") and f"{stem}.tsv" not in names:
                 table = dest / f"{stem}.tsv"
                 table.write_text("index\tname\n" + "".join(
                     f"{i}\t{label}\n" for i, label in enumerate(output["labels"], 1)))
                 staged.append(table)
-    ids = [ctx.upload_derivative(str(p), "anat") for p in staged]
+    ids = [ctx.upload_derivative(str(p), datatype) for p in staged]
     ctx.log(f"{len(ids)} derivatives uploaded\n")
     inputs = params.get("inputs") or []
     sent = params.get("params") or {}
     results = {**summary, "timestamp": now_iso(), f"{tool}_version": version, "files_count": len(inputs),
                "source_item_ids": [it["item_id"] for it in inputs], "derivative_item_ids": ids,
                "message": DISCLAIMER}
-    if "threshold" in manifest["params"]:
+    if "threshold" in (manifest.get("params") or {}):
         results["threshold"] = sent.get("threshold", manifest["params"]["threshold"]["default"])
     ctx.progress(95, 100, "Results uploaded")
     return {"results": results, "items": {it["item_id"]: results for it in inputs}}

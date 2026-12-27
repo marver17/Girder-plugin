@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { isVolume, linkFor, loadError, readLink, viewerLink, wheelAction, allSubjects } from '../src/viewer.js';
+import { isVolume, linkFor, loadError, readLink, viewerLink, wheelAction, allSubjects, dragZoom } from '../src/viewer.js';
 
 const A = 'a'.repeat(24);
 const B = 'b'.repeat(24);
@@ -48,13 +48,14 @@ test('errori leggibili: prima il messaggio del server', () => {
 });
 
 test('rotella: zoom; con Shift fette; pinch del trackpad = zoom', () => {
-    assert.ok(wheelAction({ deltaY: -100 }).zoom > 1);
-    assert.ok(wheelAction({ deltaY: 100 }).zoom < 1);
-    assert.equal(wheelAction({ deltaY: -10000 }).zoom, wheelAction({ deltaY: -120 }).zoom);
-    assert.equal(wheelAction({ deltaY: -3, deltaMode: 1 }).zoom, wheelAction({ deltaY: -99 }).zoom);
-    assert.ok(wheelAction({ deltaY: -5, ctrlKey: true }).zoom > wheelAction({ deltaY: -5 }).zoom);
-    assert.deepEqual(wheelAction({ deltaY: -100, shiftKey: true }), { slice: 1 });
+    // rotella: fette; pinch (ctrlKey): zoom
+    assert.deepEqual(wheelAction({ deltaY: -100 }), { slice: 1 });
+    assert.deepEqual(wheelAction({ deltaY: 3, deltaMode: 1 }), { slice: -1 });
     assert.deepEqual(wheelAction({ deltaX: 100, shiftKey: true }), { slice: -1 });
+    assert.ok(wheelAction({ deltaY: -5, ctrlKey: true }).zoom > 1);
+    assert.ok(wheelAction({ deltaY: 5, ctrlKey: true }).zoom < 1);
+    assert.equal(wheelAction({ deltaY: -10000, ctrlKey: true }).zoom, wheelAction({ deltaY: -120, ctrlKey: true }).zoom);
+    assert.ok(dragZoom(-50) > 1 && dragZoom(50) < 1 && dragZoom(0) === 1);
     assert.equal(wheelAction({ deltaX: 100 }), null);
 });
 

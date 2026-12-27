@@ -5,19 +5,23 @@ import {
 import { panelsFromParams, panelsRoute } from '../../nifti_viewer/girder_nifti_viewer/web_client/utils/panels.js';
 
 /**
- * Cosa fa un evento `wheel` sul canvas: come freeview la rotella (e il pinch del trackpad, che il browser manda con
- * ctrlKey e passi piccoli) ingrandisce; con Shift scorre le fette. Ritorna {zoom: fattore}, {slice: 1 | -1} o null.
+ * Cosa fa un evento `wheel` sul canvas: la rotella scorre le fette (scelta dell'utente: lo zoom e' sul trascinamento
+ * col tasto destro); il pinch del trackpad, che il browser manda con ctrlKey, ingrandisce.
+ * Ritorna {zoom: fattore}, {slice: 1 | -1} o null.
  */
 export function wheelAction({ deltaX = 0, deltaY = 0, deltaMode = 0, ctrlKey = false, shiftKey = false }) {
     // Shift in certi sistemi sposta il passo sull'asse orizzontale
     const delta = (deltaY || (shiftKey ? deltaX : 0)) * (deltaMode === 1 ? 33 : 1);
     if (!delta) return null;
-    if (shiftKey && !ctrlKey) return { slice: delta < 0 ? 1 : -1 };
-    // un passo limitato: una rotella "a scatti lunghi" non salta da un estremo all'altro
-    return { zoom: Math.exp(-Math.max(-120, Math.min(120, delta)) * (ctrlKey ? 0.01 : 0.0015)) };
+    if (!ctrlKey) return { slice: delta < 0 ? 1 : -1 };
+    // un passo limitato: un pinch rapido non salta da un estremo all'altro
+    return { zoom: Math.exp(-Math.max(-120, Math.min(120, delta)) * 0.01) };
 }
 
 export const ZOOM_RANGE = [0.25, 40];
+
+/** Fattore di zoom per un trascinamento col destro di `dy` pixel: in su ingrandisce, come freeview. */
+export const dragZoom = (dy) => Math.exp(-dy / 150);
 
 /** L'avviso "altro soggetto" del modulo condiviso ne nomina uno solo: qui li elenca tutti. `panels`: identity(). */
 export function allSubjects(warning, panels) {

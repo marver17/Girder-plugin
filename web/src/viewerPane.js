@@ -21,7 +21,7 @@ import {
 } from '../../nifti_viewer/girder_nifti_viewer/web_client/utils/surfaces.js';
 import { sampleValues, summary, windowOf } from './histogram.js';
 import { is3dOnly, surfaceColor } from './surfaces.js';
-import { ZOOM_RANGE, wheelAction } from './viewer.js';
+import { ZOOM_RANGE, dragZoom, wheelAction } from './viewer.js';
 
 let serial = 0;
 
@@ -68,9 +68,9 @@ export function attachPane(pane, canvas, { view, orientation, crosshair, smooth 
         isOrientationTextVisible: orientation,
         fontColor: [1, 0.9, 0.2, 1],
         fontMinPx: 16,
-        // tasto destro = pan; la rotella e' gestita in bindWheel
+        // centrale = pan; destro (zoom) e rotella (fette) sono gestiti in bindWheel e bindInput
         dragMode: 0,
-        mouseEventConfig: { rightButton: 3 },
+        mouseEventConfig: { rightButton: 0, centerButton: 3 },
         logging: false,
         loadingText: '',
         sliceType: view,
@@ -102,6 +102,7 @@ export function destroyPane(pane) {
     cancelAnimationFrame(pane.panFrame);
     cancelAnimationFrame(pane.wheelFrame);
     pane.stopDrag?.();
+    pane.stopZoom?.();
     pane.stopDraws?.();
     pane.resize?.disconnect();
     clearSurfaces(pane);
@@ -110,8 +111,8 @@ export function destroyPane(pane) {
 }
 
 /**
- * Rotella sul canvas, prima di NiiVue (che la userebbe per le fette): zoom sul punto sotto il puntatore o, con Shift,
- * fette. Sul riquadro 3D resta lo zoom di NiiVue. Fuori dal canvas la pagina scorre come sempre.
+ * Rotella sul canvas, prima di NiiVue: fette; pinch e trascinamento col destro ingrandiscono sul punto sotto il
+ * puntatore. Sul riquadro 3D resta NiiVue. Fuori dal canvas la pagina scorre come sempre.
  */
 function bindWheel(pane, stage, on) {
     const { nv } = pane;
@@ -129,6 +130,30 @@ function bindWheel(pane, stage, on) {
         const mm = frac[0] >= 0 ? nv.frac2mm(frac) : nv.frac2mm(nv.scene.crosshairPos);
         on.pan(pane, zoomPan(pan, zoom / pan[3], mm));
     };
+    // trascinamento col destro: zoom attorno al punto premuto
+    stage.addEventListener('contextmenu', (e) => e.preventDefault());
+    stage.addEventListener('mousedown', (e) => {
+        const dpr = nv.uiData.dpr;
+        const point = [e.offsetX * dpr, e.offsetY * dpr];
+        if (e.button === 1) e.preventDefault(); // niente autoscroll del browser: il centrale e' il pan di NiiVue
+        if (e.button !== 2 || !pane.layers.length || nv.inRenderTile(...point) >= 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        let last = e.clientY;
+        const move = (m) => {
+            factor *= dragZoom(m.clientY - last);
+            last = m.clientY;
+            at = point;
+            pane.wheelFrame = pane.wheelFrame || requestAnimationFrame(apply);
+        };
+        pane.stopZoom = () => {
+            window.removeEventListener('mousemove', move);
+            window.removeEventListener('mouseup', pane.stopZoom);
+            pane.stopZoom = null;
+        };
+        window.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', pane.stopZoom);
+    }, true);
     stage.addEventListener('wheel', (e) => {
         const dpr = nv.uiData.dpr;
         const point = [e.offsetX * dpr, e.offsetY * dpr];
@@ -152,7 +177,7 @@ function bindWheel(pane, stage, on) {
     }, { capture: true, passive: false });
 }
 
-/** Tastiera sulle fette, pan col destro e window/level con Shift+trascina, intercettati prima di NiiVue. */
+/** Tastiera sulle fette, pan col centrale e window/level con Shift+trascina, intercettati prima di NiiVue. */
 function bindInput(pane, canvas, on) {
     const { nv } = pane;
     const stage = canvas.parentElement;
@@ -166,7 +191,7 @@ function bindInput(pane, canvas, on) {
     bindWheel(pane, stage, on);
     for (const type of ['mousemove', 'mouseup']) {
         stage.addEventListener(type, (e) => {
-            if ((e.buttons & 2 || (type === 'mouseup' && e.button === 2)) && !pane.panFrame) {
+            if ((e.buttons & 4 || (type === 'mouseup' && e.button === 1)) && !pane.panFrame) {
                 pane.panFrame = requestAnimationFrame(() => {
                     pane.panFrame = 0;
                     if (!pane.dead) on.pan(pane);
@@ -177,7 +202,7 @@ function bindInput(pane, canvas, on) {
     stage.addEventListener('mousedown', (e) => {
         canvas.focus({ preventScroll: true });
         const base = baseOf(pane);
-        if (!base || base.kind !== 'image' || !(e.button === 1 || (e.button === 0 && e.shiftKey))) return;
+        if (!base || base.kind !== 'image' || !(e.button === 0 && e.shiftKey)) return;
         e.preventDefault();
         e.stopPropagation();
         // proporzionale alla finestra iniziale: la modalita' windowing di NiiVue va a passi di 1 unita'

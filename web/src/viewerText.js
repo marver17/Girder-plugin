@@ -15,7 +15,8 @@ export const TEXT = {
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     zoomReset: 'Reset zoom',
-    wheelHint: 'On the image: mouse wheel or pinch zooms; Shift+wheel, arrows or PageUp/PageDown change slice.',
+    wheelHint: 'On the image: mouse wheel, arrows or PageUp/PageDown change slice; right-drag or pinch zooms; '
+        + 'middle-drag pans; Shift+drag sets window and level.',
     link: 'Link cursor and zoom',
     goTo: 'Go to coordinates',
     panel: 'Sidebar',

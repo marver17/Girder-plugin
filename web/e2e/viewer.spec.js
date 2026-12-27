@@ -363,7 +363,7 @@ test('from the dialog: a surface is switched on, an image replaces the current o
     await expect(page).toHaveURL(new RegExp(`items=${SEG}&`));
 });
 
-test('mouse wheel zooms around the pointer, Shift+wheel changes slice, the page scrolls elsewhere', async ({ page }) => {
+test('right-drag zooms around the pointer, the mouse wheel changes slice', async ({ page }) => {
     await page.setViewportSize(SIZES.desktop);
     await page.goto(`#/nifti/compare?items=${A}&view=0`);
     const readout = readouts(page);
@@ -376,9 +376,11 @@ test('mouse wheel zooms around the pointer, Shift+wheel changes slice, the page 
     await expect(readout).not.toContainText('mm (RAS) -0.5, -0.5, -0.5');
     const before = await mm();
     await page.mouse.move(point.x, point.y);
-    for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -120);
+    await page.mouse.down({ button: 'right' });
+    for (let i = 1; i <= 8; i++) await page.mouse.move(point.x, point.y - i * 15);
+    await page.mouse.up({ button: 'right' });
     await page.waitForTimeout(200);
-    // la rotella non scorre le fette
+    // lo zoom non sposta il mirino
     expect(await mm()).toEqual(before);
     // lo stesso pixel resta sullo stesso punto
     await page.mouse.click(point.x + 3, point.y);
@@ -392,9 +394,7 @@ test('mouse wheel zooms around the pointer, Shift+wheel changes slice, the page 
     const plain = Math.abs((await mm())[0] - before[0]);
     expect(zoomed).toBeLessThan(plain * 0.75);
     const slice = (await mm())[2];
-    await page.keyboard.down('Shift');
     await page.mouse.wheel(0, -120);
-    await page.keyboard.up('Shift');
     await expect.poll(async () => (await mm())[2]).not.toBe(slice);
 });
 

@@ -120,3 +120,12 @@ def test_la_coda_parte_a_blocchi_prima_dello_stato_finale(tmp_path, monkeypatch)
     ctx._jobgc.fail = 0
     ctx.finish(dw.ERROR, "Error\n")
     assert [p.get("log") for p in ctx._jobgc.accepted] == ["abcd", "efgh", "Error\n"]
+
+
+def test_le_righe_non_mandate_viaggiano_con_lo_stato_finale(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path, monkeypatch, fail=1000)
+    ctx.log("riga finale\n")
+    ctx._jobgc.fail = 1 + len(dw.LOG_RETRY)  # fallisce tutto `_flush_log`, poi Girder risponde
+    ctx.finish(dw.ERROR, "Error\n")
+    assert [p.get("log") for p in ctx._jobgc.accepted] == ["riga finale\nError\n"]
+    assert int(ctx._jobgc.accepted[0]["status"]) == dw.ERROR

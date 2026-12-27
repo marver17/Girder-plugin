@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import girder_client
@@ -23,6 +24,7 @@ from .errors import (
     JobFailed,
     ParameterError,
     PermissionDenied,
+    ResultsNotAvailable,
     redact,
     translate,
 )
@@ -32,7 +34,8 @@ OK, ERROR, USAGE, INVALID, INTERRUPTED = 0, 1, 2, 3, 130
 _SECRET_OPTION = re.compile(r"key|token|pass|secret|auth|cred", re.IGNORECASE)  # sul nome dell'opzione
 # opzioni di `run`: un parametro di manifest con lo stesso nome non si potrebbe passare
 _RESERVED = {"api_url", "json", "debug", "force", "no_skip_completed", "wait", "wait_timeout", "help",
-             "variant", "replace"}
+             "variant", "replace", "mask"}
+_PIPELINE_FILES = ("dataset_description.json", "README", ".bidsignore")
 _LONG_WORD = re.compile(r"[A-Za-z0-9]{32,}")  # API key e token: mai ripetuti in un messaggio
 
 
@@ -82,6 +85,9 @@ def build_parser():
                "Exit codes: 0 ok, 1 error, 2 wrong usage, 3 validation not passed, 130 interrupted.")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
 
+    def masking(sub):
+        sub.add_argument("--mask", action="store_true", help="hide subject and session labels")
+
     def command(name, func, help):
         sub = commands.add_parser(name, parents=[common], help=help, description=help)
         sub.set_defaults(func=func)
@@ -110,11 +116,15 @@ def build_parser():
     sub = command("datasets", _cmd_datasets, "list the indexed BIDS datasets")
     sub.add_argument("--name", help="filter by name")
 
-    sub = command("job", _cmd_job, "status and log of a job")
-    sub.add_argument("job_id", metavar="ID")
+    sub = command("job", _cmd_job, "status and log of a job, or status of a batch")
+    sub.add_argument("job_id", metavar="ID", help="job id or batch id")
+    masking(sub)
     sub.add_argument("--log", action="store_true", help="print the job log (not redacted)")
     sub.add_argument("--tail", type=int, metavar="N", help="only the last N log lines")
     waiting(sub)
+
+    sub = command("cancel", _cmd_cancel, "cancel a job, or the active jobs of a batch")
+    sub.add_argument("job_id", metavar="ID", help="job id or batch id")
 
     sub = command("download-derivatives", _cmd_download, "download derivatives/TOOL of a dataset")
     sub.add_argument("dataset", metavar="DATASET")
@@ -144,8 +154,10 @@ def build_parser():
                      "(see 'girder-bids tools TOOL')")
     sub.add_argument("--force", action="store_true", help="relaunch even if a job is active")
     sub.add_argument("--no-skip-completed", action="store_true", help="subject/dataset: redo completed sessions")
-    sub.add_argument("--variant", help="write to derivatives/TOOL-VARIANT (default: fingerprint of the parameters)")
+    sub.add_argument("--variant", help="write to derivatives/TOOL-VARIANT (default: derivatives/TOOL, or a fingerprint "
+                                        "of the parameters you change)")
     sub.add_argument("--replace", action="store_true", help="overwrite the results the variant already has")
+    masking(sub)
     waiting(sub)
     return parser
 
@@ -247,6 +259,57 @@ def _report(h, args, run, retry_for=RETRY_FOR):
     return OK
 
 
+def _label(args, path):
+    """"sub-XX/ses-YY" di un bersaglio (dati dell'utente), oscurato con --mask."""
+    return redact(path) if args.mask and path else path
+
+
+def _batch_rows(args, targets):
+    """(dati, righe) dei bersagli di un batch: dizionari con session, folder_id, job_id, ..."""
+    jobs, lines = [], []
+    for t in targets:
+        t = {**t, "session": _label(args, t["session"])}
+        if t.get("message"):  # testo del server: anche in --json senza etichette
+            t["message"] = _text(t["message"])
+        jobs.append(t)
+        where = f"{t['session'] or '-'} folder {t['folder_id']}"
+        job = f"job {t['job_id']}" if t["job_id"] else "no job"
+        detail = ": ".join(x for x in (t.get("status"), t.get("message")) if x)
+        lines.append(f"  {where} {job}" + (f" {detail}" if detail else ""))
+    return jobs, lines
+
+
+def _batch_status(h, args, batch):
+    """`job <batch_id>`."""
+    if args.log or args.tail is not None:
+        raise ParameterError("A batch has no log: pass the id of one of its jobs (girder-bids job ID)")
+    if args.wait:
+        batch.wait(timeout=args.wait_timeout)
+    state = batch.status(retry_for=RETRY_FOR if args.wait else 0)
+    targets, lines = _batch_rows(args, [
+        {"session": t.get("path"), "folder_id": t["folderId"], "job_id": t.get("jobId"), "status": t.get("status"),
+         "message": "" if t.get("jobId") else t.get("message")} for t in state["targets"]])
+    summary = ", ".join(f"{v} {k}" for k, v in state["summary"].items() if k != "total")
+    hidden = state.get("notAccessible") or 0
+    _emit(args, {"batch_id": batch.id, "tool": batch.tool, "summary": state["summary"], "done": state["done"],
+                 "targets": targets, "not_accessible": hidden},
+          f"batch {batch.id} {batch.tool}: {summary}" + (f", {hidden} not accessible" if hidden else ""), *lines)
+    return OK
+
+
+def _cmd_cancel(h, args):
+    run = h.job(args.job_id)
+    if isinstance(run, Batch):
+        out = run.cancel()
+        _emit(args, out, f"batch {run.id}: {out['cancelled']} job(s) cancelled, {out['skipped']} skipped",
+              *(f"  folder {t['folderId']}: {_text(t['reason'])}" for t in out["details"]["skipped"]))
+        return OK
+    run.cancel()
+    _emit(args, {"job_id": run.job_id, "tool": run.tool, "folder_id": run.folder_id, "cancel_requested": True},
+          f"job {run.job_id} {run.tool}: cancel requested")
+    return OK
+
+
 def _cmd_datasets(h, args):
     found = h.datasets(**({"name": args.name} if args.name else {}))
     _emit(args, [{"id": d.id, "name": d.doc["name"]} for d in found], *(f"{d.id}  {d.doc['name']}" for d in found))
@@ -255,6 +318,8 @@ def _cmd_datasets(h, args):
 
 def _cmd_job(h, args):
     run = h.job(args.job_id)
+    if isinstance(run, Batch):
+        return _batch_status(h, args, run)
     if not args.log and args.tail is None:
         if args.wait:
             run.wait(timeout=args.wait_timeout)
@@ -284,6 +349,11 @@ def _cmd_job(h, args):
 
 def _cmd_download(h, args):
     paths = h.dataset(args.dataset).download_derivatives(args.tool, args.dest, variant=args.variant)
+    dest = Path(args.dest).resolve()
+    # senza contare i metadati della pipeline e i log: un job fallito lascia solo quelli
+    if not any(p.relative_to(dest).parts[0] != "logs" and p.name not in _PIPELINE_FILES for p in paths):
+        raise ResultsNotAvailable(f"No results to download: {len(paths)} file(s) of metadata and logs only in "
+                                  f"{args.dest}" if paths else "No results to download: the folder is empty")
     _emit(args, {"dest": args.dest, "files": [str(p) for p in paths]}, f"{len(paths)} file(s) in {args.dest}")
     return OK
 
@@ -326,7 +396,7 @@ def _tool(h, name):
 def _cmd_tools(h, args):
     if args.tool:
         tool = _tool(h, args.tool)
-        _emit(args, {"id": tool.id, "params": tool.params()}, tool._usage())
+        _emit(args, {"id": tool.id, "params": tool.params()}, tool._usage(cli=True))
     else:
         tools = h.tools()
         _emit(args, {t: x.manifest.get("description") for t, x in tools.items()},
@@ -388,12 +458,15 @@ def _cmd_run(h, args):
                   f"job {run.job_id} queued")
             return OK
         return _report(h, args, run)
-    data = {"batch_id": run.id, "jobs": [{"job_id": r.job_id, "folder_id": r.folder_id} for r in run.runs],
-            "skipped": [{"folder_id": t["folderId"], "dispatch": t["dispatch"], "message": _text(t["message"]),
-                         "active_job_id": t["activeJobId"]} for t in run.skipped]}
-    lines = [f"batch {run.id}: {len(run.runs)} queued, {len(run.skipped)} skipped"]
-    lines += [f"  job {r.job_id} folder {r.folder_id}" for r in run.runs]
-    lines += [f"  folder {t['folderId']} {t['dispatch']}: {_text(t['message'])}" for t in run.skipped]
+    jobs, rows = _batch_rows(args, [{"session": run._sessions.get(r.folder_id), "folder_id": r.folder_id,
+                                     "job_id": r.job_id} for r in run.runs])
+    skipped, more = _batch_rows(args, [
+        {"session": t["session"], "folder_id": t["folderId"], "job_id": None, "dispatch": t["dispatch"],
+         "status": t["dispatch"], "message": _text(t["message"]), "active_job_id": t["activeJobId"]}
+        for t in run.skipped])
+    data = {"batch_id": run.id, "jobs": jobs, "skipped": skipped}
+    lines = [f"batch {run.id}: {len(run.runs)} queued, {len(run.skipped)} skipped", *rows, *more,
+             f"status: girder-bids job {run.id}; cancel: girder-bids cancel {run.id}"]
     if args.wait:
         run.wait(timeout=args.wait_timeout)
         lines.append("all queued jobs completed")

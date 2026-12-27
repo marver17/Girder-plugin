@@ -295,3 +295,97 @@ def test_python_hints_become_cli_commands(cli_gc, capsys):
     assert cli.main(["run", "mriqc", SES, "--wait"]) == 1
     err = capsys.readouterr().err
     assert "e.log_tail" not in err and "run.log()" not in err and "girder-bids job j1 --log" in err
+
+
+# bug #72, #76, #78
+
+B = "b" * 24
+BATCH_STATUS = {"batch_id": B, "tool": "mriqc", "params": {}, "summary": {"queued": 1, "skipped": 1, "total": 2},
+                "done": False, "targets": [
+                    {"folderId": "e1", "path": "sub-01/ses-01", "jobId": J, "dispatch": "queued", "status": "queued",
+                     "message": None},
+                    {"folderId": "e2", "path": "sub-02/ses-01", "jobId": None, "dispatch": "skipped",
+                     "status": "skipped", "message": "already completed"}]}
+
+
+def test_batch_id_in_job_and_cancel(cli_gc, capsys):
+    cli_gc.routes[("GET", f"job/{B}")] = http_error(400, "Invalid job id")
+    cli_gc.routes[("GET", f"bids_hive/batch/{B}/status")] = BATCH_STATUS
+    assert cli.main(["job", B]) == 0
+    out = capsys.readouterr().out
+    assert f"batch {B} mriqc: 1 queued, 1 skipped" in out and f"sub-01/ses-01 folder e1 job {J} queued" in out
+    assert cli.main(["job", B, "--mask"]) == 0
+    out = capsys.readouterr().out
+    assert "sub-***/ses-***" in out and "sub-01" not in out
+    assert cli.main(["job", B, "--log"]) == 2
+    cli_gc.routes[("POST", f"bids_hive/batch/{B}/cancel")] = {
+        "cancelled": 1, "skipped": 0, "details": {"cancelled": [], "skipped": []}}
+    assert cli.main(["cancel", B]) == 0
+    assert "1 job(s) cancelled" in capsys.readouterr().out
+
+
+def test_unknown_id_is_not_a_batch(cli_gc, capsys):
+    cli_gc.routes[("GET", f"job/{B}")] = http_error(400, "Invalid job id")
+    cli_gc.routes[("GET", f"bids_hive/batch/{B}/status")] = http_error(400, "Invalid diadema_batch id")
+    assert cli.main(["job", B]) == 1
+    assert "No job or batch" in capsys.readouterr().err
+
+
+def test_job_wait_with_deleted_session(cli_gc, capsys):
+    cli_gc.routes[("GET", f"job/{J}")] = {"type": "diadema_mriqc", "meta": {"session": "#folder/e1"}, "status": 5}
+    cli_gc.routes[RESULTS] = http_error(400, "Invalid folder id (e1).")
+    assert cli.main(["job", J, "--wait"]) == 1
+    err = capsys.readouterr().err
+    assert "cancelled" in err and "no longer exists" in err and "400" not in err
+
+
+def test_datasets_without_derivatives(cli_gc, h):
+    raw = {"_id": "ds", "name": "ds001", "bids": {"description": {}}}
+    derived = {"_id": "d2", "name": "mriqc", "bids": {"description": {"DatasetType": "derivative"}}}
+    cli_gc.listResource = lambda path, params=None: [raw, derived]
+    assert [d.name for d in h.datasets()] == ["ds001"]
+    assert len(h.datasets(datasetType="derivative")) == 2  # il filtro e' del server
+
+
+@pytest.mark.parametrize("files,code", [(["dataset_description.json", "README"], 1),
+                                        (["dataset_description.json", "sub-01_T1w.html"], 0)])
+def test_download_derivatives_without_results_fails(cli_gc, tmp_path, monkeypatch, capsys, files, code):
+    monkeypatch.setattr(Dataset, "download_derivatives",
+                        lambda self, tool, dest, variant=None: [tmp_path.resolve() / n for n in files])
+    cli_gc.folders["d" * 24] = cli_gc.folders["ds"]
+    assert cli.main(["download-derivatives", "d" * 24, "mriqc", str(tmp_path)]) == code
+
+
+def test_tools_shows_cli_usage(cli_gc, capsys):
+    assert cli.main(["tools", "mriqc"]) == 0
+    out = capsys.readouterr().out
+    assert "usage: girder-bids run mriqc TARGET" in out and "--despike/--no-despike" in out and "h.mriqc" not in out
+
+
+def test_run_dataset_shows_sessions_and_jobs(cli_gc, capsys):
+    cli_gc.routes[("GET", "bids_hive/batch/targets")] = {"targets": [
+        {"folder_id": "e1", "subject_label": "01", "session_label": "01", "path": "sub-01/ses-01"}]}
+    cli_gc.routes[("POST", "bids_hive/batch/run/mriqc")] = {"batch_id": B, "targets": [
+        {"folderId": "e1", "path": "sub-01/ses-01", "jobId": J, "dispatch": "queued", "message": ""}]}
+    cli_gc.folders["d" * 24] = cli_gc.folders["ds"]
+    assert cli.main(["run", "mriqc", "d" * 24]) == 0
+    out = capsys.readouterr().out
+    assert f"sub-01/ses-01 folder e1 job {J}" in out and f"girder-bids cancel {B}" in out
+    assert cli.main(["run", "mriqc", "d" * 24, "--mask"]) == 0
+    assert "sub-01" not in capsys.readouterr().out
+
+
+def test_batch_json_mask_hides_labels_in_messages(cli_gc, capsys):
+    status = copy.deepcopy(BATCH_STATUS)
+    status["targets"][1]["message"] = "already completed for sub-01"
+    cli_gc.routes[("GET", f"job/{B}")] = http_error(400, "Invalid job id")
+    cli_gc.routes[("GET", f"bids_hive/batch/{B}/status")] = status
+    assert cli.main(["job", B, "--json", "--mask"]) == 0
+    assert "sub-01" not in capsys.readouterr().out
+
+
+def test_batch_fallback_keeps_unavailable(cli_gc, h):
+    cli_gc.routes[("GET", f"job/{B}")] = http_error(400, "Invalid job id")
+    cli_gc.routes[("GET", f"bids_hive/batch/{B}/status")] = http_error(502, "bad gateway")
+    with pytest.raises(girder_bids.GirderUnavailable):
+        h.job(B)

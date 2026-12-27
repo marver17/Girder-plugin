@@ -80,7 +80,7 @@ import girder_bids
 
 h = girder_bids.connect()                                  # uses GIRDER_API_URL and GIRDER_API_KEY
 for d in h.datasets():                                     # the BIDS datasets you can read: name and id
-    print(d.doc["name"], d.id)
+    print(d.name, d.id)
 
 ds = h.dataset("/collection/<your-collection>/synthetic-bids")   # a Girder path, or a folder id
 print(ds.subjects())                                       # [<Subject synthetic-bids/sub-01 ...>, ...]
@@ -92,8 +92,9 @@ print(ds.history()[:1])                                    # the latest jobs lau
 `h.dataset(...)` takes a Girder path such as `/collection/<name>/<dataset>`, or a folder id. A plain name such as
 `synthetic-bids` raises `NotFound`. Use `h.datasets()` to find the name or the id.
 
-`h.datasets()` lists every folder with a `dataset_description.json` that you can read. That includes the derivative
-folders (`derivatives/<tool>-<variant>/`), because they are BIDS datasets too. Run tools on the raw dataset only.
+`h.datasets()` lists the datasets you can read. It leaves out the derivative folders
+(`derivatives/<tool>/`, `derivatives/<tool>-<variant>/`); `h.datasets(datasetType="derivative")` lists them.
+Run tools on the raw dataset only.
 
 A dataset without sessions (`sub-01/anat/...`) has subjects but no `ses-XX` folders: `ds.units()` lists what a tool
 runs on, the sessions and the subjects without sessions (their `label` is `None`). `subject.sessions()` lists only
@@ -166,7 +167,15 @@ girder-bids run mriqc /collection/<your-collection>/synthetic-bids/sub-mni/ses-0
 girder-bids job <job-id>                   # status once; a queued job also says why
 girder-bids job <job-id> --wait --log
 girder-bids datasets                       # the datasets you can read: id and name
+girder-bids run mriqc /collection/<your-collection>/synthetic-bids   # a batch: one line per session, with its job id
+girder-bids job <batch-id>                 # status of every job of the batch
+girder-bids cancel <job-id or batch-id>
 ```
+
+`run` on a subject or a dataset and `job <batch-id>` print the subject and session of each job. Add `--mask` to hide
+the labels, for example before you paste the output in a ticket. A batch has no log: use the id of one of its jobs.
+`girder-bids download-derivatives` exits with 1 when there is no result to download.
+`girder-bids tools <tool>` shows the command-line options of the tool.
 
 Exit codes: 0 ok, 1 error (job failed, network, permission), 2 wrong use, 3 validation not passed, 130 interrupted.
 

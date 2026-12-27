@@ -45,6 +45,8 @@ RUN curl -fsSL https://github.com/krallin/tini/releases/download/v0.19.0/tini -o
 # Node.js (for building plugin web clients): repository apt di NodeSource con chiave, senza eseguire script remoti
 RUN mkdir -p /etc/apt/keyrings && \
     curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /etc/apt/keyrings/nodesource.asc && \
+    echo "b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d  /etc/apt/keyrings/nodesource.asc" \
+        | sha256sum -c - && \
     echo "deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_22.x nodistro main" \
         > /etc/apt/sources.list.d/nodesource.list && \
     apt-get update && apt-get install -qy nodejs && \

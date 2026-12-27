@@ -377,7 +377,7 @@ def test_usage(fs, capsys):
     fs.usage()
     text = capsys.readouterr().out
     assert text.strip() == fs.recon_all.__doc__ and fs.recon_all.__name__ == "recon_all"
-    for part in ("h.freesurfer.recon_all(", "openmp", "-openmp", "1..32", "OpenMP threads", "-autorecon1",
+    for part in ("h.freesurfer.run(", "openmp", "-openmp", "1..32", "OpenMP threads", "-autorecon1",
                  "list of: -parallel, -qcache", "t1w", "-FLAIR", "list of up to 10"):
         assert part in text
     assert fs.params()["openmp"]["flag"] == "-openmp"
@@ -532,3 +532,12 @@ def test_run_download_subject_unit(h, gc, tmp_path):
     gc.routes[("GET", "bids_hive/session/s2/results")] = state("completed")
     paths = jobs.Run(h, "mriqc", "s2", "j1").download(tmp_path)
     assert [str(p.relative_to(tmp_path)) for p in paths] == ["sub-02/sub-02_T1w.json"]
+
+
+def test_default_variant_folder_is_the_tool_name(h, gc, tmp_path):
+    # #96: coi parametri di default la cartella e' derivatives/<tool>, anche se registrata come variante
+    from girder_bids.download import pick_pipeline
+
+    gc.folder("der", "derivatives", "ds")
+    gc.folder("v0", "mriqc", "der")["diademaVariant"] = {"tool": "mriqc", "name": "abc"}
+    assert pick_pipeline(gc, "ds", "folder", "mriqc") == "mriqc"

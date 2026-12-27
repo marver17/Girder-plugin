@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `girder-bids cancel ID` (job or batch). `girder-bids job ID` and `h.job(ID)` accept a batch id; new `h.batch(ID)` (#72).
+- `girder-bids run` and `job` print subject/session, folder and job id of each job of a batch; `--mask` hides the
+  labels (#72). A tool parameter called `mask` can only be passed from Python.
+- `Dataset.name` (#76).
+
+### Changed
+
+- `h.datasets()` and `girder-bids datasets` leave out derivative datasets (`datasetType="derivative"` lists them) (#76).
+- `girder-bids download-derivatives` exits with 1 when only metadata and logs, or nothing, were downloaded (#76).
+- `girder-bids tools TOOL` shows command-line options instead of the Python signature (#76).
+- `usage()` shows `h.<tool>.run(...)` (#87).
+
+### Fixed
+
+- `job ID --wait` (and `wait()`) on a job whose session folder was deleted reports the job status and that the folder
+  no longer exists, instead of `400 Invalid folder id` (#78).
+- `download_derivatives` finds `derivatives/<tool>/` also when it records the default parameters as a variant (#96).
+
 ## 1.0.0b2 - 2026-12-26
 
 ### Fixed

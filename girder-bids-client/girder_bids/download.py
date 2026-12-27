@@ -56,10 +56,10 @@ def pick_pipeline(gc, root_id, root_type, tool, variant=None):
         top = _child(gc, root_id, root_type, "derivatives")
         for f in gc.listFolder(top["_id"], parentFolderType="folder") if top else ():
             doc = f.get("diademaVariant") or {}
-            if doc.get("tool") == tool:
-                choices[doc["name"]] = f["name"]
-            elif f["name"] == tool:
+            if f["name"] == tool:  # i parametri di default, o i risultati di prima delle varianti
                 choices["-"] = tool
+            elif doc.get("tool") == tool:
+                choices[doc["name"]] = f["name"]
     if len(choices) > 1:
         raise GirderBidsError(f"Several variants of {tool}: pass variant= ({', '.join(sorted(choices))}; "
                               f"'-' is derivatives/{tool})")

@@ -185,20 +185,36 @@ class Run:
         """Riga di comando equivalente ai parametri del lancio (indicativa, senza percorsi)."""
         return self._command
 
+    def _get_folder(self, path):
+        """GET su una route della cartella del job; cartella cancellata -> `NotFound` leggibile."""
+        try:
+            with translate():
+                return self.hive.gc.get(path)
+        except GirderBidsError as e:
+            if e.status != 400 or "Invalid folder id" not in str(e):
+                raise
+            raise NotFound(f"Folder {self.folder_id} of job {self.job_id} no longer exists (deleted)",
+                           status=e.status) from None
+
     def _folder_state(self):
-        with translate():
-            out = self.hive.gc.get(f"bids_hive/session/{self.folder_id}/results")
+        out = self._get_folder(f"bids_hive/session/{self.folder_id}/results")
         return (out.get("diadema") or {}).get(self.tool) or {}
 
     def _state(self):
-        state = self._folder_state()
+        gone = ""
+        try:
+            state = self._folder_state()
+        except NotFound as e:
+            if e.status != 400:  # non e' la cartella cancellata
+                raise
+            state, gone = {}, str(e)
         if state.get("job_id") == self.job_id and state.get("status"):
             return state
         # sessione rilanciata (o azzerata): fa fede il documento del job; i risultati non sono piu' nostri
         with translate():
             job = self.hive.gc.get(f"job/{self.job_id}")
         # stati sconosciuti (es. 820-823 di girder_worker): il job non e' finito
-        return {"status": _JOB_STATUS.get(job["status"], "running"), "superseded": True}
+        return {"status": _JOB_STATUS.get(job["status"], "running"), "superseded": True, "gone": gone}
 
     def status(self, retry_for=RETRY_FOR):
         """queued | running | processing | uploading | cancelling | completed | error | cancelled.
@@ -237,7 +253,7 @@ class Run:
                 raise
             raise WaitTimeout(f"{e}. {reason}") from None
         if state["status"] != "completed":
-            raise JobFailed(self.job_id, state["status"], _error_text(state),
+            raise JobFailed(self.job_id, state["status"], _error_text(state) or state.get("gone", ""),
                             self._log_tail(ERROR_LOG_LINES))
         return self
 
@@ -252,6 +268,8 @@ class Run:
     def results(self):
         """Il dizionario `results` del job completato (per MRIQC: metriche in `modalities`)."""
         state = self._state()
+        if state.get("gone"):
+            raise ResultsNotAvailable(state["gone"])
         if state.get("superseded"):
             raise ResultsNotAvailable(f"Folder {self.folder_id} was relaunched or reset after job {self.job_id}")
         if state["status"] != "completed":
@@ -290,8 +308,7 @@ class Validation(Run):
         super().__init__(hive, "bids-validator", folder_id, job_id)
 
     def _folder_state(self):
-        with translate():
-            return self.hive.gc.get(f"bids_import/dataset/{self.folder_id}/validation")
+        return self._get_folder(f"bids_import/dataset/{self.folder_id}/validation")
 
     def cancel(self):
         if self._folder_state().get("job_id") != self.job_id:
@@ -346,7 +363,7 @@ class Batch:
         self.runs = [Run(hive, tool, t["folderId"], t["jobId"], command=command)
                      for t in targets if t.get("jobId")]
         self.skipped = [{"session": t.get("path"), "folderId": t["folderId"], "dispatch": t["dispatch"],
-                         "message": redact(t["message"]), "activeJobId": t.get("activeJobId"), "code": t.get("code")}
+                         "message": redact(t.get("message") or ""), "activeJobId": t.get("activeJobId"), "code": t.get("code")}
                         for t in targets if not t.get("jobId")]
 
     def __repr__(self):
@@ -399,7 +416,7 @@ class Batch:
             status = state["status"]
             if status == "completed":
                 continue
-            message = _error_text(state)  # lo stato gia' letto: nessuna rilettura che possa fallire
+            message = _error_text(state) or state.get("gone", "")  # lo stato gia' letto: nessuna rilettura che possa fallire
             last = run._log_tail(1) if status == "error" else ""
             failed.append({"session": self._sessions.get(run.folder_id), "folderId": run.folder_id,
                            "jobId": run.job_id, "status": status,

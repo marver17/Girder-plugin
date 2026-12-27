@@ -12,6 +12,7 @@ import logging
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -43,6 +44,14 @@ def kill_proc(proc):
             proc.wait(timeout=10)
         except Exception:
             pass
+
+
+def log_command(out_log, cmd):
+    """Il comando eseguito, in testa all'output del tool (log del job e file tra i derivati). `cmd` arriva
+    gia' senza etichette (`***`) e con i segnaposto al posto delle cartelle di lavoro: il log del job resta
+    leggibile anche dopo una revoca. Nessun segreto passa dalla riga di comando."""
+    out_log.write(f"Command: {shlex.join(cmd)}\n".encode())
+    out_log.flush()  # prima che il sottoprocesso scriva sullo stesso file
 
 
 def tool_version(cmd_name):
@@ -215,7 +224,10 @@ def run(ctx, params):
         ctx.resources["mem_gb"] = max(1, int(memory))
         cmd += ["--mem-gb", str(ctx.resources["mem_gb"])]
     # su file, non pipe (niente stallo): il log va nel job a blocchi e intero tra i derivati
+    shown = ["{work_dir}" if a == str(work) else a for a in cmd]
+    shown[1:3], shown[5] = ["{input_dir}", "{output_dir}"], "***"  # cartelle ed etichetta del partecipante
     with ctx.open_tool_log() as out_log:
+        log_command(out_log, shown)
         proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True,
                                 env=clean_env())
     try:

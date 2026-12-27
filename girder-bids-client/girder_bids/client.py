@@ -20,6 +20,7 @@ from .errors import (
 )
 from .history import history
 from .jobs import (
+    Batch,
     DatasetRun,
     Run,
     Validation,
@@ -101,6 +102,11 @@ class _Folder:
 
 
 class Dataset(_Folder):
+    @property
+    def name(self):
+        """Nome della cartella del dataset."""
+        return self.doc["name"]
+
     def subject(self, label):
         return self._child(Subject, "sub", label)
 
@@ -223,13 +229,22 @@ class Tool:
         return (self.manifest.get("level") == "dataset"
                 or (self.manifest.get("inputs") or {}).get("mode") == "dataset")
 
-    def _usage(self):
-        call = f"h.{self.id.replace('-', '_')}.{self._method or 'run'}"
-        lines = [f"{self.cli or self.id}: {self.manifest.get('description') or ''}",
-                 f"usage: {call}(dataset, force=False, variant=None, **params)" if self._dataset_level() else
-                 f"usage: {call}(session | subject | dataset, force=False, skip_completed=True, variant=None, "
-                 "replace=False, **params)",
-                 "", "parameters (Python name, CLI flag, type, default, accepted values):"]
+    def _usage(self, cli=False):
+        """Testo di `usage()`; `cli=True` per `girder-bids tools TOOL` (opzioni della riga di comando)."""
+        call = f"h.{self.id.replace('-', '_')}.run"
+        if cli:
+            options = "[--force] [--variant NAME]" if self._dataset_level() else \
+                "[--force] [--no-skip-completed] [--variant NAME] [--replace]"
+            usage = f"usage: girder-bids run {self.id} TARGET {options} [--wait] [parameters]"
+            columns = "parameters (option, tool flag, type, default, accepted values):"
+        elif self._dataset_level():
+            usage = f"usage: {call}(dataset, force=False, variant=None, **params)"
+            columns = "parameters (Python name, CLI flag, type, default, accepted values):"
+        else:
+            usage = (f"usage: {call}(session | subject | dataset, force=False, skip_completed=True, variant=None, "
+                     "replace=False, **params)")
+            columns = "parameters (Python name, CLI flag, type, default, accepted values):"
+        lines = [f"{self.cli or self.id}: {self.manifest.get('description') or ''}", usage, "", columns]
         for name, spec in self._specs.items():
             if "values" in spec or "allowed" in spec:
                 accepted = ", ".join(map(str, spec.get("values") or spec.get("allowed")))
@@ -240,6 +255,8 @@ class Tool:
             else:
                 accepted = "True, False" if spec["type"] == "boolean" else ""
             default = spec.get("default", "optional" if spec.get("optional") else "-")
+            if cli:
+                name = f"--{name}" + (f"/--no-{name}" if spec["type"] == "boolean" else "")
             lines.append(f"  {name:<14} {spec.get('flag') or '-':<12} {spec['type']:<8} {default!s:<10} {accepted}")
             text = " ".join(t for t in (spec.get("label"), spec.get("hint")) if t)
             if text:
@@ -248,6 +265,7 @@ class Tool:
             lines += ["", "input files (optional; default: the server picks them by modality):"]
             for role, spec in self._roles.items():
                 many = f"one id or a list of up to {spec['max']}" if spec.get("max", 1) > 1 else "one id"
+                role = f"--{role}" if cli else role
                 lines.append(f"  {role:<14} {spec['flag']:<12} {'/'.join(spec['modalities'])} file or item: {many}")
         return "\n".join(lines)
 
@@ -451,12 +469,36 @@ class Hive:
                 return tool_id
         return name
 
+    def batch(self, batch_id):
+        """Riaggancia un batch (solo chi l'ha lanciato e gli admin) da `GET bids_hive/batch/:id/status`.
+
+        Limite: la route non ridice la variante risolta dal server ne' il `code` dei bersagli saltati. Senza una
+        `variant=` chiesta al lancio, `results()` e `download()` del batch riagganciato possono non includere le
+        sessioni saltate perche' gia' completate da job precedenti; i job del batch ci sono tutti."""
+        if not isinstance(batch_id, str) or not _OBJECT_ID.fullmatch(batch_id):
+            raise NotFound("Expected a Girder batch id")
+        with translate():
+            state = self.gc.get(f"bids_hive/batch/{batch_id}/status")
+        response = {**state, "variant": (state.get("params") or {}).get("variant")}
+        return Batch(self, state["tool"], response)
+
     def job(self, job_id):
-        """Riaggancia un job: `Run` (o `DatasetRun`, `Validation`) con tool e cartella ricavati dal job stesso."""
+        """Riaggancia un job: `Run` (o `DatasetRun`, `Validation`) con tool e cartella ricavati dal job stesso.
+        Con l'id di un batch ritorna il `Batch`."""
         if not isinstance(job_id, str) or not _OBJECT_ID.fullmatch(job_id):
             raise NotFound("Expected a Girder job id")
-        with translate():
-            job = self.gc.get(f"job/{job_id}")
+        try:
+            with translate():
+                job = self.gc.get(f"job/{job_id}")
+        except GirderBidsError as e:
+            if e.status != 400:  # 400 "invalid job id": puo' essere l'id di un batch
+                raise
+            try:
+                return self.batch(job_id)
+            except GirderBidsError as not_batch:
+                if not_batch.status != 400:  # 5xx, rete, permessi: non e' "non esiste"
+                    raise
+                raise NotFound(f"No job or batch with id {job_id}", status=e.status) from None
         kind = job.get("type") or ""
         tool = job_tool(kind)
         if not tool:
@@ -511,9 +553,14 @@ class Hive:
 
     def datasets(self, **filters):
         """Dataset BIDS indicizzati e leggibili (`GET bids_import/datasets`): name, datasetType,
-        bidsVersion, generatedBy, minParticipants, hasColumn."""
+        bidsVersion, generatedBy, minParticipants, hasColumn. Senza `datasetType` non elenca i derivati
+        (`datasetType="derivative"` per averli)."""
         with translate():
             docs = list(self.gc.listResource("bids_import/datasets", params={"summary": "false", **filters}))
+        if "datasetType" not in filters:
+            # qui e non col filtro del server: DatasetType assente vale raw
+            docs = [d for d in docs
+                    if ((d.get("bids") or {}).get("description") or {}).get("DatasetType") != "derivative"]
         return [Dataset(self, d) for d in docs]
 
     def mount(self, folder, mountpoint, cache_dir=None, cache_size="2G", keep_cache=False, debug=False):

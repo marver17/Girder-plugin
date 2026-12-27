@@ -154,6 +154,17 @@ def register(tool_id):
     return deco
 
 
+def reap_orphans():
+    """Il worker e' PID 1 del contenitore: i nipoti del tool (dopo un annullamento) restano zombie finche' non
+    li raccoglie (#84). Solo dal thread principale e senza un tool in esecuzione: altrimenti ruberebbe il
+    codice d'uscita a `subprocess`. Niente tini: avrebbe il secret nel suo ambiente, leggibile dai tool."""
+    try:
+        while os.waitpid(-1, os.WNOHANG)[0]:
+            pass
+    except ChildProcessError:  # nessun figlio
+        pass
+
+
 class Context:
     """Passato a `run`: lettura dei file del job, progresso/heartbeat, cancellazione, cartella temporanea.
     Tutto col job token: il worker non ha token del proprietario."""
@@ -363,8 +374,10 @@ class Context:
         params = {"status": status, **last}
         if status == SUCCESS:
             params.update(progressCurrent=100, progressTotal=100, progressMessage="Done")
-        if log_text:
-            params["log"] = log_text
+        # le righe che `_flush_log` non e' riuscito a mandare viaggiano con lo stato finale (#68)
+        # shortcut: un blocco solo anche se grande; girder_jobs, con voci grandi, ne tiene meno delle vecchie
+        if self._pending or log_text:
+            params["log"] = self._pending + (log_text or "")
         try:
             self._call("put", **params)
         except girder_client.HttpError as e:
@@ -375,6 +388,16 @@ class Context:
                 raise
 
 
+def _strip_ansi(path):
+    """Toglie dal file i codici colore del terminale (#75), a righe: un log puo' essere grande."""
+    plain = f"{path}.plain"
+    with open(path, encoding="utf-8", errors="replace", newline="") as src, \
+            open(plain, "w", encoding="utf-8", newline="") as out:
+        for line in src:
+            out.write(_ANSI.sub("", line))
+    os.replace(plain, path)
+
+
 def _upload_tool_log(ctx, tool, job):
     """Log completo del tool tra i derivati (`derivatives/<tool>/logs/sub-<pl>_[ses-<sl>_]<tool>-<job>.log`,
     escluso da .bidsignore); un errore qui non cambia l'esito."""
@@ -383,6 +406,7 @@ def _upload_tool_log(ctx, tool, job):
         return
     try:
         ctx.flush_tool_log()
+        _strip_ansi(ctx.tool_log)
         if ctx.target:  # dataset intero: nessuna etichetta sub/ses nel nome
             dest = os.path.join(ctx.tmpdir, f"{tool}-{job_id}.log")
             os.replace(ctx.tool_log, dest)
@@ -484,6 +508,7 @@ def _handle(api_url, claim):
             # prima e a parte: se rmtree si fermasse a meta' il job finito risulterebbe ucciso al riavvio
             Path(ctx.tmpdir, MARKER).unlink(missing_ok=True)
             shutil.rmtree(ctx.tmpdir, ignore_errors=True)
+        reap_orphans()
 
 
 MAX_BODY = 1_000_000
@@ -514,6 +539,7 @@ def poll(api_url, secret, max_jobs=0, max_idle=0, handle=None, ready_file=None):
             **({"memory_gib": memory} if memory else {})}
     done, delay, idle_since = 0, POLL_MIN, time.monotonic()
     while True:
+        reap_orphans()  # i nipoti morti dopo la fine del job
         claim, failed = None, False
         try:
             # certificato sempre verificato (REQUESTS_CA_BUNDLE per una CA interna); un redirect
@@ -721,7 +747,11 @@ def main(argv=None, secret=None):
     log.info("listening on port %s, tools: %s", server.server_address[1], ",".join(sorted(TASKS)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     while True:
-        url, claim, done = jobs.get()
+        try:
+            url, claim, done = jobs.get(timeout=60)
+        except queue.Empty:
+            reap_orphans()
+            continue
         try:
             _handle(url, claim)
         except Exception as e:  # un job non deve fermare il worker

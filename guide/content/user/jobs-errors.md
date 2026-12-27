@@ -46,6 +46,12 @@ A job that goes back to the queue because its worker stopped or was revoked show
 - Python: `print(run.log(tail=50))`
 - Command line: `girder-bids job <job-id> --log --tail 50`
 
+The output of a tool starts with the command that the worker ran, for example
+`Command: mriqc '{input_dir}' '{output_dir}' participant --participant-label '***' ...`. Flags and option values are
+shown as used. The subject and session labels are hidden (`***`), and the working folders of the worker appear as
+`{input_dir}`, `{output_dir}` and `{work_dir}`. The `.log` file among the derivatives has the same line. Only this line
+is masked: the output of the tool below it can show labels and paths.
+
 !!! warning "Patient labels in logs"
     Logs and `history` show subject and session labels without masking. Check before you paste them in a ticket.
 
@@ -98,8 +104,8 @@ of each tool, with the values below.
     read in the log.
 
 Each job log also has the memory peak of the worker container, for example
-`Container memory peak 9.8 GiB (limit 16.0 GiB)`. The peak includes the file cache. `unknown` means the worker has no
-value (for example a container without a memory limit). Logs of jobs run before alpha 2 do not have this line.
+`Container memory peak 9.8 GiB (limit 16.0 GiB)`. The peak includes the file cache. `limit not detected` means the
+worker container has no memory limit, or the worker cannot read it. Logs of jobs run before alpha 2 do not have this line.
 
 ## You should now see
 

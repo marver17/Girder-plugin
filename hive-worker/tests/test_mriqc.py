@@ -228,7 +228,7 @@ def test_03_successo_end_to_end(girder, run_worker, mq):
     assert 'data="../../etc/passwd.svg"' in report and 'src="./sub-001/figures/missing.svg"' in report
     assert 'href="#About"' in report
     (tool_log,) = [d for d in girder.derivatives if d["datatype"] == "logs"]
-    assert tool_log["body"].startswith(b"mriqc sintetico avviato")
+    assert tool_log["body"].startswith(b"Command: mriqc ") and b"\nmriqc sintetico avviato" in tool_log["body"]
     # log del job: fasi e output del tool
     log_text = "".join(p["params"].get("log", "") for p in girder.puts if p["id"] == "j1")
     assert "\x1b" not in log_text  # codici ANSI tolti dal log del job
@@ -348,6 +348,7 @@ def test_10_progress_senza_percorsi_ne_etichette(girder, run_worker, mq):
     for m in msgs:
         assert "sub-" not in m and "ses-" not in m and "/" not in m and str(env.tmpdir) not in m, m
     assert "sub-" not in girder.put_text() and str(env.tmpdir) not in girder.put_text()
+    assert "Command: mriqc '{input_dir}' '{output_dir}' participant --participant-label '***' " in girder.put_text()
 
 
 # ── 11 pulizia ───────────────────────────────────────────────────────────────

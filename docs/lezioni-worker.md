@@ -33,6 +33,7 @@ LST-AI è il caso di prova "voglio aggiungere un worker al mio set": se ne misur
 | 22 | Una variabile letta dal worker ma non elencata nell'`environment` del compose non ha effetto, anche se esportata (`WORKER_MAX_JOBS`, `WORKER_MAX_IDLE`) | Guida ai worker remoti | A ogni nuova variabile del worker aggiornare i compose che la usano; verificare con `docker compose config` |
 | 23 | Un secret scritto sulla riga di comando resta nella history della shell | README dei worker remoti | Nei comandi documentati i secret stanno in `.env` (600), mai inline |
 | 24 | In Kubernetes i Service iniettano variabili `<NOME>_PORT=tcp://…` nei pod: il Service `girder` rompeva Girder (`GIRDER_PORT`) | Manifest di `deploy/k8s` | `enableServiceLinks: false` in ogni pod; un worker nuovo entra con le etichette `role: push-worker`, altrimenti la NetworkPolicy lo isola |
+| 25 | Il worker e' PID 1 e i nipoti del tool restano zombie dopo un annullamento. `tini` li raccoglierebbe, ma terrebbe nel suo ambiente il secret (stesso uid del tool, leggibile da `/proc/1/environ`: `protect_process` copre solo il worker) | #84 | Niente init nelle immagini dei tool: li raccoglie il worker (`reap_orphans`, solo senza un tool in esecuzione) |
 
 ## Facilità: cosa ha richiesto codice fuori dal manifest
 

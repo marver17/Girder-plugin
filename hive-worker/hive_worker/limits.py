@@ -77,8 +77,9 @@ def oom_kills():
 
 
 def describe_memory(limit=None, peak=None):
-    """(picco, limite) come testo in GiB; "unknown" dove il dato manca."""
-    return tuple(f"{_gib(v)} GiB" if v else "unknown" for v in (peak, limit))
+    """(picco, limite) come testo in GiB. Senza limite del cgroup v2 (o non leggibile) lo si dice."""
+    return (f"{_gib(peak)} GiB" if peak else "unknown",
+            f"{_gib(limit)} GiB" if limit else "not detected")
 
 
 def declared_memory_gib():

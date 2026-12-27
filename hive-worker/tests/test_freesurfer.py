@@ -89,6 +89,13 @@ def _uploaded(girder, job="j1"):
             for d in girder.derivatives if d["job"] == job and d["datatype"] == "tree"}
 
 
+def test_logged_command_has_no_labels_or_working_paths(fs, girder, tmp_path):
+    log = fs(roles=("t1w",))
+    line = next(line for line in log.splitlines() if line.startswith("Command: "))
+    assert "-s 'sub-***_ses-***' -sd '{work_dir}' -i '{input_dir}/t1w_0.nii.gz'" in line
+    assert "sub-001" not in line and str(tmp_path) not in line and "diadema-" not in line
+
+
 def test_command_line_like_the_cli(fs, girder):
     log = fs(roles=("t1w", "t1w", "t2w"),
              params={"openmp": 2, "parallel": True, "three_t": True, "flags": ["-qcache", "-parallel"], "hemi": "lh"})

@@ -32,6 +32,7 @@ from hive_worker.mriqc import (
     download_metadata,
     input_stem,
     kill_proc,
+    log_command,
     now_iso,
     pick_metrics,
     read_metrics,
@@ -291,7 +292,17 @@ def _run_command(ctx, manifest, values, timeout, extra=()):
     `exit_codes` del manifest (default [0]; bids-validator esce con 16 quando trova errori)."""
     name = manifest.get("name", manifest["tool"])
     cmd = [arg.format_map(values) for arg in manifest["command"]] + list(extra)
+    # nel log: etichette mascherate e segnaposto al posto delle cartelle (anche nei file passati per ruolo)
+    masked = {**values, "participant": "***", "session": "***" if values.get("session") else "", "subject":
+              "sub-***_ses-***" if values.get("session") else "sub-***",
+              **{k: f"{{{k}}}" for k in DATASET_PLACEHOLDERS}}
+    shown = [arg.format_map(masked) for arg in manifest["command"]]
+    for arg in extra:
+        for key in DATASET_PLACEHOLDERS:
+            arg = arg.replace(values[key], f"{{{key}}}")
+        shown.append(arg)
     with ctx.open_tool_log() as out_log:  # su file, non pipe: niente stallo
+        log_command(out_log, shown)
         proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True,
                                 env=clean_env())
     try:

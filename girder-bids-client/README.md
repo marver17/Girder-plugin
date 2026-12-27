@@ -55,7 +55,8 @@ girder-bids run mriqc /collection/X/ds001/sub-01/ses-01 --modality T1w --modalit
 girder-bids run mriqc /collection/X/ds001 --despike --nprocs 4           # soggetto o dataset: batch
 girder-bids run mriqc-group /collection/X/ds001 --wait                   # tool sull'intero dataset
 girder-bids run freesurfer SESSION_ID --directive=-all --flags=-qcache --t1w FILE_ID
-girder-bids job JOB_ID [--wait] [--log [--tail 50]]
+girder-bids job JOB_ID [--wait] [--log [--tail 50]]           # anche con l'id di un batch
+girder-bids cancel JOB_ID | BATCH_ID
 girder-bids download-derivatives /collection/X/ds001 mriqc ./out
 ```
 
@@ -149,6 +150,11 @@ indicizzatori). Di base il client non scrive nulla su disco; con `--cache-dir` u
 Su Windows fermare un mount in background non cancella la cache (lo fa il mount successivo). Nei log del mount solo id, mai nomi, anche con
 `--debug` (che aggiunge id file e intervalli letti).
 
+`run` su un soggetto o un dataset stampa, per ogni job, `sub-XX/ses-YY`, cartella e id del job (`--mask`
+oscura le etichette, anche in `job BATCH_ID`). `download-derivatives` esce con 1 se non c'e' nessun risultato.
+`h.job(batch_id)` / `h.batch(batch_id)` riagganciano un batch. `h.datasets()` non elenca i derivati
+(`datasetType="derivative"` per averli).
+
 ## Cambiamenti in 0.4.0
 
 - `girder-bids mount` / `umount` e `h.mount(...)`: cartella Girder montata in sola lettura (extra `[mount]`).
@@ -241,10 +247,11 @@ mriqc-group), con `session` = percorso del dataset; quello di un soggetto o di u
 
 ## Varianti e sostituzione
 
-Ogni configurazione scrive in un dataset derivato suo, `derivatives/<tool>-<variante>/`:
+Ogni configurazione scrive in un dataset derivato suo: `derivatives/<tool>/` coi parametri di default,
+`derivatives/<tool>-<variante>/` altrimenti (senza `variant` il nome e' l'impronta dei parametri):
 
 ```python
-run = h.freesurfer.recon_all(ses, variant="t3", three_t=True)   # senza variant: impronta dei parametri
+run = h.freesurfer.recon_all(ses, variant="t3", three_t=True)   # senza variant: derivatives/<tool> coi default
 h.freesurfer.recon_all(ses, variant="t3", replace=True)          # solo il nome: stessi parametri
 ds.download_derivatives("freesurfer", "./out", variant="t3")     # variant obbligatoria se ce n'e' piu' d'una
 ```

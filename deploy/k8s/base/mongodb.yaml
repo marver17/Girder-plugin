@@ -27,8 +27,9 @@ spec:
               valueFrom: {secretKeyRef: {name: neurogirder, key: MONGO_ROOT_PASSWORD}}
             - name: MONGO_PASSWORD
               valueFrom: {secretKeyRef: {name: neurogirder, key: MONGO_PASSWORD}}
-          # la cache di WiredTiger segue il limite del pod, non la RAM del nodo
-          args: [--wiredTigerCacheSizeGB, "0.5"]
+          # la cache di WiredTiger segue il limite del pod, non la RAM del nodo. Nessuna query lenta nel log (#91): il
+          # filtro su girder.token e' il token in chiaro; una soglia slowms alta lo scriverebbe se il disco si ferma
+          args: [--wiredTigerCacheSizeGB, "0.5", --slowOpSampleRate, "0"]
           ports: [{containerPort: 27017}]
           startupProbe:
             exec: {command: [mongosh, --quiet, --eval, "db.adminCommand('ping')"]}

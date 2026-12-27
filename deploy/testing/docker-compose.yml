@@ -47,6 +47,8 @@ services:
   mongodb:
     logging: *logging
     image: mongo:7.0
+    # niente query lente nel log (#91): il filtro su girder.token e' il token di sessione in chiaro
+    command: ["--slowOpSampleRate", "0"]
     container_name: diadema-test-mongodb
     networks: [diadema-test-net]
     volumes:

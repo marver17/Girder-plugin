@@ -30,7 +30,8 @@ pazienti dei job che esegue: registrare solo macchine fidate.
 
 ## Passi comuni
 
-1. Pagina admin, Workers: *Add worker*, nome, modo, tool; **Save**. Copiare il secret.
+1. Pagina admin, Workers: *Add worker*, nome, modo, tool; **Save**. Copiare subito il secret: non si rivede
+   (la pagina mostra solo *set*). Cambiare URL o modo di un worker salvato ne genera uno nuovo, da ricopiare.
 2. Avviare il worker (sotto).
 3. **Test** (push) o **Last contact** (pull): tool e manifest offerti. **Approve** i manifest.
 

@@ -16,7 +16,7 @@ Hive → Configure Plugin**, in the section **Workers**. Container setup is in [
 | URL | The address Girder calls. Push only. Plain `http` only on internal networks (Docker, Kubernetes, private IP) |
 | Tools (comma separated) | Tools the worker offers, for example `mriqc` |
 | Enabled | Ticked: the worker takes jobs |
-| Secret | Generated on save. Copy it into the worker's `WORKER_SECRET`. **Regenerate** issues a new one |
+| Secret | Generated on save and shown once: copy it into the worker's `WORKER_SECRET`. Later the page shows only *set*. **Regenerate**, or a changed mode or URL, issues a new one |
 | (no header) | The actions: **Test** (push) or **Last contact** (pull), and **Remove** |
 
 ## Add a worker
@@ -24,7 +24,7 @@ Hive → Configure Plugin**, in the section **Workers**. Container setup is in [
 1. Click **Add worker**.
 2. Enter a name, choose the mode, and enter the URL (push) and the tools.
 3. Tick **Enabled**.
-4. Click **Save configuration**. The secret appears in the row. Copy it now.
+4. Click **Save configuration**. The secret appears in the row. Copy it now: after you leave the page you cannot see it again.
 5. Start the worker with the secret ([Remote workers](../install/remote-workers.md)).
 
 Until you save, **Test** is disabled and its tooltip says *Save first*. Save the row before you start the worker.
@@ -64,5 +64,5 @@ results widget. A change in one section is not saved on its own.
 
 ## You should now see
 
-- The worker row with its mode, URL, tools and a secret.
+- The worker row with its mode, URL, tools and *set* (or the new secret, right after it was generated).
 - A successful **Test** (push) or a recent *Last contact* (pull), and the approved manifest of each tool.

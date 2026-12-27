@@ -6,6 +6,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Security, changed API:** `GET /bids_hive/settings` no longer returns the worker secrets, only `hasSecret` (#94).
+  `PUT` keeps the saved secret of a worker with the same name, mode and URL when `secret` is missing or empty; a new
+  worker, a changed mode or URL, or `"regenerate": true` gets a new one, returned in clear only in that response.
 - **Fixed:** "Cancel batch" cancels only the jobs launched by that batch: a session run again afterwards (also by another
   user) is left alone and reported as "not part of this batch" (#93). The batch status follows the batch's own job for
   those sessions, so an old batch is shown as done.

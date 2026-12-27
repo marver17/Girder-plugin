@@ -242,9 +242,12 @@ def _validate_workers(doc):
     import secrets
     from urllib.parse import urlparse
 
+    from girder.models.setting import Setting
+
     value = doc["value"]
     if not isinstance(value, list) or not all(isinstance(w, dict) for w in value):
         raise ValidationException("workers must be a list of objects", "value")
+    saved = {(w["name"], w.get("mode", "push"), w.get("url")): w.get("secret") for w in Setting().get(PluginSettings.WORKERS) or []}
     out, names = [], set()
     for w in value:
         mode = w.get("mode", "push")
@@ -271,7 +274,8 @@ def _validate_workers(doc):
             isinstance(t, str) and re.match(_WORKER_TOOL_RE, t) for t in tools
         ):
             raise ValidationException(f"Worker {name}: tools must be a non-empty list of names", "value")
-        secret = w.get("secret")
+        # assente o vuoto: resta quello salvato solo per lo stesso worker (nome, modo, URL): non va a un altro host
+        secret = None if w.get("regenerate") else w.get("secret") or saved.get((name, mode, url.rstrip("/")))
         if secret is not None and (not isinstance(secret, str) or len(secret) < 32):
             raise ValidationException(f"Worker {name}: the secret must be at least 32 characters", "value")
         out.append({

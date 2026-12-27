@@ -132,6 +132,42 @@ def test_settings_endpoint_is_admin_only(server, owner):
     assert resp.status == "403 Forbidden"  # i secret dei worker li vede solo l'admin
 
 
+def test_settings_endpoint_never_returns_worker_secrets(server, owner):
+    def put(*workers):
+        resp = server.request(path="/bids_hive/settings", method="PUT", user=owner, type="application/json",
+                              body=json.dumps({"diadema.workers": list(workers)}))
+        assert resp.status == "200 OK"
+        return {w["name"]: w for w in resp.json["updated"]["diadema.workers"]}
+
+    def stored():
+        return {w["name"]: w["secret"] for w in Setting().get(PluginSettings.WORKERS)}
+
+    a = {"name": "a", "url": "http://a:8000", "tools": ["mriqc"]}
+    b = {"name": "b", "mode": "pull", "tools": ["mriqc"]}
+    c = {"name": "c", "mode": "pull", "tools": ["mriqc"], "secret": "c" * 32}
+    out = put(a, b, c)  # nuovi: il secret generato torna solo qui, quello scelto dal client non torna
+    assert (out["a"]["secret"], out["b"]["secret"]) == (stored()["a"], stored()["b"])
+    assert "secret" not in out["c"] and all(w["hasSecret"] for w in out.values())
+
+    got = server.request(path="/bids_hive/settings", user=owner).json["diadema.workers"]
+    assert all(w["hasSecret"] is True and "secret" not in w for w in got)
+
+    before = stored()
+    out = put(got[0], {**b, "secret": ""}, c)  # campo assente o vuoto: resta quello salvato
+    assert stored() == before and not any("secret" in w for w in out.values())
+
+    out = put({**a, "regenerate": True, "secret": before["a"]}, b, c)
+    assert out["a"]["secret"] == stored()["a"] != before["a"]
+    assert "secret" not in out["b"] and stored()["b"] == before["b"]
+    assert "regenerate" not in Setting().get(PluginSettings.WORKERS)[0]
+
+    # stesso nome ma URL o modo diversi: un altro worker, il vecchio secret non lo segue
+    before = stored()
+    out = put({**a, "url": "http://other:8000"}, {"name": "b", "url": "http://b:8000", "tools": ["mriqc"]}, c)
+    assert out["a"]["secret"] == stored()["a"] != before["a"]
+    assert out["b"]["secret"] == stored()["b"] != before["b"]
+
+
 # ── consegna ─────────────────────────────────────────────────────────────────
 
 

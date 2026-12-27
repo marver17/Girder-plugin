@@ -270,7 +270,7 @@ var ConfigView = View.extend({
         'click #g-diadema-launch-add': '_onAddLaunchUser',
         'click #g-diadema-worker-add': function () {
             this._syncWorkers();
-            this._workers.push({ name: '', mode: 'push', url: '', tools: [], enabled: true });
+            this._workers.push({ name: '', mode: 'push', url: '', tools: [], enabled: true, regenerate: true });
             this._renderWorkers();
         },
         'click .g-diadema-worker-remove': function (e) {
@@ -285,7 +285,9 @@ var ConfigView = View.extend({
         },
         'click .g-diadema-worker-regen': function (e) {
             this._syncWorkers();
-            delete this._workers[$(e.currentTarget).closest('tr').data('index')].secret;
+            const worker = this._workers[$(e.currentTarget).closest('tr').data('index')];
+            delete worker.secret;
+            worker.regenerate = true;
             this._renderWorkers();
         },
         'click .g-diadema-manifest-approve': '_onApproveManifest',
@@ -300,7 +302,7 @@ var ConfigView = View.extend({
     initialize: function (settings) {
         this._settings = {};
         this._launchUsers = [];  // [{id, login}]: si salvano solo gli id
-        this._workers = [];  // [{name, url, tools, enabled, secret}]
+        this._workers = [];  // [{name, url, tools, enabled, hasSecret, regenerate, secret appena generato}]
         this._loadSettings();
     },
 
@@ -362,12 +364,12 @@ var ConfigView = View.extend({
         const rows = this._workers.map(workerRowHtml).join('');
         this.$('#g-diadema-workers tbody').html(rows ||
             '<tr><td colspan="7" class="text-muted">No workers: jobs stay queued</td></tr>');
-        // dopo caricamento e salvataggio, Test sui worker salvati (con secret): un worker pull mostra l'ultimo contatto,
+        // dopo caricamento e salvataggio, Test sui worker salvati: un worker pull mostra l'ultimo contatto,
         // uno abilitato se il manifest che offre non e' quello approvato (i suoi job resterebbero in coda, #79)
         if (!test) return;
         this.$('#g-diadema-workers tbody tr[data-index]').each((n, tr) => {
             const w = this._workers[$(tr).data('index')];
-            if (w.secret && (w.mode === 'pull' || w.enabled)) $(tr).find('.g-diadema-worker-test').trigger('click');
+            if (w.hasSecret && (w.mode === 'pull' || w.enabled)) $(tr).find('.g-diadema-worker-test').trigger('click');
         });
     },
 
@@ -473,7 +475,8 @@ var ConfigView = View.extend({
             'diadema.widget_fields_freesurfer': fieldsFs,
             'diadema.panel_modes':             panelModes,
             'diadema.launch_users':            this._launchUsers.map((u) => u.id),
-            'diadema.workers':                 this._workers,
+            // il secret mostrato non torna al server: senza, resta quello salvato
+            'diadema.workers':                 this._workers.map(({ secret, hasSecret, ...w }) => w),
         };
     },
 
@@ -493,8 +496,10 @@ var ConfigView = View.extend({
             data: JSON.stringify(payload),
         }).done((resp) => {
             $btn.prop('disabled', false);
-            // secret generati dal server: si mostrano subito per copiarli nel worker
-            this._workers = resp.updated['diadema.workers'] || [];
+            // i secret generati arrivano solo ora; quelli gia' a video restano finche' la pagina e' aperta
+            const shown = new Map(this._workers.filter((w) => w.secret).map((w) => [w.name, w.secret]));
+            this._workers = (resp.updated['diadema.workers'] || [])
+                .map((w) => ({ ...w, secret: w.secret || shown.get(w.name) }));
             this._renderWorkers(true);
             $msg.html(
                 '<span class="text-success"><i class="icon-ok"></i> Saved successfully</span>'

@@ -210,6 +210,18 @@ export function emptyAlertHtml(message) {
             </div>`;
 }
 
+// il server non restituisce i secret: `w.secret` c'e' solo per quelli appena generati
+function secretCell(w) {
+    const regen = '<a class="small g-diadema-worker-regen" style="cursor:pointer">Regenerate</a>';
+    if (w.secret) {
+        return `<input class="form-control input-sm g-dw-secret" readonly value="${esc(w.secret)}" aria-label="Secret"
+                  style="font-family:monospace;min-width:200px">
+           <span class="small text-warning">Copy it now</span> ${regen}`;
+    }
+    if (w.hasSecret && !w.regenerate) return `<span class="small" title="Changing name, mode or URL generates a new secret">set</span> ${regen}`;
+    return '<span class="text-muted small">generated on save</span>';
+}
+
 // Riga della tabella Workers (pagina admin). `pull`: il worker chiede i job, niente URL.
 export function workerRowHtml(w, i) {
     const pull = w.mode === 'pull';
@@ -225,13 +237,9 @@ export function workerRowHtml(w, i) {
         : `<input class="form-control input-sm g-dw-url" value="${esc(w.url)}" placeholder="http://host:8000" aria-label="URL">`}</td>
           <td><input class="form-control input-sm g-dw-tools" value="${esc((w.tools || []).join(', '))}" placeholder="mriqc" aria-label="Tools"></td>
           <td><input type="checkbox" class="g-dw-enabled" ${w.enabled !== false ? 'checked' : ''} aria-label="Enabled"></td>
-          <td>${w.secret
-        ? `<input class="form-control input-sm g-dw-secret" readonly value="${esc(w.secret)}" aria-label="Secret"
-                  style="font-family:monospace;min-width:200px">
-           <a class="small g-diadema-worker-regen" style="cursor:pointer">Regenerate</a>`
-        : '<span class="text-muted small">generated on save</span>'}</td>
+          <td>${secretCell(w)}</td>
           <td style="white-space:nowrap">
-            <button class="btn btn-default btn-xs g-diadema-worker-test" ${w.secret ? '' : 'disabled'}
+            <button class="btn btn-default btn-xs g-diadema-worker-test" ${w.hasSecret ? '' : 'disabled'}
                     title="Save first">${pull ? 'Last contact' : 'Test'}</button>
             <a class="g-diadema-worker-remove" style="cursor:pointer" title="Remove"><i class="icon-cancel"></i></a>
             <div class="small g-dw-result"></div>

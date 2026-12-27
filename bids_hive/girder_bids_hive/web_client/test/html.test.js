@@ -81,12 +81,21 @@ test('riga worker push: URL, Test, nessuna rigenerazione prima del salvataggio',
     assert.ok(!html.includes('g-diadema-worker-regen'));
 });
 
-test('riga worker pull: niente URL, secret da copiare, ultimo contatto', () => {
-    const html = h.workerRowHtml({ name: 'r', mode: 'pull', url: '', tools: ['mriqc'], secret: 's'.repeat(40) }, 1);
+test('riga worker pull: niente URL, secret nuovo da copiare, ultimo contatto', () => {
+    const html = h.workerRowHtml({ name: 'r', mode: 'pull', url: '', tools: ['mriqc'], hasSecret: true,
+        secret: 's'.repeat(40) }, 1);
     assert.match(html, /<option value="pull" selected>/);
     assert.ok(!html.includes('g-dw-url'));
     assert.ok(html.includes('s'.repeat(40)) && html.includes('g-diadema-worker-regen'));
     assert.ok(html.includes('>Last contact<'));
+});
+
+test('riga worker salvato: "set", Test attivo; con regenerate il secret arriva al salvataggio', () => {
+    const row = { name: 'm', url: 'http://m:8000', tools: ['mriqc'], hasSecret: true };
+    const html = h.workerRowHtml(row, 0);
+    assert.ok(html.includes('>set<') && html.includes('g-diadema-worker-regen') && !html.includes('disabled'));
+    const regen = h.workerRowHtml({ ...row, regenerate: true }, 0);
+    assert.ok(regen.includes('generated on save') && !regen.includes('g-diadema-worker-regen'));
 });
 
 test('riga worker: valori escapati', () => {

@@ -108,6 +108,9 @@ Ultimo aggiornamento: 2026-12-27.
 
 ## Corretti
 
+- [x] **#94 Secret dei worker in chiaro**: `GET bids_hive/settings` li restituiva tutti. Ora solo `hasSecret`; il nuovo
+  secret compare una volta nella risposta della PUT che lo genera. In sviluppo. Resta `GET system/setting` del core
+  (solo admin), che restituisce il setting intero.
 - [x] **#93 "Cancel batch" annullava i run successivi**: annullava il job attivo di ogni sessione, anche se rilanciata
   dopo il batch (anche da un altro utente). Ora solo se il job attivo è quello registrato nel target del batch
   (`jobId`); le altre sono saltate come "not part of this batch". Anche l'update di `_cancel_session_job` filtra su

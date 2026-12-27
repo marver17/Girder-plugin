@@ -327,6 +327,12 @@ def _propagate_session_status_to_items(folder_id, tool_id, data, item_ids=None):
     )
 
 
+def _public_workers(workers, reveal=()):
+    """I worker senza `secret` (solo `hasSecret`), tranne quelli in `reveal`."""
+    return [{**{k: v for k, v in w.items() if k != "secret"}, "hasSecret": bool(w.get("secret")),
+             **({"secret": w["secret"]} if w["name"] in reveal else {})} for w in workers or []]
+
+
 def _internal_api_url() -> str:
     """URL per le chiamate sincrone del server verso sé stesso.
 
@@ -2874,7 +2880,9 @@ class DiademaResource(Resource):
             PluginSettings.LAUNCH_USERS,
             PluginSettings.WORKERS,
         ]
-        return {key: Setting().get(key) for key in keys}
+        values = {key: Setting().get(key) for key in keys}
+        values[PluginSettings.WORKERS] = _public_workers(values[PluginSettings.WORKERS])
+        return values
 
     @access.admin
     @autoDescribeRoute(
@@ -2909,8 +2917,16 @@ class DiademaResource(Resource):
         # tutte validate prima di scriverne una: un errore non lascia un salvataggio a metà
         for key, value in settings.items():
             Setting().validate({"key": key, "value": value})
+        # solo i secret generati dal server ora (worker nuovo o `regenerate`) tornano in chiaro, una volta
+        saved = {w["name"]: w["secret"] for w in Setting().get(PluginSettings.WORKERS) or []}
+        supplied = {w["secret"] for w in settings.get(PluginSettings.WORKERS) or []
+                    if isinstance(w.get("secret"), str) and not w.get("regenerate")}
         for key, value in settings.items():
             Setting().set(key, value)
             updated[key] = Setting().get(key)  # valore dopo il validatore (es. duplicati rimossi)
             logger.info("[bids_hive] Settings updated: %s", key)  # niente valori: workers contiene i secret
+        if PluginSettings.WORKERS in updated:
+            reveal = {w["name"] for w in updated[PluginSettings.WORKERS]
+                      if w["secret"] != saved.get(w["name"]) and w["secret"] not in supplied}
+            updated[PluginSettings.WORKERS] = _public_workers(updated[PluginSettings.WORKERS], reveal)
         return {"updated": updated}

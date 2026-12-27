@@ -213,3 +213,12 @@ Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 | Funzione | Stato | Note per il porting |
 |---|---|---|
 | Pulsanti dei provider in login e registrazione, token da `?girderToken=` salvato e tolto dall'URL; pagina di configurazione admin | fatto | Provider intoccati per decisione dell'utente |
+
+## Personalizzazione dell'istanza
+
+| Funzione | Stato | Note |
+|---|---|---|
+| Nome, contatto, privacy, colore, testi di homepage, banner, collezione di atterraggio | portata in `web/` | `/admin/customize`; §13 del progetto |
+| Logo di homepage | portata in `web/` | carica, sostituisce, toglie; PNG o JPEG fino a 200 KB |
+| Registrazione e recupero password | da portare | l'app non rimanda più alla UI classica |
+

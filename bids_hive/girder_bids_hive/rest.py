@@ -15,6 +15,7 @@ from girder.api.describe import Description, autoDescribeRoute
 from girder.api.rest import Resource, getCurrentToken, getCurrentUser
 from girder.constants import AccessType, TokenScope
 from girder.exceptions import AccessException, RestException, ValidationException
+from girder.models.collection import Collection
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
@@ -1699,6 +1700,7 @@ class DiademaResource(Resource):
         self.route("POST", ("workers", "test"), pull.testWorker)
         self.route("POST", ("workers", "manifest", "approve"), pull.approveManifest)
         self.route("GET", ("tools",), self.getTools)
+        self.route("GET", ("instance",), self.getInstance)
         self.route("GET", ("folder", ":folderId", "jobs"), self.getJobHistory)
         self.route("POST", ("job", ":jobId", "derivative"), self.uploadDerivative)
         self.route("POST", ("job", ":jobId", "results"), self.postResults)
@@ -2798,6 +2800,29 @@ class DiademaResource(Resource):
 
         return {t: {**public_view(m), "level": "session" if m["inputs"]["mode"] in SESSION_MODES else "dataset"}
                 for t, m in (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).items()}
+
+    @access.public(scope=TokenScope.DATA_READ)
+    @autoDescribeRoute(
+        Description("Returns the instance banner and the landing collection (null if not readable by the caller)")
+    )
+    def getInstance(self):
+        from datetime import datetime, timezone
+
+        from .settings import PluginSettings, parse_until
+
+        value = Setting().get(PluginSettings.INSTANCE)
+        banner = dict(value["banner"])
+        if banner["until"] and parse_until(banner["until"]) < datetime.now(timezone.utc):
+            banner["enabled"] = False
+        if not banner["enabled"]:
+            banner["text"] = ""  # una bozza non pubblicata non si legge da anonimo
+        landing = value["landingCollection"]
+        if landing:
+            # collezione privata o cancellata: null, senza rivelarne l'esistenza
+            doc = Collection().load(landing, force=True)
+            if not doc or not Collection().hasAccess(doc, getCurrentUser(), AccessType.READ):
+                landing = None
+        return {"banner": banner, "landingCollection": landing}
 
     @access.user(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(

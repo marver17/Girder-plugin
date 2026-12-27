@@ -1,0 +1,90 @@
+:root {
+    --ng-font: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+    --ng-mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
+}
+
+/* Vuetify fissa Roboto anche nelle classi text-*, con !important */
+body,
+.v-application,
+.v-application [class*='text-'] {
+    font-family: var(--ng-font) !important;
+}
+
+.v-application {
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+
+.v-btn {
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+h1 {
+    font-size: 20px;
+    margin: 0 0 12px;
+}
+
+a {
+    color: rgb(var(--v-theme-primary));
+}
+
+:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary)) !important;
+    outline-offset: 2px;
+}
+
+.ng-page {
+    isolation: isolate; /* lo sfondo del login (z-index -1) resta sopra il colore della pagina */
+    padding: 16px 24px;
+}
+
+.ng-stripe {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 3px;
+}
+
+.ng-banner {
+    position: relative;
+    z-index: 1;
+    background: rgb(var(--v-theme-surface));
+    margin: 8px 24px 0;
+    overflow-wrap: anywhere;
+}
+
+.ng-secondary {
+    color: rgb(var(--v-theme-secondary));
+}
+
+.ng-table td,
+.ng-table th {
+    height: 30px !important;
+    font-size: 13px !important;
+}
+
+/* nomi senza spazi: vanno a capo invece di spingere le azioni fuori dallo schermo */
+.ng-table td {
+    overflow-wrap: anywhere;
+}
+
+.ng-table th {
+    background: rgb(var(--v-theme-mist)) !important;
+    position: relative; /* il testo d-sr-only, assoluto, non deve uscire dalla tabella e allargare la pagina */
+}
+
+@media (max-width: 600px) {
+    .ng-page {
+        padding: 12px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}

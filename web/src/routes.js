@@ -1,0 +1,34 @@
+/**
+ * Route dell'app: gli stessi percorsi (in hash) della UI di oggi, cosi' i link salvati continuano a valere.
+ * `title` = segnaposto per cio' che non e' ancora portato; `public` = si apre senza login.
+ */
+export const ROUTES = [
+    { path: '/', redirect: '/collections' },
+    { path: '/login', name: 'login', public: true },
+    { path: '/register', name: 'register', title: 'Create an account', public: true },
+    { path: '/reset-password', name: 'resetPassword', title: 'Forgot your password?', public: true },
+    { path: '/collections', name: 'collections' },
+    { path: '/collection/:id', title: 'Collection' },
+    { path: '/collection/:id/folder/:folderId', title: 'Folder' },
+    { path: '/folder/:id', title: 'Folder' },
+    { path: '/item/:id', title: 'Item' },
+    { path: '/admin/customize', name: 'customize' },
+    { path: '/users', title: 'Users' },
+    { path: '/user/:id', title: 'User' },
+    { path: '/user/:id/folder/:folderId', title: 'Folder' },
+    { path: '/groups', title: 'Groups' },
+    { path: '/group/:id/:tab?', title: 'Group' },
+    { path: '/jobs/user/:id', title: 'Jobs' },
+    { path: '/job/:id', title: 'Job' },
+    { path: '/nifti/compare', title: 'Image viewer' },
+    { path: '/nifti/review', title: 'Image review' },
+    { path: '/bids_hive/cohort/:rootId?', title: 'Cohort' },
+    { path: '/bids_hive/qc', title: 'Quality control' },
+    // link nelle email di Girder: chi li apre non ha ancora una sessione
+    { path: '/useraccount/:id/token/:token', title: 'Account recovery', public: true },
+    { path: '/useraccount/:id/verification/:token', title: 'Email verification', public: true },
+    { path: '/useraccount/:id/:tab', title: 'Account' },
+    { path: '/plugins/bids_hive/config', title: 'BIDS Hive settings' },
+    { path: '/plugins/oauth/config', title: 'Sign-in providers' },
+    { path: '/:rest(.*)*', title: 'Page' },
+];

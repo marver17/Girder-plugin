@@ -69,6 +69,8 @@ RUN git config --global --add safe.directory /girder && \
     cd /girder && git checkout "$GIRDER_COMMIT"
 RUN cd /girder/girder/web && npm i && npm run build
 RUN pip install --no-cache-dir /girder
+# Personalizzazione dell istanza (nome, benvenuto, logo, pagina iniziale in Markdown): plugin ufficiale, stessa serie di girder-jobs
+RUN pip install --no-cache-dir girder-homepage==5.0.27
 
 # ── Plugin: oauth2 ───────────────────────────────────────────────────────────
 COPY --chown=girder:girder ./oauth2 /plugins/oauth2

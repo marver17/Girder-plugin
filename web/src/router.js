@@ -1,0 +1,38 @@
+import { createRouter, createWebHashHistory } from 'vue-router';
+
+import { getCurrentUser } from './auth.js';
+import { rememberRoute, takeRoute } from './returnTo.js';
+import { ROUTES } from './routes.js';
+import AccountHelpView from './views/AccountHelpView.vue';
+import CollectionsView from './views/CollectionsView.vue';
+import CustomizeView from './views/CustomizeView.vue';
+import LoginView from './views/LoginView.vue';
+import PlaceholderView from './views/PlaceholderView.vue';
+
+const views = { login: LoginView, collections: CollectionsView, customize: CustomizeView,
+    register: AccountHelpView, resetPassword: AccountHelpView };
+
+// una funzione, non un modulo gia' pronto: la history legge l'URL, che prima va ripulito dal token
+export function createAppRouter() {
+    const router = createRouter({
+        history: createWebHashHistory(),
+        routes: ROUTES.map((route) => (route.redirect ? route : {
+            path: route.path,
+            name: route.name,
+            component: views[route.name] ?? PlaceholderView,
+            meta: { title: route.title, public: route.public },
+        })),
+    });
+    router.beforeEach((to) => {
+        if (getCurrentUser()) {
+            // appena entrati si torna dove si stava andando
+            const back = takeRoute();
+            if (back && back !== to.fullPath) return back;
+            return to.name === 'login' ? '/' : true;
+        }
+        if (to.meta.public) return true;
+        if (to.path !== '/collections') rememberRoute(to.fullPath);
+        return { name: 'login' };
+    });
+    return router;
+}

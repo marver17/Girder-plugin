@@ -31,6 +31,13 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Upgrade (order, `--remove-orphans`) | install/upgrade-backup.md | Read | 2026-12-25 | not run |
 | Rollback | install/upgrade-backup.md | Read | 2026-12-25 | no procedure exists; none run |
 | Backup | install/upgrade-backup.md | Read | 2026-12-25 | written as a procedure to try (`!!! warning`); not run |
+| Server configuration: Brand Name, Contact email address, Privacy Notice Link, Banner Color (save, reload) | admin/customize.md | Read | 2026-12-27 | labels read from the page text on the dev stack; the fields did not accept typing (no save), so the click path is not run; No screenshot |
+| Public settings read without login (brand name, contact, privacy link, banner color) | admin/customize.md | Run | 2026-12-27 | `GET system/public_settings` without a token |
+| Homepage plugin: labels and steps (Header, Subheader, Welcome Text, Logo, Markdown, Save) | admin/customize.md | Read | 2026-12-27 | labels and handlers from the installed `girder-homepage` 5.0.27 bundle; the page opened, the typing did not reach the fields, so the click path is To verify |
+| Homepage settings: header, markdown override, logo public, private logo refused, defaults restored | admin/customize.md | Run | 2026-12-27 | REST `PUT system/setting` and `GET homepage` with synthetic values; restored to `Girder`, empty markdown, logo null; test file deleted |
+| Homepage logo and Markdown uploads go to the public folders (Logo, Homepage Assets), png/jpeg/jpg/gif, 10 MB | admin/customize.md | Read | 2026-12-27 | bundle code (`allowedExtensions`, `maxUploadSize`); the upload widget not clicked |
+| Front page shows the values (anonymous view) and the Markdown override | admin/customize.md | Read | 2026-12-27 | `homepage` REST output checked; the rendered front page not seen (To verify) |
+| BIDS Hive banner and landing collection (`diadema.instance`: validation, `until` end of day UTC, `GET bids_hive/instance`) | admin/customize.md | Read | 2026-12-27 | validator and route code; the PUT example not run on the stack (To verify); Customize page of the new app not released |
 | Users, create user, Who can run tools, Panels and launch | admin/users-access.md | Read | 2026-12-25 | labels from the web client; not captured |
 | OAuth2 configuration | admin/users-access.md | Read | 2026-12-25 | labels from `oauth2` web client; To verify |
 | Keycloak login (settings, redirect URI, verified email, account linking by email, CA) | admin/users-access.md | Read | 2026-12-25 | from `oauth2/girder_oauth/providers/keycloak.py`, `base.py`, `configView.pug`, `deploy/k8s/README.md`; not run (no Keycloak on the dev stack); no screenshot |

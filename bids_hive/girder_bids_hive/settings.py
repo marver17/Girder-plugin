@@ -6,6 +6,8 @@ Le impostazioni sono accessibili dall'Admin UI di Girder:
 """
 
 import logging
+import re
+from datetime import date, datetime, time, timezone
 
 from girder.exceptions import ValidationException
 from girder.utility import setting_utilities
@@ -39,6 +41,10 @@ class PluginSettings:
     WORKERS = "diadema.workers"
     # {tool: manifest} approvati dall'admin (F1.h): copia validata di GET {worker}/manifest
     TOOL_MANIFESTS = "diadema.tool_manifests"
+
+    # ── Personalizzazione dell'istanza: banner e collezione di atterraggio ───
+    # {"banner": {"text", "enabled", "until"}, "landingCollection"}; letta da tutti con GET bids_hive/instance
+    INSTANCE = "diadema.instance"
 
 
 # ── Default ──────────────────────────────────────────────────────────────────
@@ -115,6 +121,23 @@ def _default_workers():
 @setting_utilities.default(PluginSettings.TOOL_MANIFESTS)
 def _default_tool_manifests():
     return {}
+
+
+_BANNER_MAX_TEXT = 300
+
+
+@setting_utilities.default(PluginSettings.INSTANCE)
+def _default_instance():
+    return {"banner": {"text": "", "enabled": False, "until": None}, "landingCollection": None}
+
+
+def parse_until(value):
+    """Scadenza ISO 8601 come datetime con fuso: la sola data vale fino a fine giornata, senza fuso è UTC."""
+    try:
+        parsed = datetime.combine(date.fromisoformat(value), time.max)
+    except ValueError:
+        parsed = datetime.fromisoformat(re.sub("Z$", "+00:00", value))  # "Z": Python < 3.11 non la legge
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 # ── Validatori ───────────────────────────────────────────────────────────────
@@ -280,3 +303,33 @@ def _validate_tool_manifests(doc):
         if tool in _TOOL_CONFIG and m["inputs"]["mode"] not in SESSION_MODES:
             raise ValidationException(f"Manifest {tool}: a session tool needs inputs.mode all_matching or roles",
                                       "value")
+
+
+@setting_utilities.validator(PluginSettings.INSTANCE)
+def _validate_instance(doc):
+    from bson import ObjectId
+    from girder.models.collection import Collection
+
+    value = doc["value"]
+    if not isinstance(value, dict) or set(value) != {"banner", "landingCollection"}:
+        raise ValidationException("instance must have exactly the keys banner and landingCollection", "value")
+    banner, landing = value["banner"], value["landingCollection"]
+    if not isinstance(banner, dict) or set(banner) != {"text", "enabled", "until"}:
+        raise ValidationException("banner must have exactly the keys text, enabled and until", "value")
+    text, enabled, until = banner["text"], banner["enabled"], banner["until"]
+    # testo semplice: nessun controllo HTML, il client lo mostra come testo
+    if not isinstance(text, str) or len(text.strip()) > _BANNER_MAX_TEXT:
+        raise ValidationException(f"banner.text must be a string of at most {_BANNER_MAX_TEXT} characters", "value")
+    if not isinstance(enabled, bool):
+        raise ValidationException("banner.enabled must be true or false", "value")
+    if until is not None:
+        try:
+            # forma normalizzata con fuso: il browser la legge uguale al server (la sola data diventa fine giornata UTC)
+            until = parse_until(until).isoformat()
+        except (TypeError, ValueError):
+            raise ValidationException("banner.until must be an ISO 8601 date or null", "value")
+    if landing is not None and not (
+        isinstance(landing, str) and ObjectId.is_valid(landing) and Collection().load(landing, force=True)
+    ):  # force: basta che esista, chi può leggerla si decide alla lettura
+        raise ValidationException("landingCollection must be the id of an existing collection or null", "value")
+    doc["value"] = {"banner": {"text": text.strip(), "enabled": enabled, "until": until}, "landingCollection": landing}

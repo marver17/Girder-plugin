@@ -1,0 +1,268 @@
+/* Direzione visiva "console" (§10): barra laterale in Ink, fondo Mist, superfici bianche con bordo sottile */
+:root {
+    --ng-line: #d8dee5;
+    --ng-radius: 10px;
+    --ng-control: 6px;
+}
+
+.v-application {
+    background: rgb(var(--v-theme-mist)) !important;
+}
+
+/* --- barra in alto: l'istanza in cui si lavora --- */
+.ng-top.v-toolbar {
+    background: #fff !important;
+    border-bottom: 1px solid var(--ng-line);
+}
+
+.ng-top-brand {
+    padding: 0 16px;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+
+.ng-top-brand.ng-logo {
+    box-sizing: content-box;
+    height: 34px;
+    max-width: 220px;
+}
+
+.ng-avatar {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: rgb(var(--v-theme-primary));
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+/* --- barra laterale: stretta (icona sopra la parola) o larga (icona accanto) --- */
+.ng-side.v-navigation-drawer {
+    background: #16212b !important;
+    color: #c3ced9;
+    border: 0;
+}
+
+.ng-side ul {
+    list-style: none;
+    display: grid;
+    gap: 2px;
+    padding: 8px;
+}
+
+.ng-side a,
+.ng-toggle {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 9px 4px;
+    border-radius: var(--ng-control);
+    color: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 0.12s, color 0.12s;
+}
+
+.ng-side-wide a,
+.ng-side-wide .ng-toggle {
+    flex-direction: row;
+    gap: 10px;
+    padding: 8px 10px;
+    font-size: 14px;
+}
+
+.ng-side a:hover,
+.ng-toggle:hover {
+    background: #243342;
+}
+
+.ng-side a.router-link-active {
+    background: #2c4054;
+    color: #fff;
+    font-weight: 700;
+}
+
+.ng-side a:focus-visible,
+.ng-toggle:focus-visible {
+    outline-color: #fff !important;
+    outline-offset: -2px;
+}
+
+.ng-group {
+    margin: 4px 8px 0;
+    padding: 10px 2px 0;
+    border-top: 1px solid #34495e;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: center;
+}
+
+.ng-side-wide .ng-group {
+    text-align: left;
+}
+
+/* --- pagina --- */
+.ng-page {
+    max-width: 1240px;
+    padding: 24px 32px;
+}
+
+h1 {
+    font-size: 20px;
+    font-weight: 750;
+    letter-spacing: -0.01em;
+}
+
+.v-btn:not(.v-btn--icon) {
+    border-radius: var(--ng-control);
+}
+
+.v-field {
+    border-radius: var(--ng-control) !important;
+    background: #fff;
+}
+
+.ng-surface {
+    background: #fff;
+    border: 1px solid var(--ng-line);
+    border-radius: var(--ng-radius);
+}
+
+/* --- tabelle --- */
+.ng-surface > .ng-table {
+    border-radius: var(--ng-radius);
+}
+
+.ng-table th {
+    background: #f7f8fa !important;
+    border-bottom: 1px solid var(--ng-line) !important;
+    color: rgb(var(--v-theme-on-surface));
+    font-weight: 700 !important;
+}
+
+.ng-table td,
+.ng-table th {
+    height: 40px !important;
+}
+
+.ng-table tbody tr {
+    transition: background-color 0.12s;
+}
+
+.ng-table tbody tr:hover {
+    background: #f4f6f9;
+}
+
+.ng-table tbody tr:not(:last-child) td {
+    border-bottom: 1px solid var(--ng-line) !important;
+}
+
+.ng-name {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: rgb(var(--v-theme-on-surface));
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.ng-name:hover span {
+    text-decoration: underline;
+}
+
+.ng-name .v-icon {
+    color: rgb(var(--v-theme-primary));
+}
+
+/* da 960 px: una riga per collezione, il testo lungo si tronca (intero nel title) */
+@media (min-width: 960px) {
+    .ng-collections table {
+        table-layout: fixed;
+    }
+
+    .ng-col-name {
+        width: 32%;
+    }
+
+    .ng-col-access {
+        width: 112px;
+    }
+
+    .ng-col-size {
+        width: 96px;
+    }
+
+    .ng-col-date {
+        width: 124px;
+    }
+
+    .ng-name span,
+    .ng-cut {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .ng-name span {
+        min-width: 0;
+    }
+}
+
+.ng-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 2px 0 8px 30px;
+    color: rgb(var(--v-theme-secondary));
+    font-size: 12px;
+}
+
+/* accesso: forma e parola, senza colori di stato */
+.ng-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 8px;
+    border: 1px solid var(--ng-line);
+    border-radius: 99px;
+    color: rgb(var(--v-theme-secondary));
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+/* --- login --- */
+.ng-login .ng-card {
+    border: 0;
+    border-radius: var(--ng-radius);
+    box-shadow: 0 2px 4px rgb(22 33 43 / 6%), 0 18px 48px rgb(22 33 43 / 12%);
+}
+
+/* la sezione grande, a tutta altezza, che sborda a destra */
+@media (min-width: 900px) {
+    .ng-login {
+        padding: 6vh 0 0 4vw;
+    }
+
+    .ng-login .ng-brain {
+        inset: 56px -6vw -8vh 40%;
+        mask-image: radial-gradient(closest-side, #000 75%, transparent 135%);
+    }
+}
+
+@media (max-width: 600px) {
+    .ng-page {
+        padding: 16px 12px;
+    }
+}

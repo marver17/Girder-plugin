@@ -15,6 +15,19 @@ Built into the Girder server image and the plugin web clients
 - NiiVue 0.65 (BSD-2-Clause). https://github.com/niivue/niivue
 - NIFTI-Reader-JS 0.8 (MIT). https://github.com/rii-mango/NIFTI-Reader-JS
 - pako 2.1 (MIT AND Zlib). https://github.com/nodeca/pako
+- girder-homepage 5.0, Kitware, Inc. (Apache-2.0). https://github.com/girder/girder
+
+Built into the new web app (web/)
+- Vue 3, vue-router 4 (MIT). https://github.com/vuejs
+- Vuetify 3 (MIT). https://github.com/vuetifyjs/vuetify
+- Material Design Icons, @mdi/js (Apache-2.0). https://github.com/Templarian/MaterialDesign-JS
+- Atkinson Hyperlegible Next and Mono, Braille Institute of America (SIL Open Font License 1.1).
+- marked (MIT). https://github.com/markedjs/marked
+- DOMPurify (Apache-2.0 OR MPL-2.0). https://github.com/cure53/DOMPurify
+- The login background is traced from the MNI152 2009c asymmetric template (TemplateFlow
+  tpl-MNI152NLin2009cAsym; Fonov et al. 2011, doi:10.1016/j.neuroimage.2010.07.033). Copyright (C) 1993-2004
+  Louis Collins, McConnell Brain Imaging Centre, Montreal Neurological Institute, McGill University
+  (HPND-MNI); see web/src/assets/brain-axial.LICENSE.txt
 
 Tools run by the worker images (the images add the BIDS Hive worker on top of the upstream images;
 they are not part of this repository)

@@ -455,12 +455,12 @@ eseguito su quali sessioni, e che cosa richiede un intervento.
 |---|---|---|---|
 | Ink | `#16212B` | testo, stato "completato" | 16,3 / 14,3 |
 | Slate | `#526170` | testo secondario, "in coda", "annullato" | 6,4 / 5,6 |
-| Mist | `#EDF0F3` | barra in alto, intestazioni, riga selezionata | fondo |
+| Mist | `#EDF0F3` | fondo della pagina | fondo |
 | Cobalt | `#1B5BC2` | azioni, link, focus, "in esecuzione" | 6,3 / 5,5 |
 | Amber | `#8A5300` | in attesa con un motivo, avvisi | 6,3 / 5,5 |
 | Red | `#B0261C` | errori, azioni distruttive | 6,7 / 5,8 |
 
-Fondo delle tabelle bianco; riquadri del viewer neri (`#000000`), come in radiologia. Solo tema chiaro per ora.
+Barra laterale in Ink (testo `#C3CED9`), barra in alto e superfici bianche con bordo `#D8DEE5`. Fondo delle tabelle bianco; riquadri del viewer neri (`#000000`), come in radiologia. Solo tema chiaro per ora.
 
 **Regola del colore:** il colore compare solo dove qualcosa si muove o richiede un intervento. "Completato", che è lo
 stato normale, è Ink: niente verde. Ogni stato ha anche forma e parola, mai solo il colore.
@@ -470,15 +470,26 @@ stato normale, è Ink: niente verde. Ogni stato ha anche forma e parola, mai sol
 - **Atkinson Hyperlegible Next** (variabile, OFL) per tutta l'interfaccia: distingue `0/O` e `1/l/I`, che in etichette
   `sub-`, `ses-` e id contano.
 - **Atkinson Hyperlegible Mono** solo dove il testo è un identificatore di file: nomi BIDS, percorsi, comandi, log.
-- Scala: 13 px (tabelle), 14 px (testo), 16 px (titoli di pannello), 20 px (nome del dataset). Cifre tabellari nelle
+- Scala: 13 px (tabelle e barra laterale stretta), 14 px (testo), 16 px (titoli di pannello), 18 px (nome dell'istanza),
+  20 px (titoli di pagina). Cifre tabellari nelle
   colonne numeriche. Frasi con la sola iniziale maiuscola, niente maiuscoletto.
 
 Entrambi nel bundle tramite `@fontsource-variable`. Icone: tracciati SVG di `@mdi/js`, non il font di icone.
 
 ### Layout
 
-Una barra in alto, poi due colonne: l'albero-tabella e il pannello dei dettagli. Niente menu laterale fisso e niente
-schede a riquadro. Testo allineato a sinistra, numeri a destra, stati centrati sotto il nome del tool. Righe di 30 px.
+Direzione "console", scelta dall'utente il 2026-12-27 fra due varianti, con le correzioni del ricercatore.
+
+- **Barra in alto** a tutta larghezza: nome o logo dell'istanza, ben visibile, e menu utente.
+- **Barra laterale** in Ink: stretta (96 px, icona sopra la parola) o larga (216 px, icona accanto), stato ricordato in
+  `localStorage` (`ng.side`). Le voci di amministrazione stanno nel gruppo "Admin". Sotto i 600 px diventa un menu.
+- **Contenuto** su Mist; tabelle e pannelli bianchi con bordo sottile, senza ombre (l'ombra resta solo sulla card del
+  login). Intestazioni di colonna in Ink 700.
+- **Tabelle:** righe di 40 px; il testo lungo si tronca e resta intero nel `title`. Sotto i 960 px le colonne
+  secondarie diventano una seconda riga sotto il nome.
+- **Moduli:** etichette sempre visibili sopra il campo al login.
+
+Per l'albero BIDS resta l'impianto a due colonne (albero-tabella e pannello dei dettagli):
 
 ```
 +------------------------------------------------------------------------------------------------+
@@ -524,8 +535,8 @@ riassumono quelle sotto (`1/2`). Tutto il resto è sobrio.
 ### Rivisto contro il brief
 
 La prima stesura era il Vuetify predefinito: menu laterale, una scheda per dataset, chip verdi, gialle e rosse, Roboto.
-Andrebbe bene per qualunque gestionale. Cambiato: niente menu laterale né schede, perché tolgono larghezza alle colonne
-dei tool; niente verde, perché con centinaia di sessioni completate il colore non direbbe più nulla; Atkinson al posto di
+Andrebbe bene per qualunque gestionale. Cambiato: niente schede, perché tolgono larghezza alle colonne
+dei tool (il menu laterale, escluso allora, è tornato con la variante "console", stretto); niente verde, perché con centinaia di sessioni completate il colore non direbbe più nulla; Atkinson al posto di
 Roboto per le etichette ambigue; monospazio ristretto ai nomi di file.
 
 Da verificare in tappa 1: quale route dà in blocco lo stato per tool di un dataset (candidata, già esistente:
@@ -587,11 +598,17 @@ La cartella di prova `web/trial/` è stata cancellata.
 
 ## 12. Stato della tappa 0 (2026-12-27)
 
-**Fatto in `web/`:** tema e font della §10 dal bundle, router in hash con le route di oggi (segnaposto con "Open in
-classic UI"), guscio con utente e "Sign out", login con password (OTP se richiesto) e con i provider OAuth, logout,
+**Fatto in `web/`:** tema e font della §10 dal bundle, router in hash con le route di oggi (segnaposto con "Coming
+soon"), guscio con utente e "Sign out", login con password (OTP se richiesto) e con i provider OAuth, logout,
 sessione scaduta che riporta al login, elenco delle collezioni. `npm test` 12 test, lint pulito, `vite build`: JS 310 kB
 (108 kB gzip), CSS 340 kB (43 kB gzip), font 90 kB. 58 pacchetti installati (`--ignore-scripts`), `npm audit
 --omit=dev` 0 vulnerabilita', `node_modules` 159 MB.
+
+**Test nel browser:** `npm run e2e` (Playwright 1.66.1, solo Chromium headless), 9 test verdi in `web/e2e/`: pagina di
+login da anonimo, token dopo OAuth e token in un link, 401 e `user/me` null, elenco delle collezioni, 390 px senza
+scorrimento laterale, nessuna violazione della CSP in Report-Only. Girder e' finto (`page.route`); la build e
+`vite preview` le avvia Playwright, con il proxy su una porta chiusa. Trovato e corretto: a 390 px la pagina scorreva
+di lato (testo per screen reader nell'intestazione della tabella) e un nome senza spazi spingeva fuori le azioni.
 
 **Scelte aggiunte:**
 - la route da riaprire sta in `sessionStorage`, non nell'URL: non finisce nel `state` OAuth ne' in Keycloak;
@@ -600,11 +617,14 @@ sessione scaduta che riporta al login, elenco delle collezioni. `npm test` 12 te
 - la CSP in Report-Only di `vite preview` non ha `frame-ancestors` (in Report-Only e' ignorata con un errore): va
   nell'header vero.
 
+**Personalizzazione (§13):** fatta nell'app; provata con un Girder finto.
+
+**Per i test:** `npm test` usa anche il Chromium di Playwright (sanitizzazione del Markdown, che vuole un DOM vero):
+una volta, `npx playwright install chromium-headless-shell`.
+
 **Manca:**
 - prova con un login vero (password e Keycloak): sullo stack di sviluppo non c'e' nessun provider OAuth;
-- guscio provato solo con un Girder finto; nessuno screenshot (la cattura va in timeout), schermo stretto non provato;
-- test Playwright (il browser non e' scaricato);
-- lint dei `.vue` (`eslint-plugin-vue`, `vue-eslint-parser` in `tools/lint`, da autorizzare);
+- guscio provato solo con un Girder finto, non sullo stack di sviluppo;
 - deploy in `/app/` (§4) e pagina della guida.
 
 **Server:**
@@ -612,3 +632,54 @@ sessione scaduta che riporta al login, elenco delle collezioni. `npm test` 12 te
   dal cookie, risposta `{token, expires}`, `Cache-Control: no-store`). Nessuna route del core restituisce il token
   partendo dal cookie (verificato su `api/v1/token.py` e `user.py`);
 - oauth2: logout anche da Keycloak.
+
+## 13. Personalizzazione dell'istanza (2026-12-27)
+
+Richiesta dell'utente, caso d'uso DIADEMA. Parere del ricercatore (anche da sistemista): pagina piccola, solo admin, con
+anteprima e "Restore default"; dice "in quale istanza sei e con quali regole", non ridisegna l'app. Eccezione al parere
+di §8 "impostazioni di sistema: basta lo script".
+
+Dove stanno i valori, senza codice server nuovo dove possibile:
+- impostazioni core, leggibili da anonimo con `GET system/public_settings`: `core.brand_name` (barra, login, titolo
+  della scheda), `core.contact_email_address` (login, errori 403, job falliti), `core.privacy_notice`, `core.banner_color`
+  (solo striscia o etichetta d'ambiente, mai i colori di stato);
+- plugin ufficiale `girder-homepage` 5.0.27 (installato nell'immagine, `GET homepage` pubblico): `homepage.header`,
+  `homepage.subheader`, `homepage.welcome_text`, `homepage.markdown` (link, protocollo, come citare), `homepage.logo`
+  (file pubblico nella collezione "Homepage Assets");
+- da aggiungere in `bids_hive`, una sola impostazione leggibile da anonimo: banner di manutenzione (testo, attivo, fine
+  facoltativa) e collezione di atterraggio dopo il login (se l'utente non la vede, elenco).
+
+Vincoli:
+- il server non ripulisce `homepage.markdown`: l'app lo mostra solo attraverso un sanitizzatore (da scegliere con
+  l'utente: `marked` + `DOMPurify` o un Markdown ridotto nostro); niente CSS, HTML o JS liberi altrove;
+- non personalizzabili: palette e font, lingua ed etichette, tool visibili (pagina Workers), nomi BIDS, dei tool e dei
+  parametri, nomi degli stati; "NeuroGirder" con le versioni resta in About; il nome dell'istanza non entra in percorsi,
+  metadati dei derivati o API.
+
+**Stato nell'app (2026-12-27).** Fatto in `web/`:
+- nome, logo, striscia di `core.banner_color`, contatto, privacy, testi di homepage e banner di manutenzione, anche da
+  anonimo (`src/branding.js`); ogni fonte può mancare senza bloccare il resto;
+- sanitizzatore scelto: `marked` + `DOMPurify` con lista chiusa di tag (`src/markdown.js`), link solo `https` e
+  `mailto`, niente immagini né HTML attivo;
+- atterraggio dopo il login con password e al rientro da OAuth; una pagina richiesta prima del login ha la precedenza;
+- pagina `/admin/customize` (solo admin) con anteprima, errori del server per campo (una richiesta per chiave
+  cambiata) e "Restore default"; il logo (PNG o JPEG, fino a 200 KB) si carica, si
+  sostituisce e si toglie dalla stessa pagina (`src/api/logo.js`).
+
+Valori predefiniti (decisione dell'utente, 2026-12-27): quando il server risponde con quelli di Girder o di
+girder-homepage (confronto esatto, tabella `UPSTREAM_DEFAULTS` in `web/src/branding.js`) l'app mostra "NeuroGirder" e
+"BIDS neuroimaging platform", nessun testo di benvenuto, e tratta come assenti contatto e privacy di Kitware. In ogni
+pagina e nell'anteprima c'è la dicitura fissa "Powered by Girder · Kitware"; "Restore default" riporta a questi valori.
+
+**Nessun rimando alla UI classica (decisione dell'utente, 2026-12-27).** L'app non la collega più: le pagine non ancora
+portate dicono "Coming soon" sulle stesse rotte hash. Il login ha "Create an account" (se `core.registration_policy` non
+è `closed`) e "Forgot your password?" (entrambi solo con l'accesso a password): per ora aprono pagine segnaposto
+(`/register`, `/reset-password`) che rimandano all'amministratore.
+
+**Pagina di login (richiesta dell'utente, 2026-12-27).** Sfondo Mist con una sezione assiale (`web/src/assets/brain-axial.svg`,
+circa 36 kB): contorni estratti dal template MNI152NLin2009cAsym (TemplateFlow; Fonov et al. 2011,
+doi:10.1016/j.neuroimage.2010.07.033), z = 9 mm, convenzione radiologica, con lo script `web/scripts/brain-from-mni.py`.
+Licenza HPND-MNI: nota di copyright nel commento del file SVG (resta nel bundle), testo completo in
+`brain-axial.LICENSE.txt` e riga in About nel login. Tratto Cobalt al 10% con sfumatura radiale, statica, nascosta
+sotto i 600 px; modulo su card bianca.
+

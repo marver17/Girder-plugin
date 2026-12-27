@@ -23,6 +23,16 @@ The QC review sets are still **alpha**: see [QC review](user/qc.md).
 
 Third-party software and licenses are listed in the `NOTICE` file at the root of the repository.
 
+## Unreleased (guide)
+
+- New admin page: [Customize the instance](admin/customize.md). It covers the name, contact, privacy link and banner
+  color (Server configuration), the front page with the Homepage plugin, and the BIDS Hive banner and landing
+  collection (`diadema.instance`, read with `GET /api/v1/bids_hive/instance`).
+- Customize page (new app, not released): the logo is set there (PNG or JPEG, at most 200 KB). The classic procedure
+  stays as an alternative.
+- Customize guide: the login page of the new app has "Create an account" and "Forgot your password?", which point users
+  to the contact address of the instance. The login background cannot be customized.
+
 ## 1.0.0b2 (alpha 2)
 
 Read [Upgrade from alpha 1](install/upgrade-backup.md#upgrade-from-alpha-1-100b1) before you update.

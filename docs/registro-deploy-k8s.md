@@ -372,3 +372,21 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
   del worker FreeSurfer, aggiornarlo nel file dei segreti dell'overlay, cancellare il Job di bootstrap e applicare,
   primo pod a mano, Test e Approve v5, riattivare `freesurfer-pull`. Restano nel namespace Secret generati da versioni
   precedenti.
+
+### H9. Secret FreeSurfer rigenerato, MRIQC riattivato, manifest v5 (2026-12-27)
+- Approvati in `diadema.tool_manifests` (letti da Mongo, solo tool e versione): `mriqc` v7 (impronta uguale a quella
+  offerta dal worker), `bids-validator` v1, `freesurfer` **v4** (vecchio). `mriqc-group` non approvato: il worker offre
+  la v3 (in H8 era indicata per errore come v7). Senza approvazione il report di gruppo non si lancia.
+- Overlay: `mriqc-pull` riattivato (`paused: "false"`). KEDA pronto, nessun job in coda, nessun pod partito.
+- Secret del worker FreeSurfer: aggiornato dall'utente nella pagina Workers e nel file dei segreti dell'overlay.
+  Nessun job QUEUED o RUNNING; cancellato `girder-bootstrap`, `diff -k`, `apply -k`; `diff -k` vuoto dopo l'apply.
+- L'hash nuovo del Secret riavvia tutto cio' che lo usa, anche MongoDB, RabbitMQ e Keycloak: circa 8 minuti prima di
+  avere tutto pronto, quasi tutti per il pull delle immagini sul nodo su cui sono finiti i pod.
+- Primo pod FreeSurfer a mano (`freesurfer-pull-v5`, cancellato prima il vecchio Job fallito `freesurfer-pull-first`):
+  partito in 40 s, pull di circa 0,4 GB (gli strati della base upstream erano gia' sul nodo; restano 4,9 GB sul disco
+  immagini), nessun 401, claim 200, uscita dopo 120 s. Girder ha il manifest **v5** nell'ultimo contatto del worker.
+- `freesurfer-pull` resta in pausa: la v4 approvata non corrisponde alla v5 offerta.
+- Da fare (utente): Test e Approve di `freesurfer` (v5) e, se serve il report di gruppo, di `mriqc-group` (v3); poi
+  togliere la pausa a `freesurfer-pull` nell'overlay (stessa patch di `mriqc-pull`).
+- Non verificato: un job vero MRIQC o FreeSurfer dopo il riavvio, login Keycloak dal browser, accesso dall'Ingress.
+- FreeSurfer v5: Test e Approve dell'utente; tolta la pausa a `freesurfer-pull` nell'overlay, `kubectl diff -k` con la sola annotazione, `apply -k` senza riavvii degli StatefulSet. `mriqc-group` v3 resta da approvare.

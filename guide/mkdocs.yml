@@ -27,6 +27,7 @@ nav:
   - Admin:
       - Users and access: admin/users-access.md
       - Workers: admin/workers.md
+      - Customize the instance: admin/customize.md
   - User:
       - Upload and validate a dataset: user/upload-validate.md
       - Cohort and sessions: user/cohort.md

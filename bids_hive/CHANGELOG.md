@@ -4,6 +4,11 @@ All notable changes to the **girder-bids-hive** plugin are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- **Added:** setting `diadema.instance` (maintenance banner with optional end date, landing collection), written by the
+  admin with `PUT system/setting` and read by anyone with `GET /bids_hive/instance`.
+
 ## [1.0.0b2] - 2026-12-26 (beta): memory, lost workers, derivative metadata
 
 Also covers `hive-worker` 1.0.0b2. **Rebuild the worker images and Test + Approve the `mriqc` (v7) and

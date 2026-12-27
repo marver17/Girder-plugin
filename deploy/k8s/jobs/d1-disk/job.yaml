@@ -1,0 +1,48 @@
+# Modello (prova del disco): run.sh mette immagine, pull secret e StorageClass.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: d1-disk
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels: {app: d1-disk}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      # stesso nodo di Girder, per avere lo stesso percorso verso il volume
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {matchLabels: {app: girder}}
+      containers:
+        - name: disk
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [python3, -B, /opt/script/d1_disk.py]
+          # stessi limiti del container girder: la page cache conta nel cgroup
+          resources:
+            requests: {cpu: 200m, memory: 384Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: script
+          configMap: {name: d1-disk-script}
+        # effimero: il PVC si cancella col pod (StorageClass con reclaimPolicy Delete)
+        - name: data
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                storageClassName: __STORAGE_CLASS__
+                resources: {requests: {storage: 5Gi}}

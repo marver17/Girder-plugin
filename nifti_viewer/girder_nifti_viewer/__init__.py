@@ -1,6 +1,5 @@
 import datetime
 import gzip
-import io
 import json
 import logging
 import math
@@ -195,15 +194,7 @@ def _parseNiftiFile(file):
         meta["voxel_volume"] = None
 
     # Add image size in bytes (frontend expects 'imageSize')
-    try:
-        # Calculate total image size (dimensions × bytes per voxel)
-        bytes_per_voxel = header.get_data_dtype().itemsize
-        total_voxels = np.prod(dims)
-        image_size_bytes = total_voxels * bytes_per_voxel
-        # Frontend expects [width, height, depth] format
-        meta["imageSize"] = dims  # Same as dimensions for 3D images
-    except Exception:
-        meta["imageSize"] = dims
+    meta["imageSize"] = dims  # Frontend expects [width, height, depth]; same as dimensions for 3D images
 
     return _finite(meta)
 

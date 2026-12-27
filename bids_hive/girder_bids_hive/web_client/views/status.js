@@ -43,12 +43,20 @@ export const STATUS_LABELS = {
     not_implemented: { cls: 'muted', text: 'Not available' },
 };
 
-export function isActive(status) {
-    return ACTIVE_STATUSES.includes(status);
-}
-
 export function isPending(status) {
     return PENDING_STATUSES.includes(status);
+}
+
+/** Riepilogo per tool della pagina del dataset: i job in coda non sono "running". */
+export function summaryText(targets) {
+    const count = (test) => targets.filter((t) => test(t.status)).length;
+    const done = count((s) => s === 'completed');
+    const queued = count((s) => s === 'queued');
+    const running = count((s) => isPending(s) && s !== 'queued');
+    const failed = count((s) => s === 'error');
+    const todo = targets.length - done - queued - running - failed;
+    return [`${done} completed`, `${running} running`, queued && `${queued} queued`, `${todo} to do`,
+        failed && `${failed} failed`].filter(Boolean).join(' · ');
 }
 
 /** HTML di un badge Bootstrap per uno stato, o stringa vuota se sconosciuto. */

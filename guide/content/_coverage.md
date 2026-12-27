@@ -77,6 +77,8 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Viewer: research notice only with a label or derivative | user/viewer.md | Run | 2026-12-25 | seen with `aseg.mgz` added, absent with the T1w alone |
 | Viewer: Labels (FreeSurfer LUT) type, Show legend | user/viewer.md | Run | 2026-12-25 | right column on `aseg.mgz` |
 | Viewer: 3D disabled with two or more panels | user/viewer.md | Run | 2026-12-25 | button greyed in the screenshot; tooltip not read |
+| Viewer: orientation letters in the corner, L shortcut, Orientation labels (L) box, A·R button on the item page | user/viewer.md | Run | 2026-12-26 | on `sub-mni` `ses-01` T1w: letters top-left of each panel (grid RS/PS/RA, Axial RA), box and L hide and show all panels, A·R on the item page toggles; screenshots saved outside the repo, not yet in `img/` |
+| Python client: read-only API key scopes (Read data, Read your own user information, List and read jobs) | python/client.md | Pending | - | scope labels from the request, not yet checked on the API keys page; read-only key not run |
 | Viewer: different subjects, relative cursor warning | user/viewer.md | Read | 2026-12-25 | from `utils/panels.js`; not run (needs a second subject in a panel): To verify |
 | Viewer: oblique base note | user/viewer.md | Read | 2026-12-25 | from `LayerView.js`; not seen on an oblique image (To verify) |
 | Viewer: Side by side and Single view removed | user/viewer.md | Run | 2026-12-25 | toolbar seen with no such buttons; old `items=` link opened the viewer |
@@ -85,6 +87,16 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Validator (`h.validate`) | tools/validator.md | Read | 2026-12-25 | not run |
 | Add a tool | developer/add-a-tool.md | Read | 2026-12-25 | summary of `docs/aggiungere-un-worker.md` |
 | Versions (suite beta 1.0.0b1, Viewer 1.1.0b1, OAuth2 1.0.0) | index.md, changelog.md | Read | 2026-12-25 | from `pyproject.toml` and `oauth2/setup.py` (`nifti_viewer` 1.1.0b1, the others 1.0.0b1, OAuth2 1.0.0) |
+| Alpha 2: versions, NOTICE | index.md, changelog.md | Read | 2026-12-27 | from `pyproject.toml` (installed on the dev stack: BIDS Hive 1.0.0b2, Viewer 1.1.0b2) and `NOTICE` |
+| Alpha 2: upgrade from 1.0.0b1 (removed routes and alias, MRIQC v7, FreeSurfer v5) | install/upgrade-backup.md | Read | 2026-12-27 | changelog and manifests; upgrade not run |
+| Alpha 2: Workers page automatic Test, yellow manifest line, Approve | admin/workers.md | Read | 2026-12-27 | `ConfigView.js`; page columns read on screen, but the installed web bundle predates the automatic test: Pending |
+| Alpha 2: queue reasons, Out of memory, Worker lost, memory peak | user/jobs-errors.md, troubleshooting.md | Read | 2026-12-27 | `pull_jobs.py`, `rest.py`, `hive_worker`; no job run; Queued button and batch reason Pending on screen |
+| Alpha 2: batch panel summary line | user/launch-tool.md, user/jobs-errors.md | Run | 2026-12-27 | read on `synthetic-bids` with no queued job |
+| Alpha 2: derivative metadata and provenance | user/results.md | Read | 2026-12-27 | `rest.py`, `variants.py` |
+| Alpha 2: worker variables, KEDA ScaledJob, digest pins, BUILD_CPU | install/remote-workers.md, install/kubernetes.md | Read | 2026-12-27 | code, manifests, `deploy/k8s/README.md`; not run |
+| Alpha 2: client retries, queued message, CLI messages | python/client.md | Read | 2026-12-27 | `jobs.py`, `cli.py`, `errors.py`; not run |
+| Alpha 2: item page **Labels** button, **Orientation labels (L)** box | user/viewer.md | Run | 2026-12-27 | accessibility tree and page text on `sub-mni`; 3D smoothness Read; no screenshot (capture timed out) |
+| Corrections from guide-replicator; #80-#83 (queue reason, cancel notice, README in download, effective resources) | upgrade-backup, remote-workers, kubernetes, launch-tool, client, workers, jobs-errors, freesurfer, results, changelog | Read | 2026-12-27 | code, manifests, CHANGELOGs; nothing run on the stack; on-screen points as reported by guide-replicator |
 
 Screenshots (2026-12-25, own Chrome tab, 1568x775 captured): `user/launch-tool.md` (`img/user-launch-form.jpg`), `user/viewer.md`
 (`img/user-viewer-three-panels.jpg`), reused in `user/results.md`. Sessionless pass (1440x757): `user-subject-panel.jpg`,

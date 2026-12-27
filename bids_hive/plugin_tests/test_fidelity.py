@@ -130,9 +130,7 @@ def test_409_col_job_id_e_force_annulla_il_precedente(server, owner):
 
 
 def test_rilancio_forzato_su_job_celery_rimasto(server, owner):
-    """F1.f: il job Celery rimasto dall'upgrade si annulla e il suo token non scrive sulla run nuova."""
-    from girder.models.token import Token
-
+    """F1.f: il job Celery rimasto dall'upgrade si annulla e non tocca la run nuova."""
     ses, _ = _make_session(owner, mods=("T1w",))
     old = Job().createJob(title="t", type="diadema_mriqc", user=owner)
     Job().update({"_id": old["_id"]}, {"$set": {"status": 2}})
@@ -142,10 +140,6 @@ def test_rilancio_forzato_su_job_celery_rimasto(server, owner):
 
     assert Job().load(old["_id"], force=True)["status"] == 5
     assert Job().load(old["_id"], force=True)["diademaSupersededBy"] == second
-    token = Token().createToken(user=owner, days=1, scope=["core.data.read", "core.data.write", f"jobs.job_{old['_id']}"])
-    r = server.request(path=f"/bids_hive/session/{ses['_id']}/processing/mriqc", method="PUT", token=token,
-                       body=json.dumps({"status": "error"}), type="application/json")
-    assert r.status == "403 Forbidden"
     assert Folder().load(ses["_id"], force=True)["diadema"]["mriqc"]["status"] == "queued"
 
 

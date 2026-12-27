@@ -16,7 +16,7 @@ class WorkerContact(Model):
     def validate(self, doc):
         return doc
 
-    def record(self, worker, version, tools, manifests):
+    def record(self, worker, version, tools, manifests, memory_gib=None):
         # manifest come stringa JSON: le loro chiavi non devono sottostare alle regole di Mongo.
         # `key`: un secret rigenerato (o un nome riusato) non eredita il contatto precedente.
         self.collection.replace_one({"_id": worker["name"]}, {
@@ -24,6 +24,7 @@ class WorkerContact(Model):
             "at": datetime.datetime.now(datetime.timezone.utc),
             "version": version,
             "tools": tools,
+            "memory_gib": memory_gib,
             "manifests": json.dumps(manifests),
         }, upsert=True)
 

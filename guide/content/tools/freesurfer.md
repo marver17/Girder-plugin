@@ -17,6 +17,9 @@ Source: `hive-worker/hive_worker/manifests/freesurfer.yaml`.
 | `flags` | (list) | empty | Advanced flags, for example `-qcache` |
 | `timeout` | (manifest) | 36000 s | A full `-all` run takes hours |
 
+**Memory:** the manifest (v5) asks for 30 GiB (the peak of `recon-all` 8.1 is about 26 GiB). A worker with a lower limit
+gets no FreeSurfer job.
+
 **Input files:** three roles, each with its flag in recon-all:
 
 - `t1w` (`-i`): the server picks **one** T1w by itself. To use more than one (up to 10), pass their ids: `t1w=[id1, id2]`.
@@ -26,7 +29,8 @@ Source: `hive-worker/hive_worker/manifests/freesurfer.yaml`.
 
 !!! warning "FLAIR is not automatic"
     A run without `flair=` is a T1w (and T2w, if present) reconstruction. It does not use the FLAIR of the session.
-    Check the **Files** list in the launch form before you run.
+    The web form offers one **T1w** and one **T2w** file under **Files to process**. It has no FLAIR selector: to use a
+    FLAIR, or more than one T1w, launch from Python (`flair=<id>`, `t1w=[id1, id2]`).
 
 **Output:** `derivatives/freesurfer-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/freesurfer-<fingerprint>/` without a variant), with the subject folders. A subject without sessions has a `sub-XX/` folder with no `ses-` level. The client downloads them as a SUBJECTS_DIR. See [Variants](../user/variants.md).
 

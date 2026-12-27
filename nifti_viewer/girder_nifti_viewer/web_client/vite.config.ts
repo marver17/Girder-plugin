@@ -76,6 +76,8 @@ export default defineConfig({
         'underscore',
       ],
       output: {
+        // obbligo della FreeSurfer Software License (Parte B) per la LUT modificata nel bundle
+        banner: '/*! Contains a modified FreeSurferColorLUT from FreeSurfer (MGH), FreeSurfer Software License Part B: see FreeSurferColorLUT.LICENSE.txt */',
         globals: (id: string) => {
           if (id.startsWith('@girder/core/')) {
             const path = id.replace('@girder/core/', '');

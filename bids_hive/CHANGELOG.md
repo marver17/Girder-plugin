@@ -4,7 +4,57 @@ All notable changes to the **girder-bids-hive** plugin are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0b2] - 2026-12-26 (beta): memory, lost workers, derivative metadata
+
+Also covers `hive-worker` 1.0.0b2. **Rebuild the worker images and Test + Approve the `mriqc` (v7) and
+`freesurfer` (v5) manifests again.**
+- **Fixed:** the session panel shows why a job is still queued, under the "Queued..." button (#80).
+- **Fixed:** the progress notice ("MRIQC running") closes when a job is cancelled or fails, without reloading the page
+  (#81).
+- **Fixed:** the provenance file records in `effective` the `nprocs`, `mem_gb` and thread values that the worker derived
+  from its container limits. Needs `hive-worker` with the same fix (#83).
+- **Fixed:** a tool killed for lack of memory ends the job in `ERROR` ("Out of memory: limit X GiB, peak Y GiB") with
+  no new attempt. If the whole worker is killed, the restarted container reports "Out of memory (worker killed, probably for lack of memory)"
+  (the KEDA `ScaledJob`s now use `restartPolicy: OnFailure`).
+- **Fixed:** an expired lease says "Worker lost, attempt N of 3"; the session shows the cause instead of "Error while
+  running the job." when it is known.
+- A worker declares its memory limit (or `WORKER_MEMORY_GB`); jobs whose manifest asks for more
+  (`resources.memory_gb`, now 12 GiB for MRIQC and 30 GiB for FreeSurfer) are not given to it and are not counted for
+  KEDA; the job says it is waiting. Workers that declare nothing behave as before. For the KEDA queue a declaration
+  older than one hour no longer filters, so that a raised limit is noticed.
+- Each job log and provenance file records the container memory peak.
+- **Fixed:** tool version `unknown` on a busy node (longer timeout, one retry, `WORKER_TOOL_VERSION` of the image);
+  `unknown` in `dataset_description.json` is replaced when the real version arrives.
+- Derivative datasets get a `README` and `GeneratedBy.Container` (`WORKER_IMAGE`, without the registry host). No `Authors`: who launched
+  what stays inside Girder (job owner, item creator) and is not exported with the dataset.
+- **Fixed:** MRIQC without an approved manifest is limited to the CPUs and memory of the worker container.
+- **Security:** the tools can no longer read the worker's environment or memory; the secret can be given as a file
+  (`WORKER_SECRET_FILE`, used by the KEDA `ScaledJob`s), read and deleted before any tool runs.
+- **Fixed:** job log lines are no longer lost when a log update fails for a network or server error (#68).
+- **Deployment:** `imagePullPolicy: IfNotPresent` in the KEDA components; burstable MRIQC (12Gi/16Gi) and FreeSurfer
+  (24Gi/45Gi); `deploy/remote-worker/compose.pull.yml` default memory 12g.
+
+### Changed (Workers page)
+- The Workers page tests saved, enabled workers on load and highlights a manifest that differs from the approved one;
+  a queued job says when it waits for a manifest approval.
+
+### Security
+- **Fixed:** the creator of a job who lost READ on its folder no longer sees subject, session or folder name in the job
+  title (`GET job`, `GET job/:id`).
+- **Fixed:** a variant name differing only in case is reported only to users who can write that variant (403 otherwise).
+
+### Removed
+- **Breaking:** the routes left for jobs run with Celery, which no public release ever used: `PUT /:itemId/processing/:toolId`,
+  `PUT session/:folderId/processing/:toolId`, `POST job/:jobId/force_cancelled` and `POST cleanup_stuck_jobs`. Job
+  state is written only by the server.
+- **Breaking:** the `/diadema_pipeline` alias of `/bids_hive`: workers built before the rename must be rebuilt.
+
+### Read-only API keys
+- **Fixed:** `GET bids_hive/tools` and `GET bids_hive/widget_settings` accept a token limited to
+  `core.data.read` (with `core.user_info.read`): with these two scopes an API key reads the plugin (tools, history,
+  results, batch status, cohort, QC) and cannot launch, cancel or administer. Job logs and re-attaching a job by id
+  (`girder-bids job <id>`, `Run.log()`) go through Girder's own `GET job/:id`, which also needs the core scope
+  `jobs.rest.list_job` ("List and read jobs").
 
 ### BIDS datasets without sessions (groundwork)
 - **Breaking:** folders named `sub_...` or `ses_...` are no longer recognised as subjects and sessions: only the
@@ -64,8 +114,15 @@ project adheres to [Semantic Versioning](https://semver.org/).
   - QC review no longer finds old results written under `<collection>/derivatives`: move them into the dataset.
   - A dataset imported directly into a collection (`sub-*` right below it) must be moved into a dataset folder with
     `dataset_description.json`.
+- **Fixed:** a queued job whose tool no enabled worker offers says so in its progress ("No enabled worker offers
+  'mriqc': ask an admin (Workers page)"); the message goes away when a worker is enabled again (#70).
+- **Fixed:** the dataset page counts queued jobs apart from running ones, and the session button reads "Queued…"
+  until the job starts (#71).
+- **Fixed:** the derivative `README` no longer mentions the container when `dataset_description.json` has none
+  (README files already written are not rewritten).
 
-### Version 1.0.0b1 (beta)
+## [1.0.0b1] - 2026-12-25 (beta)
+
 - **Changed:** the plugin moves to beta (`1.0.0b1`, Development Status 4 - Beta): launch, workers, manifests, batch,
   variants, cohort and logs. The QC review sets stay **alpha**: marked "QC (alpha)" in the menu and "Alpha" on the
   QC page; they may still change without notice.

@@ -15,6 +15,7 @@ def unknown_limits(monkeypatch):
     """Test indipendenti dalla macchina: limiti del contenitore ignoti salvo dove un test li imposta."""
     monkeypatch.setattr(limits, "cpus", lambda root=None: None)
     monkeypatch.setattr(limits, "memory_gb", lambda root=None: None)
+    monkeypatch.setattr(limits, "CGROUP", "/nonexistent")  # memoria, picco e oom_kill del cgroup
 
 API = "http://girder.test/api/v1"
 SESSION, JOB_TOKEN = "tok-session", "tok-job"

@@ -243,34 +243,6 @@ def test_settings_unknown_key(server, fsAssetstore, admin_user):
     assert resp.status == "400 Bad Request"
 
 
-# ── Test REST endpoint cleanup_stuck_jobs ─────────────────────────────────────
-
-
-def test_cleanup_requires_admin(server, fsAssetstore, user):
-    """POST /cleanup_stuck_jobs non-admin deve restituire 403."""
-    resp = server.request(
-        path="/bids_hive/cleanup_stuck_jobs",
-        method="POST",
-        user=user,
-    )
-    assert resp.status == "403 Forbidden"
-
-
-def test_cleanup_dry_run(server, fsAssetstore, admin_user):
-    """POST /cleanup_stuck_jobs?dryRun=true deve restituire la lista senza modificare."""
-    resp = server.request(
-        path="/bids_hive/cleanup_stuck_jobs",
-        method="POST",
-        user=admin_user,
-        params={"dryRun": True},
-    )
-    assert resp.status == "200 OK"
-    body = resp.json
-    assert body["dry_run"] is True
-    assert "jobs_found" in body
-    assert "limit" in body
-
-
 # ── Helper: crea un item scrivibile per un utente ─────────────────────────────
 
 
@@ -332,24 +304,6 @@ def test_session_run_no_access_is_403(server, fsAssetstore, admin_user, user):
     assert not (Folder().load(folder["_id"], force=True).get("diadema") or {}).get("mriqc")
 
 
-# ── Test ownership force_cancelled ────────────────────────────────────────────
-
-
-def test_force_cancelled_requires_ownership(server, fsAssetstore, admin_user, user):
-    """Un utente non può forzare a CANCELLED il job di un altro utente → 403."""
-    from girder_jobs.models.job import Job
-
-    job = Job().createJob(
-        title="owned-by-admin", type="diadema_mriqc", user=admin_user, public=False
-    )
-    resp = server.request(
-        path=f"/bids_hive/job/{job['_id']}/force_cancelled",
-        method="POST",
-        user=user,
-    )
-    assert resp.status == "403 Forbidden"
-
-
 # ── Helper: sessione BIDS sintetica con un file reale ─────────────────────────
 
 
@@ -397,60 +351,6 @@ def test_widget_settings_normal_user_only_widget_keys(server, fsAssetstore, user
 def test_full_settings_still_admin_only(server, fsAssetstore, user):
     resp = server.request(path="/bids_hive/settings", method="GET", user=user)
     assert resp.status == "403 Forbidden"
-
-
-# ── PUT /:id/processing/:toolId: permessi ─────────────────────────────────────
-# Tool freesurfer: per MRIQC la rotta risponde sempre 403 (stato scritto dal server, test_pull_switch).
-
-
-def _put_processing(server, item, user=None):
-    import json
-
-    return server.request(
-        path=f"/bids_hive/{item['_id']}/processing/freesurfer",
-        method="PUT",
-        user=user,
-        type="application/json",
-        body=json.dumps({"status": "running"}),
-    )
-
-
-def test_processing_anonymous_401(server, fsAssetstore, admin_user):
-    assert _put_processing(server, _leftover_item(admin_user)).status == "401 Unauthorized"
-
-
-def test_processing_read_only_403_unchanged(server, fsAssetstore, admin_user, user):
-    from girder.constants import AccessType
-    from girder.models.folder import Folder
-    from girder.models.item import Item
-
-    item = _leftover_item(admin_user)
-    # gli item ereditano l'ACL dalla folder
-    Folder().setUserAccess(Folder().load(item["folderId"], force=True), user, AccessType.READ, save=True)
-    resp = _put_processing(server, item, user)
-    assert resp.status == "403 Forbidden"
-    assert not Item().load(item["_id"], force=True).get("diadema")
-
-
-def test_processing_owner_write_200(server, fsAssetstore, admin_user):
-    from girder.models.item import Item
-
-    item = _leftover_item(admin_user)
-    resp = _put_processing(server, item, admin_user)
-    assert resp.status == "200 OK"
-    assert Item().load(item["_id"], force=True)["diadema"]["freesurfer"]["status"] == "running"
-
-
-def _leftover_item(owner):
-    """PUT processing scrive solo su una sessione con un job Celery rimasto dall'upgrade."""
-    from girder.models.folder import Folder
-    from girder.models.item import Item
-
-    ses = Folder().createFolder(owner, "ses-01", parentType="user", creator=owner, reuseExisting=True)
-    job = Job().createJob(title="t", type="diadema_freesurfer", user=owner, handler="celery_handler")
-    Folder().update({"_id": ses["_id"]}, {"$set": {"diadema.freesurfer": {
-        "status": "running", "job_id": str(job["_id"])}}})
-    return Item().createItem("sub-001_T1w.nii.gz", owner, ses)
 
 
 # ── Override file id: devono stare nel sottoalbero della sessione ─────────────

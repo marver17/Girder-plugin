@@ -140,7 +140,7 @@ def download_pipeline(gc, root_id, root_type, tool, dest, sub=None, ses=None, wr
         prefix = "_".join(wanted)
         mine = re.compile(re.escape(prefix) + (r"(?!_ses-)" if subject_unit else "") + r"[_.]")
         files_of(pipeline["_id"], dest,
-                 lambda n: n in ("dataset_description.json", ".bidsignore") or bool(mine.match(n)))
+                 lambda n: n in ("dataset_description.json", "README", ".bidsignore") or bool(mine.match(n)))
         logs = _child(gc, pipeline["_id"], "folder", "logs")
         if logs:
             # config-<data>_<uuid>.toml (MRIQC 26) non dice di che sessione e': si scaricano tutti

@@ -49,3 +49,46 @@ def memory_gb(root=CGROUP):
         ram = None
     known = [v for v in (limit, ram) if v]
     return round(min(known) * MEMORY_SHARE / 1024 ** 3, 1) if known else None
+
+
+def _gib(value):
+    return round(value / 1024 ** 3, 1)
+
+
+def memory_limit():
+    """Limite di memoria del cgroup v2 in byte; None se assente o "max"."""
+    raw = _read(f"{CGROUP}/memory.max")
+    return int(raw) if raw and raw.isdigit() else None
+
+
+def memory_peak():
+    """Massimo di memoria usato dal contenitore (byte, page cache compresa); None senza cgroup v2 o kernel < 5.19."""
+    raw = _read(f"{CGROUP}/memory.peak")
+    return int(raw) if raw and raw.isdigit() else None
+
+
+def oom_kills():
+    """Processi del cgroup uccisi per memoria (`oom_kill` di memory.events); 0 se il file manca."""
+    for line in (_read(f"{CGROUP}/memory.events") or "").splitlines():
+        key, _, value = line.partition(" ")
+        if key == "oom_kill" and value.isdigit():
+            return int(value)
+    return 0
+
+
+def describe_memory(limit=None, peak=None):
+    """(picco, limite) come testo in GiB; "unknown" dove il dato manca."""
+    return tuple(f"{_gib(v)} GiB" if v else "unknown" for v in (peak, limit))
+
+
+def declared_memory_gib():
+    """Memoria che il worker dichiara a Girder: il limite del cgroup, altrimenti `WORKER_MEMORY_GB`; None se
+    non si sa (Girder allora non filtra i job). Il limite grezzo, non il 90% di `memory_gb`."""
+    limit = memory_limit()
+    if limit:
+        return _gib(limit)
+    try:
+        value = float(os.environ.get("WORKER_MEMORY_GB") or 0)
+    except ValueError:
+        return None
+    return value if 0 < value < float("inf") else None

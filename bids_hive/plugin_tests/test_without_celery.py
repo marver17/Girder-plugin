@@ -74,17 +74,19 @@ def test_generic_worker_plugin_keeps_only_girder_queue_settings(server, monkeypa
     assert worker_entry.load_worker_plugin(app).task_imports() == []
 
 
-def test_put_processing_on_a_closed_celery_job_is_403(server, fsAssetstore, admin):
-    """Un job Celery chiuso non ha piu' un worker: nessuno ne riscrive risultati e versione."""
+@pytest.mark.parametrize("method,path", [
+    ("PUT", "/bids_hive/session/{ses}/processing/mriqc"), ("PUT", "/bids_hive/{ses}/processing/mriqc"),
+    ("POST", "/bids_hive/job/{ses}/force_cancelled"), ("POST", "/bids_hive/cleanup_stuck_jobs"),
+])
+def test_removed_routes_are_gone(server, fsAssetstore, admin, method, path):
+    """Le route dei job Celery non esistono piu', nemmeno per un admin."""
     ses, _ = _session(admin)
-    job = Job().createJob(title="t", type="diadema_freesurfer", user=admin, handler=None)
-    Job().update({"_id": job["_id"]}, {"$set": {"status": JobStatus.SUCCESS}})
-    Folder().update({"_id": ses["_id"]}, {"$set": {
-        "diadema.freesurfer": {"status": "completed", "job_id": str(job["_id"])}}})
+    resp = server.request(path=path.format(ses=ses["_id"]), method=method, user=admin, exception=True)
+    assert resp.status == "400 Bad Request", resp.json
+    assert "diadema" not in Folder().load(ses["_id"], force=True)
 
-    resp = server.request(path=f"/bids_hive/session/{ses['_id']}/processing/freesurfer", method="PUT",
-                          user=admin, type="application/json",
-                          body='{"status": "completed", "results": {"freesurfer_version": "x"}}')
 
-    assert resp.status == "403 Forbidden", resp.json
-    assert "diademaToolVersion" not in Job().load(job["_id"], force=True)
+def test_old_name_alias_is_gone(server, admin):
+    resp = server.request(path="/diadema_pipeline/tools", user=admin, isJson=False, exception=True)
+    assert not resp.output_status.startswith(b"200"), resp.output_status
+    assert server.request(path="/bids_hive/tools", user=admin).status == "200 OK"

@@ -1,14 +1,14 @@
 """
 Test F1.c1 (passo 1): stato DIADEMA di una sessione guidato dagli eventi del job pull,
-annullamento, reset, cleanup, race del claim e rotte label.
+annullamento, reset, race del claim e rotte label.
 Descrivono il comportamento CORRETTO (design F1.c, sezioni 3 e 6): sul codice attuale falliscono.
 
 Il dispatch (`runSessionTool` -> job `diadema_pull`) non esiste ancora: qui il job pull viene
 creato a mano con `Job().createJob` + `scheduleJob` e legato alla sessione scrivendo a mano
 `diadema.mriqc.status` / `job_id` sul folder (e `queued` sugli item), come farebbe il dispatch.
 
-Numeri = sezione 7 del design: 9-14 (sync dagli eventi), 21-27 (cancel, reset, force_cancelled,
-cleanup, race del claim, rotte label).
+Numeri = sezione 7 del design: 9-14 (sync dagli eventi), 21-27 (cancel, reset,
+race del claim, rotte label).
 
 Solo dati sintetici.
 """
@@ -27,7 +27,6 @@ from girder import events
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.token import Token
-from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 # fixture (incluse le autouse) e helper del contratto pull
@@ -335,7 +334,8 @@ def test_reset_active_pull_job_cancels_it_properly(server, owner, worker, sessio
     """23: reset di un job pull attivo -> CANCELED con timestamps validi, item liberi."""
     folder, items = session
     job = _pull_job(owner, folder)
-    body = _claim(server, _key_token(worker)).json if claimed else None
+    if claimed:
+        _claim(server, _key_token(worker))
 
     resp = server.request(
         path=f"/bids_hive/session/{folder['_id']}/reset/{TOOL}",
@@ -349,113 +349,6 @@ def test_reset_active_pull_job_cancels_it_properly(server, owner, worker, sessio
     assert _statuses_in_timestamps(job)[-1] == CANCELED  # transizione vera, non $set forzato
     assert _sess(folder)["status"] == "cancelled"
     assert _item_status(items[0]) is None
-
-
-# ── 24: force_cancelled ──────────────────────────────────────────────────────
-
-
-def _force(server, user, job):
-    return server.request(
-        path=f"/bids_hive/job/{job['_id']}/force_cancelled",
-        method="POST",
-        user=user,
-        exception=True,
-    )
-
-
-def test_force_cancelled_rejects_pull_job(server, owner, worker, session):
-    """24a: force_cancelled su un job diadema_pull -> 400, nessuna modifica."""
-    folder, _ = session
-    job = _pull_job(owner, folder)
-    _claim(server, _key_token(worker))
-
-    assert _force(server, owner, job).status == "400 Bad Request"
-    assert _reload(job)["status"] == RUNNING
-
-
-def test_force_cancelled_rejects_other_job_type(server, owner):
-    """24b: force_cancelled su un job di un altro tipo -> 400, nessuna modifica."""
-    job = Job().createJob(title="t", type="altro_tipo", user=owner, handler="worker_handler")
-    Job().updateJob(job, status=QUEUED)
-
-    assert _force(server, owner, job).status == "400 Bad Request"
-    assert _reload(job)["status"] == QUEUED
-
-
-def test_force_cancelled_celery_diadema_job_in_824(server, owner):
-    """24c: un job Celery DIADEMA in 824 si forza ancora a CANCELED (200)."""
-    job = Job().createJob(title="t", type="diadema_mriqc", user=owner, handler="worker_handler")
-    Job().update({"_id": job["_id"]}, {"$set": {"status": 824}})
-
-    resp = _force(server, owner, job)
-    assert resp.status == "200 OK"
-    assert _reload(job)["status"] == CANCELED
-
-
-# ── 25: cleanupStuckJobs ─────────────────────────────────────────────────────
-
-
-def _cleanup(server, admin_user, dry_run):
-    return server.request(
-        path="/bids_hive/cleanup_stuck_jobs",
-        method="POST",
-        user=admin_user,
-        params={"dryRun": "true" if dry_run else "false"},
-        exception=True,
-    )
-
-
-def _celery_stuck_job(owner):
-    job = Job().createJob(title="t", type="diadema_mriqc", user=owner, handler="worker_handler")
-    Job().updateJob(job, status=QUEUED)
-    Job().updateJob(Job().load(job["_id"], force=True), status=RUNNING)
-    return job
-
-
-def test_cleanup_leaves_pull_jobs_to_the_reaper(server, owner, worker, admin_user, session):
-    """25: pull con lease valida intatto; lease scaduta rimessa in coda (non ERROR); Celery fermi -> ERROR."""
-    folder, _ = session
-    valid = _pull_job(owner, folder)
-    _claim(server, _key_token(worker))  # valid RUNNING con lease valida
-    expired = Job().createJob(
-        title="t", type="diadema_mriqc", user=owner, handler="diadema_pull",
-        otherFields={"diademaCaps": ["lst"]},
-    )
-    Job().scheduleJob(Job().load(expired["_id"], force=True))
-    _claim(server, _key_token(worker), caps=("lst",))
-    _expire_lease(expired)
-    celery = _celery_stuck_job(owner)
-
-    resp = _cleanup(server, admin_user, dry_run=False)
-    assert resp.status == "200 OK"
-
-    assert _reload(valid)["status"] == RUNNING
-    assert _reload(expired)["status"] == QUEUED
-    assert _reload(celery)["status"] == ERROR
-    assert str(valid["_id"]) not in [j["id"] for j in resp.json["jobs"]]
-
-
-def test_cleanup_queued_pull_job_untouched(server, owner, admin_user, session):
-    """25b: un pull job QUEUED non e' "bloccato": cleanup non lo porta a ERROR."""
-    folder, _ = session
-    job = _pull_job(owner, folder)
-    _cleanup(server, admin_user, dry_run=False)
-    assert _reload(job)["status"] == QUEUED
-
-
-def test_cleanup_dry_run_touches_nothing(server, owner, worker, admin_user, session):
-    """25c: dryRun non modifica nulla, nemmeno via reaper."""
-    folder, _ = session
-    job = _pull_job(owner, folder)
-    _claim(server, _key_token(worker))
-    _expire_lease(job)
-    celery = _celery_stuck_job(owner)
-
-    resp = _cleanup(server, admin_user, dry_run=True)
-    assert resp.status == "200 OK"
-    assert _reload(job)["status"] == RUNNING
-    assert _reload(celery)["status"] == RUNNING
-    assert resp.json["jobs_found"] == 1  # solo il job Celery
 
 
 # ── 26: race del claim ───────────────────────────────────────────────────────

@@ -13,7 +13,6 @@ pytestmark = pytest.mark.plugin("bids_hive")
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
-from girder.models.user import User
 from girder_jobs.models.job import Job
 
 TOOL = "mriqc"  # non vuole un manifest approvato
@@ -70,30 +69,12 @@ def _session(ses, tool=TOOL):
     return _tool(Folder().load(ses["_id"], force=True), tool)
 
 
-def _put(server, user, path, data):
-    return server.request(path=path, method="PUT", user=user,
-                          type="application/json", body=json.dumps(data))
+def _write_session(ses, data):
+    """Stato scritto sulla sessione e propagato agli item, come fa il server per i job."""
+    from girder_bids_hive.rest import _propagate_session_status_to_items
 
-
-def _leftover(ses):
-    """PUT processing scrive solo per un job Celery rimasto dall'upgrade: lo si registra sulla sessione."""
-    if not _session(ses).get("job_id"):
-        job = Job().createJob(title="t", type="diadema", user=User().load(ses["creatorId"], force=True))
-        Folder().update({"_id": ses["_id"]}, {"$set": {f"diadema.{TOOL}.job_id": str(job["_id"])}})
-
-
-def _put_item(server, user, item, data, tool=TOOL):
-    anat = Folder().load(item["folderId"], force=True)
-    ses = Folder().load(anat["parentId"], force=True)
-    if ses:
-        _leftover(ses)
-    return _put(server, user, f"/bids_hive/{item['_id']}/processing/{tool}", data)
-
-
-def _put_session(server, user, ses, data):
-    _leftover(ses)
-    return _put(server, user,
-                f"/bids_hive/session/{ses['_id']}/processing/{TOOL}", data)
+    Folder().update({"_id": ses["_id"]}, {"$set": {f"diadema.{TOOL}.{k}": v for k, v in data.items()}})
+    _propagate_session_status_to_items(ses["_id"], TOOL, data)
 
 
 def _post(server, user, ses, action, tool=TOOL, params=None, **kw):
@@ -107,7 +88,7 @@ def _post(server, user, ses, action, tool=TOOL, params=None, **kw):
 @pytest.mark.parametrize("status", ["queued", "running", "uploading", "cancelling"])
 def test_session_active_status_fans_out_to_items(server, fsAssetstore, admin_user, status):
     ses, items = _make_session(admin_user)
-    assert _put_session(server, admin_user, ses, {"status": status}).status == "200 OK"
+    _write_session(ses, {"status": status})
     assert [_item(i).get("status") for i in items] == [status] * 3
 
 
@@ -117,7 +98,7 @@ def test_session_error_or_cancelled_reaches_active_items_only(
     ses, (active, done, untouched) = _make_session(admin_user)
     _set_item(active, "running")
     _set_item(done, "completed", results={"cnr": 1.5})
-    assert _put_session(server, admin_user, ses, {"status": status}).status == "200 OK"
+    _write_session(ses, {"status": status})
     assert _item(active)["status"] == status
     assert _item(done) == {"status": "completed", "results": {"cnr": 1.5}}
     assert "status" not in _item(untouched)
@@ -128,66 +109,11 @@ def test_session_completed_clears_active_items_status_keeps_other_fields(
     ses, (active, done, _) = _make_session(admin_user)
     _set_item(active, "uploading", job_id="j1")
     _set_item(done, "completed", results={"cnr": 1.5})
-    assert _put_session(server, admin_user, ses, {"status": "completed"}).status == "200 OK"
+    _write_session(ses, {"status": "completed"})
     assert _session(ses)["status"] == "completed"
     assert "status" not in _item(active)
     assert _item(active)["job_id"] == "j1"
     assert _item(done) == {"status": "completed", "results": {"cnr": 1.5}}
-
-
-# ── B. item -> sessione: mai regressione ─────────────────────────────────────
-
-
-@pytest.mark.parametrize("terminal", ["completed", "error", "cancelled"])
-def test_item_update_does_not_regress_terminal_session(
-        server, fsAssetstore, admin_user, terminal):
-    """Scenario FreeSurfer: sessione completa, T1w scrive 'completed' mentre
-    gli altri item sono ancora 'uploading'."""
-    ses, (t1, t2, flair) = _make_session(admin_user)
-    _set_item(t2, "uploading")
-    _set_item(flair, "uploading")
-    _set_session(ses, terminal)
-    assert _put_item(server, admin_user, t1, {"status": "completed"}).status == "200 OK"
-    assert _item(t1)["status"] == "completed"
-    assert _session(ses)["status"] == terminal
-
-
-def test_item_update_after_completed_session_does_not_block_next_run(
-        server, fsAssetstore, admin_user):
-    ses, (t1, t2, _) = _make_session(admin_user)
-    _set_item(t2, "uploading")
-    _set_session(ses, "completed")
-    _put_item(server, admin_user, t1, {"status": "completed"})
-    resp = _post(server, admin_user, ses, "run", params={"replace": "true"})  # completata senza variante
-    assert resp.status == "200 OK", resp.json
-
-
-def test_item_update_aggregates_while_session_active(server, fsAssetstore, admin_user):
-    ses, (t1, t2, flair) = _make_session(admin_user)
-    _set_session(ses, "running")
-    _set_item(t2, "running")
-    _set_item(flair, "completed")
-    _put_item(server, admin_user, t1, {"status": "completed"})
-    assert _session(ses)["status"] == "running"  # t2 ancora attivo
-
-
-def test_item_error_while_session_active_marks_session_error(
-        server, fsAssetstore, admin_user):
-    ses, (t1, t2, _) = _make_session(admin_user)
-    _set_session(ses, "running")
-    _set_item(t2, "running")
-    _put_item(server, admin_user, t1, {"status": "error"})
-    assert _session(ses)["status"] == "error"
-
-
-def test_item_all_completed_while_session_active_completes_session(
-        server, fsAssetstore, admin_user):
-    ses, items = _make_session(admin_user)
-    _set_session(ses, "running")
-    for i in items[1:]:
-        _set_item(i, "completed")
-    _put_item(server, admin_user, items[0], {"status": "completed"})
-    assert _session(ses)["status"] == "completed"
 
 
 # ── C. reset e cancel a livello sessione ─────────────────────────────────────
@@ -242,7 +168,7 @@ def test_item_without_nifti_field_but_nii_gz_name_gets_fan_out(
 
     ses, items = _make_session(admin_user, nifti=False)
     assert _ids(_list_session_nifti_items(ses)) == _ids(items)
-    _put_session(server, admin_user, ses, {"status": "running"})
+    _write_session(ses, {"status": "running"})
     assert [_item(i).get("status") for i in items] == ["running"] * 3
 
 
@@ -272,11 +198,11 @@ def test_moved_item_belongs_to_new_session(server, fsAssetstore, admin_user):
     new_anat = Folder().findOne({"parentId": new["_id"], "name": "anat"})
     Item().move(moved, new_anat)
 
-    _put_session(server, admin_user, old, {"status": "running"})
+    _write_session(old, {"status": "running"})
     assert _item(stay)["status"] == "running"
     assert "status" not in _item(moved)
 
-    _put_session(server, admin_user, new, {"status": "queued"})
+    _write_session(new, {"status": "queued"})
     assert _item(moved)["status"] == "queued"
 
 
@@ -331,28 +257,8 @@ def test_session_fan_out_does_not_touch_copies(server, fsAssetstore, admin_user,
     ses, items = _make_session(admin_user)
     item_copy, folder_copy = _make_copies(admin_user, user, ses, items)
     before = _copies_diadema(item_copy, folder_copy)
-    _put_session(server, admin_user, ses, {"status": "running"})
+    _write_session(ses, {"status": "running"})
     assert _copies_diadema(item_copy, folder_copy) == before
-
-
-def test_copy_error_does_not_drive_original_session_to_error(
-        server, fsAssetstore, admin_user, user):
-    ses, items = _make_session(admin_user)
-    _set_session(ses, "running")
-    for i in items:
-        _set_item(i, "running")
-    item_copy, folder_copy = _make_copies(admin_user, user, ses, items)
-    copy_in_folder = next(iter(_list_copy_items(folder_copy)))
-
-    # una copia non ha il job Celery sulla sessione: il PUT e' rifiutato, e la propagazione da sola
-    # non risale comunque alla sessione originale
-    from girder_bids_hive.rest import _propagate_item_status_to_session
-
-    for copy in (item_copy, copy_in_folder):
-        assert _put(server, user, f"/bids_hive/{copy['_id']}/processing/{TOOL}", {"status": "error"}).status == "403 Forbidden"
-        _propagate_item_status_to_session(copy, TOOL, {"status": "error"})
-    assert _session(ses)["status"] == "running"
-    assert [_item(i)["status"] for i in items] == ["running"] * 3
 
 
 def _list_copy_items(folder_copy):
@@ -363,7 +269,7 @@ def _list_copy_items(folder_copy):
 # ── Dispatch: gli item della sessione diventano 'queued' ─────────────────────
 
 
-def test_forced_run_requeues_completed_items_and_item_completed_keeps_session_open(
+def test_forced_run_requeues_completed_items(
         server, fsAssetstore, admin_user):
     ses, items = _make_session(admin_user)
     for i in items:
@@ -374,10 +280,6 @@ def test_forced_run_requeues_completed_items_and_item_completed_keeps_session_op
     assert resp.status == "200 OK", resp.json
     assert [_item(i)["status"] for i in items] == ["queued"] * 3
 
-    # sulla run nuova (job pull) lo stato lo scrive solo il server
-    assert _put_item(server, admin_user, items[0], {"status": "completed"}).status == "403 Forbidden"
-    assert _session(ses)["status"] == "queued"
-    assert _item(items[1])["status"] == "queued"
 
 
 # ── Cancel su sessione gia' in 'cancelling' ──────────────────────────────────

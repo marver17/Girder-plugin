@@ -17,7 +17,7 @@ Hive → Configure Plugin**, in the section **Workers**. Container setup is in [
 | Tools (comma separated) | Tools the worker offers, for example `mriqc` |
 | Enabled | Ticked: the worker takes jobs |
 | Secret | Generated on save. Copy it into the worker's `WORKER_SECRET`. **Regenerate** issues a new one |
-| Actions | **Test** (push) or **Last contact** (pull), and **Remove** |
+| (no header) | The actions: **Test** (push) or **Last contact** (pull), and **Remove** |
 
 ## Add a worker
 
@@ -31,22 +31,25 @@ Until you save, **Test** is disabled and its tooltip says *Save first*. Save the
 
 ## Test and Approve
 
-1. Click **Test** on the worker row (push). For a pull worker, check the *Last contact* time instead.
-2. Read the result under the row:
+The page tests workers by itself, when it opens and after **Save configuration**: every saved push worker that is
+**Enabled**, and every saved pull worker (which shows its last contact).
 
-    | Result | Meaning | What to do |
+1. Open the Workers page and wait for the result under each row. To test again, click **Test** (push) or
+   **Last contact** (pull).
+2. Read the result:
+
+    | Result under the row | Meaning | What to do |
     |---|---|---|
-    | `idle, tools: <tool>` and the manifest is approved | The worker answers and its manifest is approved | Nothing |
+    | `idle, tools: <tool>`, then one line `<tool>: manifest v<N> approved` for each manifest the worker reports | The worker answers and its manifests are approved | Nothing |
+    | `last contact <date>, version <version>, tools: <tool>` | A pull worker called Girder at that time | Check that the time is recent |
+    | Yellow line `<tool>: manifest v<N> changed since the approved v<M>: <tool> jobs are not sent to this worker until it is approved` | The worker offers a manifest that differs from the approved one | Read **details**, then click **Approve** |
+    | Yellow line `<tool>: manifest v<N> not approved (...)` | Never approved. MRIQC runs its built-in task; the other tools cannot be launched | Read **details**, then click **Approve** |
     | `Unreachable (ConnectionError)` | Girder cannot reach the URL | Start the container, check the URL and the Docker network |
-    | A manifest marked as new or changed | The manifest is not approved yet | Approve it |
 
-3. Approve each manifest you want to use. Approve again after any change to the manifest, including a new image.
+3. Click **Approve** on each yellow line you accept. **details** shows the command and the digest of the manifest.
+4. Approve again after any change to a manifest, including a new image.
 
-You should now see each tool with its approved manifest and version.
-
-!!! warning "To verify"
-    The texts of the results and the Approve control were read from the web client. The Workers page was not captured on
-    screen for this pass. Check the labels on your stack.
+You should now see `manifest v<N> approved` for each tool.
 
 ## Revoke a worker
 

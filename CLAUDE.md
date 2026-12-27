@@ -10,8 +10,8 @@ Four Girder 5 plugins (`oauth2/`, `nifti_viewer/`, `bids_hive/`, `bids_import/`)
 client `girder-bids-client/`, the deployment stacks under `deploy/`, and the user and install guide
 `guide/` (MkDocs Material). `trame-app/` is suspended and outside the alpha: do not touch it.
 
-Versions (2026-12-25): `bids_hive`, `bids_import`, `hive-worker` and `girder-bids` are `1.0.0b1` (beta),
-`nifti_viewer` is `1.1.0b1`, `oauth2` stays `1.0.0`. The QC review sets inside `bids_hive` are **alpha**
+Versions (2026-12-26, alfa-2): `bids_hive`, `hive-worker` and `girder-bids` are `1.0.0b2` (beta), `bids_import`
+is `1.0.0b1`, `nifti_viewer` is `1.1.0b2`, `oauth2` stays `1.0.0`. The QC review sets inside `bids_hive` are **alpha**
 ("QC (alpha)" in the menu). Bump `pyproject.toml`, `web_client/package.json` and the CHANGELOG together.
 
 **Every user- or admin-visible change also updates `guide/`** (text and screenshots), through the
@@ -40,6 +40,10 @@ docker compose --profile lstai up -d lstai-hive-worker   # optional tool workers
 bash build-frontend.sh                  # all plugins with a web_client
 bash build-frontend.sh bids_hive        # just one
 cd <plugin>/<package>/web_client && node --test test/*.test.js   # JS unit tests
+
+# Lint (tools in tools/lint/: ESLint for the web clients, Ruff for Python)
+bash lint-frontend.sh                   # also run by build-frontend.sh when installed
+bash lint-python.sh <files>             # settings imports are side-effect imports: keep their `# noqa: F401`
 
 # Worker and client tests (host, their own venv)
 cd hive-worker && .venv/bin/python -m pytest tests/ -q
@@ -135,9 +139,8 @@ Sources: [Girder plugin development docs](https://girder.readthedocs.io/en/lates
   set `DIADEMA_DISPATCHER=0` on any other process (the plugin tests do). Plain `http` worker URLs
   are accepted only for internal hosts (Docker service name, `*.svc`, private IP). No parallel queue model, no forced Mongo status writes: transitions go through
   `Job().updateJob`/`cancelJob` and `jobs.status.validTransitions`.
-  **Compute tools never use Celery (F1.f, 2026-12-24).** Do not add a tool as a Celery task. The only
-  Celery jobs left are those created before the upgrade: Cancel closes them, and a closed one can no longer
-  write `PUT processing`.
+  **Compute tools never use Celery (F1.f, 2026-12-24).** Do not add a tool as a Celery task. The Celery-era routes
+  (`PUT processing`, forced cancel, stuck-job cleanup) were removed in alfa-2.
 
 ## Names: BIDS Hive (formerly `diadema_pipeline`)
 
@@ -146,8 +149,8 @@ worker is `hive-worker/` (`hive_worker`); DIADEMA is one configuration of it (to
 on 2026-12-23, visible layer only. **Deliberately kept with the old name, do not "fix":** the job types
 (`diadema_mriqc`, `diadema_freesurfer`, …), the worker entry point `bids_hive_tasks`, the `diadema` field on items
 and folders, the `diadema.*` settings, the `diadema_pull` job handler, the `DIADEMA_*` env vars and the Docker
-service names (they appear in registered worker URLs). `/diadema_pipeline` is still mounted as an alias of
-`/bids_hive` for workers already deployed.
+service names (they appear in registered worker URLs). The `/diadema_pipeline` alias was removed in alfa-2: workers
+built before the rename must be rebuilt.
 
 ## BIDS Hive (DIADEMA tools): how a job actually flows
 
@@ -155,11 +158,9 @@ service names (they appear in registered worker URLs). `/diadema_pipeline` is st
 (`ses-*`), or a subject (`sub-*`) with datatype folders and no sessions (`bids.is_unit`). A mixed subject is not a
 unit: its sessions run, its direct data folders are reported by the batch and not processed. The route is
 `/session/:folderId/run/:toolId` for both (it fans out over the NIfTI items of the unit); there are no item-level
-run/cancel/reset routes. Workers still write per-item status via
-`PUT /:id/processing/:toolId`. Status is mirrored between item and session by
-`_propagate_item_status_to_session` / `_propagate_session_status_to_items` in
-[rest.py](bids_hive/girder_bids_hive/rest.py); a change to one path usually needs the
-mirror in the other.
+run/cancel/reset routes. Status is written only by the server on the session and copied to its items by
+`_propagate_session_status_to_items` in [rest.py](bids_hive/girder_bids_hive/rest.py); workers never write
+status directly (they report through `PUT /job/:id` and the results routes).
 
 A third surface, **batch** (`/batch/run/:toolId`, `/batch/:batchId/status|cancel`), is a pure
 fan-out over session runs: one request dispatches N independent session runs (N Girder Jobs). There is no batch task on the worker side. The `DiademaBatch` document
@@ -171,8 +172,8 @@ logic into a batch-specific copy. Batches are capped at `_MAX_BATCH_TARGETS` per
 KEDA creates one pod per queued job.
 
 State lives on the Girder document under the `diadema` field (per-tool sub-documents). It is written in
-`rest.py` (session claim/release/cancel, `postResults`, the `PUT processing` routes, reset, the job-update
-handlers `sync_diadema_from_job` / `update_folder_from_job` and the two propagation functions), in
+`rest.py` (session claim/release/cancel, `postResults`, reset, the job-update
+handlers `sync_diadema_from_job` / `update_folder_from_job` and `_propagate_session_status_to_items`), in
 [targets.py](bids_hive/girder_bids_hive/targets.py) for dataset-level targets, and cleared on copy in
 `copy_events.py`. Before changing its shape, `grep -rn 'diadema.{tool' bids_hive/girder_bids_hive` and update
 every writer.
@@ -194,9 +195,8 @@ job-scoped token.
 3. **Server**: nothing to add for a session tool with an approved manifest — `_tool_config` gives it the
    job type `bids_hive.<tool>`, and the session route and batch go through the shared helpers.
    `_TOOL_CONFIG` in `rest.py` keeps the historical tools (job types `diadema_*`); the cohort (`cohort.py`
-   `_TOOLS`) and `cleanupStuckJobs` still read only `_TOOL_CONFIG`, so a new tool is not in the cohort yet. If status writes
-   change, update `_propagate_item_status_to_session` and `_propagate_session_status_to_items` in *both*
-   directions, and keep the writers listed above.
+   `_TOOLS`) still reads only `_TOOL_CONFIG`, so a new tool is not in the cohort yet. If status writes
+   change, update `_propagate_session_status_to_items` and keep the writers listed above.
 4. **Register** the worker's URL and tools in the admin page (Workers), then **Test** and **Approve** the
    manifest: any manifest change needs Test + Approve again.
 5. **Tests**: `hive-worker/tests/` for the tool and a `plugin_tests/` module for the server side.
@@ -242,4 +242,4 @@ relevant section above in full before editing, and prefer the smallest possible 
 | `bids_hive/girder_bids_hive/pull_jobs.py`, worker routes in `rest.py` | Dispatcher, lease, reaper and job tokens: a mistake loses jobs or lets a worker write outside its job. |
 | `deploy/full/` (nginx TLS, `init-certs`) | Certificate/trust chain wiring, easy to break silently. |
 | `.env`, `freesurfer_license.txt`, internal CA files | Git-ignored, per-environment secrets — never commit, never hardcode a value from one environment as a "default". |
-| `rest.py` status-propagation functions | Item-level and session-level status are mirrored manually; a fix applied to only one side reintroduces drift. |
+| `rest.py` status propagation (`_propagate_session_status_to_items`) | Session status is copied to the items by hand; a writer that skips it leaves items and session out of step. |

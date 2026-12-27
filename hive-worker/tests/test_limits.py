@@ -91,6 +91,15 @@ def test_malformed_cgroup_files_are_ignored(tmp_path):
 def test_changed_value_is_logged(monkeypatch):
     monkeypatch.setattr(runner.limits, "cpus", lambda: 4)
     lines = []
-    ctx = type("Ctx", (), {"log": lambda self, text: lines.append(text)})()
+    ctx = type("Ctx", (), {"log": lambda self, text: lines.append(text), "resources": {}})()
     runner._flag_args({"params": {"nprocs": NPROCS}}, {"nprocs": 64}, ctx)
     assert lines == ["nprocs: 64 -> 4 (worker container limit)\n"]
+
+
+def test_valori_effettivi_annotati_per_la_provenienza(monkeypatch):
+    monkeypatch.setattr(runner.limits, "cpus", lambda: 16)
+    monkeypatch.setattr(runner.limits, "memory_gb", lambda: 27.0)
+    ctx = type("Ctx", (), {"log": lambda self, text: None, "resources": {}})()
+    mem = {"type": "float", "min": 1, "max": 1024, "flag": "--mem-gb", "optional": True, "limit": "memory_gb"}
+    runner._flag_args({"params": {"nprocs": NPROCS, "mem_gb": mem}}, {}, ctx)
+    assert ctx.resources == {"nprocs": 16, "mem_gb": 27}

@@ -19,7 +19,7 @@ import View from '@girder/core/views/View';
 import events from '@girder/core/events';
 import { restRequest } from '@girder/core/rest';
 
-import { renderParamForm, collectParamValues, diffFromDefaults, applyParamValues } from './paramForm';
+import { renderParamForm, collectParamValues, applyParamValues } from './paramForm';
 import { launchParams, confirmText, variantFormValues } from './manifest';
 import { badgeHtml, isPending } from './status';
 import { batchWarningsHtml, esc, filesLabel } from './html';

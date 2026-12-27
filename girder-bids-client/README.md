@@ -34,6 +34,10 @@ v.results()["valid"]
 h.gc                                           # il GirderClient sottostante, per tutto il resto
 ```
 
+Le attese (`wait`) e `status()` ritentano da sole sugli errori transitori di Girder (5xx, connessione, timeout):
+attese crescenti fino a 60 s, per 15 minuti (`wait(..., retry_for=SECONDI)`, `0` per non ritentare). I 4xx escono
+subito; il lancio, l'annullamento e il download non vengono ritentati. Il job intanto continua sul server.
+
 ## Riga di comando
 
 `pip install` mette anche il comando `girder-bids`, sopra la stessa API Python.

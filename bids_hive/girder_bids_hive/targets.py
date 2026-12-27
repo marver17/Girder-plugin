@@ -35,6 +35,7 @@ from .rest import _ACTIVE_STATUSES as _ACTIVE
 from .rest import (
     _DERIVATIVE_NAME_RE,
     _derivatives_root,
+    _drop_registry_host,
     _RUN_CONFIG_RE,
     _body_size,
     _can_write_derivatives,
@@ -361,6 +362,7 @@ class TargetResults(Resource):
             raise RestException("The body must be {results: {...}}", 400)
         if _has_unsafe_keys(results):
             raise RestException("Disallowed keys in the results", 400)
+        _drop_registry_host(results)
         if len(json.dumps(results)) > MAX_SUMMARY_BYTES:
             raise RestException("Summary too large: send the full report as a file", 413)
         owner = _owner_with_write(job, folder)
@@ -387,7 +389,7 @@ class TargetResults(Resource):
         try:
             _, root, root_type = _derivatives_root(job, folder)
             _write_provenance(_pipeline_folder(root, root_type, derivative or tool, owner), owner, job,
-                              results.get(f"{tool}_version"))
+                              results.get(f"{tool}_version"), results)
         except Exception as e:  # la provenienza resta sugli item
             logger.warning("[bids_hive] provenance file not written (job=%s): %s", job["_id"], type(e).__name__)
         return {"completed": True}

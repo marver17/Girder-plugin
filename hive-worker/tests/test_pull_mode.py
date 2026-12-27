@@ -161,7 +161,7 @@ def test_pull_mode_refuses_plain_http_to_public_hosts(monkeypatch, url, ok):
     calls = []
     monkeypatch.setattr(hive_worker, "poll", lambda *a, **k: calls.append(k) or 0)
     monkeypatch.setattr(hive_worker.signal, "signal", lambda *a: None)
-    monkeypatch.setattr(hive_worker, "_purge_job_dirs", lambda: None)  # non toccare la /tmp vera
+    monkeypatch.setattr(hive_worker, "_purge_job_dirs", lambda url: False)  # non toccare la /tmp vera
     monkeypatch.setenv("WORKER_MODE", "pull")
     monkeypatch.setenv("GIRDER_API_URL", url)
     monkeypatch.setenv("WORKER_SECRET", SECRET)

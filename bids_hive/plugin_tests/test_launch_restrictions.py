@@ -8,13 +8,10 @@ import json
 import pytest
 
 pytestmark = pytest.mark.plugin("bids_hive")
-from girder.constants import AccessType, TokenScope
+from girder.constants import AccessType
 from girder.models.folder import Folder
-from girder.models.item import Item
 from girder.models.setting import Setting
-from girder.models.token import Token
 from girder.models.user import User
-from girder_jobs.models.job import Job
 
 from .test_basic import _make_session
 from .test_batch import _make_dataset, _pull_jobs, _run_batch  # noqa: F401
@@ -133,51 +130,6 @@ def test_restricted_user_cannot_cancel_batch(server, fsAssetstore, admin, other)
                           method="POST", user=other)
     assert resp.status == "403 Forbidden"
     assert {Folder().load(s["_id"], force=True)["diadema"]["mriqc"]["status"] for s in sessions} == {"queued"}
-
-
-# ── PUT processing: chi non può lanciare non riscrive lo stato; il token del job sì ────────
-
-
-def _processing_paths(ses):
-    item = Item().findOne({"name": "sub-001_ses-01_T1w.nii.gz"})
-    return [f"/bids_hive/session/{ses['_id']}/processing/mriqc",
-            f"/bids_hive/{item['_id']}/processing/mriqc"]
-
-
-def _leftover_job(ses, user):
-    """Job Celery rimasto dall'upgrade, registrato sulla sessione: il solo che scrive con PUT processing."""
-    job = Job().createJob(title="t", type="diadema_mriqc", user=user)
-    Folder().update({"_id": ses["_id"]}, {"$set": {"diadema.mriqc": {"status": "queued", "job_id": str(job["_id"])}}})
-    return str(job["_id"])
-
-
-def _put(server, path, user=None, token=None, status="cancelled"):
-    return server.request(path=path, method="PUT", user=user, token=token,
-                          type="application/json", body=json.dumps({"status": status}))
-
-
-@pytest.mark.parametrize("which", [0, 1], ids=["sessione", "item"])
-def test_restricted_user_cannot_write_processing(server, fsAssetstore, admin, shared_session, other, which):
-    _leftover_job(shared_session, admin)
-    Setting().set(LAUNCH, [str(admin["_id"])])
-    path = _processing_paths(shared_session)[which]
-    assert _put(server, path, user=other).status == "403 Forbidden"
-    assert Folder().load(shared_session["_id"], force=True)["diadema"]["mriqc"]["status"] == "queued"
-
-
-@pytest.mark.parametrize("which", [0, 1], ids=["sessione", "item"])
-def test_job_token_writes_processing_even_if_owner_delisted(server, fsAssetstore, admin, shared_session,
-                                                            other, which):
-    """Il proprietario esce dalla lista a job avviato: il suo worker deve poter chiudere il job."""
-    job_id = _leftover_job(shared_session, other)
-    Setting().set(LAUNCH, [str(admin["_id"])])
-    tok = Token().createToken(user=other, days=1,
-                              scope=[TokenScope.DATA_READ, TokenScope.DATA_WRITE, f"jobs.job_{job_id}"])
-    path = _processing_paths(shared_session)[which]
-    assert _put(server, path, token=str(tok["_id"]), status="running").status == "200 OK"
-    # un token dello stesso utente senza lo scope del job non basta
-    plain = Token().createToken(user=other, days=1, scope=[TokenScope.DATA_READ, TokenScope.DATA_WRITE])
-    assert _put(server, path, token=str(plain["_id"])).status == "403 Forbidden"
 
 
 def test_deleted_user_dropped_from_launch_users(server, fsAssetstore, admin, other):

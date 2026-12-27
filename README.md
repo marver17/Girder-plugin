@@ -8,20 +8,20 @@ management and analysis of scientific data. DIADEMA is one configuration of this
 
 | Plugin | Directory | Version | Description |
 |--------|-----------|---------|-------------|
-| 🧠 **NIfTI Viewer** | `nifti_viewer/` | **1.1.0b1** | Interactive 2D viewer for NIfTI files with BIDS-aware browsing, automatic metadata extraction and advanced metadata search. |
+| 🧠 **NIfTI Viewer** | `nifti_viewer/` | **1.1.0b2** | Interactive 2D viewer for NIfTI files with BIDS-aware browsing, automatic metadata extraction and advanced metadata search. |
 | 🔐 **OAuth2** | `oauth2/` | **1.0.0** | OAuth2 authentication supporting multiple identity providers (Google, GitHub, Microsoft, Keycloak, Globus, CILogon, LinkedIn, Box, Bitbucket). |
-| ⚙️ **BIDS Hive** | `bids_hive/` | **1.0.0b1** | Orchestrates the neuroimaging processing pipeline (MRIQC, FreeSurfer, LST-AI) on workers registered by URL, with REST endpoints and a launch/monitoring UI. The QC review sets are alpha. |
+| ⚙️ **BIDS Hive** | `bids_hive/` | **1.0.0b2** | Orchestrates the neuroimaging processing pipeline (MRIQC, FreeSurfer, LST-AI) on workers registered by URL, with REST endpoints and a launch/monitoring UI. The QC review sets are alpha. |
 | 📥 **BIDS Import** | `bids_import/` | **1.0.0b1** | Upload of BIDS datasets through a staging folder, with validation before promotion. |
 
 Each plugin follows [Semantic Versioning](https://semver.org/); see the
 `CHANGELOG.md` inside each plugin directory.
 
-The Python client `girder-bids-client/` (`girder-bids` **1.0.0b1**) scripts uploads and launches.
+The Python client `girder-bids-client/` (`girder-bids` **1.0.0b2**) scripts uploads and launches.
 `trame-app/` is suspended and not part of the stacks.
 
 ## Processing workers
 
-BIDS Hive runs each tool on a `hive_worker` container (`hive-worker/`, **1.0.0b1**) registered by URL in the admin page:
+BIDS Hive runs each tool on a `hive_worker` container (`hive-worker/`, **1.0.0b2**) registered by URL in the admin page:
 jobs are delivered over HTTP(S) (push), or claimed by the worker (pull), without a message broker: no tool runs
 on Celery. Each tool is described by a manifest
 (`hive-worker/hive_worker/manifests/`) that an administrator approves. See
@@ -49,7 +49,8 @@ Celery and RabbitMQ serve only Girder's own queues (`celery`, `local`), on the G
 
 The root `docker-compose.yml` brings up Girder, MongoDB, Redis, RabbitMQ, the generic
 Girder worker and the MRIQC and validator workers for local development (FreeSurfer and LST-AI are in the
-`freesurfer` and `lstai` compose profiles):
+`freesurfer` and `lstai` compose profiles). This stack is for **development only** (default credentials,
+port 8080 open on the network); to install a server use `deploy/`:
 
 ```bash
 cp .env.example .env        # adjust credentials
@@ -102,4 +103,4 @@ filesystem assetstore and core settings on first start.
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Apache License 2.0 — see [LICENSE](LICENSE). Third-party components and their licenses: [NOTICE](NOTICE).

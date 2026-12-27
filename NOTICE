@@ -1,0 +1,28 @@
+BIDS Hive
+Copyright the BIDS Hive authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository builds on the software below. Each component keeps its own license and copyright.
+
+Code included or derived in this repository
+- oauth2/ comes from the OAuth plugin of Girder, Kitware, Inc. (Apache-2.0).
+  https://github.com/girder/girder
+- nifti_viewer bundles a modified FreeSurferColorLUT from FreeSurfer (The General Hospital Corporation),
+  FreeSurfer Software License Part B; see
+  nifti_viewer/girder_nifti_viewer/web_client/public/FreeSurferColorLUT.LICENSE.txt
+
+Built into the Girder server image and the plugin web clients
+- Girder, Kitware, Inc. (Apache-2.0). https://github.com/girder/girder
+- NiiVue 0.65 (BSD-2-Clause). https://github.com/niivue/niivue
+- NIFTI-Reader-JS 0.8 (MIT). https://github.com/rii-mango/NIFTI-Reader-JS
+- pako 2.1 (MIT AND Zlib). https://github.com/nodeca/pako
+
+Tools run by the worker images (the images add the BIDS Hive worker on top of the upstream images;
+they are not part of this repository)
+- MRIQC, Copyright The NiPreps Developers (Apache-2.0); it includes SynthStrip under the FreeSurfer
+  Software License Agreement. https://github.com/nipreps/mriqc
+- FreeSurfer, The General Hospital Corporation (FreeSurfer Software License Agreement v1.0). A license
+  file is required to run it and is not distributed here.
+  https://surfer.nmr.mgh.harvard.edu/fswiki/FreeSurferSoftwareLicense
+- LST-AI, Copyright Julian McGinnis and the LST-AI team (MIT). https://github.com/CompImg/LST-AI
+- HD-BET, used by LST-AI (Apache-2.0). https://github.com/MIC-DKFZ/HD-BET
+- bids-validator (MIT). https://github.com/bids-standard/bids-validator

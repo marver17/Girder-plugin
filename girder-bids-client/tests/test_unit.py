@@ -200,7 +200,7 @@ def test_hasattr_survives_network_errors(gc):
 def tree(gc, evil=None):
     gc.folder("der", "derivatives", "ds")
     gc.folder("pipe", "mriqc", "der")
-    for name in ("dataset_description.json", ".bidsignore", "sub-01_ses-01_T1w.html",
+    for name in ("dataset_description.json", ".bidsignore", "README", "sub-01_ses-01_T1w.html",
                  "sub-01_ses-011_T1w.html", "sub-02_ses-01_T1w.html"):
         gc.item("pipe", name)
     gc.folder("ds1", "sub-01", "pipe")
@@ -215,7 +215,7 @@ def test_download_layout(h, gc, tmp_path):
     gc.routes[RESULTS] = state("completed")
     paths = run.download(tmp_path)
     assert sorted(str(p.relative_to(tmp_path)) for p in paths) == [
-        ".bidsignore", "dataset_description.json", "sub-01/ses-01/anat/sub-01_ses-01_T1w.json",
+        ".bidsignore", "README", "dataset_description.json", "sub-01/ses-01/anat/sub-01_ses-01_T1w.json",
         "sub-01/ses-01/anat/sub-01_ses-01_T1w.txt", "sub-01_ses-01_T1w.html"]
 
 

@@ -26,6 +26,7 @@ from pathlib import Path
 import yaml
 
 from hive_worker import TASKS, check_version, clean_env, freesurfer_stats, limits, lstai_results
+from hive_worker import run_version as tool_version
 from hive_worker.mriqc import (
     _fetch,
     download_metadata,
@@ -162,6 +163,8 @@ def _flag_args(manifest, sent, ctx=None):
             ctx.log(f"{name}: {sent.get(name, spec.get('default'))} -> {value} (worker container limit)\n")
         if value is None:  # optional assente
             continue
+        if ctx and spec.get("limit"):
+            ctx.resources[name] = value
         if spec["type"] == "flags":
             if not isinstance(value, list) or not all(v in spec["allowed"] for v in value):
                 raise ValueError(f"invalid parameter {name}")
@@ -251,14 +254,6 @@ def install(manifests=None):
     for tool, m in (MANIFESTS if manifests is None else manifests).items():
         if m.get("runner") == "generic":
             TASKS[tool] = functools.partial(run_manifest, manifest=m, fallback=TASKS.get(tool))
-
-
-def tool_version(cmd, timeout=10):
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=clean_env())
-        return (r.stdout.strip() or r.stderr.strip()) if r.returncode == 0 else "unknown"
-    except Exception:
-        return "unknown"
 
 
 def _download_nifti(ctx, file_id, nii):

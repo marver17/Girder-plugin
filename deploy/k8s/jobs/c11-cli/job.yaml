@@ -1,0 +1,87 @@
+# C11: MRIQC da riga di comando, stessa immagine (per digest), comando e risorse della piattaforma (config B).
+# Indici 0-9: CLI-1 dei soggetti 1-10; 10-19: CLI-2. I valori __X__ li mette run.sh. L'etichetta app=client-run
+# riusa la NetworkPolicy del client (uscita solo verso l'Ingress di Girder). La chiave API e' solo nell'initContainer.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: c11-cli
+  namespace: neurogirder
+spec:
+  completionMode: Indexed
+  completions: 20
+  parallelism: 20
+  backoffLimit: 0
+  activeDeadlineSeconds: 21600
+  template:
+    metadata:
+      labels: {app: client-run, c11: cli}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      hostAliases: __HOST_ALIASES__
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubernetes.io/hostname, operator: In, values: [__NODES__]}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway,
+           labelSelector: {matchLabels: {c11: cli}}}
+      initContainers:
+        - name: ca-bundle
+          image: __GIRDER__
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+        - name: download
+          image: __GIRDER__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [sh, -c, "SUBJECT=$((JOB_COMPLETION_INDEX % 10 + 1)) exec python3 -B /opt/script/c11_girder.py"]
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
+            - {name: PYTHONPATH, value: /opt/lib}
+            - {name: HOME, value: /tmp}
+            - name: GIRDER_API_KEY
+              valueFrom: {secretKeyRef: {name: openneuro-uploader, key: api-key}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 512Mi}}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: girder-bids, mountPath: /opt/lib/girder_bids}
+            - {name: bundle, mountPath: /bundle}
+            - {name: data, mountPath: /data}
+            - {name: tmp-download, mountPath: /tmp}
+      containers:
+        - name: mriqc
+          image: __MRIQC__
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [python, -B, /opt/script/c11_run.py]
+          resources:
+            requests: {cpu: "2", memory: 12Gi, ephemeral-storage: 5Gi}
+            limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 15Gi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: data, mountPath: /data, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: cache, mountPath: /home/mriqc/.cache/mriqc}
+      volumes:
+        - name: script
+          configMap: {name: c11-cli}
+        - name: girder-bids
+          configMap: {name: client-run-girder-bids}
+        - name: ca
+          configMap: {name: __CA__}
+        - {name: bundle, emptyDir: {}}
+        - {name: data, emptyDir: {sizeLimit: 1Gi}}
+        - {name: tmp-download, emptyDir: {sizeLimit: 1Gi}}
+        - {name: tmp, emptyDir: {sizeLimit: 15Gi}}
+        - {name: cache, emptyDir: {sizeLimit: 1Gi}}

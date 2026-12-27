@@ -306,7 +306,7 @@ def test_provenance_on_items_file_and_description(toy, server, owner, mri_sessio
     _, first = _complete(server, owner, ses, variant="mine", threads=4)
     item = _derivative_item("mine")
     prov = item["diademaProvenance"]
-    assert prov["jobId"] == first and prov["userId"] == str(owner["_id"]) and prov["worker"] == "w1"
+    assert prov["jobId"] == first and "userId" not in prov and prov["worker"] == "w1"
     assert prov["tool"] == TOOL and prov["toolVersion"] == "1.0.0" and prov["variant"] == "mine"
     assert prov["requested"] == {"threads": "4"} and prov["effective"]["params"]["threads"] == 4
     assert {"fileId": str(files["T1w"][1]["_id"]), "sha512": "ab" * 64} in prov["sources"]
@@ -341,3 +341,21 @@ def test_cohort_exports_the_variant_column(server, owner):
     Folder().update({"_id": ses["_id"]}, {"$set": {"diadema.mriqc.variant": "abc"}}, multi=False)
     resp = server.request(path="/bids_hive/cohort", user=owner)
     assert {row["variant_mriqc"] for row in _ok(resp)["rows"]} == {"abc"}
+
+
+def test_case_clash_does_not_reveal_the_name_without_write(toy, server, owner, outsider, mri_session):
+    """#56b: chi ha sola READ e indovina una variante a meno delle maiuscole non ne riceve il nome."""
+    ses, _ = mri_session
+    _complete(server, owner, ses, variant="Mine")
+    root = Folder().findOne({"name": "BIDSDataset"})
+    for folder in [root, *_subfolders(root)]:
+        Folder().setUserAccess(folder, outsider, level=AccessType.READ, save=True)
+    resp = _run(server, outsider, ses, tool=TOOL, variant="mine", dryRun=True)
+    assert resp.status == "403 Forbidden", resp.json
+    assert "Mine" not in resp.json["message"]
+
+
+def _subfolders(folder):
+    for child in Folder().find({"parentId": folder["_id"], "parentCollection": "folder"}):
+        yield child
+        yield from _subfolders(child)

@@ -1,0 +1,86 @@
+# Prove B1/B2: scarica le derivatives di MRIQC in un emptyDir e le passa a bids-validator. I valori __X__ li mette
+# run.sh. L'etichetta app=client-run riusa la NetworkPolicy del client (uscita solo verso l'Ingress di Girder).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: b1-validate
+  namespace: neurogirder
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 7200
+  template:
+    metadata:
+      labels: {app: client-run}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      hostAliases: __HOST_ALIASES__
+      # mai sul nodo di MongoDB: il download riempie il disco del nodo (rischio di eviction)
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: mongodb}}}
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: ca-bundle
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+        - name: download
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [python3, -B, /opt/script/download.py]
+          env:
+            - {name: VARIANTS, value: "__VARIANTS__"}
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
+            - {name: PYTHONPATH, value: /opt/lib}
+            - {name: HOME, value: /tmp}
+            - name: GIRDER_API_KEY
+              valueFrom: {secretKeyRef: {name: openneuro-uploader, key: api-key}}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi, ephemeral-storage: 12Gi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: girder-bids, mountPath: /opt/lib/girder_bids}
+            - {name: bundle, mountPath: /bundle}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: validate
+          image: __VALIDATOR__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [python3, -B, /opt/script/validate.py]
+          env:
+            - {name: HOME, value: /tmp}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: data, mountPath: /data}  # scrivibile: il secondo passaggio sposta .bidsignore
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: script
+          configMap: {name: b1-validate}
+        - name: girder-bids
+          configMap: {name: client-run-girder-bids}
+        - name: ca
+          configMap: {name: __CA__}
+        - name: bundle
+          emptyDir: {}
+        - name: data
+          emptyDir: {sizeLimit: 16Gi}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}

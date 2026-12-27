@@ -206,6 +206,18 @@ Tre livelli, ognuno deciso in un posto solo.
 Docker senza Kubernetes: niente autoscaling, N repliche del worker pull (`--scale`); ogni replica usa il proprio
 volume `/tmp` e il limite di `compose.pull.yml` (`WORKER_CPUS`, `WORKER_MEMORY`).
 
+**Memoria.** Il worker dichiara a Girder il limite del suo cgroup (`memory.max`); senza limite leggibile vale
+`WORKER_MEMORY_GB`. Girder non gli consegna (e non conta per KEDA) i job il cui manifest approvato chiede di più
+(`resources.memory_gb`, GiB, il picco). Senza nessuna delle due dichiarazioni nessun filtro. Altre variabili
+facoltative: `WORKER_IMAGE` (riferimento dell'immagine, finisce in `GeneratedBy.Container`) e
+`WORKER_TOOL_VERSION` (versione del tool se il comando di versione non risponde; le immagini del repo la fissano).
+
+**Segreto.** `WORKER_SECRET_FILE` (percorso di un file in un volume scrivibile): il worker lo legge e lo cancella
+prima di eseguire i tool. Adatto a contenitori usati una volta (un `ScaledJob` con initContainer): un contenitore
+riavviato sul posto non lo ritrova. `WORKER_SECRET` resta valida (con un avviso nel log): i compose del repo la usano,
+perche' i secret di Compose sono montati in sola lettura e non si possono cancellare. In tutti i casi il processo si
+rende non "dumpable", quindi i tool non leggono il suo ambiente ne' la sua memoria.
+
 Senza un limite nel cgroup del contenitore il worker ricade sulle risorse della macchina: un pod con sole
 `requests`, i limiti a livello di pod (pod-level resources, invisibili dal contenitore) o un compose senza
 `cpus`/`mem_limit`. Mettere sempre `limits` sul contenitore del worker.

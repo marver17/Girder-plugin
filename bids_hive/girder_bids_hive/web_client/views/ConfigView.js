@@ -316,7 +316,7 @@ var ConfigView = View.extend({
             this._workers = resp['diadema.workers'] || [];
             this.render();
             this._renderLaunchUsers();
-            this._renderWorkers();
+            this._renderWorkers(true);
             this._launchUsers.forEach((entry) => {
                 restRequest({ url: `user/${entry.id}`, error: null }).done((u) => {
                     entry.login = u.login;
@@ -358,14 +358,16 @@ var ConfigView = View.extend({
             : '<li class="text-muted">No restriction</li>');
     },
 
-    _renderWorkers: function () {
+    _renderWorkers: function (test = false) {
         const rows = this._workers.map(workerRowHtml).join('');
         this.$('#g-diadema-workers tbody').html(rows ||
             '<tr><td colspan="7" class="text-muted">No workers: jobs stay queued</td></tr>');
-        // un worker pull non si puo' chiamare: il suo ultimo contatto si mostra subito
+        // dopo caricamento e salvataggio, Test sui worker salvati (con secret): un worker pull mostra l'ultimo contatto,
+        // uno abilitato se il manifest che offre non e' quello approvato (i suoi job resterebbero in coda, #79)
+        if (!test) return;
         this.$('#g-diadema-workers tbody tr[data-index]').each((n, tr) => {
             const w = this._workers[$(tr).data('index')];
-            if (w.mode === 'pull' && w.secret) $(tr).find('.g-diadema-worker-test').trigger('click');
+            if (w.secret && (w.mode === 'pull' || w.enabled)) $(tr).find('.g-diadema-worker-test').trigger('click');
         });
     },
 
@@ -405,7 +407,8 @@ var ConfigView = View.extend({
                         + `<small>digest ${_escAttr(String(m.digest || '').slice(0, 12))}</small></details>`;
                     const approve = current ? '' : ` <button class="btn btn-warning btn-xs g-diadema-manifest-approve" `
                         + `data-tool="${_escAttr(tool)}" data-digest="${_escAttr(m.digest || '')}">Approve</button>`;
-                    return `<br><small>${_escAttr(tool)}: ${_escAttr(state)}${approve} ${details}</small>`;
+                    const cls = current ? '' : ' class="text-warning"';
+                    return `<br><small${cls}>${_escAttr(tool)}: ${_escAttr(state)}${approve} ${details}</small>`;
                 }).join('');
                 const manifestError = r.manifestError
                     ? `<br><small class="text-warning">Manifests not available: ${_escAttr(r.manifestError)}</small>` : '';
@@ -492,7 +495,7 @@ var ConfigView = View.extend({
             $btn.prop('disabled', false);
             // secret generati dal server: si mostrano subito per copiarli nel worker
             this._workers = resp.updated['diadema.workers'] || [];
-            this._renderWorkers();
+            this._renderWorkers(true);
             $msg.html(
                 '<span class="text-success"><i class="icon-ok"></i> Saved successfully</span>'
             );

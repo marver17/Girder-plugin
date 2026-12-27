@@ -10,6 +10,21 @@ parameters made it.
 A subject without sessions (`sub-01/anat/...`, no `ses-*` folder) has no session level. Its derivatives follow the
 subject folder, and their names have no `_ses-`, for example the MRIQC report `derivatives/mriqc-<variant>/sub-01_T1w.html` and its metrics in `sub-01/anat/`.
 
+## What a derivative folder contains
+
+| File | Content |
+|---|---|
+| `dataset_description.json` | `GeneratedBy` with the tool name, a numeric `Version` (for example `26.1.1`; `unknown` until the real version arrives) and, when the worker knows it, `Container` (image name without the registry host). No `Authors` |
+| `README` | Name of the derivative, tool used, where to find version and provenance, "Research results, not a diagnosis" |
+| `logs/` | Tool logs and one provenance file for each job: job id, worker, manifest, variant, requested and effective parameters, input files, times, tool version, outputs, `memoryPeakGiB` |
+
+The provenance file has no user id. Who launched a job stays inside Girder. In `effective`, the values that the worker
+took from its container limits (`nprocs`, `mem_gb`, `openmp`, `threads`) are recorded too, when the worker reports
+them. This needs worker images rebuilt for alpha 2.
+
+!!! warning "To verify"
+    This table was written from the server code; no new job was run.
+
 ## See the log in the web client
 
 Open the session folder or the item. The **Logs** command is at the top of the **BIDS Hive** panel, under its title (open
@@ -36,10 +51,12 @@ run = h.job("<job-id>")                                         # a finished job
 Then, on the objects above:
 
 ```python
-run.download("./out")                       # one session: sub-01/ses-01/... and the reports at the root
+run.download("./out")                       # one session: sub-01/ses-01/..., the reports and the README at the root
 ds.download_derivatives("mriqc", "./out")   # the whole derivative folder of the dataset
 run.results()["modalities"]["T1w"]          # metrics, for MRIQC
 ```
+
+`run.download` and the batch download include the `README` of the derivative.
 
 `download_derivatives` takes `variant=` when the dataset has more than one MRIQC variant. Without it, the call works
 only if there is one variant.

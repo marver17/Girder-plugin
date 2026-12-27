@@ -23,8 +23,8 @@ You should now see `girder-bids --help` print the list of commands.
 
 ## Credentials
 
-1. Sign in to Girder and open **My account**, then the **API keys** tab. Create a key. Copy the key when it is
-   shown. (Labels from the web client; not captured on screen.)
+1. Sign in to Girder and open **My account**, then the **API keys** tab. Click **Create new key**. Copy the key
+   when it is shown.
 2. Keep the key in an environment variable, never in a script, a notebook or on the command line:
 
     ```bash
@@ -50,6 +50,27 @@ h = girder_bids.connect(token=os.environ["GIRDER_TOKEN"])
 
 Do not write the key or the token in a file in the repository.
 
+### Read-only key
+
+For a key that can only read, create it with these scopes:
+
+- **Read data** (`core.data.read`)
+- **Read your user information** (`core.user_info.read`)
+
+With this key the client reads tools, history, results, batch status, the cohort and QC, and downloads derivatives. It
+cannot launch, cancel or upload.
+
+To read the logs of a job, or to reattach to a job by id (`girder-bids job <id>`, `Run.log()`), also add:
+
+- **List and read jobs** (`jobs.rest.list_job`)
+
+This scope also lists your own jobs and their logs. The logs can contain `sub-` and `ses-` labels.
+
+!!! note "Checked on 2026-12-26"
+    The scope labels are the ones Girder lists (`TokenScope.listScopes()`). The server side is covered by tests (two
+    scopes read the plugin and are refused on launches and on `GET job/:id`; the third scope opens it); the client
+    was not run end to end with a read-only key.
+
 ## Connect and browse
 
 These steps only read data. They were run on the development stack with the synthetic dataset.
@@ -70,6 +91,9 @@ print(ds.history()[:1])                                    # the latest jobs lau
 
 `h.dataset(...)` takes a Girder path such as `/collection/<name>/<dataset>`, or a folder id. A plain name such as
 `synthetic-bids` raises `NotFound`. Use `h.datasets()` to find the name or the id.
+
+`h.datasets()` lists every folder with a `dataset_description.json` that you can read. That includes the derivative
+folders (`derivatives/<tool>-<variant>/`), because they are BIDS datasets too. Run tools on the raw dataset only.
 
 A dataset without sessions (`sub-01/anat/...`) has subjects but no `ses-XX` folders: `ds.units()` lists what a tool
 runs on, the sessions and the subjects without sessions (their `label` is `None`). `subject.sessions()` lists only
@@ -115,18 +139,41 @@ run.download("./out")                      # sub-01/ses-01/... and the reports a
     `run`, `wait` and `download` were not executed for this pass, to avoid starting a job. The snippets come from the
     client code. Run them on the development stack before you rely on them.
 
+## Waiting, errors and retries
+
+`run.wait()`, `batch.wait()` and `status()` retry when Girder is briefly unavailable (HTTP 500, 502, 503, 504,
+connection errors, read timeouts). The waits grow (5, 10, 20, 40, then 60 s), with a warning for each retry. 4xx errors
+and SSL certificate errors are raised at once. Launch, cancel and download are never retried.
+
+```python
+run.wait(retry_for=900)      # default: give up after 900 s of consecutive errors; 0 disables retries
+run.wait(timeout=3600)       # the timeout also applies while retrying
+```
+
+After the budget the client raises `girder_bids.GirderUnavailable`. The job keeps running on the server.
+
+When the `timeout` of `wait()` expires, `WaitTimeout` says if the job *keeps running on the server* or *is still queued
+on the server: no worker has taken it yet* (followed by the reason when you may see it). `run.queue_reason()` returns
+that reason.
+
+!!! warning "To verify"
+    This section was written from the client code and tests; it was not run against the stack.
+
 ## Command line
 
 ```bash
 girder-bids run mriqc /collection/<your-collection>/synthetic-bids/sub-mni/ses-01 --modality T1w --wait
+girder-bids job <job-id>                   # status once; a queued job also says why
 girder-bids job <job-id> --wait --log
 girder-bids datasets                       # the datasets you can read: id and name
 ```
 
 Exit codes: 0 ok, 1 error (job failed, network, permission), 2 wrong use, 3 validation not passed, 130 interrupted.
 
-`girder-bids job <job-id>` without `--wait` exits with 0 even if the job failed or was cancelled. Add `--wait` to get
-exit code 1 for a failed job.
+`girder-bids job <job-id>` without `--wait` reads the status once, without retries, and exits with 0 even if the job
+failed or was cancelled. Add `--wait` to get exit code 1 for a failed job. With `--json`, the reason of a queued job
+is in the field `message`. Error messages of the command line name CLI options (`--force`, `--replace`,
+`girder-bids job <id>`), not Python calls.
 
 ## Examples
 

@@ -15,6 +15,8 @@ WORKDIR /opt/hive-worker
 # utente non root dell'immagine nipreps (uid 1000): HOME e la cache TemplateFlow inclusa sono scrivibili
 # ~/.config dell'immagine e' di root: senza questo matplotlib avvisa a ogni run
 ENV MPLCONFIGDIR=/tmp/matplotlib
+# ripiego se `mriqc --version` non risponde; va cambiata insieme al FROM
+ENV WORKER_TOOL_VERSION=26.1.1
 USER mriqc
 ENTRYPOINT []
 CMD ["python", "-m", "hive_worker"]

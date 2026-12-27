@@ -1,0 +1,61 @@
+# Lancia uno script del client girder_bids nel cluster, come il ricercatore della chiave nel Secret
+# openneuro-uploader. Modello: i valori __X__ li mette run.sh (come in openneuro-import).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NAME__
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: __DEADLINE__
+  template:
+    metadata:
+      labels: {app: client-run}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      hostAliases: __HOST_ALIASES__
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: ca-bundle
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+      containers:
+        - name: client
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [python3, -B, /opt/script/script.py]
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
+            - {name: PYTHONPATH, value: /opt/lib}
+            - {name: HOME, value: /tmp}
+            - name: GIRDER_API_KEY
+              valueFrom: {secretKeyRef: {name: openneuro-uploader, key: api-key}}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: girder-bids, mountPath: /opt/lib/girder_bids}
+            - {name: bundle, mountPath: /bundle}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: script
+          configMap: {name: __NAME__}
+        - name: girder-bids
+          configMap: {name: client-run-girder-bids}
+        - name: ca
+          configMap: {name: __CA__}
+        - name: bundle
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}

@@ -7,7 +7,7 @@
 # Niente testo libero in argv: un'opzione nuova di recon-all va aggiunta qui e il manifest riapprovato.
 # Flag verificati sul sorgente di recon-all dell'immagine freesurfer/freesurfer:8.1.0 (build 20250718-f30dfed).
 tool: freesurfer
-version: 4
+version: 5
 runner: generic
 cli: recon-all
 name: FreeSurfer
@@ -76,7 +76,9 @@ command: ["recon-all", "-s", "{subject}", "-sd", "{work_dir}"]
 version_command: ["recon-all", "--version"]
 min_version: "8.1.0"   # i flag qui sopra sono verificati su questa versione
 
-resources: {cpu: 4, memory_gb: 8, gpu: false}
+# memory_gb (GiB) e' il PICCO, non la media: un worker che dichiara meno non riceve il job. recon-all 8.1:
+# circa 26 per pochi minuti (mri_synthseg), il resto sotto 10-18
+resources: {cpu: 4, memory_gb: 30, gpu: false}
 
 results:
   tree:                  # la cartella del soggetto in derivatives/freesurfer/sub-<pl>_ses-<sl>/

@@ -14,8 +14,18 @@ spec:
       imagePullSecrets: [{name: registry}]
       automountServiceAccountToken: false
       enableServiceLinks: false  # altrimenti GIRDER_PORT=tcp://... dal Service "girder"
+      # fsGroup rifatto a ogni montaggio rende il cookie Erlang leggibile dal gruppo e RabbitMQ non riparte
+      # ("must be accessible by owner only"): solo se la radice non coincide, e l'init rimette 0400 sul cookie
       securityContext: {runAsNonRoot: true, runAsUser: 100, runAsGroup: 101, fsGroup: 101,
-                        seccompProfile: {type: RuntimeDefault}}
+                        fsGroupChangePolicy: OnRootMismatch, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: cookie
+          image: rabbitmq
+          command: [sh, -c, 'f=/var/lib/rabbitmq/.erlang.cookie; [ ! -f "$f" ] || chmod 400 "$f"']
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 100m, memory: 64Mi}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/rabbitmq}
       # il nome del nodo RabbitMQ (e quindi la cartella dei dati) segue l'hostname: stabile con lo StatefulSet
       containers:
         - name: rabbitmq

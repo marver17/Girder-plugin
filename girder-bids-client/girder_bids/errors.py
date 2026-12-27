@@ -53,15 +53,19 @@ class ResultsNotAvailable(GirderBidsError):
     pass
 
 
+class GirderUnavailable(GirderBidsError):
+    """Errore transitorio (5xx o connessione/timeout): le attese e `status()` lo ritentano da sole."""
+
+
 class WaitTimeout(GirderBidsError, TimeoutError):
-    """Attesa scaduta: il job continua sul worker."""
+    """Attesa scaduta: il job resta in coda o continua sul worker."""
 
 
 class JobFailed(GirderBidsError):
     """`log_tail`: ultime righe del log, fuori dal messaggio (che finisce in traceback e ticket)."""
 
     def __init__(self, job_id, job_status, message="", log_tail=""):
-        detail = f": {message}" if message else ""
+        detail = f": {message.rstrip('.')}" if message else ""
         super().__init__(f"Job {job_id} ended with status '{job_status}'{detail}. "
                          "See e.log_tail or run.log()")
         self.log_tail = log_tail
@@ -78,6 +82,9 @@ class BatchFailed(GirderBidsError):
         super().__init__(f"Batch {batch_id}: {len(failed)} target(s) failed: {ids}. Sessions and reasons are in the .failed attribute")
         self.batch_id = batch_id
         self.failed = failed
+
+
+TRANSIENT_STATUS = (500, 502, 503, 504)  # riavvii di MongoDB o del pod: il server torna da solo
 
 
 _LABEL = re.compile(r"(?<![A-Za-z0-9])(sub|ses)[-_][A-Za-z0-9]+", re.IGNORECASE)
@@ -106,15 +113,19 @@ def translate(conflict=Conflict):
         message, extra = _server_error(e)
         if message.startswith("Unsupported tool"):
             cls = ToolNotAvailable
-        elif e.status == 400 and "one modality at a time" in message:
-            cls = ParameterError
         else:
             cls = {401: PermissionDenied, 403: PermissionDenied, 404: NotFound, 409: conflict}.get(
                 e.status, GirderBidsError)
         if e.status == 409 and (extra or {}).get("code") == "results_exist":
             cls = ResultsExist
+        if e.status in TRANSIENT_STATUS:
+            cls = GirderUnavailable
         error = cls(f"Girder returned {e.status}: {message}", status=e.status)
         error.extra = extra or {}
         raise error from None
+    except requests.exceptions.SSLError as e:  # certificato sbagliato: un nuovo tentativo non lo sistema
+        raise GirderBidsError(f"Communication with Girder failed ({type(e).__name__})") from None
+    except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as e:
+        raise GirderUnavailable(f"Communication with Girder failed ({type(e).__name__})") from None
     except requests.RequestException as e:
         raise GirderBidsError(f"Communication with Girder failed ({type(e).__name__})") from None

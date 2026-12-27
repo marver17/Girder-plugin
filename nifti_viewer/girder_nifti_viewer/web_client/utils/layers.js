@@ -515,3 +515,8 @@ export function loadFailedText(e) {
 export function skippedNotice(count) {
     return `Skipped ${count} ${count === 1 ? 'subject or session' : 'subjects or sessions'} with none of the displayed volumes.`;
 }
+
+/** La vista del confronto e' quella attiva? Il core evidenzia la voce di menu con il fragment senza query. */
+export function isCompareFragment(fragment) {
+    return (fragment || '').split('?')[0] === 'nifti/compare';
+}

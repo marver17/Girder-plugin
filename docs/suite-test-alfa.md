@@ -172,3 +172,15 @@ Presupposto: cluster e immagini già pronti e provati su minikube (altrimenti il
 Uscita dal minimo: si va avanti solo se nessun job resta appeso, nessun accesso indebito, checksum identici, derivati validi.
 
 Non coperto: test run #58 (non ancora implementato), federazione, DICOM, defacing in ingresso, migliaia di sessioni.
+
+## Limitazioni da dichiarare nel paper
+
+Decise dall'utente (2026-12-26); nel testo senza dettagli tecnici dell'infrastruttura.
+
+- **Una sola infrastruttura.** Tutte le prove sono state fatte su un solo cluster: tempi e scalabilità possono
+  dipendere da quell'architettura.
+- **Storage non ottimale per lo scaling.** Lo spazio disco dei nodi (immagini dei container, dati temporanei dei
+  job) e la memoria per job non erano dimensionati per i tool pesanti: le immagini molto grandi (FreeSurfer)
+  entravano su pochi nodi e i picchi di memoria limitavano i job in parallelo, per cui spesso non si è potuto
+  scalare quanto le risorse di calcolo avrebbero permesso. I numeri di scalabilità sono quindi un limite inferiore
+  per questa configurazione, non il massimo della piattaforma.

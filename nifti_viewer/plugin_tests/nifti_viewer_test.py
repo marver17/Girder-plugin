@@ -7,7 +7,6 @@ pytestmark = pytest.mark.plugin("nifti_viewer")
 import numpy as np
 import nibabel as nib
 
-from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.upload import Upload
 from pytest_girder.assertions import assertStatusOk
@@ -95,7 +94,7 @@ def test_parse_nifti_endpoint(server, user, admin, folder, sample_nifti_file):
     item = Item().createItem('test_nifti', admin, folder)
     
     # Upload a NIfTI file
-    upload = Upload().uploadFromFile(
+    Upload().uploadFromFile(
         sample_nifti_file,
         size=len(sample_nifti_file.getvalue()),
         name='test.nii.gz',
@@ -595,6 +594,22 @@ def test_non_finite_values_do_not_break_item_listing(server, admin, folder):
     meta = resp.json[0]['nifti']['meta']
     assert meta['voxelSize'] is None and meta['voxel_volume'] is None
     assert meta['json_metadata'] == {'EchoTime': None, 'SliceTiming': [0, None]}
+
+
+@pytest.mark.parametrize('bad', [np.nan, np.inf])
+def test_non_finite_header_does_not_break_the_folder(server, admin, folder, bad):
+    """#52 M1: pixdim e affine non finiti nell'header."""
+    img = nib.Nifti1Image(np.zeros((4, 4, 4), np.float32), None)
+    img.header['pixdim'][1] = bad
+    img.header['srow_x'] = [bad, 0, 0, 0]
+    img.header['sform_code'] = 1
+    item = Item().createItem('nan', admin, folder)
+    _upload(io.BytesIO(gzip.compress(img.to_bytes())), item, admin, 'n.nii.gz')
+    _parse(server, item, admin)
+
+    resp = server.request(path='/item', params={'folderId': str(folder['_id'])}, user=admin)
+    assertStatusOk(resp)
+    assert [i['name'] for i in resp.json] == ['nan']
 
 
 def test_oversized_sidecar_is_ignored(server, admin, folder, plugin_log):

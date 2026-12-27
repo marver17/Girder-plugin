@@ -16,10 +16,7 @@ Ogni tool gira su un worker `hive_worker` registrato per URL (job via HTTP, senz
 Girder (HTTP API)
   └── DiademaResource  (REST endpoints)
         ├── POST /session/:folderId/run|cancel|reset/:toolId  → lancio, cancel e reset a livello sessione
-        ├── POST /job/:jobId/force_cancelled  → forza status=CANCELLED via MongoDB
-        ├── PUT  /:id/processing/:toolId      → aggiorna metadati elaborazione
         ├── GET  /cohort, /cohort/datasets    → ricerca coorte e dataset leggibili
-        ├── POST /cleanup_stuck_jobs          → pulisce job bloccati
         ├── GET  /settings                    → legge settings del plugin
         └── PUT  /settings                    → aggiorna settings del plugin
 
@@ -135,18 +132,6 @@ sostituito). Nel batch: `params.variant`, `replace` e `dryRun` nel corpo (il dry
 
 ---
 
-### `POST /api/v1/bids_hive/job/:jobId/force_cancelled`
-
-Solo per i job delle vecchie run Celery: forza lo stato a `CANCELLED (5)` con un aggiornamento diretto MongoDB.
-
----
-
-### `POST /api/v1/bids_hive/cleanup_stuck_jobs`
-
-Marca ERROR i job delle vecchie run Celery rimasti in `QUEUED (1)`, `RUNNING (2)` o `CANCELING (824)` e passa il reaper sui job attuali. Richiede privilegi di admin. Usa aggiornamento diretto MongoDB.
-
----
-
 ## Parametri per tool
 
 ### MRIQC
@@ -227,25 +212,13 @@ Il pannello è visibile solo su item NIfTI. Verifica a tre livelli:
 ## Note implementative
 
 Lo stato di sessione e item dei job lo scrive il server dagli eventi del job; lease e reaper rimettono in coda i job
-di un worker che non risponde. `Cancel` su un job di una vecchia run Celery lo chiude subito.
+di un worker che non risponde.
 
 ---
 
 ## Sviluppo
 
-```bash
-# Installazione in modalità sviluppo
-cd /workspace/bids_hive
-pip install -e .
-
-# Build frontend (dopo modifiche a web_client/)
-cd girder_bids_hive/web_client
-npm install && npm run build
-
-# Avvio stack completo
-cd /workspace
-bash start-dev.sh
-```
+Stack, reinstallazione dei plugin, build del web client e test: vedi il [README radice](../README.md).
 
 ### Aggiungere un nuovo tool
 

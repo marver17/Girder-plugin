@@ -31,7 +31,8 @@ should see ("You should now see ...").
 
 ## Status
 
-The suite is in beta. BIDS Hive, BIDS Import, the workers and the Python client are version `1.0.0b1`. The NIfTI
-Viewer is `1.1.0b1`. OAuth2 Login is `1.0.0`. The QC review sets are an alpha feature ([QC review](user/qc.md)). Pages marked `To verify` describe behaviour that
+The suite is in beta. BIDS Hive, the workers (`hive-worker`) and the Python client are version `1.0.0b2`. BIDS Import
+is `1.0.0b1`, the NIfTI Viewer `1.1.0b2`, OAuth2 Login `1.0.0`. The `NOTICE` file at the root of the repository lists
+the third-party software and licenses. The QC review sets are an alpha feature ([QC review](user/qc.md)). Pages marked `To verify` describe behaviour that
 has not yet been run end to end on the development stack. See `_coverage.md` in the guide source for the
 verification status of each feature.

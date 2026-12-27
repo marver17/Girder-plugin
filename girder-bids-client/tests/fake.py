@@ -13,8 +13,8 @@ MANIFESTS = {
 }
 
 
-def http_error(status, message):
-    return HttpError(status, json.dumps({"message": message}), "http://x/y?path=sub-01", "GET")
+def http_error(status, message, extra=None):
+    return HttpError(status, json.dumps({"message": message, "extra": extra}), "http://x/y?path=sub-01", "GET")
 
 
 class FakeGC:

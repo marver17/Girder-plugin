@@ -70,7 +70,7 @@ deploy/k8s/smoke-test.py --ip "$(minikube -p neurogirder ip)"
 
 The minikube overlay enables MRIQC, whose image neither `build.sh` nor `setup.sh` pushes: push it first as in
 [MRIQC on minikube](#mriqc-on-minikube), or comment out `components/mriqc` in the overlay (the pod stays in
-`ImagePullBackOff` otherwise). 15 GB of node memory are for MRIQC (pod limit 11Gi); 10 GB are enough without it.
+`ImagePullBackOff` otherwise). 15 GB of node memory are for MRIQC (pod limit 12Gi); 10 GB are enough without it.
 
 Image tags are the short commit SHA, with `-dirty` when the tree has any change. `build.sh` writes them to
 `overlays/<OVERLAY>/tag/` (git-ignored), so it must run before `apply -k`. Two different builds of a dirty tree
@@ -328,7 +328,7 @@ the registry is still committing the blob (slow data disk). `ctr` has no option 
 `/var/lib/containerd/io.containerd.content.v1.content/blobs/sha256/`), then run `ctr images push` again. The
 Harbor Ingress needs `proxy-read-timeout` above 60 s (set in `components/harbor/values.yaml`).
 
-The minikube overlay lowers the MRIQC memory limit to 11Gi, and the node needs 15 GB for it: start the profile with
+The minikube overlay lowers the MRIQC memory limit to 12Gi (what the manifest asks for), and the node needs 15 GB for it: start the profile with
 `--memory=15g`, or raise a running node with `docker update --memory 15g neurogirder`. A T1w run of ds004199 was
 OOM-killed at 7Gi and at 8Gi (`synthstrip` alone passed 7 GB) and succeeded at 11Gi with `nprocs=1` (cgroup peak
 9.7 GiB). With an approved manifest and a worker image built before the fix (the image `26.1.1` pushed on 2026-12-25), **every
@@ -346,7 +346,7 @@ FreeSurfer also needs the licence Secret (see the manifest). Pull workers outsid
 ### MRIQC with KEDA (pull)
 
 `components/mriqc-keda` replaces the push worker on a real cluster: a KEDA `ScaledJob` starts one pod per queued
-MRIQC job (up to 4; 2 CPU and 16Gi each, request = limit: 4 pods need 64Gi free, so two nodes of 64 GiB or a lower `maxReplicaCount`), zero pods when the queue is empty. It is enabled in no
+MRIQC job (up to 4; burstable, 2 CPU and 12Gi requested, 4 CPU and 16Gi limit: 4 pods request 48Gi), zero pods when the queue is empty. It is enabled in no
 overlay and **has not been run on any cluster** (render only).
 
 **Approve the `mriqc` and `mriqc-group` manifests (one pod by hand, Test, Approve) BEFORE activating the ScaledJob.** A tool without
@@ -412,10 +412,54 @@ host (OOM). For this reason the component ships paused.
        - {op: replace, path: /metadata/annotations/autoscaling.keda.sh~1paused, value: "false"}
    ```
 
-With 2 CPU the default is `nprocs=2`: a T1w of ds004199 at 0.8 mm was OOM-killed at 11Gi even with `nprocs=1` (`synthstrip` 10.8 GiB), hence 16Gi, so watch the
+With a 4 CPU limit the default is `nprocs=4` and `mem_gb=14`: a T1w of ds004199 at 0.8 mm was OOM-killed at 11Gi even with `nprocs=1` (`synthstrip` 10.8 GiB), hence 16Gi, so watch the
 peak in the first run or launch with `nprocs=1`. After an image update that changes the manifest, pause again (remove the patch) and repeat 7 and 8. The trigger uses
 the worker secret, which also allows claiming jobs. Measurements to run:
 [`docs/valutazione-keda.md`](../../docs/valutazione-keda.md).
+
+### Memory and peaks
+
+`resources.memory_gb` in a tool manifest is the **peak**, not the average: a worker whose memory limit is lower
+does not receive the job (the job stays `QUEUED` with "Waiting for a worker with at least N GiB of memory").
+MRIQC asks for 12 GiB (measured 3.2-11.6, median about 5), FreeSurfer for 30 GiB (about 26 for a few minutes in
+`mri_synthseg`, below 10-18 otherwise). The KEDA components are *burstable*: MRIQC 12Gi requested, 16Gi limit;
+FreeSurfer 24Gi requested, 45Gi limit. When a tool is killed for memory the job ends in `ERROR` with "Out of
+memory" and is **not** run again with the same resources. Each job log and provenance file records the container
+memory peak (page cache included). Options for the cluster administrator:
+
+- **Node swap** (`LimitedSwap`, encrypted: it can hold patient data) absorbs short peaks of burstable pods.
+- **`singleProcessOOMKill: true`** in the kubelet: only the offending process is killed, the worker survives and
+  reports at once. Without it the whole container is killed; `restartPolicy: OnFailure` restarts it and the new
+  process reports the failure.
+- **FreeSurfer nodes**: the image takes about 41 GB in containerd. Use `discard_unpacked_layers = true` or an image
+  disk larger than 75 GB.
+
+Set `WORKER_IMAGE` (the image reference with its digest) on a worker to record it in `GeneratedBy.Container` of the
+derivatives (the registry host is removed there: derivatives leave the institution).
+
+**Pin the worker images by digest.** The KEDA components use `imagePullPolicy: IfNotPresent`, so that pods start
+while the registry is down. With a fixed tag (`26.1.1`, `8.1.0`) a node that already has the image keeps running
+the old one after a rebuild. After **every** rebuild write the new digest in the `images` of the overlay (see
+`overlays/example`) and apply:
+
+```bash
+docker inspect --format '{{index .RepoDigests 0}}' harbor.example.internal/neurogirder/mriqc-worker:26.1.1
+```
+
+```yaml
+images:
+  - {name: mriqc-worker, newName: harbor.example.internal/neurogirder/mriqc-worker, digest: "sha256:<digest>"}
+```
+
+### Worker secret
+
+The tools run with the same user as the worker. The worker makes itself non-dumpable at start, so a tool cannot read
+its environment or memory (`/proc/<pid>/environ`, `mem`), whatever the node's `ptrace_scope`. In addition, the KEDA
+`ScaledJob`s hand the secret over as a file (`WORKER_SECRET_FILE`): an init container copies it into an in-memory
+`emptyDir`, the worker reads and deletes it before running anything, and the Secret is not mounted in the worker
+container. The long-running push Deployments keep `WORKER_SECRET` in the environment: an init container does not run
+again when only the container restarts (for example after an OOM), so a deleted file would leave them unable to start.
+Do not start a worker through a shell or `--init` wrapper that holds the same environment.
 
 ### FreeSurfer and LST-AI with KEDA (pull)
 
@@ -423,9 +467,9 @@ the worker secret, which also allows claiming jobs. Measurements to run:
 components, on the model of `mriqc-keda`: one pod per queued job, at most 2 each, paused until activated. **Render
 only, never run on a cluster.**
 
-| | pod (request = limit) | node ephemeral storage | secrets |
+| | pod | node ephemeral storage | secrets |
 |---|---|---|---|
-| `freesurfer-keda` | 4 CPU, 16Gi (the manifest says 8 GB; peak to be measured) | 5Gi requested, 15Gi limit | `FREESURFER_PULL_SECRET` in `.env`, Secret `freesurfer-license` |
+| `freesurfer-keda` | 4 CPU, 24Gi requested, 45Gi limit (the manifest asks for 30 GiB) | 5Gi requested, 15Gi limit | `FREESURFER_PULL_SECRET` in `.env`, Secret `freesurfer-license` |
 | `lstai-keda` | 8 CPU, 16Gi (as the manifest) | 5Gi requested, 15Gi limit | `LSTAI_PULL_SECRET` in `.env` |
 
 **Dedicated nodes.** The images (26.5 GB and 19.3 GB) do not fit together on a node with about 45 GB of allocatable
@@ -438,7 +482,12 @@ kubectl --context <ctx> label node <worker-3> <worker-4> neurogirder.io/tool=lst
 ```
 
 The label attracts these pods but does not keep others off: an MRIQC pod or an image build on the same node also
-uses its disk. Watch for evictions.
+uses its disk. Watch for evictions. Add a taint (`kubectl taint node <node> neurogirder.io/tool=freesurfer:NoSchedule`,
+tolerated by these pods) to keep other pods away, and **move by hand what already runs there** before pulling the
+image: a taint does not evict running pods. Tried on 2026-12-26: on a node with a ~51 GB disk the FreeSurfer
+image (26.5 GB unpacked, plus its compressed layers) filled the disk, and the kubelet evicted MongoDB, still on
+that node from an earlier rollout (Girder answered 500 for about a minute, no job lost). Give these nodes a larger
+disk (about 100 GB) and check `kubectl get --raw /api/v1/nodes/<node>/proxy/stats/summary` before the pull.
 
 **FreeSurfer subjects** live in an `emptyDir` (10Gi limit; a recon-all subject is below the 2 GB upload cap): no
 Cinder quota used, patient data gone with the pod. Consequence: **`keep_subject_dir` and the later stages

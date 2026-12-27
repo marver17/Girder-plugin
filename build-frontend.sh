@@ -9,6 +9,11 @@ set -e
 
 WORKSPACE="$(cd "$(dirname "$0")" && pwd)"
 
+# lint prima della build, se ESLint e' installato (tools/lint): un nome non definito ferma la build (#51)
+if [ -x "$WORKSPACE/tools/lint/node_modules/.bin/eslint" ]; then
+    bash "$WORKSPACE/lint-frontend.sh"
+fi
+
 PLUGINS=(
     "nifti_viewer"
     "bids_hive"

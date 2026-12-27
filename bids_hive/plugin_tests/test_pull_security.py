@@ -9,7 +9,6 @@ Solo dati sintetici.
 """
 
 import io
-import json
 
 import pytest
 
@@ -19,9 +18,7 @@ pytestmark = [
     pytest.mark.plugin("bids_hive"),
 ]
 
-from girder.constants import AccessType
 from girder.exceptions import ValidationException
-from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.setting import Setting
@@ -30,7 +27,6 @@ from girder.models.user import User
 from girder_jobs.models.job import Job
 
 from girder_bids_hive import pull_jobs, targets
-from girder_bids_hive.manifest import digest
 from girder_bids_hive.models.worker_contact import WorkerContact
 from girder_bids_hive.settings import PluginSettings
 
@@ -45,7 +41,7 @@ from .test_pull_jobs import (  # noqa: F401  (fixture)
     _worker_api_url,
     owner,
 )
-from .test_pull_workers import OTHER, SECRET, _approve_raw, _claim, _manifest, _pull, _queue, _set
+from .test_pull_workers import OTHER, _approve_raw, _claim, _manifest, _pull, _queue, _set
 from .test_targets import KIND, TOOL, target  # noqa: F401  (fixture)
 
 
@@ -249,9 +245,12 @@ def _release(server, job, token):
 
 def test_release_requeues_at_once_without_spending_an_attempt(server, session):
     _, job, token, _ = session
+    Job().updateJob(job, progressMessage="MRIQC running", progressCurrent=20, progressTotal=100)
     assert _status(_release(server, job, token)) == 200
     doc = _reload(job)
     assert doc["status"] == QUEUED and doc["diademaAttempts"] == 0 and not _token_alive(token)
+    assert doc["progress"]["message"] == "Worker terminated: job released."  # non l'ultimo progresso del tool
+    assert doc["progress"]["current"] == 0
 
 
 def test_releases_are_bounded(server, session):

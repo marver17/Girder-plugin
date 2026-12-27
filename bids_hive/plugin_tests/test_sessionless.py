@@ -295,33 +295,6 @@ def test_launch_cancel_reset_on_subject(server, owner):
     assert not any("status" in _state(i, Item) for i in _items("sub-00001"))
 
 
-def test_item_status_reaches_subject(server, owner):
-    from girder_bids_hive.rest import _propagate_item_status_to_session
-
-    _fcd(owner, subjects=("sub-00001",))
-    sub = _named("sub-00001")
-    Folder().update({"_id": sub["_id"]}, {"$set": {f"diadema.{TOOL}.status": "running"}})
-    first, second = _items("sub-00001")
-    for item in (first, second):
-        Item().update({"_id": item["_id"]}, {"$set": {f"diadema.{TOOL}.status": "completed"}})
-        _propagate_item_status_to_session(item, TOOL, {"status": "completed"})
-    assert _state(sub)["status"] == "completed"
-
-
-def test_item_processing_route_uses_subject_job(server, owner):
-    """Lo stato dei job pull lo scrive il server; quello di un job Celery rimasto si propaga al soggetto."""
-    _fcd(owner, subjects=("sub-00001",))
-    sub = _named("sub-00001")
-    first, second = _items("sub-00001")
-    job = Job().createJob(title="t", type="diadema", user=owner)
-    Folder().update({"_id": sub["_id"]}, {"$set": {f"diadema.{TOOL}.status": "running",
-                                                   f"diadema.{TOOL}.job_id": str(job["_id"])}})
-    resp = server.request(path=f"/bids_hive/{first['_id']}/processing/{TOOL}", method="PUT", user=owner,
-                          type="application/json", body=json.dumps({"status": "error"}))
-    assert resp.status == "200 OK", resp.json
-    assert _state(sub)["status"] == "error"
-
-
 @pytest.mark.parametrize("children,message", [
     (("anat", "ses-01"), "Move the data folders into a ses-"),
     ((), "has no data"),

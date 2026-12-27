@@ -764,3 +764,25 @@ def test_results_write_dataset_description_and_bidsignore_once(server, owner, wo
     _results(server, job2["_id"], body2["jobToken"], payload)
     assert json.loads(_text_of(pipeline, "dataset_description.json"))["GeneratedBy"][0]["Version"] == "24.0.2"
     assert len(list(Item().find({"folderId": pipeline["_id"], "name": "dataset_description.json"}))) == 1
+
+
+@pytest.mark.parametrize("locked", ["sub-001", "ses-01", "anat"])
+def test_upload_respects_the_acl_of_subfolders_below_the_pipeline(server, owner, worker, session, locked):
+    """#56d: una sottocartella sub-/ses- gia' presente sotto la pipeline, resa di sola lettura, non si scrive."""
+    folder, _ = session
+    job, body = _running(server, owner, worker, folder)
+    assert _derivative(server, job["_id"], body["jobToken"]).status == "200 OK"
+    # owner e' il primo utente creato, quindi admin: per un admin WRITE e' sempre vero
+    User().update({"_id": owner["_id"]}, {"$set": {"admin": False}})
+    parent = Folder().findOne({"name": "mriqc", "parentCollection": "folder"})
+    chain = []
+    for name in ("sub-001", "ses-01", "anat"):
+        parent = Folder().findOne({"parentId": parent["_id"], "name": name})
+        chain.append(parent)
+    for sub in chain[[c["name"] for c in chain].index(locked):]:
+        Folder().setUserAccess(sub, owner, AccessType.READ, save=True)
+
+    resp = _derivative(server, job["_id"], body["jobToken"], name="sub-001_ses-01_T2w.json")
+
+    assert resp.status == "403 Forbidden", resp.json
+    assert not Item().findOne({"name": "sub-001_ses-01_T2w.json"})

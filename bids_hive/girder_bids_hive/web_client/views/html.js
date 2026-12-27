@@ -106,6 +106,8 @@ export function batchRowHtml(t) {
                 </div>
                 <small class="text-muted">${esc(t.progress.message || '')}</small>
               </div>`;
+    } else if (t.progress?.message) { // motivo dell'attesa di un job in coda (#70)
+        progress = `<small class="text-muted">${esc(t.progress.message)}</small>`;
     } else if (t.message) {
         progress = `<small class="text-muted">${esc(t.message)}</small>`;
     }

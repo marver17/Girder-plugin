@@ -5,7 +5,7 @@ Test F1.c1 (passo 4): passaggio del dispatch MRIQC (run di sessione e batch) a u
 Numeri = sezione 7 del design:
   1 job pull creato dalla run, 2 niente output_base_dir/keep_work_dir nei kwargs, 3 modality /
   selectedFileIds / participantLabel, 4 sessione senza input -> 400 e sessione intatta,
-  5 derivativesRootId non scrivibile -> 403 prima del claim, 7 batch -> N job pull, 8 il claim restituisce i kwargs del job, 20 PUT processing mriqc -> 403.
+  5 derivativesRootId non scrivibile -> 403 prima del claim, 7 batch -> N job pull, 8 il claim restituisce i kwargs del job.
 
 Decisioni successive al design:
   - kwargs["inputs"] contiene SOLO le modalita' che MRIQC gestisce (T1w, T2w, bold, dwi); FLAIR,
@@ -32,7 +32,6 @@ from girder.constants import AccessType
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
-from girder.models.setting import Setting
 from girder.models.token import Token
 from girder.models.upload import Upload
 from girder.models.user import User
@@ -521,34 +520,6 @@ def test_claim_returns_the_job_kwargs(server, owner, worker, mri_session):
     assert _item_status(files["T1w"][0]) == "running"
 
 
-# ── 20: PUT processing: mriqc 403, freesurfer 200 ───────────────────────────
-
-
-@pytest.mark.parametrize("who", ["owner", "admin"])
-def test_processing_put_for_mriqc_is_403_and_changes_nothing(
-    server, owner, admin_user, mri_session, who
-):
-    """20: lo stato MRIQC lo scrive solo il server: PUT item e sessione -> 403, nulla cambia."""
-    folder, files = mri_session
-    user = owner if who == "owner" else admin_user
-    item = files["T1w"][0]
-
-    resp = server.request(
-        path=f"/bids_hive/{item['_id']}/processing/mriqc",
-        method="PUT", user=user, type="application/json", body=json.dumps({"status": "running"}),
-    )
-    assert resp.status == "403 Forbidden"
-    resp = server.request(
-        path=f"/bids_hive/session/{folder['_id']}/processing/mriqc",
-        method="PUT", user=user, type="application/json",
-        body=json.dumps({"status": "running"}),
-    )
-    assert resp.status == "403 Forbidden"
-
-    assert Item().load(item["_id"], force=True).get("diadema") is None
-    assert _diadema(folder) is None
-
-
 # ── nota di review 6: /results accetta solo gli item fra gli input del job ─
 
 
@@ -594,7 +565,7 @@ def test_results_for_input_items_completes_session(server, owner, worker, mri_se
     assert _item_status(files["FLAIR"][0]) is None
 
 
-# ── revisione passo 4: PUT processing per job, radice al lancio, rollback, stati, timeout ──
+# ── revisione passo 4: radice al lancio, rollback, stati, timeout ──
 
 
 def _bind_job(folder, job, status="running"):
@@ -602,42 +573,6 @@ def _bind_job(folder, job, status="running"):
         {"_id": folder["_id"]},
         {"$set": {"diadema.mriqc.status": status, "diadema.mriqc.job_id": str(job["_id"])}},
     )
-
-
-def _put_session_processing(server, user, folder):
-    return server.request(
-        path=f"/bids_hive/session/{folder['_id']}/processing/mriqc",
-        method="PUT", user=user, type="application/json", body=json.dumps({"status": "running"}),
-    )
-
-
-def test_processing_put_allowed_for_inflight_celery_job(server, owner, mri_session):
-    """Sessione con job_id di un job Celery (non pull): PUT item e sessione -> 200 come prima."""
-    folder, files = mri_session
-    celery = Job().createJob(title="t", type="diadema_mriqc", user=owner, handler="worker_handler")
-    _bind_job(folder, celery)
-
-    assert _put_session_processing(server, owner, folder).status == "200 OK"
-    resp = server.request(
-        path=f"/bids_hive/{files['T1w'][0]['_id']}/processing/mriqc",
-        method="PUT", user=owner, type="application/json", body=json.dumps({"status": "running"}),
-    )
-    assert resp.status == "200 OK"
-
-
-def test_processing_put_forbidden_for_pull_job(server, owner, mri_session):
-    """Sessione con job_id di un job pull: PUT sessione e item -> 403."""
-    from .test_pull_dispatch import _pull_job
-
-    folder, files = mri_session
-    _pull_job(owner, folder)
-
-    assert _put_session_processing(server, owner, folder).status == "403 Forbidden"
-    resp = server.request(
-        path=f"/bids_hive/{files['T1w'][0]['_id']}/processing/mriqc",
-        method="PUT", user=owner, type="application/json", body=json.dumps({"status": "running"}),
-    )
-    assert resp.status == "403 Forbidden"
 
 
 def test_readonly_dataset_root_is_403_at_launch(server, owner, mri_session):

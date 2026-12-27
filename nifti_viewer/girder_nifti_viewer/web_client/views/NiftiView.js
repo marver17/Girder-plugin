@@ -4,6 +4,7 @@ import events from '@girder/core/events';
 
 import { esc, errorAlertHtml } from '../utils/html';
 import { compareRoute } from '../utils/layers';
+import { orientationLabelsSaved } from '../utils/orientation';
 import NiftiFileModel from '../models/NiftiFileModel';
 import NiftiSliceImageWidget from './NiftiSliceImageWidget';
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
@@ -126,6 +127,7 @@ const NiftiView = View.extend({
         'click .g-nifti-zoom-out': '_zoomOut',
         'click .g-nifti-reset-zoom': '_resetZoom',
         'click .g-nifti-auto-levels': '_autoLevels',
+        'click .g-nifti-orient': '_toggleOrientation',
 
         // Window/Level controls
         'click .g-nifti-wl-header': '_toggleWindowLevelPanel',
@@ -212,6 +214,8 @@ const NiftiView = View.extend({
             nifti: this.niftiInfo,
             compareHref: `#${compareRoute([this.item.id])}`
         }));
+        const orientOn = orientationLabelsSaved();
+        this.$('.g-nifti-orient').toggleClass('active', orientOn).attr('aria-pressed', String(orientOn));
 
         // Initialize metadata widget
         this._sliceMetadataWidget = new NiftiSliceMetadataWidget({
@@ -464,6 +468,16 @@ const NiftiView = View.extend({
     _autoLevels: function () {
         if (this._sliceImageWidget) {
             this._sliceImageWidget.autoLevels();
+        }
+    },
+
+    /** Pulsante Labels: lo stato e' quello salvato (anche per il viewer a pannelli), vedi utils/orientation.js. */
+    _toggleOrientation: function () {
+        const btn = this.$('.g-nifti-orient');
+        const on = !btn.hasClass('active');
+        btn.toggleClass('active', on).attr('aria-pressed', String(on));
+        if (this._sliceImageWidget) {
+            this._sliceImageWidget.setOrientationText(on);
         }
     },
 

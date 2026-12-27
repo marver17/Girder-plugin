@@ -36,9 +36,11 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
 3. Click **Advanced** to show the parameters. Each parameter comes from the approved manifest, so the names and limits
    are the ones of the command line ([Tools](../tools/mriqc.md)). The **Variant name** field is optional
    ([Variants](variants.md)).
-4. Check the **Files in the session** list. Uncheck any file you do not want to process.
+4. Check the **Files to process** box. For MRI QC, uncheck any file you do not want. For FreeSurfer and LST-AI,
+   choose one file in each list.
 5. Click **Run**. Read the confirmation window: tool, session, parameters, variant. Confirm to start the job, or cancel.
-6. The job appears under **My jobs** (user menu, top right). See [Follow a job](jobs-errors.md).
+6. The job appears under **My jobs** (user menu, top right). The button reads **Queued…** until a worker takes the
+   job, then **Running…**. See [Follow a job](jobs-errors.md).
 
 ![The MRI QC parameters on a session, with the files list and the Run button](../img/user-launch-form.jpg)
 
@@ -46,8 +48,8 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
 
 !!! info "Where the results go"
     Results are written to the **nearest BIDS dataset** above the session: the first folder up from the session that
-    has a `dataset_description.json`, in its `derivatives/<tool>-<variant>/` folder. The launch form has no
-    **Dataset root** field any more. The form shows **Output derivatives BIDS** (auto-detected) instead.
+    has a `dataset_description.json`, in its `derivatives/<tool>-<variant>/` folder. You do not choose it. For MRI QC
+    only, the form shows the detected path under **Output derivatives BIDS**.
 
 !!! warning "A session outside a BIDS dataset is refused"
     If no folder above the session has a `dataset_description.json`, the launch fails with HTTP 400 and this message:
@@ -61,11 +63,11 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
     HTTP 400 (skipped in a batch). Launch session tools on the raw BIDS dataset. Dataset-level tools are not affected.
 
 !!! warning "A session without a sub-XX folder above it needs a participant label"
-    The server never invents a subject label. If no `sub-XX` folder is above the session, set **participantLabel** in
+    The server never invents a subject label. If no `sub-XX` folder is above the session, set **Participant Label** in
     the advanced options of the panel, or the launch fails with HTTP 400: *No sub-XX folder above the session: launch
     this session alone with participantLabel, or put it inside a sub-XX folder*. A batch cannot set it, so it skips
-    those sessions with the same message. Next to the field the panel shows *(from folder)* when the label comes from
-    the `sub-XX` folder, *(manual)* when you typed it.
+    those sessions with the same message. The detected label appears below the fields, under **Detected participant
+    label**, followed by *(from folder)* when it comes from the `sub-XX` folder or *(manual)* when you typed it.
     If the label you type does not match the subject folder, the line under **Detected participant label** reads
     *Invalid participant label: it does not match the subject folder sub-XX*. The **Run** button stays enabled, so
     correct or clear the field before you click it.
@@ -120,12 +122,15 @@ A batch runs one session job per session. Choose a dataset or a subject as the t
 **Web, from the dataset or subject folder:**
 
 1. Open the dataset folder (or the subject folder). The **BIDS Hive – batch analysis** panel lists each tool with its
-   counts, for example *MRI QC 1 completed · 0 running · 2 to do · 1 failed (of 4)*.
+   counts, for example *MRI QC 1 completed · 0 running · 2 to do · 1 failed (of 4)*. Jobs that wait for a worker are
+   counted apart (*N queued*).
 2. Click **Run in batch…** on the row of the tool. The dialog title is *Run MRI QC in batch*.
 3. Step **1. Sessions or subjects**: tick the sessions (or subjects without sessions). Shift-click selects a range. Use the filter *Filter by subject or session…*
    or tick *hide completed*. The footer shows *N sessions or subjects selected*. Click **Next ›**.
 4. Step **2. Parameters**: set the parameters. They apply to every selected session or subject. Click **‹ Back** to change the
    sessions.
+   For a batch of more than one target, two boxes are under the parameters: **Skip sessions already completed** (ticked
+   by default) and **Force a re-run (ignore existing jobs)**.
 5. Click **Run (N)**, where N is the number of selected sessions or subjects. The browser shows a confirmation window with the plan.
    Read it. Click **OK** to start the jobs, or **Cancel** to stop.
 

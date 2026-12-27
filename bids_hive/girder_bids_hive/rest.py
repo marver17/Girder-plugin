@@ -19,6 +19,7 @@ from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.setting import Setting
+from girder.notification import Notification
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
@@ -26,10 +27,10 @@ from . import variants
 from .bids import SESSION_FOLDER_NAME_RE as _SESSION_FOLDER_NAME_RE
 from .bids import SUBJECT_FOLDER_NAME_RE as _SUBJECT_FOLDER_NAME_RE
 from .bids import SKIP_DIRS as _SKIP_DIRS
-from .bids import ancestor_unit, bids_prefix, direct_data_folders, is_unit, session_label, unit_error
+from .bids import bids_prefix, direct_data_folders, is_unit, session_label, unit_error
 from .bids import is_dataset_root as _is_dataset_root
 
-from .pull_jobs import HANDLER, PullJobs, reap_expired, release_job
+from .pull_jobs import HANDLER, PullJobs, release_job
 from .manifest import SESSION_MODES, param_value
 from .models.batch import (
     DISPATCH_FAILED,
@@ -117,7 +118,7 @@ def _generic_param_values(tool_id, p):
 
 
 def _require_tool_or_state(folder, tool_id):
-    """Cancel, reset e PUT processing: vale anche uno stato gia' registrato sulla sessione, cosi' un manifest revocato
+    """Cancel e reset: vale anche uno stato gia' registrato sulla sessione, cosi' un manifest revocato
     non lascia il job bloccato. Solo ses- e sub-: lo stato dei bersagli dataset si gestisce dalle loro route."""
     name = folder.get("name") or ""
     if not ((_SESSION_FOLDER_NAME_RE.match(name) or _SUBJECT_FOLDER_NAME_RE.match(name))
@@ -206,57 +207,6 @@ def _list_session_nifti_items(session_folder, fields=None):
     return list(Item().find(_session_nifti_query(session_folder), fields=fields))
 
 
-def _propagate_item_status_to_session(item, tool_id, data):
-    """Dopo un aggiornamento diadema a livello item, aggiorna l'aggregato sessione.
-
-    Mai regressione: se la sessione non e' attiva (terminale o senza stato) la
-    run di sessione e' la fonte di verita' e l'aggiornamento item non la tocca.
-    """
-    if "status" not in data:
-        return
-    session_folder = ancestor_unit(item.get("folderId"))
-    if not session_folder:
-        return
-    session_items = _list_session_nifti_items(
-        session_folder, fields=["_id", f"diadema.{tool_id}.status"]
-    )
-    if not session_items:
-        return
-
-    item_id_str = str(item["_id"])
-    statuses = []
-    for sitem in session_items:
-        if str(sitem["_id"]) == item_id_str:
-            statuses.append(data["status"])
-        else:
-            statuses.append(((sitem.get("diadema") or {}).get(tool_id) or {}).get("status"))
-
-    if any(s == "error" for s in statuses):
-        agg_status = "error"
-    elif any(s in _ACTIVE_STATUSES for s in statuses):
-        agg_status = next(s for s in statuses if s in _ACTIVE_STATUSES)
-    elif statuses and all(s == "completed" for s in statuses):
-        agg_status = "completed"
-    else:
-        # Stato non abbastanza significativo da propagare (es. misto/assente)
-        return
-
-    # Filtro sullo stato sessione: update condizionale atomico (niente read-then-write)
-    Folder().update(
-        {
-            "_id": session_folder["_id"],
-            f"diadema.{tool_id}.status": {"$in": list(_ACTIVE_STATUSES)},
-        },
-        {
-            "$set": {
-                f"diadema.{tool_id}.status": agg_status,
-                f"diadema.{tool_id}.items.{item_id_str}.status": data["status"],
-            }
-        },
-        multi=False,
-    )
-
-
 def job_folder_status(status):
     """Stato DIADEMA della cartella per uno stato del job pull (None: nessun cambiamento)."""
     return {JobStatus.RUNNING: "running", JobStatus.QUEUED: "queued", JobStatus.CANCELED: "cancelled",
@@ -280,7 +230,10 @@ def update_folder_from_job(job, folder_id, tool):
     origin = {"running": ["queued"], "queued": ["running"]}.get(new, active)
     fields = {f"diadema.{tool}.status": new}
     if new == "error":
-        msg = "Error while running the job." if status == JobStatus.ERROR else "Job finished without results."
+        msg = "Job finished without results."
+        if status == JobStatus.ERROR:  # la causa, se nota (worker: OOM; reaper: worker perso)
+            said = str((job.get("progress") or {}).get("message") or "")
+            msg = said[:200] if said.startswith(("Out of memory", "Worker lost")) else "Error while running the job."
         fields[f"diadema.{tool}.error"] = {
             "message": msg,
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -296,6 +249,25 @@ def update_folder_from_job(job, folder_id, tool):
     )
 
 
+_FINAL_NOTICE = {JobStatus.SUCCESS: "Done", JobStatus.ERROR: "Failed", JobStatus.CANCELED: "Cancelled"}
+
+
+def _close_progress(job):
+    """girder_jobs rimanda la notifica di progresso solo se cambia il progresso: cancel e reaper cambiano solo
+    lo stato e l'avviso "running" resterebbe nel browser (#81)."""
+    status, stamps = job.get("status"), job.get("timestamps") or []
+    # `updated` coincide con l'ultimo timestamp solo nell'aggiornamento che ha cambiato lo stato
+    if (job.get("handler") != HANDLER or status not in _FINAL_NOTICE or not job.get("progress")
+            or not job.get("userId") or not stamps or stamps[-1]["time"] != job.get("updated")):
+        return
+    progress = job["progress"]
+    Notification.initProgress(
+        user={"_id": job["userId"]}, title=job["title"], total=progress.get("total"),
+        current=progress.get("current"), state=JobStatus.toNotificationStatus(status),
+        message=_FINAL_NOTICE[status], resource={"_id": job["_id"]}, resourceName="job",
+        estimateTime=False, _id=str(job["_id"])).flush()
+
+
 def sync_diadema_from_job(event):
     """`jobs.job.update.after`: stato DIADEMA della sessione guidato dal job `diadema_pull`.
 
@@ -303,6 +275,7 @@ def sync_diadema_from_job(event):
     sessione rilanciata) e sullo stato di partenza; si propaga agli item solo se ha scritto.
     """
     job = event.info["job"]
+    _close_progress(job)
     folder_id, tool = job.get("sessionFolderId"), job.get("tool")
     # solo il server crea job pull con sessionFolderId: vale anche se il manifest non e' piu' approvato
     if job.get("handler") != HANDLER or not folder_id or not tool:
@@ -505,16 +478,6 @@ def _require_launcher(user):
         raise AccessException("Running DIADEMA tools is restricted to users enabled by the administrator")
 
 
-def _require_processing_writer(user, doc, tool_id):
-    """PUT processing: passa il token del job registrato su `doc` (il worker in volo resta libero
-    anche se il proprietario esce dalla lista); ogni altro chiamante deve poter lanciare."""
-    job_id = (((doc or {}).get("diadema") or {}).get(tool_id) or {}).get("job_id")
-    scopes = (getCurrentToken() or {}).get("scope") or []
-    if job_id and f"jobs.job_{job_id}" in scopes:
-        return
-    _require_launcher(user)
-
-
 def _validate_run_params(user, tool_id, p):
     """Valida i parametri di run comuni a sessione singola e batch.
 
@@ -677,7 +640,7 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
     Usato identico da run singola e batch.
     """
     from .pull_jobs import TOKEN_DAYS
-    from .settings import PluginSettings
+    from .settings import PluginSettings  # noqa: F401 (registra validatori e default)
     # manifest approvato (F1.h): restringe modalita' e timeout; senza (solo MRIQC), valgono le regole fisse
     manifest = _manifest(tool_id)
     name = manifest["name"] if manifest else "MRIQC"
@@ -975,18 +938,6 @@ def _plan_run(folder, tool_id, kwargs, root_id, named):
     }
 
 
-def _processing_forbidden(folder, tool_id):
-    """403 su PUT processing: lo stato dei job pull lo scrive il server.
-
-    Solo un job Celery ancora attivo al momento dell'upgrade (non `diadema_pull`) puo' scrivere: uno chiuso
-    no, o chiunque possa lanciare riscriverebbe risultati e versione di un run storico.
-    """
-    job_id = (((folder or {}).get("diadema") or {}).get(tool_id) or {}).get("job_id")
-    job = Job().load(job_id, force=True, exc=False) if job_id and ObjectId.is_valid(job_id) else None
-    return not job or job.get("handler") == HANDLER or job["status"] in (
-        JobStatus.SUCCESS, JobStatus.ERROR, JobStatus.CANCELED)
-
-
 _JSON_BODY_ERROR = "Request body must be JSON (Content-Type: application/json)"
 _FORM_BODY_ERROR = ("Request body not read by this route, which takes its parameters in the query string or as "
                     "application/x-www-form-urlencoded: nothing was done")
@@ -1100,6 +1051,28 @@ def _readable_folder_ids(folder, user):
         frontier = [f["_id"] for f in children if f["name"] != "derivatives"]
         ids += [str(f["_id"]) for f in children + pipelines]
     return ids
+
+
+def hide_job_labels(event):
+    """Titolo dei job DIADEMA in `GET/PUT job...`: senza piu' READ sulla cartella non ripete soggetto, sessione o
+    nome (il creatore continua a vedere i suoi job anche dopo una revoca). Cartella cancellata: titolo ridotto
+    per tutti, admin compreso (scelta prudente). Copre solo il titolo: log e notifiche live no (docs/bug-noti.md)."""
+    value = event.info.get("returnVal")
+    jobs = {str(j["_id"]): j for j in (value if isinstance(value, list) else [value])
+            if isinstance(j, dict) and " – " in str(j.get("title")) and ObjectId.is_valid(str(j.get("_id")))}
+    user = getCurrentUser()
+    if not jobs or not user:  # senza utente: il token del job stesso
+        return
+    readable = {}
+    for raw in Job().find({"_id": {"$in": [ObjectId(i) for i in jobs]}, "handler": HANDLER},
+                          fields=["sessionFolderId", "diademaTarget"]):
+        folder_id = raw.get("sessionFolderId") or (raw.get("diademaTarget") or {}).get("folderId")
+        if folder_id not in readable:
+            folder = Folder().load(folder_id, force=True, exc=False) if folder_id else None
+            readable[folder_id] = bool(folder) and Folder().hasAccess(folder, user=user, level=AccessType.READ)
+        if not readable[folder_id]:
+            job = jobs[str(raw["_id"])]
+            job["title"] = job["title"].split(" – ")[0]
 
 
 def _job_entry(job, users):
@@ -1300,20 +1273,46 @@ def _add_missing_lines(current, wanted):
     return "".join(f"{line}\n" for line in (*current.splitlines(), *missing))
 
 
-def _update_generator_version(current, generator):
+def _update_generator_version(current, generator, new_version=True):
     """Il dataset_description con la nuova `GeneratedBy.Version`, solo se lo stesso generatore (Name) l'ha
-    scritto con un'altra versione; None altrimenti."""
+    scritto con un'altra versione; None altrimenti. Senza `new_version` si sostituisce solo `unknown`."""
     try:
         doc = json.loads(current)
         entry = doc["GeneratedBy"][0]
         if generator["Version"] == "unknown" or entry["Name"] != generator["Name"] \
-                or entry.get("Version") == generator["Version"]:
+                or entry.get("Version") == generator["Version"] \
+                or not (new_version or entry.get("Version") == "unknown"):
             return None
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         return None
     entry["Version"] = generator["Version"]
     entry.pop("CodeURL", None)  # indicherebbe la versione vecchia
+    entry.pop("Container", None)
+    if "Container" in generator:
+        entry["Container"] = generator["Container"]
     return json.dumps(doc, indent=2) + "\n"
+
+
+_IMAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}")
+
+
+def _image_without_host(image):
+    """Il riferimento dell'immagine senza l'host del registry (i derivati escono dall'istituto), o None se non
+    valido. Host = primo componente con "." o ":" o "localhost", come per Docker."""
+    if not isinstance(image, str) or "//" in image or not _IMAGE_RE.fullmatch(image):
+        return None
+    head, slash, rest = image.partition("/")
+    if slash and ("." in head or ":" in head or head == "localhost"):
+        image = rest
+    return image or None
+
+def _drop_registry_host(results):
+    """`container_image` dei risultati senza host del registry, prima di salvarli: chi ha READ sui risultati non
+    vede il registry interno. Valore non valido: tolto."""
+    if "container_image" in results:
+        image = _image_without_host(results.pop("container_image"))
+        if image:
+            results["container_image"] = image
 
 
 # i derivati stanno in <dataset>/derivatives/<tool>/: il dataset sorgente (`bids:raw:`) e' due livelli sopra
@@ -1327,10 +1326,11 @@ def _is_source_dataset(root, root_type, folder):
 
 def _update_description(current, description, new_version=False):
     """Il dataset_description esistente con `DatasetLinks.raw` se manca, senza togliere campi ne' cambiare un
-    `raw` gia' scritto; None se non c'e' nulla da cambiare. La versione del generatore si aggiorna solo con
+    `raw` gia' scritto; None se non c'e' nulla da cambiare. Una versione `unknown` si sostituisce sempre; le
+    altre si aggiornano solo con
     `new_version` (report di un tool sul dataset, riscritti per intero): nei derivati di sessione i file
     vecchi risulterebbero prodotti dalla versione nuova."""
-    text = _update_generator_version(current, description["GeneratedBy"][0]) if new_version else None
+    text = _update_generator_version(current, description["GeneratedBy"][0], new_version)
     try:
         doc = json.loads(text or current)
         links = doc.get("DatasetLinks", {})
@@ -1364,6 +1364,11 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
         "GeneratedBy": [{"Name": manifest.get("name") or tool,
                          "Version": found.group(0) if found else (raw or "unknown")}],
     }
+    image = results.get("container_image")  # gia' senza host: _drop_registry_host in postResults
+    if image:
+        description["GeneratedBy"][0]["Container"] = {"Type": "docker", "Tag": image}
+    # niente Authors: chi ha lanciato cosa resta dentro Girder (userId del job, creatore degli item), non esce
+    # con il dataset esportato (decisione 2026-12-26)
     if kwargs.get("variant"):
         description["Name"] += f" ({kwargs['variant']})"
         description["GeneratedBy"][0]["Description"] = (
@@ -1374,6 +1379,10 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
         description["SourceDatasets"] = [{"URL": _RAW_LINK}]  # solo nei file nuovi
     _ensure_text_item(pipeline, "dataset_description.json", json.dumps(description, indent=2) + "\n", owner,
                       lambda current: _update_description(current, description, new_version))
+    _ensure_text_item(pipeline, "README", f"{description['Name']}\n\nBIDS derivatives produced with "
+                      f"{description['GeneratedBy'][0]['Name']} through BIDS Hive (Girder).\n"
+                      f"Tool version{' and container image' if image else ''} in dataset_description.json; "
+                      "each job has a provenance file in logs/.\nResearch results, not a diagnosis.\n", owner)
     _ensure_text_item(pipeline, ".bidsignore", bidsignore, owner,
                       lambda current: _add_missing_lines(current, bidsignore))
 
@@ -1393,9 +1402,21 @@ def _remove_legacy_iqm(job, folder, tool, parent, name):
                                  "it was not recognised as an upload of this session.\n")
 
 
-def _write_provenance(pipeline, owner, job, raw_version):
+# risorse effettive accettate dal worker nella provenienza, con il massimo di ciascuna
+_RESOURCE_LIMITS = {"nprocs": 1024, "mem_gb": 4096, "openmp": 1024, "threads": 1024}
+
+
+def _write_provenance(pipeline, owner, job, raw_version, results=None):
     """File di provenienza del job in `logs/` (in .bidsignore): sopravvive al download."""
     record = variants.finish(job, raw_version)
+    peak = (results or {}).get("memory_peak_gib")  # picco del contenitore (cgroup), page cache compresa
+    if type(peak) in (int, float) and 0 < peak <= 1_000_000:  # niente NaN o inf: il file resta JSON valido
+        record["memoryPeakGiB"] = peak
+    sent = (results or {}).get("resources")
+    used = {k: v for k, v in (sent.items() if isinstance(sent, dict) else ())
+            if k in _RESOURCE_LIMITS and type(v) in (int, float) and 0 < v <= _RESOURCE_LIMITS[k]}
+    if used:  # es. nprocs vuoto al lancio: il valore che il worker ha ricavato dal cgroup
+        record["effective"]["params"] = {**(record["effective"].get("params") or {}), **used}
     kwargs = variants.job_kwargs(job)
     pl, sl = kwargs.get("participant_label"), kwargs.get("session_label")
     name = (bids_prefix(pl, sl) if pl else "") + f"{job['tool']}-{job['_id']}_provenance.json"
@@ -1679,14 +1700,11 @@ class DiademaResource(Resource):
         self.route("POST", ("workers", "manifest", "approve"), pull.approveManifest)
         self.route("GET", ("tools",), self.getTools)
         self.route("GET", ("folder", ":folderId", "jobs"), self.getJobHistory)
-        self.route("POST", ("job", ":jobId", "force_cancelled"), self.forceJobCancelled)
         self.route("POST", ("job", ":jobId", "derivative"), self.uploadDerivative)
         self.route("POST", ("job", ":jobId", "results"), self.postResults)
         self.route("GET", ("job", ":jobId", "files"), self.listJobFolder)
         self.route("GET", ("job", ":jobId", "file", ":fileId"), self.downloadJobFile)
         self.route("POST", ("job", ":jobId", "release"), self.releaseJob)
-        self.route("PUT", (":id", "processing", ":toolId"), self.updateProcessing)
-        self.route("POST", ("cleanup_stuck_jobs",), self.cleanupStuckJobs)
         self.route("GET", ("settings",), self.getSettings)
         self.route("GET", ("widget_settings",), self.getWidgetSettings)
         self.route("PUT", ("settings",), self.updateSettings)
@@ -1694,7 +1712,6 @@ class DiademaResource(Resource):
         self.route("POST", ("session", ":folderId", "run", ":toolId"), self.runSessionTool)
         self.route("POST", ("session", ":folderId", "cancel", ":toolId"), self.cancelSessionJob)
         self.route("POST", ("session", ":folderId", "reset", ":toolId"), self.resetSessionJob)
-        self.route("PUT", ("session", ":folderId", "processing", ":toolId"), self.updateSessionProcessing)
         self.route("GET", ("session", ":folderId", "results"), self.getSessionResults)
         self.route("GET", ("session", ":folderId", "participant_label"), self.resolveSessionParticipantLabel)
         self.route("GET", ("session", ":folderId", "files"), self.getSessionFiles)
@@ -1852,6 +1869,9 @@ class DiademaResource(Resource):
             raise RestException("results and items must be objects", 400)
         if _has_unsafe_keys(results) or _has_unsafe_keys(per_item):
             raise RestException("Disallowed keys in the results", 400)
+        _drop_registry_host(results)
+        for values in per_item.values():  # FreeSurfer e LST-AI copiano i risultati anche sugli item
+            _drop_registry_host(values)
         try:
             per_item = {ObjectId(k): v for k, v in per_item.items()}
         except Exception:
@@ -1915,7 +1935,8 @@ class DiademaResource(Resource):
                 logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"],
                                type(e).__name__)
             try:
-                _write_provenance(_pipeline_folder(root, root_type, pipeline, owner), owner, job, raw_version)
+                _write_provenance(_pipeline_folder(root, root_type, pipeline, owner), owner, job, raw_version,
+                                  results)
             except Exception as e:  # la provenienza resta sugli item
                 logger.warning("[diadema] provenance file not written (job=%s): %s", job["_id"], type(e).__name__)
         # con l'albero non caricato per intero (tree_uploaded false) i file vecchi restano;
@@ -1927,159 +1948,6 @@ class DiademaResource(Resource):
             except Exception as e:  # i risultati restano validi
                 logger.warning("[diadema] old derivatives not removed (job=%s): %s", job["_id"], type(e).__name__)
         return {"completed": True, "items": len(docs)}
-
-    @access.user(scope=TokenScope.DATA_WRITE)
-    @autoDescribeRoute(
-        Description(
-            "Forces the status of a DIADEMA job to CANCELLED (5), "
-            "bypassing the Girder status transition validation. "
-            "Only for Celery jobs left from before the upgrade, when the "
-            "CANCELING(824)→CANCELLED(5) transition is rejected by the normal API."
-        ).param("jobId", "Girder job ID", paramType="path")
-    )
-    def forceJobCancelled(self, jobId, params):
-        from bson import ObjectId
-
-        try:
-            oid = ObjectId(jobId)
-        except Exception:
-            raise RestException(f"invalid jobId: {jobId}", 400)
-
-        job = Job().load(oid, force=True)
-        if not job:
-            raise RestException(f"Job {jobId} not found", 404)
-
-        # Solo il proprietario del job o un admin può forzarne la cancellazione:
-        # l'endpoint bypassa la validazione delle transizioni, quindi va protetto
-        # esplicitamente (modelParam non si applica a un jobId arbitrario).
-        user = self.getCurrentUser()
-        if not user.get("admin") and str(job.get("userId")) != str(user["_id"]):
-            raise RestException(
-                "Only the job owner or an administrator can force "
-                "its cancellation",
-                403,
-            )
-
-        # I job pull passano da Job().cancelJob: mai forzati; gli altri tipi non sono DIADEMA
-        if job.get("type") not in [c["job_type"] for c in _TOOL_CONFIG.values()] or (
-            job.get("handler") == HANDLER
-        ):
-            raise RestException("Job cannot be forced to CANCELLED", 400)
-
-        # Aggiornamento diretto MongoDB — bypassa la validazione delle transizioni
-        Job().update(
-            {"_id": oid},
-            {
-                "$set": {
-                    "status": 5,
-                    "updated": __import__("datetime").datetime.utcnow(),
-                }
-            },
-            multi=False,
-        )
-        return {"forced": True, "job_id": jobId, "status": 5}
-
-    @access.user(scope=TokenScope.DATA_WRITE)
-    @autoDescribeRoute(
-        Description(
-            "Updates the DIADEMA processing data of a tool (used by the workers)"
-        )
-        .modelParam(
-            "id",
-            model=Item,
-            level=AccessType.WRITE,
-            destName="item",
-            description="Girder item ID",
-        )
-        .param("toolId", "Tool ID (see GET bids_hive/tools)", paramType="path")
-        .jsonParam(
-            "data",
-            "Fields to update: status, results, error, job_id",
-            requireObject=True,
-            paramType="body",
-        )
-        .errorResponse("Unsupported tool", 400)
-    )
-    def updateProcessing(self, item, toolId, data, params):
-        session = ancestor_unit(item.get("folderId"))
-        # basta lo stato gia' sulla sessione: un job Celery in volo all'upgrade non ha un manifest approvato
-        _require_tool_or_state(session or {}, toolId)
-        if _processing_forbidden(session, toolId):
-            raise RestException("The status of this tool is written only by the server", 403)
-        _require_processing_writer(self.getCurrentUser(), session or item, toolId)
-        Item().update(
-            {"_id": item["_id"]},
-            {"$set": {f"diadema.{toolId}.{k}": v for k, v in data.items()}},
-            multi=False,
-        )
-        try:
-            _propagate_item_status_to_session(item, toolId, data)
-        except Exception as exc:
-            logger.warning(
-                "[diadema] item→session propagation failed (item=%s tool=%s): %s",
-                item["_id"], toolId, exc,
-            )
-        return {"updated": True, "tool": toolId, "fields": list(data.keys())}
-
-    @access.admin
-    @autoDescribeRoute(
-        Description("Marks stuck DIADEMA jobs as ERROR")
-        .param(
-            "dryRun",
-            "Only show, do not modify",
-            dataType="boolean",
-            required=False,
-            default=False,
-        )
-        .param(
-            "limit",
-            "Maximum number of jobs to process",
-            dataType="integer",
-            required=False,
-            default=100,
-        )
-    )
-    def cleanupStuckJobs(self, dryRun, limit, params):
-        import datetime
-
-        if not dryRun:
-            reap_expired()  # i job pull sono gestiti dal reaper (lease), non da questo cleanup
-        job_types = [cfg["job_type"] for cfg in _TOOL_CONFIG.values()]
-        # Stadi "attivi" + CANCELING (824)
-        stuck_statuses = [JobStatus.QUEUED, JobStatus.RUNNING, 824]
-        stuck = list(
-            Job().find(
-                {
-                    "type": {"$in": job_types},
-                    "handler": {"$ne": HANDLER},
-                    "status": {"$in": stuck_statuses},
-                },
-                limit=limit,
-            )
-        )
-        if not dryRun:
-            for job in stuck:
-                # Usa update diretto MongoDB per evitare errori di transizione di stato
-                Job().update(
-                    {"_id": job["_id"]},
-                    {
-                        "$set": {
-                            "status": JobStatus.ERROR,
-                            "updated": datetime.datetime.utcnow(),
-                        }
-                    },
-                    multi=False,
-                )
-        return {
-            "dry_run": dryRun,
-            "jobs_found": len(stuck),
-            "limit": limit,
-            "action": "none" if dryRun else "marked_as_error",
-            "jobs": [
-                {"id": str(j["_id"]), "type": j.get("type"), "title": j.get("title")}
-                for j in stuck
-            ],
-        }
 
     # ── Session (BIDS ses-XX / sub-XX) endpoints ──────────────────────────────
 
@@ -2310,35 +2178,6 @@ class DiademaResource(Resource):
             "tool": toolId,
             "status": "queued",
         }
-
-    @access.user(scope=TokenScope.DATA_WRITE)
-    @autoDescribeRoute(
-        Description("Updates the DIADEMA processing data of a tool at session level (used by the workers)")
-        .modelParam("folderId", model=Folder, level=AccessType.WRITE, destName="folder", paramType="path")
-        .param("toolId", "Tool ID (see GET bids_hive/tools)", paramType="path")
-        .jsonParam("data", "Fields to update", requireObject=True, paramType="body")
-    )
-    def updateSessionProcessing(self, folder, toolId, data, params):
-        _require_tool_or_state(folder, toolId)
-        if _processing_forbidden(folder, toolId):
-            raise RestException("The status of this tool is written only by the server", 403)
-        _require_processing_writer(self.getCurrentUser(), folder, toolId)
-        oid = folder["_id"]
-        if isinstance(data.get("results"), dict):
-            _record_version(((folder.get("diadema") or {}).get(toolId) or {}).get("job_id"), toolId, data["results"])
-        Folder().update(
-            {"_id": oid},
-            {"$set": {f"diadema.{toolId}.{k}": v for k, v in data.items()}},
-            multi=False,
-        )
-        try:
-            _propagate_session_status_to_items(oid, toolId, data)
-        except Exception as exc:
-            logger.warning(
-                "[diadema] session→item propagation failed (folder=%s tool=%s): %s",
-                oid, toolId, exc,
-            )
-        return {"updated": True, "tool": toolId, "fields": list(data.keys())}
 
     @access.public(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(
@@ -2949,7 +2788,7 @@ class DiademaResource(Resource):
         return [_job_entry(j, users)
                 for j in Job().find(query, limit=max(1, min(limit, 500)), sort=[("created", -1)])]
 
-    @access.user
+    @access.user(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(
         Description("Approved tool manifests, without command: launch form and results widgets (F1.h).")
     )
@@ -2960,7 +2799,7 @@ class DiademaResource(Resource):
         return {t: {**public_view(m), "level": "session" if m["inputs"]["mode"] in SESSION_MODES else "dataset"}
                 for t, m in (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).items()}
 
-    @access.user
+    @access.user(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(
         Description("Returns only the display settings of the results widget")
     )

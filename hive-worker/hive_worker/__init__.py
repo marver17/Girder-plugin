@@ -10,6 +10,7 @@ Nel logger del processo solo ID job/tool e tipo d'eccezione (clinical-data-rules
 Contratto: `tests/test_worker.py`. Dipende da `girder_client`, PyYAML (manifest) e dalla stdlib.
 """
 
+import ctypes
 import hmac
 import ipaddress
 import json
@@ -20,6 +21,7 @@ import random
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -32,6 +34,8 @@ from urllib.parse import urlparse
 import girder_client
 import requests
 
+from hive_worker import limits
+
 log = logging.getLogger("hive_worker")
 
 TASKS = {}  # tool_id -> run(ctx, params)
@@ -41,6 +45,7 @@ QUEUED, RUNNING, SUCCESS, ERROR, CANCELED = 1, 2, 3, 4, 5
 SECRET_HEADER = "X-Diadema-Worker-Secret"
 JOB_LOG_LIMIT = 1_000_000  # caratteri nel log del job (documento Mongo max 16 MB); il resto nel file
 LOG_CHUNK = 64_000  # caratteri per PUT: blocchi uniformi (girder_jobs tiene n voci = 4 MB / ultima voce)
+LOG_RETRY = (1, 3)  # secondi: attese prima di ritentare un PUT col log; poi il testo resta in coda (#68)
 TRUNCATED = "\n[job log truncated: the full log is saved with the derivatives]\n"
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # colori del terminale: illeggibili nella pagina del job
 # (connessione, lettura) in secondi. La lettura e' il silenzio massimo, non la durata totale. In urllib3 il primo
@@ -81,6 +86,22 @@ def clean_env():
 _VERSION = re.compile(r"\d+(?:\.\d+)+\S*")  # come Girder (variants.short_version)
 
 
+VERSION_SECONDS = 120  # `mriqc --version` importa mezzo ambiente: su un nodo carico 10 s non bastano
+
+
+def run_version(cmd, timeout=VERSION_SECONDS):
+    """Uscita di `cmd` (mai stderr di un comando fallito), con un ritentativo; poi la versione dichiarata
+    dall'immagine (`WORKER_TOOL_VERSION`), altrimenti "unknown"."""
+    for _ in range(2):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=clean_env())
+            if r.returncode == 0:
+                return r.stdout.strip() or r.stderr.strip()
+        except Exception as e:  # scadenza compresa
+            log.warning("version command failed: %s", type(e).__name__)
+    return os.environ.get("WORKER_TOOL_VERSION") or "unknown"
+
+
 def check_version(ctx, params, raw):
     """La versione del tool accompagna ogni derivato; se la variante ne ha gia' un'altra ci si ferma subito,
     prima di ore di calcolo (F4). `params["tool_version"]` lo manda Girder."""
@@ -90,6 +111,37 @@ def check_version(ctx, params, raw):
     if wanted and ctx.tool_version and ctx.tool_version != wanted:
         raise RuntimeError(f"Tool version changed: the variant was produced with {wanted}, this worker runs "
                            f"{ctx.tool_version}. Run again with a new variant name.")
+
+
+def protect_process():
+    """Processo non "dumpable": `/proc/<pid>/environ` e `mem` (secret, token) diventano illeggibili ai tool, che
+    girano con lo stesso uid, qualunque sia `ptrace_scope`. I figli tornano normali all'exec. Solo Linux.
+    Non copre un genitore con lo stesso ambiente (tini, `docker run --init`, uno script di avvio)."""
+    try:
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
+    except (OSError, AttributeError) as e:
+        log.warning("process not protected: %s", type(e).__name__)
+
+
+def load_secret():
+    """Il secret del worker: da `WORKER_SECRET_FILE`, cancellato subito (prima di qualunque tool), altrimenti
+    da `WORKER_SECRET` (compatibilita'). "" se manca."""
+    path = os.environ.get("WORKER_SECRET_FILE")
+    if not path:
+        secret = os.environ.get("WORKER_SECRET", "")
+        if secret:
+            log.warning("WORKER_SECRET comes from the environment: prefer WORKER_SECRET_FILE")
+        return secret
+    try:
+        secret = Path(path).read_text().strip()
+    except OSError as e:
+        log.warning("WORKER_SECRET_FILE not readable: %s", type(e).__name__)
+        return ""
+    try:
+        os.unlink(path)
+    except OSError as e:  # volume in sola lettura: il tool potrebbe leggerlo
+        log.warning("WORKER_SECRET_FILE not removed (%s): the tools can read it", type(e).__name__)
+    return secret
 
 
 def register(tool_id):
@@ -115,6 +167,7 @@ class Context:
         self._jobgc.setToken(job_token)
         self.tmpdir = tmpdir
         self.tool_version = None  # vedi `check_version`
+        self.resources = {}  # nprocs, mem_gb... davvero usati (dal cgroup), per la provenienza
         self._cancelled = False
         self._stop = threading.Event()
         self._thread = None
@@ -122,6 +175,7 @@ class Context:
         self._last = {"progressCurrent": 0, "progressTotal": 0}  # valori neutri prima del primo progress
         self._log_sent = 0
         self._log_done = False
+        self._pending = ""  # log non ancora accettato da Girder
         self._last_message = None
         self.tool_log = None  # percorso dell'output del tool (vedi `open_tool_log`)
         # job su un bersaglio (I3, mode dataset): risultati e file vanno sulle rotte target/
@@ -157,7 +211,8 @@ class Context:
                 log.warning("job %s: heartbeat thread still alive", self._id)
 
     def _call(self, method, **params):
-        """PUT/GET sul job col job token; 401 o status CANCELED => cancellato, mai eccezione."""
+        """PUT/GET sul job col job token; 401 o status CANCELED => cancellato, mai eccezione. False se un PUT
+        senza stato non e' arrivato (rete, 5xx)."""
         try:
             if method == "put":
                 # nel corpo (form), mai nella query string: il log finirebbe nei log di accesso e
@@ -173,7 +228,7 @@ class Context:
             # un heartbeat perso non fa fallire il job (la lease scade solo se i PUT mancano a lungo)
             if "status" not in params and (status is None or status >= 500):
                 log.warning("job %s: PUT failed: %s", self._id, _why(e))
-                return
+                return False
             raise
         if res.get("status") == CANCELED:
             self._cancelled = True
@@ -188,22 +243,37 @@ class Context:
         self._log_sent += len(text)
         return text
 
+    def _send_log(self, **params):
+        """Il primo blocco della coda del log, insieme a `params`; tolto dalla coda solo se accettato.
+        Una risposta persa dopo la scrittura puo' duplicare il blocco: meglio di perderlo."""
+        chunk = self._pending[:LOG_CHUNK]
+        if chunk:
+            params["log"] = chunk
+        for wait in (0, *LOG_RETRY) if chunk else (0,):
+            if wait:
+                time.sleep(wait)
+            if self._call("put", **params) is not False:
+                self._pending = self._pending[len(chunk):]
+                return True
+        return False
+
+    def _flush_log(self):
+        while self._pending and not self._cancelled and self._send_log():
+            pass
+
     def progress(self, current, total, message):
         with self._lock:
             self._last = {"progressCurrent": current, "progressTotal": total, "progressMessage": message}
         params = {"progressCurrent": current, "progressTotal": total, "progressMessage": message}
         if message != self._last_message:  # una riga di log per fase
             self._last_message = message
-            line = self._clip(f"{message}\n")
-            if line:
-                params["log"] = line
-        self._call("put", **params)
+            self._pending += self._clip(f"{message}\n")
+        self._send_log(**params)
 
     def log(self, text):
         """Aggiunge testo al log del job (oltre `JOB_LOG_LIMIT` solo nel file dei derivati)."""
-        text = self._clip(text)
-        for i in range(0, len(text), LOG_CHUNK):
-            self._call("put", log=text[i:i + LOG_CHUNK])
+        self._pending += self._clip(text)
+        self._flush_log()
 
     def open_tool_log(self):
         """File binario per stdout/stderr del tool; `flush_tool_log` ne manda le righe nuove al job."""
@@ -283,6 +353,7 @@ class Context:
         self._post("target/results" if self.target else "results", json=payload)
 
     def finish(self, status, log_text=None):
+        self._flush_log()  # prima dello stato finale, a blocchi: dopo, il job token e' revocato
         if self._cancelled:
             return
         # il progresso insieme allo stato finale: Girder rimanda la notifica di progresso solo se cambia
@@ -330,12 +401,43 @@ def _upload_tool_log(ctx, tool, job):
         log.warning("job %s: tool log not uploaded: %s", job_id, _why(e))
 
 
+MARKER = "job.json"  # nella cartella del job: chi era in corso se il processo viene ucciso (OOM, SIGKILL)
+
+
+def _boot_id():
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
+def _write_marker(path, job_id, token):
+    """Il job token e' un segreto: file 0600, cancellato a fine job, mai nei log.
+    shortcut: il tool gira con lo stesso uid e puo' leggerlo (vale fino a fine job, e il tool ha gia' quei dati);
+    chiuderlo richiede un uid separato per i tool."""
+    try:
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            json.dump({"id": job_id, "token": token, "boot_id": _boot_id(), "limit": limits.memory_limit()}, f)
+    except OSError as e:  # senza marcatore resta la lease
+        log.warning("job %s: marker not written: %s", job_id, type(e).__name__)
+
+
+def _log_memory(ctx):
+    peak = limits.memory_peak()
+    if peak:  # vale per la vita del contenitore: esatto per job con WORKER_MAX_JOBS=1
+        used, limit = limits.describe_memory(limits.memory_limit(), peak)
+        ctx.log(f"Container memory peak {used} (limit {limit})\n")
+    return peak
+
+
 def _handle(api_url, claim):
     job = claim["job"]
     tool = (job.get("kwargs") or {}).get("tool_id")
     ctx = Context(api_url, job, claim["jobToken"], None)
+    kills = limits.oom_kills()
     try:
         ctx.tmpdir = tempfile.mkdtemp(prefix="diadema-")
+        _write_marker(os.path.join(ctx.tmpdir, MARKER), job["_id"], claim["jobToken"])
         if tool not in TASKS:
             raise LookupError(DISABLED.get(tool) or f"unknown tool {tool!r}")
         limit = min(int(job["kwargs"].get("timeout") or MAX_RUN_SECONDS), MAX_RUN_SECONDS) + RUN_GRACE_SECONDS
@@ -343,6 +445,14 @@ def _handle(api_url, claim):
         try:
             out = TASKS[tool](ctx, job["kwargs"])
             if out is not None and not ctx.cancelled():
+                peak = _log_memory(ctx)
+                if isinstance(out.get("results"), dict):  # per la provenienza del derivato
+                    if peak:
+                        out["results"]["memory_peak_gib"] = round(peak / 1024 ** 3, 1)
+                    if os.environ.get("WORKER_IMAGE"):
+                        out["results"]["container_image"] = os.environ["WORKER_IMAGE"]
+                    if ctx.resources:
+                        out["results"]["resources"] = ctx.resources
                 ctx.post_results(out)  # dentro la finestra heartbeat: la lease resta viva
         finally:
             ctx.stop_heartbeat()
@@ -358,11 +468,21 @@ def _handle(api_url, claim):
         log.error("job %s tool %s failed: %s", job["_id"], tool, _why(e))
         try:
             _upload_tool_log(ctx, tool, job)
-            ctx.finish(ERROR, ctx._clip(f"Error: {type(e).__name__}: {e}\n") or None)
+            _log_memory(ctx)
+            text = f"Error: {type(e).__name__}: {e}\n"
+            # il contatore e non il codice d'uscita: in recon-all muore un nipote e lo script esce con un codice suo
+            if limits.oom_kills() > kills:
+                used, limit = limits.describe_memory(limits.memory_limit(), limits.memory_peak())
+                message = f"Out of memory: limit {limit}, peak {used}"
+                ctx._last["progressMessage"] = message  # la mostra la pagina della sessione
+                text = f"{message}\n{text}"
+            ctx.finish(ERROR, ctx._clip(text) or None)
         except Exception as e2:
             log.error("job %s: final status not sent: %s", job["_id"], type(e2).__name__)
     finally:
         if ctx.tmpdir:
+            # prima e a parte: se rmtree si fermasse a meta' il job finito risulterebbe ucciso al riavvio
+            Path(ctx.tmpdir, MARKER).unlink(missing_ok=True)
             shutil.rmtree(ctx.tmpdir, ignore_errors=True)
 
 
@@ -389,7 +509,9 @@ def poll(api_url, secret, max_jobs=0, max_idle=0, handle=None, ready_file=None):
         version = metadata.version("hive-worker")
     except metadata.PackageNotFoundError:  # sorgente montato
         version = "dev"
-    body = {"version": version, "tools": sorted(TASKS), "manifests": _offered()}
+    memory = limits.declared_memory_gib()
+    body = {"version": version, "tools": sorted(TASKS), "manifests": _offered(),
+            **({"memory_gib": memory} if memory else {})}
     done, delay, idle_since = 0, POLL_MIN, time.monotonic()
     while True:
         claim, failed = None, False
@@ -465,13 +587,14 @@ def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
                 return
             from hive_worker.runner import digest
 
-            offered = _offered()
+            offered, memory = _offered(), limits.declared_memory_gib()
             if self.path == "/manifest":
                 return self._reply(200, offered)
             # impronte dei manifest: Girder consegna un tool solo se coincide con quella approvata
             self._reply(200, {"status": "busy" if busy.locked() else "idle", "tools": sorted(TASKS),
                               "manifests": {t: digest(m) for t, m in offered.items()},
-                              **({"disabled": DISABLED} if DISABLED else {})})
+                              **({"disabled": DISABLED} if DISABLED else {}),
+                              **({"memory_gib": memory} if memory else {})})
 
         def do_POST(self):
             if self.path != "/jobs":
@@ -505,13 +628,41 @@ def make_server(api_url, secret, port=8000, host="0.0.0.0", handle=None):
     return ThreadingHTTPServer((host, port), Handler)
 
 
-def _purge_job_dirs():
-    """All'avvio: un processo ucciso (OOM, SIGKILL) salta il finally di _handle, e i dati di quel job non
-    devono restare sul disco."""
+def _report_killed(api_url, marker):
+    """Il job del processo precedente, ucciso senza scrivere lo stato: ERROR (mai rilanciato con le stesse
+    risorse); se intanto il nodo si e' riavviato non e' stata la memoria e il job torna in coda. True se il job
+    era di questo avvio del nodo, anche quando il rapporto non arriva a Girder (resta la lease)."""
+    same_boot = False
+    try:
+        data = json.loads(marker.read_text())
+        ctx = Context(api_url, {"_id": str(data["id"])}, str(data["token"]), None)
+        same_boot = data.get("boot_id") == _boot_id()
+        if not same_boot:
+            ctx.release()
+            return False
+        limit = limits.describe_memory(data.get("limit"))[1]
+        # "probably": un SIGKILL non dovuto alla memoria arriva allo stesso modo; il prefisso lo legge Girder
+        message = f"Out of memory (worker killed, probably for lack of memory): limit {limit}"
+        ctx._last["progressMessage"] = message
+        # shortcut: un solo tentativo; se Girder non risponde resta la lease (il job torna in coda)
+        ctx.finish(ERROR, f"{message}. The worker process was killed while the job was running.\n")
+        log.warning("job %s: reported as killed", data["id"])
+    except Exception as e:
+        log.warning("killed job not reported: %s", _why(e))
+    return same_boot
+
+
+def _purge_job_dirs(api_url):
+    """All'avvio: un processo ucciso (OOM, SIGKILL) salta il finally di _handle. Lo si dice a Girder (marcatore)
+    e i dati di quel job non restano sul disco. True se c'era un job ucciso in questo avvio del nodo."""
     # shortcut: presume una /tmp per worker (volume del contenitore, emptyDir del pod); due worker sullo
     # stesso host senza contenitore si cancellerebbero il lavoro a vicenda: in quel caso usare un flock per cartella
+    killed = False
     for stale in Path(tempfile.gettempdir()).glob("diadema-*"):
+        if (stale / MARKER).is_file():
+            killed = _report_killed(api_url, stale / MARKER) or killed
         shutil.rmtree(stale, ignore_errors=True)
+    return killed
 
 
 def _terminate(*_):
@@ -520,10 +671,12 @@ def _terminate(*_):
     sys.exit(143)
 
 
-def main(argv=None):
-    api_url, secret = os.environ.get("GIRDER_API_URL"), os.environ.get("WORKER_SECRET", "")
-    if not api_url or len(secret) < 32:
-        log.error("missing configuration: GIRDER_API_URL and WORKER_SECRET (at least 32 characters)")
+def main(argv=None, secret=None):
+    api_url = os.environ.get("GIRDER_API_URL")
+    if secret is None:
+        secret = load_secret()
+    if not api_url:
+        log.error("missing configuration: GIRDER_API_URL")
         return 2
     mode = os.environ.get("WORKER_MODE") or "push"
     if mode not in ("push", "pull"):
@@ -535,13 +688,24 @@ def main(argv=None):
                 or url.scheme == "http" and url.hostname and _internal_host(url.hostname)):
             log.error("GIRDER_API_URL must be https (plain http only for internal hosts)")
             return 2
+    if len(secret) < 32:
+        # contenitore ripartito dopo un OOM: il file del secret e' gia' stato cancellato e l'initContainer non
+        # riparte. Il job ucciso si segnala col suo job token, il secret non serve.
+        if os.environ.get("WORKER_SECRET_FILE") and _purge_job_dirs(api_url):
+            return 0
+        log.error("missing configuration: WORKER_SECRET_FILE or WORKER_SECRET (at least 32 characters)")
+        return 2
     signal.signal(signal.SIGTERM, _terminate)  # come PID 1 sarebbe altrimenti ignorato
     if mode == "pull":
-        _purge_job_dirs()
+        ready_file = os.environ.get("WORKER_READY_FILE") or None
+        if ready_file:  # resta nel volume fra un riavvio e l'altro del contenitore: il pod parrebbe occupato
+            Path(ready_file).unlink(missing_ok=True)
+        max_jobs = int(os.environ.get("WORKER_MAX_JOBS") or 0)
+        if _purge_job_dirs(api_url) and max_jobs == 1:
+            return 0  # l'unico job di questo pod era quello ucciso: niente altro lavoro
         log.info("pull mode, tools: %s", ",".join(sorted(TASKS)))
-        return poll(api_url, secret, max_jobs=int(os.environ.get("WORKER_MAX_JOBS") or 0),
-                    max_idle=int(os.environ.get("WORKER_MAX_IDLE") or 0),
-                    ready_file=os.environ.get("WORKER_READY_FILE") or None)
+        return poll(api_url, secret, max_jobs=max_jobs, max_idle=int(os.environ.get("WORKER_MAX_IDLE") or 0),
+                    ready_file=ready_file)
     # il job gira nel thread principale, come in pull: il SystemExit di SIGTERM ferma il tool, restituisce il
     # job e cancella la cartella (un thread daemon morirebbe senza eseguire i finally)
     jobs = queue.Queue()
@@ -553,7 +717,7 @@ def main(argv=None):
 
     server = make_server(api_url, secret, int(os.environ.get("WORKER_PORT", "8000")), handle=delegate)
     # dopo il bind: un secondo avvio nello stesso contenitore fallisce sulla porta prima di cancellare il job del primo
-    _purge_job_dirs()
+    _purge_job_dirs(api_url)
     log.info("listening on port %s, tools: %s", server.server_address[1], ",".join(sorted(TASKS)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     while True:

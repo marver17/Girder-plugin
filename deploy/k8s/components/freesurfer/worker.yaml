@@ -50,8 +50,8 @@ spec:
             capabilities: {drop: [ALL]}
             readOnlyRootFilesystem: true  # non provato
           resources:
-            requests: {cpu: "2", memory: 8Gi, ephemeral-storage: 5Gi}
-            limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 30Gi}
+            requests: {cpu: "2", memory: 24Gi, ephemeral-storage: 5Gi}
+            limits: {cpu: "4", memory: 45Gi, ephemeral-storage: 30Gi}  # picco di recon-all: il manifest chiede 30 GiB
           volumeMounts:
             - {name: ca, mountPath: /ca}
             - {name: tmp, mountPath: /tmp}

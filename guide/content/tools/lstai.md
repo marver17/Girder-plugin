@@ -25,3 +25,7 @@ Source: `hive-worker/hive_worker/manifests/lstai.yaml` (manifest v3 on the devel
 !!! warning "To verify"
     No LST-AI job was run for this guide. The manifest v3 is approved on the development stack; check its outputs
     on a real run before you describe them.
+
+## Memory
+
+The manifest asks for 16 GiB. A worker with a lower limit gets no LST-AI job.

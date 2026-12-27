@@ -13,6 +13,8 @@ RUN rm -rf /opt/hive-worker/.venv && pip install --no-cache-dir /opt/hive-worker
 # utente non root; HOME scrivibile per la cache di Deno, i dati dei job in /tmp (rimossi a fine job)
 RUN useradd --system --create-home --home-dir /home/worker worker
 USER worker
+# ripiego se `bids-validator-deno --version` non risponde; come la versione installata sopra
+ENV WORKER_TOOL_VERSION=3.1.1
 ENV HOME=/home/worker PYTHONUNBUFFERED=1 WORKER_PORT=8000 WORKER_TOOLS=bids-validator
 EXPOSE 8000
 CMD ["python", "-m", "hive_worker"]

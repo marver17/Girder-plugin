@@ -62,8 +62,6 @@ def test_non_json_body_on_a_json_route_is_400(toy, server, owner, mri_session, c
     resp = _send(server, owner, f"/bids_hive/batch/run/{TOOL}", body, content_type)
     # JSON non valido: lo respinge autoDescribeRoute (dopo l'accesso), con il suo messaggio
     assert resp.status == "400 Bad Request" and (raw or resp.json["message"] == JSON_ERROR), resp.json
-    resp = _send(server, owner, f"/bids_hive/session/{ses['_id']}/processing/{TOOL}", body, content_type, "PUT")
-    assert resp.status == "400 Bad Request" and (raw or resp.json["message"] == JSON_ERROR), resp.json
     assert not list(Job().find({}))
 
 

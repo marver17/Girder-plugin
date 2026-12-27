@@ -43,6 +43,14 @@ LEASE_SECONDS = 300
 DISPATCH_SECONDS = 5  # giro a vuoto economico: /health solo se c'e' un job compatibile in coda
 SECRET_HEADER = "X-Diadema-Worker-Secret"
 MAX_ATTEMPTS = 3
+MAX_MEMORY_GIB = 1_000_000
+NO_WORKER = "No enabled worker offers '{}': ask an admin (Workers page)"
+NOT_APPROVED = "A worker offers a manifest for '{}' that differs from the approved one: an admin can check it (Workers page)"
+# messaggi d'attesa che dipendono da worker e manifest: si tolgono quando l'admin salva l'uno o l'altro
+_WAITING_RE = "^(A worker offers a manifest for |Waiting for a worker with at least )"
+# oltre, la memoria dell'ultimo contatto non filtra la coda: l'admin puo' aver alzato i limiti, e senza un pod
+# nessuno lo direbbe (al massimo un pod di sonda per periodo)
+MEMORY_CONTACT_SECONDS = 3600
 TARGET_GRACE_SECONDS = 3600  # download e upload, oltre al timeout del tool sul dataset
 # Backstop di scadenza dei token: la revoca vera avviene a fine job o al requeue
 TOKEN_DAYS = 1
@@ -159,11 +167,13 @@ def reap_expired():
         {"handler": HANDLER, "status": JobStatus.RUNNING, "diademaLeaseUntil": {"$not": {"$gte": _now()}}}  # anche senza lease
     )
     for job in expired:
-        _requeue(job, "Lease expired: worker unreachable.")
+        _requeue(job, "Lease expired: worker unreachable.",
+                 message=f"Worker lost, attempt {job.get('diademaAttempts', 0)} of {MAX_ATTEMPTS}")
 
 
-def _requeue(job, reason, **fields):
-    """Toglie il job al worker: QUEUED, oppure ERROR se i tentativi sono esauriti."""
+def _requeue(job, reason, message=None, **fields):
+    """Toglie il job al worker: QUEUED, oppure ERROR se i tentativi sono esauriti. `message`: la causa nel
+    progresso del job (la mostra la sessione se finisce in ERROR, vedi rest.update_folder_from_job)."""
     _revoke_tokens(job)  # prima della transizione: il worker di prima non scrive piu'
     retry = fields.get("diademaAttempts", job.get("diademaAttempts", 0)) < MAX_ATTEMPTS
     try:
@@ -171,6 +181,8 @@ def _requeue(job, reason, **fields):
             job,
             status=JobStatus.QUEUED if retry else JobStatus.ERROR,
             log=reason + ("" if retry else " No attempts left.") + "\n",
+            progressMessage=message or reason,  # mai l'ultimo progresso del tool come motivo della coda
+            progressCurrent=0,
             otherFields={"diademaTokens": [], **fields},
         )
     except ValidationException:
@@ -201,6 +213,11 @@ def _workers_saved(event):
     """`model.setting.save.after`: la revoca di un worker vale subito anche per i job in corso."""
     from .settings import PluginSettings
 
+    if event.info.get("key") not in (PluginSettings.WORKERS, PluginSettings.TOOL_MANIFESTS):
+        return
+    # il prossimo giro del dispatcher li riscrive se il motivo resta (anche con un worker occupato a lungo)
+    Job().update({"handler": HANDLER, "status": JobStatus.QUEUED, "progress.message": {"$regex": _WAITING_RE}},
+                 {"$set": {"progress.message": ""}})
     if event.info.get("key") != PluginSettings.WORKERS:
         return
     revoke_orphans()
@@ -226,6 +243,8 @@ def claim_job(caps, worker=None, key=None):
             Job().updateJob(
                 job,
                 status=JobStatus.RUNNING,
+                # la causa del tentativo di prima non deve passare per quella di un errore di questo
+                progressMessage="" if job.get("progress") else None,
                 otherFields={
                     "diademaAttempts": job.get("diademaAttempts", 0) + 1,
                     "diademaLeaseUntil": _now() + datetime.timedelta(seconds=LEASE_SECONDS),
@@ -317,16 +336,70 @@ def _eligible(tools, offered):
     from .settings import PluginSettings
 
     approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
-    return [t for t in tools if t not in approved or offered.get(t) == approved[t].get("digest")]
+    ok = [t for t in tools if t not in approved or offered.get(t) == approved[t].get("digest")]
+    for tool in set(tools) - set(ok):  # senza motivo il job resterebbe in coda in silenzio (#70)
+        _say_waiting(tool, NOT_APPROVED.format(tool))
+    return ok
 
 
-def _claim_for(name, tools, offered, key=None):
+def _memory(value):
+    """La memoria (GiB) dichiarata da un worker; None se non dichiarata o non valida (nessun filtro)."""
+    # il tetto esclude anche inf, nan e interi che Mongo non sa scrivere
+    return value if type(value) in (int, float) and 0 < value < MAX_MEMORY_GIB else None
+
+
+def _fits(tools, memory):
+    """Di `tools` quelli il cui manifest approvato sta nella memoria del worker (`resources.memory_gb` e' il
+    picco). Sui job in coda degli altri scrive perche' aspettano."""
+    from .settings import PluginSettings
+
+    if memory is None:  # worker che non la dichiara: come prima
+        return tools
+    approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
+    fit = []
+    for tool in tools:
+        need = ((approved.get(tool) or {}).get("resources") or {}).get("memory_gb") or 0
+        if need <= memory:
+            fit.append(tool)
+            continue
+        message = f"Waiting for a worker with at least {need:g} GiB of memory"
+        _say_waiting(tool, message)
+    return fit
+
+
+def _say_waiting(tool, message):
+    """Scrive nel progresso dei job in coda di `tool` perche' aspettano."""
+    # update diretto condizionato, senza eventi (come _renew_lease): con updateJob su un documento letto prima,
+    # un claim concorrente di un altro worker perderebbe il job token e la cartella tornerebbe queued
+    queued = {"handler": HANDLER, "status": JobStatus.QUEUED, "diademaCaps": tool}
+    Job().update({**queued, "progress": None},
+                 {"$set": {"progress": {"message": message, "current": 0, "total": 0}}})
+    Job().update({**queued, "progress": {"$ne": None}}, {"$set": {"progress.message": message}})
+
+
+def _notice_unoffered():
+    """Sui job in coda di un tool che nessun worker abilitato (push o pull) offre scrive il motivo; lo toglie
+    quando un worker torna disponibile."""
+    from .settings import PluginSettings
+
+    offered = {t for w in Setting().get(PluginSettings.WORKERS) or [] if w.get("enabled") for t in w["tools"]}
+    queued = {"handler": HANDLER, "status": JobStatus.QUEUED}
+    for tool in Job().collection.distinct("diademaCaps", queued):
+        message = NO_WORKER.format(tool)
+        if tool not in offered:
+            _say_waiting(tool, message)
+        else:
+            Job().update({**queued, "diademaCaps": tool, "progress.message": message},
+                         {"$set": {"progress.message": ""}})
+
+
+def _claim_for(name, tools, offered, key=None, memory=None):
     """Claim per il worker `name` (consegna push e richiesta pull): un tool con manifest approvato
     solo se `offered` ({tool: impronta}) coincide, e l'impronta va nei kwargs."""
     from .settings import PluginSettings
 
     approved = Setting().get(PluginSettings.TOOL_MANIFESTS) or {}
-    tools = _eligible(tools, offered)
+    tools = _fits(_eligible(tools, offered), _memory(memory))
     if not tools:  # con `caps` vuoto claim_job prenderebbe i job senza capacita'
         return {"job": None}
     payload = claim_job(tools, worker=name, key=key)
@@ -366,7 +439,7 @@ MAX_CLAIM_BODY = 1_000_000  # i manifest offerti stanno in poche decine di KB
 
 
 def _claim_body():
-    """(version, tools, manifests) del claim; letto a mano, solo dopo l'autenticazione."""
+    """(version, tools, manifests, memory_gib) del claim; letto a mano, solo dopo l'autenticazione."""
     raw = cherrypy.request.body.read(MAX_CLAIM_BODY + 1)
     try:
         if len(raw) > MAX_CLAIM_BODY:
@@ -380,7 +453,7 @@ def _claim_body():
             raise ValueError("types")
     except (ValueError, KeyError, TypeError, AttributeError):
         raise RestException("Invalid claim body")
-    return version, tools, manifests
+    return version, tools, manifests, _memory(body.get("memory_gib"))
 
 
 def _health(worker, timeout=(2, 3)):
@@ -420,6 +493,7 @@ def dispatch():
     with _dispatch_lock:
         reap_expired()
         revoke_orphans()  # un claim arrivato durante il salvataggio che revocava il suo worker
+        _notice_unoffered()
         busy = set(Job().collection.distinct(
             "diademaWorker", {"handler": HANDLER, "status": JobStatus.RUNNING}
         ))
@@ -435,7 +509,7 @@ def dispatch():
             if health.get("status") != "idle":
                 continue
             offered = health.get("manifests") if isinstance(health.get("manifests"), dict) else {}
-            payload = _claim_for(worker["name"], worker["tools"], offered)
+            payload = _claim_for(worker["name"], worker["tools"], offered, memory=health.get("memory_gib"))
             if not payload["job"]:
                 continue
             if not _deliver(worker, payload):
@@ -553,18 +627,19 @@ class PullJobs(Resource):
     @access.public
     @autoDescribeRoute(
         Description("A pull worker asks for its next job (worker secret in the X-Diadema-Worker-Secret header).")
-        .notes("JSON body: {version, tools: [tool], manifests: {tool: manifest}}.")
+        .notes("JSON body: {version, tools: [tool], manifests: {tool: manifest}, memory_gib?: number}.")
         .errorResponse("Invalid worker secret.", 401)
         .errorResponse("Invalid claim body.", 400)
     )
     def claimJob(self):
         worker = _pull_worker()
-        version, tools, manifests = _claim_body()
-        WorkerContact().record(worker, version, tools, manifests)
+        version, tools, manifests, memory = _claim_body()
+        WorkerContact().record(worker, version, tools, manifests, memory)
         # solo i tool assegnati a questo worker e che il processo dichiara di avere. Niente "un job
         # alla volta per nome": piu' repliche condividono il secret, ogni processo ne esegue uno.
         payload = _claim_for(worker["name"], [t for t in worker["tools"] if t in tools],
-                             {t: manifest_digest(m) for t, m in manifests.items()}, key=worker_key(worker))
+                             {t: manifest_digest(m) for t, m in manifests.items()}, key=worker_key(worker),
+                             memory=memory)
         if payload["job"]:
             logger.info("worker %s claimed job %s", worker["name"], payload["job"]["_id"])
         return payload
@@ -582,6 +657,9 @@ class PullJobs(Resource):
         if contact:
             tools = _eligible([t for t in tools if t in contact["tools"]],
                               {t: manifest_digest(m) for t, m in contact["manifests"].items()})
+            at = contact["at"] if contact["at"].tzinfo else contact["at"].replace(tzinfo=datetime.timezone.utc)
+            if _now() - at < datetime.timedelta(seconds=MEMORY_CONTACT_SECONDS):
+                tools = _fits(tools, _memory(contact.get("memory_gib")))
         return {"queued": Job().collection.count_documents(_queued_query(tools)) if tools else 0}
 
     # shortcut: solo admin; per KEDA (scaling F1.g livello 3) serve una credenziale dedicata

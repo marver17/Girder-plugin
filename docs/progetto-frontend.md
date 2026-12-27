@@ -1,0 +1,614 @@
+# Progetto del front-end NeuroGirder
+
+Bozza del 2026-12-27, scritta da girder-architect in sola lettura sul repository e da rivedere con l'utente. Le
+decisioni aperte sono in fondo (§8). Agente che lo realizza: `frontend-engineer`.
+
+## 0. Decisioni e sintesi
+
+- Un'app sola, che usa soltanto la REST `/api/v1` e l'autenticazione di Girder (oauth2 con Keycloak). A regime la UI
+  Backbone di Girder non è più raggiungibile (decisione dell'utente).
+- Tecnologia: Vue 3, Vuetify 3, Vite e NiiVue 0.65 (la versione di oggi), in una cartella nuova `web/`. Non è un plugin
+  Girder.
+- `@girder/components` si usa solo se supera la prova del passo 0, perché non è verificato: nel repository ci sono solo
+  `@girder/core` 3.2.11 e `@girder/fontello`. La libreria storica di Kitware era Vue 2 con Vuetify 2. L'architettura non
+  dipende da questa libreria.
+- Per costruire l'app il server non cambia.
+- Le funzioni non ancora portate rimandano alla pagina della UI vecchia, sulla stessa origine e con lo stesso token.
+  Così ogni tappa resta usabile.
+
+## 1. Stato attuale
+
+Versioni: Girder 5 al commit `203cd86` (`Dockerfile`), `@girder/core` 3.2.11, `@niivue/niivue` ^0.65, Vite 5 in
+nifti_viewer e Vite 4 negli altri.
+
+```mermaid
+graph LR
+  B[Browser] --> C[UI Backbone di Girder]
+  C --> O[bundle oauth2]
+  C --> N[bundle nifti_viewer]
+  C --> H[bundle bids_hive]
+  C --> I[bundle bids_import]
+  H -. NiftiWidgetRegistry e review source .-> N
+  I -. GET bids_hive/tools .-> H
+  O & N & H & I --> A[/api/v1/]
+  A --> G[Girder 5] --> M[(MongoDB, assetstore)]
+  G --> W[worker per URL]
+```
+
+I bundle si agganciano alla UI con `wrap()` sulle viste del core:
+
+- `bids_hive/.../web_client/main.js:31,152,244`;
+- `bids_import/.../main.js:150,168`;
+- `nifti_viewer/.../main.js:23,61`.
+
+Test JS (`node --test`): circa 135 in nifti_viewer, 72 in bids_hive e 20 in bids_import. Nel browser non c'è nessun
+test (`docs/piano-alfa.md:858`).
+
+Problemi per il progetto, in ordine di impatto:
+
+1. **Il viewer va riscritto.** È la voce più grande. Usano jQuery, pug e le `View` del core:
+   - `LayerView.js` (1574 righe);
+   - `NiftiView.js` (703);
+   - `ReviewView.js` (461);
+   - il widget a fette (459);
+   - `SubjectPicker.js` (265);
+   - `OpenImageDialog.js` (169).
+2. **`@girder/components` non è verificato** (vedi il passo 0).
+3. **Le regole di comparsa dei pannelli stanno solo nel client** (`bids_hive/.../main.js:152`, `views/panelMode.js`):
+   sessione, soggetto, batch. Vanno riscritte fedelmente.
+4. **Dopo il login OAuth il token passa nella query** (`oauth2/girder_oauth/rest.py:176`).
+5. **Con un token scaduto l'utente diventa anonimo.** Sulle route pubbliche Girder risponde 200 con una risposta vuota,
+   non 401 (`docs/piano-alfa.md:692`).
+6. **Non c'è nessuna CSP** in `deploy/full/nginx/default.conf` né in `deploy/k8s/base/ingress.yaml`.
+7. **Logica e markup Bootstrap 3 sono mescolati** in `html.js`, `cohortHtml.js`, `qcHtml.js`, `manifest.js` e
+   `card.js`.
+
+## 2. Inventario delle funzioni
+
+### 2.1 Plugin
+
+Il dettaglio riga per riga resta in `docs/frontend-da-portare.md`, che fa da specifica di accettazione.
+`@girder/components` non copre nessuna di queste funzioni.
+
+| Gruppo (righe di frontend-da-portare.md) | Route | Tappa |
+|---|---|---|
+| Scheda dataset, derivati, partecipanti, validazione, reindicizza (192-209) | `GET bids_import/dataset/:id`, `POST .../index`, `POST .../validate[/cancel]`, `GET .../validation`, `GET bids_import/datasets` | 1 |
+| Upload BIDS con ripresa, controlli, pubblicazione (194-201) | `POST bids_import/staging`, `GET .../check`, `POST .../promote`, `folder`, `item`, `file`, `file/chunk`, `file/offset` | 1 |
+| Pannelli e modi per livello (107-115) | `GET bids_hive/widget_settings` | 2 |
+| Lancio di sessione e soggetto, form dal manifest, anteprima delle etichette, dry-run, varianti (117-133) | `GET bids_hive/tools`, `GET bids_hive/session/:id/{files,results,participant_label}`, `POST bids_hive/session/:id/{run,cancel,reset}/:tool` | 2 |
+| Risultati e Logs (129, 137-146) | `GET bids_hive/folder/:id/jobs`, `GET item/:id/files`, `GET job/:id` | 2 |
+| Pagina item: fette, W/L, metadati, sidecar, Parse NIfTI (89-100) | `GET item/:id`, `GET file/:id/download`, `POST item/:id/parseNifti` | 3 |
+| Viewer a strati, superfici, etichette e LUT, navigazione fra soggetti, link nell'URL (12-63, 81-87) | `item`, `folder`, `file/:id/download` | 3 |
+| Ricerca nei metadati NIfTI (100) | `GET resource/search?mode=nifti` | 3 |
+| Batch: riepilogo, dialogo, monitor, annullamento (148-161) | `GET bids_hive/batch/targets`, `POST bids_hive/batch/run/:tool`, `GET bids_hive/batch[/:id/status]`, `POST .../cancel` | 4 |
+| Coorte, filtri, export, coorti salvate, lancio (163-177) | `bids_hive/cohort`, `cohort/{datasets,export,saved}` | 4 |
+| QC: insiemi, regole, rassegna, CSV, derivati (65-79) | `bids_hive/qc` e sotto-route | 5 |
+| Configurazione di BIDS Hive e Workers (179-188) | `GET\|PUT bids_hive/settings`, `POST bids_hive/workers/test`, `POST bids_hive/workers/manifest/approve` | 6 |
+| Login OAuth e configurazione dei provider (211-215) | `GET oauth/provider`, `PUT system/setting` | 0 e 6 |
+
+### 2.2 Funzioni del core da sostituire
+
+Fonte delle route: **C** se letta in `@girder/core` 3.2.11, **M** se ricordata e quindi da verificare su Swagger. La
+colonna "componente atteso" è una stima a memoria, nessuna riga è verificata.
+
+| Funzione | Route | Fonte | Componente atteso | Tappa |
+|---|---|---|---|---|
+| Login con password, OTP, logout, utente corrente | `GET\|DELETE user/authentication` (header `Girder-OTP`), `GET user/me` | C (`auth.js`) | sì | 0 |
+| Registrazione, verifica email, reset della password | `POST user`, `user/verification`, `user/:id/verification`, `user/password/temporary` | C | in parte | 0 (registrazione), 6 |
+| Profilo, cambio password, attivazione OTP | `user/:id`, `user/password`, `user/:id/otp` | C | no | 6 |
+| Utenti (elenco e gestione admin) | `GET user`, `user/details`, `PUT\|DELETE user/:id` | C/M | no | 6 |
+| Gruppi, membri, inviti, ruoli | `group`, `group/:id/{invitation,member,moderator,admin}` | C | no | 6 |
+| Collezioni e cartelle (creare, sfogliare, modificare, cancellare; breadcrumb) | `collection`, `folder`, `item`, `file`, `*/:id/rootpath` | C | sì | 1 |
+| Spostare, copiare, eliminare | `PUT resource/move`, `POST resource/copy`, `DELETE resource` | C | in parte | 1 |
+| Metadati | `PUT\|DELETE {model}/:id/metadata` | C | sì | 1 |
+| Permessi e condivisione | `GET\|PUT {folder,collection,group}/:id/access`, `system/access_flag` | C | sì | 1 |
+| Upload generico | `POST file`, `file/chunk`, `GET file/offset`, `PUT file/:id/contents` | C (`FileModel.js:38,103,186,233`) | sì | 1 |
+| Download | `GET file/:id/download`, `{item,folder}/:id/download`, `resource/download` | C/M | in parte | 1 |
+| Ricerca | `GET resource/search` | C | sì | 1 |
+| Job: elenco, dettaglio, log, annullamento | `GET job`, `job/all`, `job/:id`, `PUT job/:id/cancel` | M | sì | 2 |
+| Chiavi API | `api_key`, `api_key/:id`, `token/scopes` | C | no | 6 |
+| Assetstore e import | `assetstore`, `POST assetstore/:id/import` | C/M | no | 6 |
+| Plugin (sola lettura) | `GET system/plugins` | C | no | 6 |
+| Impostazioni di sistema | `GET\|PUT system/setting` | C | no | 6 |
+
+Da non riportare senza una richiesta esplicita: import S3 dedicato, OTP gestito dall'admin, timeline, editor Markdown.
+
+## 3. Riuso
+
+### Moduli che si riusano senza modifiche (con i loro test)
+
+- In `nifti_viewer/.../utils/`: `drawing.js`, `html.js`, `labels.js`, `layers.js`, `notice.js`, `orientation.js`,
+  `panels.js`, `review.js`, `slices.js`, `surfaces.js`.
+- `utils/render.js`. Il contorno si aggancia a un metodo interno di NiiVue 0.65 (`render.js:67-71`), quindi la versione
+  di NiiVue va fissata.
+- `nifti_viewer/.../constants/`.
+- `bids_hive/.../views/status.js` e `views/tools/{mriqc,freesurfer,lstai}.js`. Le classi `icon-*` vanno mappate.
+
+### Moduli che si riusano con un adattatore
+
+`models/layerSources.js`, `models/volumeCache.js`, `views/tools/index.js` e `views/qcApi.js` dipendono solo da
+`@girder/core/rest` e da `events`.
+
+L'adattatore è di circa 40 righe, raggiunto con due alias in `web/vite.config.js`:
+
+- **`restRequest` sopra `fetch`:**
+  - stessi argomenti e dati form-encoded;
+  - header `Girder-Token`;
+  - un risultato con `.done` e `.fail`;
+  - errori con `status` e `responseJSON`.
+- **`events.on` e `events.trigger`.** `volumeCache.js:14` svuota la cache su `g:login`, e questo va conservato.
+
+L'adattatore ha un suo test `node --test`.
+
+### File da cui si riusano solo le funzioni di dati (il markup si riscrive)
+
+| File | Si riusa | Si riscrive |
+|---|---|---|
+| `manifest.js` | `toolFromManifest`, `staticTool`, `launchParams`, `variantFormValues`, `confirmText`, `replaceText`, `formatValue`, `VARIANT_PARAM` | le funzioni `*Html` e `fieldValue($el)` |
+| `paramForm.js` | solo `PER_SESSION_PARAMS` (il file importa jQuery) | form, `collectParamValues`, `applyParamValues` |
+| `logsHtml.js` | `sessionOfPath`, `latestPerTool`, `logFiles`, `resultsRun`, `collectLogs` | `logsHtml` |
+| `cohortHtml.js` | `NUMERIC`, `buildParams`, `exportUrl`, `parseStatus`, `parseRanges`, `launchPlan`, `formatValue`, `columnLabel` | le tabelle |
+| `qcHtml.js` | `buildRule`, `parseReasons`, `parseLogins`, `firstOpenCase`, `reviewHref`, `toError`, `reasonText` | righe e tabelle |
+| `upload.js` | `collectEntries`, `uploadAllowed`, `findResumable`, `alreadyThere`, `datasetName`, `preview`, `formatSize` | le funzioni `*Html` |
+| `card.js` | costanti e `linkHtml` | `cardHtml` e le sezioni |
+
+Durante la transizione i file restano dove sono e `web/` li importa con un percorso relativo. Si spostano solo quando si
+cancellano i web client. Il markup vecchio non si ricicla con `v-html`.
+
+### Codice che non si riusa
+
+- i `main.js` dei quattro plugin;
+- tutte le `View`, i template pug e i fogli stylus;
+- `models/NiftiFileModel.js`;
+- l'upload con `FileModel` e `FolderModel` di `UploadDialog.js`. Per l'upload a blocchi si scrive un modulo nuovo, con
+  test, sulle stesse route di `FileModel.js`.
+
+## 4. Architettura
+
+```mermaid
+graph LR
+  B[Browser] -->|HTTPS| P[nginx o Ingress]
+  P -->|/app/ poi /| W[nginx statico: dist di web/]
+  P -->|/api/ e /static/| G[Girder 5]
+  P -->|/ durante la transizione| G
+  B <-->|redirect OIDC| K[Keycloak]
+  G -->|code, userinfo| K
+```
+
+### Dove viene servita
+
+L'app è contenuto statico servito da nginx davanti a Girder, sulla stessa origine. Non è un plugin che prende la radice
+di Girder: così spegnere la UI vecchia è solo una modifica di instradamento, ed è reversibile.
+
+- **Durante la transizione:** l'app sta in `/app/` e la UI vecchia in `/`.
+- **A regime:** l'app sta in `/` e Girder riceve solo `/api/` e `/static/`. Che `/static/` serva davvero, per esempio
+  alla pagina Swagger, è da verificare.
+- **Router Vue in modalità hash con gli stessi percorsi di oggi** (`#folder/:id`, `#item/:id`, `#nifti/compare`,
+  `#nifti/review`, `#bids_hive/cohort`, `#bids_hive/qc`). Così i link salvati continuano a funzionare.
+- **Link nelle email di Girder:** vanno gestiti anche `#useraccount/:id/token/:token` e
+  `#useraccount/:id/verification/:token` (`@girder/core/routes.js:148,161`), più gli inviti ai gruppi.
+- **Dati:** un solo strato (`web/src/api/`) sopra l'adattatore. Niente Pinia finché non serve altro stato oltre
+  all'utente e alla cache.
+
+Modifiche al deploy:
+
+| Dove | Cosa |
+|---|---|
+| sviluppo | server Vite in un container, con proxy di `/api` verso `girder:8080` |
+| `deploy/full` | `location /app/` in `nginx/default.conf` (la riga 91 cambia allo scambio finale); `dist` in un volume o nell'immagine |
+| `deploy/k8s` | immagine `web` con Deployment e Service, path in `base/ingress.yaml`, regole in `base/networkpolicy.yaml` e in `components/traefik`, `build.sh` |
+| `deploy/testing` | oggi non ha nginx: va aggiunto, altrimenti l'app si prova solo in sviluppo e in full |
+| `guide/` | pagine e schermate aggiornate a ogni tappa |
+
+### Login
+
+1. All'avvio l'app chiede `GET user/me`; se risponde null mostra la pagina di login.
+2. Per Keycloak chiede `GET oauth/provider?redirect=<URL corrente>&list=true` e va all'`url` restituito. Il redirect
+   deve avere lo stesso host di Girder (`oauth2/girder_oauth/rest.py:19`), quindi sulla stessa origine il plugin non si
+   tocca.
+3. Girder torna con `?girderToken=` e imposta il cookie (`rest.py:176,189`).
+4. La prima istruzione dell'app legge il token, lo salva e lo toglie dall'URL con `history.replaceState`, come fa oggi
+   `oauth2/.../web_client/main.js`.
+5. Il server statico non deve registrare la query string nei log.
+
+Il token sta nella stessa chiave del core, `localStorage.girderToken` (`auth.js:47`): durante la transizione si passa da
+una UI all'altra senza rifare il login. Il cookie serve a download, export (`cohort.py:415`, `qc.py:358`), volumi
+(`volumeCache.js:37`) e notifiche.
+
+Al logout l'app chiama `DELETE user/authentication`, poi svuota la cache dei volumi e le chiavi per utente, per esempio
+`diadema.batch.<root>` (`BatchPanel.js:27`).
+
+### Notifiche dei job
+
+- **Canale:** SSE con `new EventSource('/api/v1/notification/stream?since=…')`, autenticato dal cookie
+  (`@girder/core/utilities/EventStream.js:17,100-112`). Niente websocket.
+- **Scheda nascosta:** lo stream si chiude e si riapre quando la scheda torna visibile. Se `HEAD` risponde 503, le
+  notifiche sono disattivate.
+- **Da verificare:** i tipi di evento dei job, sullo stack di sviluppo.
+- **Stato nei pannelli:** le notifiche arrivano solo a chi ha lanciato il job. Per questo lo stato resta a polling su
+  `folder.diadema`, con gli intervalli di oggi, così anche i colleghi vedono i lanci degli altri.
+
+### Errori 401 e 403
+
+- **401:** l'app cancella il token, va al login e ricorda la route.
+- **Sessione scaduta senza 401:** quando la pagina riprende il focus, l'app chiede `GET user/me`. Se risponde null
+  mentre prima c'era un utente, è come un 401. Senza questo controllo le liste appaiono vuote.
+- **403:** l'app mostra il `message` del server, senza fare logout.
+- **400:** il `message` va accanto al modulo.
+- I pulsanti nascosti (per esempio `can_launch`) sono solo una cortesia: decide il server.
+- Al cambio utente si svuota tutto lo stato.
+
+### CSP, TLS e dati dei pazienti
+
+Le intestazioni le imposta il server statico:
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self';
+object-src 'none'; frame-ancestors 'none'; base-uri 'self'
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+```
+
+- **Prima in prova:** la CSP va applicata prima in `Report-Only`, con viewer e upload veri. Cosa richiedano NiiVue e
+  Vuetify non è verificato.
+- **Ambito:** solo sulle pagine dell'app, non su Swagger né sulla UI vecchia.
+- **Niente script di terze parti né CDN**, perché il token sta in `localStorage`. Font e icone vanno nel bundle.
+- **TLS:** resta quello di oggi. HSTS va aggiunto solo dove il certificato è fidato.
+- **Dati dei pazienti:** nessun service worker e nessuna cache persistente dei volumi. Negli URL e in `localStorage`
+  solo id e preferenze, mai nomi.
+
+## 5. Rischi
+
+| Rischio | Contenimento |
+|---|---|
+| `@girder/components` non è Vue 3 o non è compatibile con Girder 5 | Passo 0 a tempo limitato. Ripiego: circa 6 componenti nostri su Vuetify (browser, breadcrumb, upload, permessi, metadati, ricerca) |
+| Admin e account sono tutti da scrivere | Sono l'ultima tappa; fino ad allora restano nella UI vecchia |
+| I due front-end divergono | Dopo l'uscita di una tappa, le funzioni nuove di quell'area si scrivono solo in `web/` e la UI vecchia riceve solo correzioni. `docs/frontend-da-portare.md` si spunta a ogni tappa |
+| Regressioni del viewer nella riscrittura | I moduli `utils/` restano condivisi. Checklist dalle righe 18-87 di `frontend-da-portare.md` e prova su una GPU vera |
+| Utenti solo OAuth, chiavi API, reset della password | Si provano entrambi i tipi di utente a ogni tappa |
+| Permessi | Test con due utenti, il proprietario e uno senza accesso, nei percorsi Playwright |
+
+Cosa si spegne e quando:
+
+1. **Tappe 0-5:** le due UI convivono. L'app in `/app/` rimanda a `/#…` per quello che manca.
+2. **Fine della tappa 5:** l'app diventa il punto d'ingresso per i ricercatori.
+3. **Tappa 7:** `/` passa all'app. Per un rilascio, la UI vecchia resta raggiungibile solo con un port-forward o da
+   localhost.
+4. **Rilascio successivo:** si tolgono `registerPluginStaticContent` e i `web_client` dei quattro plugin, dopo aver
+   spostato i moduli condivisi in `web/`. Il backend di oauth2 resta com'è.
+
+Test:
+
+- `node --test` per i moduli puri, l'adattatore e l'upload a blocchi. I componenti Vue non hanno bisogno di test unitari.
+- Playwright: uno smoke test per tappa contro lo stack di sviluppo, con dati sintetici e un worker finto. Copre login,
+  sfoglia, upload, lancio, viewer, batch ed export.
+- L'ESLint di `tools/lint/` si estende a `web/`.
+
+## 6. Piano di rilascio
+
+Dimensioni relative: S = 1, M = 2, L = 4, XL = 8. Ogni tappa finisce con la prova del ricercatore, la revisione e
+l'aggiornamento della guida. Le viste le scrive `frontend-engineer`.
+
+| Tappa | Cosa può fare il ricercatore | Dim. | Altri agenti | Rischio principale |
+|---|---|---|---|---|
+| 0. Prova e base | Entrare in `/app/` con Keycloak o con la password | M | `girder-plugin-developer` (deploy) | componenti, CSP |
+| 1. Dataset e sessioni | Elenco dei dataset, scheda, soggetti e sessioni, upload BIDS e generico, download, metadati, permessi | L | `girder-data-bridge` (strato dati, upload) | upload con ripresa |
+| 2. Lancio e stato | Lanciare, annullare, seguire i job, leggere risultati e log | L | `girder-test-engineer` | regole dei pannelli, dry-run, sostituzione |
+| 3. Viewer | Pagina item, viewer completo, superfici, etichette, ricerca NIfTI | XL | `girder-test-engineer` | regressioni |
+| 4. Batch e coorte | Batch, monitor, coorte, export, lancio dalla coorte | L | — | tabella paginata lato server |
+| 5. QC | Insiemi, rassegna, CSV, derivati | L | `girder-test-engineer` (cecità dei valutatori) | permessi |
+| 6. Admin e account | Utenti, gruppi, chiavi API, profilo, assetstore, impostazioni, OAuth, Workers | L | `girder-plugin-developer` | secret dei worker e client secret mostrati nel browser |
+| 7. Spegnimento | Un solo front-end | S | `girder-migration` (rimozione dei bundle) | link nelle email, dipendenze nascoste dalla UI vecchia |
+
+La tappa 3 si può dividere in due: 3a con la pagina item e il viewer di base, 3b con strati avanzati, superfici ed
+etichette. Nel frattempo resta il link al viewer vecchio.
+
+### Passo 0, nel dettaglio
+
+1. Leggere i metadati del pacchetto: `npm view @girder/components versions peerDependencies time`.
+2. Se supporta Vue 3, fare una pagina di prova con login, browser e upload contro lo stack di sviluppo. Criteri:
+   - funziona con Girder 5;
+   - gestisce il token scaduto;
+   - non lascia il token nell'URL (`docs/piano-alfa.md:692` segnala questi difetti in `trame-gwc`);
+   - rispetta la CSP.
+3. Scrivere qui l'esito e decidere.
+4. Creare lo scheletro di `web/`, l'adattatore, il login e il deploy in `/app/`.
+
+## 7. Vue o React
+
+**Vue.** Porta prima a un'app completa: Vuetify ha tabelle, moduli e dialoghi già pronti, e l'eventuale libreria di
+Kitware è in Vue. Con React lo strato verso Girder sarebbe tutto da scrivere. I moduli JS di oggi si riusano in entrambi
+i casi.
+
+## 8. Decisioni aperte
+
+1. **Se `@girder/components` non passa il passo 0:** si procede con componenti nostri? Consigliato: sì.
+2. **Pagina dell'item:** portare il viewer a fette così com'è, come chiede `frontend-da-portare.md`, o sostituirlo con il
+   viewer a strati a un pannello? Consigliato il secondo: circa 1150 righe in meno, ma si perde la riproduzione automatica
+   delle fette.
+3. **`NiftiWidgetRegistry`:** `frontend-da-portare.md:101` dice di conservarla come API. In un'app unica serve ancora a
+   plugin di terzi? Consigliato: no.
+4. **Pagine admin:** servono tutte, o bastano utenti, gruppi, Workers e OAuth, lasciando assetstore e impostazioni a
+   `bootstrap_girder.py` e a Swagger?
+5. **Logout:** chiudere anche la sessione Keycloak? Richiede una modifica a oauth2, che finora non è stato toccato.
+6. **Token OAuth nella query:** modificare oauth2 perché non lo passi più (basterebbe il cookie)? Stessa premessa del
+   punto 5.
+7. **Lingua dell'interfaccia:** resta l'inglese?
+
+Non verificato: npm, lo stack in esecuzione e il codice server di Girder. Le route marcate M, i tipi di evento SSE e il
+modo in cui il core monta la sua UI vanno controllati al passo 0. L'audit dei permessi degli endpoint non è stato rifatto.
+
+### Risposte dell'utente (2026-12-27)
+
+Interpretazione delle risposte date in ordine. Va confermata dove è segnato.
+
+1. Componenti nostri se `@girder/components` non passa il passo 0: **sì** ("va bene").
+2. Pagina dell'item: **si chiede al ricercatore** come preferisce vedere i metadati, cioè se basta il viewer a strati a un
+   pannello o se serve la vista a fette con i metadati di oggi.
+3. `NiftiWidgetRegistry`: **si toglie** (confermato dall'utente).
+4. Pagine admin: **si chiede al ricercatore e al sistemista** quali servono.
+5. Logout anche da Keycloak: **sì** (richiede una modifica a oauth2).
+6. Token OAuth nell'URL: **configurabile** (decisione dell'utente). Oggi `oauth2/girder_oauth/rest.py:173-176` mette
+   `girderToken` nella query del redirect e imposta anche il cookie. Proposta per la tappa 0: un'impostazione del
+   plugin oauth2, per esempio `oauth.token_in_redirect`, predefinita a vero per la UI Backbone di oggi. A falso il
+   redirect porta solo il cookie e l'app ricava il token con una chiamata autenticata dal cookie. Il metodo esatto va
+   verificato sul Girder installato. È una modifica piccola a `rest.py` di oauth2, non ai provider.
+   L'utente approva il token fuori dall'URL: l'app nuova lavora con l'impostazione a falso. Il valore predefinito resta
+   vero finché è attiva la UI Backbone, e diventa falso allo spegnimento (tappa 7).
+7. Lingua: **solo inglese** (confermato dall'utente). Niente i18n per ora.
+
+
+### Parere del ricercatore e del sistemista (2026-12-27, researcher-tester, solo lettura dei documenti)
+
+**Pagina dell'item.** Una sola vista: il viewer a strati, che si apre a un pannello sulla fetta di acquisizione, con 2x2
+e 3D a un clic e con un pannello laterale dei metadati che si può chiudere. Condizioni:
+- rotella per scorrere le fette, con il contatore n/N;
+- slider dei volumi per i dati 4D (BOLD, DWI): conta più della riproduzione automatica, a cui si può rinunciare;
+- apertura rapida (oggi 5,8 s da URL);
+- una vista a fette usabile anche senza GPU (VDI). **Prima di togliere il viewer a fette va provato questo caso.**
+
+Metadati:
+- **subito, una riga per voce** (i campi assenti si mostrano come assenti):
+  - matrice, numero di volumi, voxel in mm, orientamento, dtype;
+  - entità BIDS;
+  - TR, TE, TI, flip angle, campo;
+  - per func e dwi: phase encoding, readout time, numero di b-value;
+  - produttore e modello dello scanner.
+- **a richiesta:** header NIfTI completo (qform e sform, affine, scl_*), sidecar con i valori ereditati, `events.tsv`,
+  `bval` e `bvec`.
+- **forma:** tabella filtrabile con i nomi BIDS originali e le unità, più "JSON grezzo" da copiare e scaricare.
+
+Il confronto dei parametri fra sessioni e soggetti (righe divergenti evidenziate, export TSV) va nella coorte, come
+funzione nuova dopo il porting.
+
+**Pagine admin.**
+- **Indispensabili:**
+  - utenti;
+  - gruppi;
+  - le proprie chiavi API;
+  - Workers e manifest, insieme alle altre impostazioni di BIDS Hive (utenti abilitati al lancio, modi dei pannelli);
+  - job di tutti, filtrabili per stato, utente e tool, con log e Cancel.
+- **Comoda:** il profilo, che diventa indispensabile se restano account locali.
+- **Basta lo script:**
+  - assetstore;
+  - plugin, con in più una pagina "Informazioni" con le versioni;
+  - impostazioni di sistema;
+  - provider OAuth, che così non mostra il client secret nel browser.
+
+Prima dello spegnimento va verificato che `bootstrap_girder.py` copra davvero assetstore, impostazioni e OAuth e che si
+possa rieseguire senza danni. Swagger deve restare raggiungibile agli admin.
+
+**Cosa farebbe preferire l'app** (le prime due sono funzioni nuove):
+1. albero BIDS con lo stato per tool e tutto il percorso dall'immagine ai derivati senza cambiare pagina, con link stabili;
+2. accanto a lancio ed export, il comando del tool con i parametri effettivi e lo snippet `girder_bids` equivalente;
+3. errori e attese comprensibili.
+
+
+## 9. Esito del passo 0 (2026-12-27)
+
+Solo metadati (`npm view`): nessun pacchetto installato, nessuna prova nel browser.
+
+| `@girder/components` | |
+|---|---|
+| Ultima versione | 4.0.2, del 2026-05-18 (4.0.0 del 2026-02-09) |
+| Vue e Vuetify | Vue 3 dalla 4.x: `vue ^3.5.21` e `vuetify ^3.10.1`, come `dependencies`. La linea 3.x è Vue 2 |
+| `peerDependencies` | nessuna |
+| Licenza | Apache-2.0 |
+| Girder 5 | né i metadati né il README la dichiarano |
+| Si porta dietro | axios, moment, markdown-it, `@mdi/font`, `@fontsource/roboto`, `@vueuse/core`, qs, js-cookie, mitt, vite-svg-loader |
+
+| Pacchetto | Ultima | Proposta in `web/package.json` | Motivo |
+|---|---|---|---|
+| vue | 3.5.48 (3.6 in rc) | 3.5.48 | |
+| vuetify | 4.4.2 (3.x: 3.13.8) | 3.13.8 | il progetto fissa Vuetify 3 |
+| vue-router | 5.7.7 (4.x: 4.6.5) | 4.6.5 | |
+| vite | 8.4.6 (7.x: 7.3.8) | 7.3.8 | la 8 cambia bundler (rolldown), non provato con i moduli condivisi |
+| @vitejs/plugin-vue | 6.1.2 | 6.1.2 | |
+| @niivue/niivue | 0.69.0 | 0.65.0 | la versione installata in nifti_viewer; `render.js` usa un metodo interno |
+| @playwright/test | 1.66.1 | 1.66.1 | |
+
+**Raccomandazione: componenti nostri su Vuetify.** La libreria supera il requisito Vue 3, quindi non è bocciata; la
+prova del passo 2 (Girder 5, token scaduto, token nell'URL, CSP) resta da fare e richiede di installarla. La
+raccomandazione non la aspetta perché: l'adattatore `restRequest` serve comunque per i moduli condivisi, e la libreria
+aggiungerebbe un secondo client (axios) con la sua gestione del token; impone font e icone diversi dalla direzione
+visiva; le funzioni dei plugin, che sono il grosso, non le copre. Il prezzo è scrivere browser, upload, permessi,
+metadati e ricerca (circa 6 componenti, tappa 1).
+
+**Restano da verificare:**
+
+- con `oauth.token_in_redirect` a falso l'app non ha un token: va trovato sul Girder installato un modo per ottenerlo
+  dal cookie, oppure serve una route in oauth2 (autenticata dal cookie, risponde con il token). Fino ad allora l'app
+  legge `girderToken` dall'URL. In quella modalità dovrà anche smettere di leggerlo: un link preparato con il token di
+  un altro farebbe lavorare la vittima in quell'account (oggi succede anche con la UI Backbone);
+- il logout da Keycloak richiede la modifica a oauth2 decisa sopra;
+- tipi di evento SSE e route marcate M.
+
+## 10. Direzione visiva
+
+Pubblico: ricercatori di neuroimaging. Compito della schermata principale: dire a colpo d'occhio che cosa è stato
+eseguito su quali sessioni, e che cosa richiede un intervento.
+
+### Colori
+
+| Nome | Hex | Uso | Contrasto su bianco / Mist |
+|---|---|---|---|
+| Ink | `#16212B` | testo, stato "completato" | 16,3 / 14,3 |
+| Slate | `#526170` | testo secondario, "in coda", "annullato" | 6,4 / 5,6 |
+| Mist | `#EDF0F3` | barra in alto, intestazioni, riga selezionata | fondo |
+| Cobalt | `#1B5BC2` | azioni, link, focus, "in esecuzione" | 6,3 / 5,5 |
+| Amber | `#8A5300` | in attesa con un motivo, avvisi | 6,3 / 5,5 |
+| Red | `#B0261C` | errori, azioni distruttive | 6,7 / 5,8 |
+
+Fondo delle tabelle bianco; riquadri del viewer neri (`#000000`), come in radiologia. Solo tema chiaro per ora.
+
+**Regola del colore:** il colore compare solo dove qualcosa si muove o richiede un intervento. "Completato", che è lo
+stato normale, è Ink: niente verde. Ogni stato ha anche forma e parola, mai solo il colore.
+
+### Caratteri
+
+- **Atkinson Hyperlegible Next** (variabile, OFL) per tutta l'interfaccia: distingue `0/O` e `1/l/I`, che in etichette
+  `sub-`, `ses-` e id contano.
+- **Atkinson Hyperlegible Mono** solo dove il testo è un identificatore di file: nomi BIDS, percorsi, comandi, log.
+- Scala: 13 px (tabelle), 14 px (testo), 16 px (titoli di pannello), 20 px (nome del dataset). Cifre tabellari nelle
+  colonne numeriche. Frasi con la sola iniziale maiuscola, niente maiuscoletto.
+
+Entrambi nel bundle tramite `@fontsource-variable`. Icone: tracciati SVG di `@mdi/js`, non il font di icone.
+
+### Layout
+
+Una barra in alto, poi due colonne: l'albero-tabella e il pannello dei dettagli. Niente menu laterale fisso e niente
+schede a riquadro. Testo allineato a sinistra, numeri a destra, stati centrati sotto il nome del tool. Righe di 30 px.
+
+```
++------------------------------------------------------------------------------------------------+
+| NeuroGirder   Datasets  Cohort  QC  Jobs (2 running)        [Search           ]       ada  v    |
++--------------------------------------------------------------+---------------------------------+
+| ds-example  /  58 subjects, 112 sessions     [Run on batch]  | sub-01 / ses-01            [x]  |
+| Filter [sub-...   ] Status [any v]                           | 6 images, 1.2 GB    [Open viewer]|
+|                               MRIQC    FreeSurfer   LST-AI   |                                 |
+| v sub-01                      2/2      1/2          0/2      | FreeSurfer        (o) Running   |
+|     ses-01  anat func         (#) Done (o) Running  --       |   started 14:02 by ada, 41 min  |
+|     ses-02  anat              (#) Done ( ) Queued   --       |   worker fs-1        [Cancel]   |
+| v sub-02                      1/1      0/1          0/1      |                                 |
+|     ses-01  anat dwi          (#) Done (!) Waiting  (x) Fail | MRIQC             (#) Done      |
+| > sub-03                      [####..]  . . .                |   Reports, metrics, logs        |
+| > sub-04                                                     |                                 |
+|                                                              | LST-AI            -- Not run    |
+|                                                              |   [Run LST-AI]                  |
+|                                                              |                                 |
+|                                                              | Files                           |
+|                                                              |   anat/sub-01_ses-01_T1w.nii.gz |
++--------------------------------------------------------------+---------------------------------+
+  (#) Done: Ink pieno   (o) Running: Cobalt   ( ) Queued: Slate   (!) Waiting: Amber, con il motivo
+  (x) Failed: Red       -- Not run
+```
+
+Sotto i 900 px il pannello dei dettagli diventa una pagina sopra l'albero e le colonne degli stati mostrano solo il
+segno, con la parola nel nome accessibile.
+
+### La cosa memorabile
+
+**L'albero BIDS è anche la matrice degli stati.** Ogni riga porta una colonna per tool; le righe di soggetto e dataset
+riassumono quelle sotto (`1/2`). Tutto il resto è sobrio.
+
+### Principi
+
+1. La tabella è la pagina: niente riquadri di riepilogo, numeri giganti o grafici decorativi sopra.
+2. Selezionare non fa cambiare pagina: albero, dettagli, risultati e viewer restano collegati, con link stabili.
+3. Ogni attesa dice il motivo; ogni errore dice cosa è successo e cosa fare, con il messaggio del server.
+4. Tastiera: frecce per muoversi e aprire i rami, Invio per i dettagli, Esc per chiudere; focus Cobalt di 2 px.
+5. Movimento solo in risposta a un'azione; con `prefers-reduced-motion` nessuno. "Running" è fermo, senza rotelle.
+6. Il verbo è quello dell'utente e resta lo stesso: "Run MRIQC", poi "MRIQC queued".
+
+### Rivisto contro il brief
+
+La prima stesura era il Vuetify predefinito: menu laterale, una scheda per dataset, chip verdi, gialle e rosse, Roboto.
+Andrebbe bene per qualunque gestionale. Cambiato: niente menu laterale né schede, perché tolgono larghezza alle colonne
+dei tool; niente verde, perché con centinaia di sessioni completate il colore non direbbe più nulla; Atkinson al posto di
+Roboto per le etichette ambigue; monospazio ristretto ai nomi di file.
+
+Da verificare in tappa 1: quale route dà in blocco lo stato per tool di un dataset (candidata, già esistente:
+`GET bids_hive/batch/targets`, una richiesta per tool) e se il server espone il motivo di un'attesa; se no, serve un
+campo nuovo.
+
+### Decisioni dell'utente sull'esito del passo 0 (2026-12-27)
+
+- **Prima si prova `@girder/components`** (4.0.2) con una prova a tempo; i componenti nostri restano il ripiego.
+- **Vuetify 3**, non 4.
+- **Direzione visiva approvata:** solo tema chiaro, niente verde per "completed".
+- Installazione: per la prova si installano solo i pacchetti necessari (vue, vuetify 3, @girder/components, vite,
+  @vitejs/plugin-vue). Il resto dell'elenco (NiiVue, icone, font, Playwright) aspetta l'esito della prova.
+
+## 11. Prova di @girder/components (2026-12-27)
+
+**Verdetto: non adottarla. Si procede con componenti nostri su Vuetify 3** (ripiego già approvato, §8.1). Il verdetto è
+parziale su login, `user/me` autenticato e upload, che non sono stati provati (nessuna sessione, il login spetta
+all'utente), ma i difetti già confermati non dipendono da quelli.
+
+La prova sta in `web/trial/`, con un suo `package.json` e lockfile: `web/package.json` non è stato toccato e lì non è
+stato installato nulla.
+
+**Installato:** vue 3.5.48, vuetify 3.13.8, @girder/components 4.0.2, vite 7.3.8, @vitejs/plugin-vue 6.1.2
+(`--save-exact --ignore-scripts`). 153 voci nel lockfile (comprese le binarie di altre piattaforme), 103 pacchetti
+installati, `node_modules` 161 MB (vuetify 66 MB). `npm audit --omit=dev`: 5 vulnerabilità (3 moderate, 2 alte), nella
+catena `vite-svg-loader` → `svgo` → `css-select`, `css-what`, `domutils`, che la libreria dichiara fra le dipendenze di
+esecuzione. `npm audit fix` non eseguito.
+
+| Criterio | Esito | Cosa si è visto |
+|---|---|---|
+| 1. Girder 5: login, `user/me`, cartelle, upload | non provato | Provata solo la radice da anonimo. Dal codice, da confermare: la libreria legge il token da un cookie in JS, ma Girder 5 lo manda `HttpOnly`, quindi alla ricarica la sessione si perderebbe; per OAuth si aspetta `#girderToken=…__`, mentre il nostro oauth2 risponde con `?girderToken=`. Blocchi fissi di 64 MB, con `file/offset` per la ripresa; `GirderFileManager` non lascia cambiarli |
+| 2. Token scaduto | **ko** | All'avvio con un token non valido diventa anonima senza avvisare. Una cartella rifiutata dal server appare come "No Data Available, 0-0 of 0", con l'errore solo in console (`DataBrowser.vue`, `fetchCounts`). Non ha un gestore dei 401 |
+| 3. Dove sta il token | **ko** com'è, ok configurata | Di suo scrive un cookie da JS e non usa `localStorage`; senza cookie prende come token il frammento dell'URL, anche se è una route (`#folder/…`), finché `user/me` non lo azzera. Con `token`, `setLocalCookie: false` e gli eventi di login decidiamo noi. Non mette il token nell'URL |
+| 4. Nostro adattatore o `localStorage.girderToken` | ok in parte | Il token si passa nelle opzioni e l'istanza axios si inietta (provati, con avviso di sessione scaduta all'avvio). Sostituire il client con `rest.js` richiede uno strato in più (`{data}`, `params`, corpo binario, avanzamento): non provato |
+| 5. Stile | **ko** in parte | La palette si passa con `vuetifyConfig` (il predefinito è il tema scuro). Il carattere si cambia solo forzando con `!important`. Le icone sono il font MDI, incorporato nel CSS. Resa non controllata a occhio: le schermate del browser sono andate in timeout |
+| 6. Peso (`vite build`) | **ko** | JS 803 kB (285 kB gzip), CSS 7,27 MB (3,5 MB gzip) per i font in base64 |
+| 7. CSP | **ko** | Nessun `eval`. Con la CSP del §4 il font delle icone è bloccato (è un `data:`): servirebbe `font-src 'self' data:`. Vale anche per chi volesse adottarla: va aggiunto al §4 |
+
+Altro: la libreria compila al suo interno una copia dei componenti Vuetify, e il permesso di accesso si apre solo col
+tasto destro (non usabile da tastiera, dal codice).
+
+**Per rilanciare la prova** (server fermati):
+
+```bash
+cd web/trial && npx vite                          # http://localhost:5173/  (?lib = libreria com'è)
+cd web/trial && npx vite build && npx vite preview  # http://localhost:5174/  con la CSP del §4
+```
+
+Il cookie di Girder è condiviso fra le porte di `localhost`: un login o un logout dalla pagina di prova cambia anche il
+cookie della UI su :8080 (download e viewer possono richiedere un nuovo accesso). A verdetto accettato, `web/trial/` si
+cancella.
+
+### Verdetto accettato (2026-12-27)
+
+L'utente accetta il verdetto della §11: **`@girder/components` non si usa**, si procede con componenti nostri su Vuetify 3.
+La cartella di prova `web/trial/` è stata cancellata.
+
+
+## 12. Stato della tappa 0 (2026-12-27)
+
+**Fatto in `web/`:** tema e font della §10 dal bundle, router in hash con le route di oggi (segnaposto con "Open in
+classic UI"), guscio con utente e "Sign out", login con password (OTP se richiesto) e con i provider OAuth, logout,
+sessione scaduta che riporta al login, elenco delle collezioni. `npm test` 12 test, lint pulito, `vite build`: JS 310 kB
+(108 kB gzip), CSS 340 kB (43 kB gzip), font 90 kB. 58 pacchetti installati (`--ignore-scripts`), `npm audit
+--omit=dev` 0 vulnerabilita', `node_modules` 159 MB.
+
+**Scelte aggiunte:**
+- la route da riaprire sta in `sessionStorage`, non nell'URL: non finisce nel `state` OAuth ne' in Keycloak;
+- `girderToken` dall'URL si accetta solo se il login OAuth e' partito dalla stessa scheda (chiude il rischio della §9);
+- in sviluppo e in `vite preview` il proxy serve anche la UI classica su `/`, come in produzione;
+- la CSP in Report-Only di `vite preview` non ha `frame-ancestors` (in Report-Only e' ignorata con un errore): va
+  nell'header vero.
+
+**Manca:**
+- prova con un login vero (password e Keycloak): sullo stack di sviluppo non c'e' nessun provider OAuth;
+- guscio provato solo con un Girder finto; nessuno screenshot (la cattura va in timeout), schermo stretto non provato;
+- test Playwright (il browser non e' scaricato);
+- lint dei `.vue` (`eslint-plugin-vue`, `vue-eslint-parser` in `tools/lint`, da autorizzare);
+- deploy in `/app/` (§4) e pagina della guida.
+
+**Server:**
+- oauth2: impostazione `oauth.token_in_redirect` e, con essa a falso, `GET oauth/token` (utente loggato, autenticata
+  dal cookie, risposta `{token, expires}`, `Cache-Control: no-store`). Nessuna route del core restituisce il token
+  partendo dal cookie (verificato su `api/v1/token.py` e `user.py`);
+- oauth2: logout anche da Keycloak.

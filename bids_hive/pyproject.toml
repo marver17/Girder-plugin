@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "girder-bids-hive"
-version = "1.0.0b1"
+version = "1.0.0b2"
 description = "BIDS Hive – containerized tools on BIDS sessions (DIADEMA: MRIQC, FreeSurfer, LST-AI)"
 readme = "README.md"
 requires-python = ">=3.10"

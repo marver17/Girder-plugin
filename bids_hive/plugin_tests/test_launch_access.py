@@ -272,3 +272,24 @@ def test_session_results_do_not_write_where_the_owner_cannot(server, owner, read
     assert not Item().findOne({"folderId": logs["_id"]})
     description = Item().findOne({"folderId": pipeline["_id"], "name": "dataset_description.json"})
     assert bool(description) == (locked == "logs")
+
+
+def test_job_title_loses_labels_when_the_folder_is_no_longer_readable(server, owner, reader, admin, mri_session):
+    """#56a: il creatore di un job continua a vederlo in GET job; il titolo non deve ripetergli soggetto e sessione."""
+    ses = mri_session[0]
+    _derivatives(ses, owner, reader)
+    job_id = _run(server, reader, ses).json["job_id"]
+
+    def titles(user):
+        one = server.request(path=f"/job/{job_id}", user=user)
+        listed = server.request(path="/job", user=reader)
+        every = server.request(path="/job/all", user=admin)
+        return one.json["title"], next(j["title"] for j in listed.json if j["_id"] == job_id), \
+            next(j["title"] for j in every.json if j["_id"] == job_id)
+
+    before = titles(reader)
+    assert all("sub-" in t for t in before), before
+    _grant(_root(ses), reader, None)
+    one, listed, every = titles(reader)
+    assert "sub-" not in one + listed and "ses-" not in one + listed, (one, listed)
+    assert "sub-" in every  # l'admin legge la cartella: titolo intero

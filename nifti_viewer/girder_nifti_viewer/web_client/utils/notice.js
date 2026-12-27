@@ -13,3 +13,13 @@ export function takeNotice() {
     carried = null;
     return text;
 }
+
+/** Avvisi della barra del viewer: un elenco, senza duplicati; un avviso nuovo non cancella quelli presenti. */
+export function addNotice(list, text) {
+    return list.includes(text) ? list : [...list, text];
+}
+
+/** Toglie un avviso dall'elenco (es. l'avviso dell'asse quando il viewer torna a due pannelli). */
+export function removeNotice(list, text) {
+    return list.filter((t) => t !== text);
+}

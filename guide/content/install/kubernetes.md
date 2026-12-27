@@ -135,6 +135,51 @@ OVERLAY=<name> REGISTRY=<harbor>/neurogirder deploy/k8s/build.sh --push
 
 You should now see the images in the Harbor project, and the folder `deploy/k8s/overlays/<name>/tag/`.
 
+**Build inside the cluster (optional).** If the upload from your machine is slow, the images can be built by Jobs in the
+cluster. First read `docs/build-nel-cluster.md` (in Italian) for the setup. Then:
+
+```bash
+deploy/k8s/components/build/job.sh <name> <image>...   # for example: girder mriqc-worker
+```
+
+`BUILD_CPU` sets the CPU limit of the build pod (default 14), `BUILD_CPU_REQUEST` the guaranteed CPU (default 4, or
+`BUILD_CPU` if lower). Set `KUBECONFIG` for your cluster. The build uses the committed code only.
+
+!!! warning "To verify"
+    These commands were read from `job.sh`, not run for this guide.
+
+### Worker images, memory and secrets
+
+These points matter when you use the worker components (`mriqc-keda`, `freesurfer-keda`, `lstai-keda`).
+
+- **Pin images by digest.** The KEDA components use `imagePullPolicy: IfNotPresent`: a node keeps the old image if the
+  tag does not change. After every rebuild, read the digest and write it under `images` in your overlay (see
+  `overlays/example`):
+
+    ```bash
+    docker inspect --format '{{index .RepoDigests 0}}' <harbor>/neurogirder/mriqc-worker:26.1.1
+    ```
+
+    ```yaml
+    images:
+      - {name: mriqc-worker, newName: <harbor>/neurogirder/mriqc-worker, digest: "sha256:<digest>"}
+    ```
+
+- **Memory is burstable.** MRIQC requests 12 GiB with a 16 GiB limit, FreeSurfer 24 GiB with a 45 GiB limit.
+- **Restart policy.** The ScaledJobs use `restartPolicy: OnFailure`. The restarted container reports an out-of-memory
+  job.
+- **Secret.** An init container copies the worker secret into a memory volume. The worker reads the file
+  (`WORKER_SECRET_FILE`) and deletes it. The worker container does not mount the Secret.
+- **FreeSurfer.** `freesurfer-keda` needs two things. Put `FREESURFER_PULL_SECRET=<secret of the pull worker>` in the
+  `.env` of your overlay. Create the Secret with the license file (never in the repository):
+
+    ```bash
+    kubectl --context <ctx> -n neurogirder create secret generic freesurfer-license --from-file=license.txt=<file>
+    ```
+
+    The full procedure is in `deploy/k8s/README.md`, section *FreeSurfer and LST-AI with KEDA (pull)*.
+- Set `WORKER_IMAGE` (image with digest) to record it in the derivatives.
+
 ### 6. Add the pull credentials
 
 Run the generator again, with the robot account. It keeps the existing passwords and only creates `registry.json`.

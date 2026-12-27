@@ -1,0 +1,13 @@
+# Solo errori veri (pyflakes, sintassi), niente stile: lint Python del progetto (vedi lint-python.sh)
+target-version = "py311"
+line-length = 120
+extend-exclude = ["**/node_modules", "**/dist", "**/.venv", "trame-app", "oauth2/girder_oauth/providers"]
+
+[lint]
+select = ["F", "E9"]
+
+[lint.per-file-ignores]
+# le fixture di pytest importate e poi usate come parametri risultano "ridefinite": falso positivo
+"**/plugin_tests/**" = ["F811"]
+"**/tests/**" = ["F811"]
+"**/conftest.py" = ["F811"]

@@ -19,6 +19,7 @@ pytestmark = [
 ]
 
 from girder.exceptions import ValidationException
+from girder import events
 from girder.models.setting import Setting
 
 from girder_bids_hive import pull_jobs
@@ -167,6 +168,10 @@ def test_approved_manifest_must_match(server, owner, offered):
     job = _job(owner)
     assert _claim(server, body={"tools": ["mriqc"], "manifests": offered}).json == {"job": None}
     assert _reload(job)["status"] == QUEUED
+    assert "differs from the approved one" in _reload(job)["progress"]["message"]  # il motivo dell'attesa (#70)
+    # salvare i manifest toglie il messaggio: il dispatcher lo riscrive se resta
+    events.trigger("model.setting.save.after", {"key": PluginSettings.TOOL_MANIFESTS, "value": {}})
+    assert _reload(job)["progress"]["message"] == ""
 
 
 def test_matching_manifest_gets_digest_in_kwargs(server, owner):

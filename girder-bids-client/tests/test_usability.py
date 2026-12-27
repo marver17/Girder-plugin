@@ -1,13 +1,16 @@
 """Riaggancio, log, storico, derivati, repr, upload: con il Girder finto."""
+import argparse
 import hashlib
+import json
 import os
 
 import pytest
 import requests
-from fake import FakeGC, UploadFakeGC, http_error
+from fake import UploadFakeGC, http_error
 from test_unit import RESULTS, gc, h, launch, no_sleep, ses, state  # noqa: F401 (fixture)
 
 import girder_bids
+from girder_bids import cli
 from girder_bids import upload as upload_module
 from girder_bids.client import Dataset
 
@@ -284,7 +287,7 @@ def test_upload_repeats_interrupted_promotion(local):
 @pytest.mark.parametrize("error,cls", [(http_error(400, "Path not found"), girder_bids.NotFound),
                                        (http_error(401, "who"), girder_bids.PermissionDenied),
                                        (http_error(403, "no"), girder_bids.PermissionDenied),
-                                       (requests.ConnectionError(), girder_bids.GirderBidsError)])
+                                       (requests.ConnectionError(), girder_bids.GirderUnavailable)])
 def test_upload_destination_errors(local, error, cls):
     g = upload_gc()
 
@@ -317,3 +320,31 @@ def test_upload_refuses_interrupted_promotion_of_another_user(local):
     with pytest.raises(girder_bids.Conflict, match="another user"):
         girder_bids.Hive(g).upload(local, "dest", validate=False, verbose=False)
     assert not [c for c in g.calls if c[0] == "POST"]
+
+
+def test_timeout_on_a_queued_job_says_queued(h, gc, no_sleep):
+    run = launch(h, gc)
+    gc.routes[RESULTS] = state("queued")
+    with pytest.raises(girder_bids.WaitTimeout, match="still queued on the server: no worker has taken it yet"):
+        run.wait(timeout=10)
+    gc.routes[RESULTS] = state("running")
+    with pytest.raises(girder_bids.WaitTimeout, match="keeps running"):
+        run.wait(timeout=10)
+
+
+def test_il_motivo_della_coda_si_legge_da_cli_e_timeout(h, gc, no_sleep, capsys):
+    run = launch(h, gc)
+    gc.routes[RESULTS] = state("queued")
+    why = "Waiting for a worker with at least 8 GiB of memory"
+    gc.routes[("GET", "job/j1")] = {"progress": {"message": why}}
+    with pytest.raises(girder_bids.WaitTimeout, match=f"no worker has taken it yet. {why}"):
+        run.wait(timeout=10)
+    assert run.queue_reason() == why
+    args = argparse.Namespace(wait=False, json=False)
+    cli._report(h, args, run)
+    assert capsys.readouterr().out == f"job j1 mriqc: queued ({why})\n"
+    args.json = True
+    cli._report(h, args, run)
+    assert json.loads(capsys.readouterr().out)["message"] == why
+    gc.routes[("GET", "job/j1")] = http_error(403, "Read access denied")  # il log non e' di tutti
+    assert run.queue_reason() == ""

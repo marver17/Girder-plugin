@@ -1,4 +1,5 @@
 import $ from 'jquery';
+import Backbone from 'backbone';
 import { getCurrentUser } from '@girder/core/auth';
 import { AccessType } from '@girder/core/constants';
 import events from '@girder/core/events';
@@ -14,7 +15,7 @@ import router from '@girder/core/router';
 import NiftiView from './views/NiftiView';
 import LayerView from './views/LayerView';
 import ReviewView from './views/ReviewView';
-import { VOLUME_RE, compareRoute, parseCompareItems, parseViewState } from './utils/layers';
+import { VOLUME_RE, compareRoute, isCompareFragment, parseCompareItems, parseViewState } from './utils/layers';
 import { panelsFromParams } from './utils/panels';
 import { parseReviewParams } from './utils/review';
 import ParseNiftiItemTemplate from './templates/parseNiftiItem.pug';
@@ -60,9 +61,13 @@ wrap(ItemView, 'render', function (render) {
 wrap(GlobalNavView, 'render', function (render) {
     render.call(this);
     if (getCurrentUser()) {
-        this.$('.g-global-nav').append(`<li class="g-global-nav-li">
+        this.$('.g-global-nav').append(`<li class="g-global-nav-li g-nifti-nav-viewer">
             <a class="g-nav-link" g-target="nifti/compare" g-name="Viewer" href="#nifti/compare">
             <i class="icon-eye"></i><span>Viewer</span></a></li>`);
+        // il core evidenzia la voce con il fragment del momento, ma la voce arriva dopo: si evidenzia qui
+        if (isCompareFragment(Backbone.history.fragment)) {
+            this.$('.g-nifti-nav-viewer').addClass('g-active');
+        }
     }
     return this;
 });

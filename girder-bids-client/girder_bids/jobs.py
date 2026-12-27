@@ -8,6 +8,7 @@ from .download import derivatives_root, download_pipeline
 from .errors import (
     BatchFailed,
     GirderBidsError,
+    GirderUnavailable,
     JobAlreadyActive,
     JobFailed,
     NotFound,
@@ -28,6 +29,10 @@ _JOB_STATUS = {0: "queued", 1: "queued", 2: "running", 3: "completed", 4: "error
 JOB_TYPES = {"diadema_mriqc": "mriqc", "diadema_freesurfer": "freesurfer", "diadema_lstai": "lstai"}
 MAX_POLL = 30
 ERROR_LOG_LINES = 20
+# ritentativi sugli errori transitori: attese crescenti, poi sempre l'ultima; `retry_for` secondi per chiamata
+# (il conteggio riparte da zero a ogni risposta buona). 0 = non ritentare.
+RETRY_DELAYS = (5, 10, 20, 40, 60)
+RETRY_FOR = 900
 
 
 def job_tool(job_type):
@@ -53,15 +58,48 @@ def bids_path(hive, folder_id=None, doc=None, get=None):
         return f"folder {folder_id or doc['_id']}"
 
 
-def _poll(check, timeout, poll, what):
-    """Chiama `check()` a intervalli crescenti finche' ritorna True."""
-    deadline = None if timeout is None else time.monotonic() + timeout
+def _timeout(what, statuses=()):
+    """`statuses`: ultimi stati letti dei job ancora attesi."""
+    queued = statuses and all(s == "queued" for s in statuses)
+    fate = "is still queued on the server: no worker has taken it yet" if queued else "keeps running on the server"
+    return WaitTimeout(f"Timed out waiting for {what}; it {fate}")
+
+
+def _retry(call, retry_for, what, deadline=None, statuses=lambda: ()):
+    """Chiama `call()`; sugli errori transitori (`GirderUnavailable`) ritenta con attesa crescente. Il budget
+    `retry_for` si misura sull'orologio dal primo errore (conta anche il tempo delle chiamate). `deadline`
+    (monotonic) e' la fine dell'attesa dell'utente: non si dorme oltre. Una risposta buona azzera tutto."""
+    first, attempt = None, 0
+    while True:
+        try:
+            return call()
+        except GirderUnavailable as e:
+            now = time.monotonic()
+            first = now if first is None else first
+            left = retry_for - (now - first)
+            if left <= 0:
+                raise
+            if deadline is not None:
+                rest = deadline - now
+                if rest <= 0:
+                    raise _timeout(what, statuses()) from None
+                left = min(left, rest)
+            delay = min(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)], left)
+            attempt += 1
+            # niente messaggio del server ne' etichette: solo codice e tempi
+            log.warning("%s: Girder temporarily unavailable (%s), retry %d in %g s; the job keeps running on the "
+                        "server", what, e.status or "connection error", attempt, delay)
+            time.sleep(delay)
+
+
+def _poll(check, deadline, poll, what, statuses):
+    """Chiama `check()` a intervalli crescenti finche' ritorna True; `deadline` (monotonic) o None."""
     interval = poll
     while not check():
         if deadline is not None:
             left = deadline - time.monotonic()
             if left <= 0:
-                raise WaitTimeout(f"Timed out waiting for {what}; it keeps running on the server")
+                raise _timeout(what, statuses())
             time.sleep(min(interval, left))
         else:
             time.sleep(interval)
@@ -162,23 +200,42 @@ class Run:
         # stati sconosciuti (es. 820-823 di girder_worker): il job non e' finito
         return {"status": _JOB_STATUS.get(job["status"], "running"), "superseded": True}
 
-    def status(self):
-        """queued | running | processing | uploading | cancelling | completed | error | cancelled."""
-        return self._state()["status"]
+    def status(self, retry_for=RETRY_FOR):
+        """queued | running | processing | uploading | cancelling | completed | error | cancelled.
+        Sugli errori transitori di Girder ritenta per `retry_for` secondi (0: mai)."""
+        return _retry(self._state, retry_for, f"job {self.job_id}")["status"]
 
-    def wait(self, timeout=None, poll=2.0, verbose=False):
+    def queue_reason(self):
+        """Perche' il job e' in coda (`progress.message` del server); "" se ignoto o non leggibile."""
+        try:
+            return redact((self._job().get("progress") or {}).get("message") or "")
+        except GirderBidsError:
+            return ""
+
+    def wait(self, timeout=None, poll=2.0, verbose=False, retry_for=RETRY_FOR):
         """Aspetta la fine; `JobFailed` se error/cancelled, `WaitTimeout` allo scadere (il job continua).
-        `verbose=True` stampa avanzamento e righe nuove del log mentre aspetta."""
+        `verbose=True` stampa avanzamento e righe nuove del log mentre aspetta. Gli errori transitori di Girder
+        (5xx, connessione) si ritentano per `retry_for` secondi consecutivi (0: mai), poi `GirderUnavailable`."""
         state = {}
         follow = self._follow() if verbose else None
+        what, deadline = f"job {self.job_id}", None if timeout is None else time.monotonic() + timeout
+
+        def seen():
+            return [state["status"]] if state else []
 
         def done():
-            state.update(self._state())
+            state.update(_retry(self._state, retry_for, what, deadline, seen))
             if follow:
-                follow()
+                _retry(follow, retry_for, what, deadline, seen)
             return state["status"] not in ACTIVE
 
-        _poll(done, timeout, poll, f"job {self.job_id}")
+        try:
+            _poll(done, deadline, poll, what, seen)
+        except WaitTimeout as e:
+            reason = self.queue_reason() if state.get("status") == "queued" else ""
+            if not reason:
+                raise
+            raise WaitTimeout(f"{e}. {reason}") from None
         if state["status"] != "completed":
             raise JobFailed(self.job_id, state["status"], _error_text(state),
                             self._log_tail(ERROR_LOG_LINES))
@@ -265,7 +322,7 @@ class DatasetRun(Run):
         derivative = tool and (tool.manifest.get("inputs") or {}).get("derivative")
         keep = None
         if derivative:
-            keep = (lambda n: n == "dataset_description.json" or n.startswith("group_"),
+            keep = (lambda n: n in ("dataset_description.json", "README") or n.startswith("group_"),
                     lambda n: self.job_id in n)
         variant = self._state().get("variant")
         pipeline = derivative or self.tool
@@ -302,35 +359,47 @@ class Batch:
         """Come `Run.command()`: la stessa per tutti i job del batch."""
         return self._command
 
-    def status(self):
+    def status(self, retry_for=RETRY_FOR):
         """Risposta di `GET bids_hive/batch/:id/status` (summary, done, targets). Lo stato e' quello della
         sessione: dopo un rilancio e' del job nuovo (per i propri job: `runs[i].status()`)."""
-        with translate():
-            return self.hive.gc.get(f"bids_hive/batch/{self.id}/status")
+        def get():
+            with translate():
+                return self.hive.gc.get(f"bids_hive/batch/{self.id}/status")
+        return _retry(get, retry_for, f"batch {self.id}")
 
-    def wait(self, timeout=None, poll=2.0, verbose=False):
-        """Aspetta i job accodati da questo batch (`verbose=True`: una riga per job finito); `BatchFailed` se uno fallisce o non e' partito."""
+    def wait(self, timeout=None, poll=2.0, verbose=False, retry_for=RETRY_FOR):
+        """Aspetta i job accodati da questo batch (`verbose=True`: una riga per job finito); `BatchFailed` se uno
+        fallisce o non e' partito. Errori transitori: come `Run.wait`, `retry_for`."""
         # non batch/status: legge lo stato della sessione senza dire di quale job sia. `_state` lo controlla.
         # I bersagli saltati (gia' completati o con un job altrui) non si aspettano.
         pending, ended = list(self.runs), []
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        last_status = {}
+
+        def seen():
+            return [last_status.get(r.job_id) for r in pending]
 
         def done():
             for run in list(pending):
-                status = run.status()
-                if status not in ACTIVE:
+                # budget per richiesta: un errore transitorio su un job non consuma quello degli altri
+                state = _retry(run._state, retry_for, f"job {run.job_id}", deadline, seen)
+                last_status[run.job_id] = state["status"]
+                if state["status"] not in ACTIVE:
                     pending.remove(run)
-                    ended.append((run, status))
+                    ended.append((run, state))
                     if verbose:
-                        print(f"{self._sessions.get(run.folder_id) or run.folder_id}: {status} "
+                        print(f"{self._sessions.get(run.folder_id) or run.folder_id}: {state['status']} "
                               f"({len(ended)}/{len(self.runs)})", flush=True)
             return not pending
 
-        _poll(done, timeout, poll, f"batch {self.id}")
+        _poll(done, deadline, poll, f"batch {self.id}", seen)
         failed = []
-        for run, status in ended:
+        for run, state in ended:
+            status = state["status"]
             if status == "completed":
                 continue
-            message = _error_text(run._state())
+            message = _error_text(state)  # lo stato gia' letto: nessuna rilettura che possa fallire
             last = run._log_tail(1) if status == "error" else ""
             failed.append({"session": self._sessions.get(run.folder_id), "folderId": run.folder_id,
                            "jobId": run.job_id, "status": status,
@@ -402,7 +471,7 @@ def already_active(error, run):
         if state.get("status") not in ACTIVE or not state.get("job_id"):
             return error
         job_id = state["job_id"]
-    out = JobAlreadyActive(f"{error}. Active job {job_id}: reattach with h.job('{job_id}')", status=error.status)
+    out = JobAlreadyActive(f"{str(error).rstrip('.')}. Active job {job_id}: reattach with h.job('{job_id}')", status=error.status)
     out.job_id, out.extra = job_id, error.extra
     return out
 

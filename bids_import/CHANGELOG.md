@@ -1,8 +1,7 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0b1] - 2026-12-25 (beta)
 
-### Version 1.0.0b1 (beta)
 - **Changed:** the plugin moves to beta (`1.0.0b1`).
 
 ### Fixed

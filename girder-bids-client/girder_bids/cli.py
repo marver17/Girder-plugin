@@ -26,7 +26,7 @@ from .errors import (
     redact,
     translate,
 )
-from .jobs import Batch, Validation
+from .jobs import RETRY_FOR, Batch, Validation
 
 OK, ERROR, USAGE, INVALID, INTERRUPTED = 0, 1, 2, 3, 130
 _SECRET_OPTION = re.compile(r"key|token|pass|secret|auth|cred", re.IGNORECASE)  # sul nome dell'opzione
@@ -49,6 +49,25 @@ class _ToolParser(_Parser):
 
     def error(self, message):
         raise ParameterError(message)
+
+
+# i messaggi (del client e del server) citano l'API Python: nella CLI diventano comandi CLI
+_CLI_HINTS = (
+    (r" See e\.log_tail or run\.log\(\)", ""),  # il comando lo aggiunge `main`
+    (r" Sessions and reasons are in the \.failed attribute", ""),
+    (r"h\.job\('(\w+)'\)", r"girder-bids job \1"),
+    (r"\bforce=[Tt]rue\b", "--force"),
+    (r"\breplace=[Tt]rue\b", "--replace"),
+    (r"\bvariant=", "--variant "),
+)
+
+
+def _text(message):
+    """Messaggio per il terminale: comandi CLI al posto dei riferimenti Python, etichette oscurate."""
+    message = str(message)
+    for pattern, replacement in _CLI_HINTS:
+        message = re.sub(pattern, replacement, message)
+    return redact(message)
 
 
 def build_parser():
@@ -197,8 +216,8 @@ def _cmd_upload(h, args):
             data["validation"], more, code = _validation(args, ds.validation)
             lines += more
         except GirderBidsError as e:  # il dataset e' pubblicato: non e' un upload fallito
-            data["validation"] = {"job_id": ds.validation.job_id, "error": redact(e)}
-            lines.append(f"validation not completed: {redact(e)}")
+            data["validation"] = {"job_id": ds.validation.job_id, "error": _text(e)}
+            lines.append(f"validation not completed: {_text(e)}")
             code = INVALID
     elif not args.no_validate:
         lines.append("validation not run")
@@ -211,7 +230,7 @@ def _cmd_validate(h, args):
     return _report(h, args, validation)
 
 
-def _report(h, args, run):
+def _report(h, args, run, retry_for=RETRY_FOR):
     """Esito di un lancio o di un riaggancio, con l'attesa se chiesta."""
     if isinstance(run, Validation) and args.wait:
         data, lines, code = _validation(args, run)
@@ -219,9 +238,12 @@ def _report(h, args, run):
         return code
     if args.wait:
         run.wait(timeout=args.wait_timeout)
-    status = run.status()
-    _emit(args, {"job_id": run.job_id, "tool": run.tool, "folder_id": run.folder_id, "status": status},
-          f"job {run.job_id} {run.tool}: {status}")
+    status = run.status(retry_for=retry_for)
+    data = {"job_id": run.job_id, "tool": run.tool, "folder_id": run.folder_id, "status": status}
+    reason = run.queue_reason() if status == "queued" else ""
+    if reason:
+        data["message"] = reason
+    _emit(args, data, f"job {run.job_id} {run.tool}: {status}" + (f" ({reason})" if reason else ""))
     return OK
 
 
@@ -236,19 +258,23 @@ def _cmd_job(h, args):
     if not args.log and args.tail is None:
         if args.wait:
             run.wait(timeout=args.wait_timeout)
+        retry_for = RETRY_FOR if args.wait else 0  # senza --wait lo stato e' una sola lettura, senza ritentativi
         args.wait = False  # solo lo stato: niente riassunto della validazione
-        return _report(h, args, run)
+        return _report(h, args, run, retry_for=retry_for)
     failed = None
     if args.wait:
         try:
             run.wait(timeout=args.wait_timeout)
         except JobFailed as e:  # il log serve proprio quando fallisce
             failed = e
-    status, text = run.status(), run.log(tail=args.tail)
+    status, text = run.status(retry_for=RETRY_FOR if args.wait else 0), run.log(tail=args.tail)
     data = {"job_id": run.job_id, "tool": run.tool, "folder_id": run.folder_id, "status": status, "log": text}
     if failed:
-        data["error"] = redact(failed)
-    _emit(args, data, f"job {run.job_id} {run.tool}: {status}", text)
+        data["error"] = _text(failed)
+    reason = run.queue_reason() if status == "queued" else ""
+    if reason:
+        data["message"] = reason
+    _emit(args, data, f"job {run.job_id} {run.tool}: {status}" + (f" ({reason})" if reason else ""), text)
     if failed and getattr(args, "json", False):  # un solo documento su stdout
         return ERROR
     if failed:
@@ -363,11 +389,11 @@ def _cmd_run(h, args):
             return OK
         return _report(h, args, run)
     data = {"batch_id": run.id, "jobs": [{"job_id": r.job_id, "folder_id": r.folder_id} for r in run.runs],
-            "skipped": [{"folder_id": t["folderId"], "dispatch": t["dispatch"], "message": t["message"],
+            "skipped": [{"folder_id": t["folderId"], "dispatch": t["dispatch"], "message": _text(t["message"]),
                          "active_job_id": t["activeJobId"]} for t in run.skipped]}
     lines = [f"batch {run.id}: {len(run.runs)} queued, {len(run.skipped)} skipped"]
     lines += [f"  job {r.job_id} folder {r.folder_id}" for r in run.runs]
-    lines += [f"  folder {t['folderId']} {t['dispatch']}: {t['message']}" for t in run.skipped]
+    lines += [f"  folder {t['folderId']} {t['dispatch']}: {_text(t['message'])}" for t in run.skipped]
     if args.wait:
         run.wait(timeout=args.wait_timeout)
         lines.append("all queued jobs completed")
@@ -377,7 +403,7 @@ def _cmd_run(h, args):
 
 
 def _fail(args, message, code, *details):
-    message = redact(_LONG_WORD.sub("***", str(message)))
+    message = _text(_LONG_WORD.sub("***", str(message)))
     if getattr(args, "json", False):
         print(json.dumps({"error": message, "details": list(details)}))
     print(f"error: {message}", file=sys.stderr)
@@ -412,7 +438,7 @@ def main(argv=None):
             return _fail(args, e, USAGE)
         if isinstance(e, BatchFailed):
             return _fail(args, e, ERROR, *(f"folder {t['folderId']} job {t['jobId']} {t['status']}: "
-                                           f"{redact(t['message'])}" for t in e.failed))
+                                           f"{_text(t['message'])}" for t in e.failed))
         if isinstance(e, JobFailed):
             return _fail(args, e, ERROR, f"log: girder-bids job {e.job_id} --log")
         if isinstance(e, GirderBidsError):

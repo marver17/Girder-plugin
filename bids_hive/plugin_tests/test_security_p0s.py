@@ -1,6 +1,5 @@
 """
-Test di sicurezza P0.s: controlli di accesso su processing di sessione,
-derivatives_root e cancel batch. Descrivono il comportamento CORRETTO.
+Test di sicurezza P0.s: controllo di accesso sul cancel del batch. Descrivono il comportamento CORRETTO.
 """
 
 import json
@@ -10,7 +9,6 @@ import pytest
 pytestmark = pytest.mark.plugin("bids_hive")
 from girder.constants import AccessType
 from girder.models.folder import Folder
-from girder.models.item import Item
 from girder.models.user import User
 from girder_jobs.models.job import Job
 
@@ -20,6 +18,7 @@ from .test_batch import (  # noqa: F401
     _run_batch,
     _set_status,
 )
+from .test_pull_jobs import _worker_api_url  # noqa: F401
 
 
 @pytest.fixture
@@ -37,71 +36,17 @@ def other(db):
     return User().createUser("other", "password", "Other", "User", "other@example.com")
 
 
-# freesurfer: lo stato MRIQC lo scrive solo il server (PUT processing -> 403, test_pull_switch)
-def _put_processing(server, user, folder_id, tool="freesurfer", data=None):
-    return server.request(
-        path=f"/bids_hive/session/{folder_id}/processing/{tool}",
-        method="PUT",
-        user=user,
-        type="application/json",
-        body=json.dumps(data or {"status": "running"}),
-    )
+# ── 4. cancelBatch con target non scrivibile ─────────────────────────────────
 
 
 def _diadema(folder):
     return Folder().load(folder["_id"], force=True).get("diadema")
 
 
-@pytest.fixture
-def folder_of_owner(user):
-    """Sessione con un job Celery rimasto dall'upgrade: l'unico caso in cui il PUT processing scrive."""
-    folder = Folder().createFolder(user, "ses-01", parentType="user", creator=user)
-    job = Job().createJob(title="t", type="diadema_freesurfer", user=user)
-    Folder().update({"_id": folder["_id"]}, {"$set": {"diadema.freesurfer.job_id": str(job["_id"])}})
-    return Folder().load(folder["_id"], force=True)
-
-
-# ── 1. updateSessionProcessing ───────────────────────────────────────────────
-
-
-def test_session_processing_no_access_is_403_and_unchanged(server, folder_of_owner, other):
-    before = _diadema(folder_of_owner)
-    resp = _put_processing(server, other, folder_of_owner["_id"])
-    assert resp.status == "403 Forbidden"
-    assert _diadema(folder_of_owner) == before
-
-
-def test_session_processing_read_only_is_403_and_unchanged(server, folder_of_owner, other):
-    Folder().setUserAccess(folder_of_owner, other, AccessType.READ, save=True)
-    before = _diadema(folder_of_owner)
-    resp = _put_processing(server, other, folder_of_owner["_id"])
-    assert resp.status == "403 Forbidden"
-    assert _diadema(folder_of_owner) == before
-
-
-def test_session_processing_owner_ok(server, folder_of_owner, user):
-    resp = _put_processing(server, user, folder_of_owner["_id"])
-    assert resp.status == "200 OK"
-    assert _diadema(folder_of_owner)["freesurfer"]["status"] == "running"
-
-
-def test_session_processing_invalid_id_is_400(server, user):
-    resp = _put_processing(server, user, "non-un-id")
-    assert resp.status == "400 Bad Request"
-
-
-def test_session_processing_anonymous_is_401(server, folder_of_owner):
-    resp = _put_processing(server, None, folder_of_owner["_id"])
-    assert resp.status == "401 Unauthorized"
-
-
-# ── 4. cancelBatch con target non scrivibile ─────────────────────────────────
-
-
 def test_cancel_batch_skips_unwritable_target(server, fsAssetstore, admin_user, user):
     own_root = _make_dataset(user, subjects=("sub-009",))
     own_folder = Folder().findOne({"name": "ses-01", "creatorId": user["_id"]})
-    foreign_root = _make_dataset(admin_user, subjects=("sub-001",))
+    _make_dataset(admin_user, subjects=("sub-001",))
     foreign_folder = Folder().findOne({"name": "ses-01", "creatorId": admin_user["_id"]})
 
     # Batch costruito direttamente: runBatch oggi fallisce con 403 sul target altrui.

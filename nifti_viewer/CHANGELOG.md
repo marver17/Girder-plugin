@@ -4,9 +4,22 @@ All notable changes to the **girder-nifti-viewer** plugin are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.1.0b2] - 2026-12-26 (beta)
 
-### Version 1.1.0b1 (beta)
+### Fixed
+- Rotating the 3D view is smoother: while dragging, the viewer draws once per frame instead of several times per mouse
+  move.
+- The bundled FreeSurfer color table keeps only FreeSurfer's own labels (sections citing other sources removed) and
+  ships with `FreeSurferColorLUT.LICENSE.txt` (FreeSurfer Software License, Part B).
+- The orientation letters (A, R, …) no longer sit on the image at mid-edge: they go to the top-left corner of each
+  slice (first letter = left edge of the screen, second = top edge, e.g. `RA`). They can be hidden with
+  **Orientation labels (L)** in the viewer and with the **Labels** button on the item page; the choice is remembered
+  on reload (browser storage, key `girder.nifti_viewer.orientationLabels`). The item page does not use the L key.
+- Adding a third panel no longer replaces the "Not available for …" notice: the viewer's notices stack on one line.
+- Reloading `#nifti/compare` now highlights the **Viewer** entry of the menu.
+
+## [1.1.0b1] - 2026-12-25 (beta)
+
 - **Changed:** the next version is `1.1.0b1` (beta): the single viewer with linked panels is a large change over
   `1.0.0`. The rest of the suite moves to `1.0.0b1`.
 

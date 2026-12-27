@@ -39,7 +39,7 @@ services:
     # limiti del contenitore: il worker li legge (cgroup) per nprocs e mem_gb; senza, MRIQC usa tutta la macchina
     # e N repliche se la contendono. Repliche: `docker compose up --scale hive-mriqc-pull=N`
     cpus: ${WORKER_CPUS:-4}
-    mem_limit: ${WORKER_MEMORY:-10g}
+    mem_limit: ${WORKER_MEMORY:-12g}  # il manifest mriqc chiede 12 GiB: con meno il worker non riceve job
     # SIGTERM: il worker ferma il tool e restituisce il job prima di uscire
     stop_grace_period: 60s
     security_opt:

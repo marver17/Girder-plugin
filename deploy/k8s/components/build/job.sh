@@ -5,9 +5,10 @@
 #         mongo redis rabbitmq postgres keycloak
 # COMMIT=<commit> (predefinito HEAD): il contesto e' "git archive", le modifiche non committate non entrano.
 # NOPUSH=1: costruisce senza caricare (prova senza segreto).
+# BUILD_CPU (predefinito 14, nodi da 16 vCPU) e BUILD_CPU_REQUEST (4): CPU del pod di build, limite e garantita.
 set -euo pipefail
 : "${KUBECONFIG:?indicare il kubeconfig del cluster}"
-[ $# -ge 2 ] || { sed -n '3,7p' "$0" >&2; exit 2; }
+[ $# -ge 2 ] || { sed -n '3,8p' "$0" >&2; exit 2; }
 cd "$(dirname "$0")/../../../.."
 overlay=$1; shift
 NS=neurogirder-build
@@ -100,8 +101,8 @@ $(sed 's/^/              /' <<<"$cmd")
             seccompProfile: {type: Unconfined}  # richiesti da BuildKit rootless (user namespace)
             appArmorProfile: {type: Unconfined}
           resources:
-            requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: $disco_req}
-            limits: {cpu: "8", memory: 16Gi}
+            requests: {cpu: "${BUILD_CPU_REQUEST:-$(( ${BUILD_CPU:-14} < 4 ? ${BUILD_CPU:-14} : 4 ))}", memory: 1Gi, ephemeral-storage: $disco_req}
+            limits: {cpu: "${BUILD_CPU:-14}", memory: 16Gi}
           volumeMounts:
             - {name: stato, mountPath: /home/user/.local/share/buildkit}
             - {name: ctx, mountPath: /ctx, readOnly: true}

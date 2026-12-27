@@ -213,12 +213,6 @@ def test_already_active_from_extra_and_batch_skipped(h, gc):
     assert batch.skipped[0]["activeJobId"] == "j7"
 
 
-def test_celery_single_modality_is_a_parameter_error(h, gc):
-    gc.routes[RUN] = http_error(400, "The lstai worker handles one modality at a time: pass a single value")
-    with pytest.raises(girder_bids.ParameterError, match="one modality"):
-        h.mriqc.run(ses(h))
-
-
 @pytest.mark.parametrize("typed,expected", [("K" * 40, {"api_key": "K" * 40}), ("", {"interactive": True})])
 def test_credentials_asked_on_terminal(cli_gc, h, monkeypatch, typed, expected):
     seen = {}
@@ -287,3 +281,17 @@ def test_batch_download_fetches_shared_files_once(h, gc, tmp_path):
         {"folderId": f, "jobId": "j1", "dispatch": "queued", "message": ""} for f in ("e1", "e2")]})
     batch.download(tmp_path)
     assert len(fetched) == len(set(fetched))
+
+
+def test_python_hints_become_cli_commands(cli_gc, capsys):
+    cli_gc.routes[RUN] = http_error(409, "A 'mriqc' job is already running. Use force=true to force it.",
+                                    {"job_id": "j9"})
+    assert cli.main(["run", "mriqc", SES]) == 1
+    err = capsys.readouterr().err
+    assert "Use --force to force it. Active job j9: reattach with girder-bids job j9" in err
+    assert ".." not in err and "force=" not in err and "h.job" not in err
+    cli_gc.routes[RUN] = {"job_id": "j1"}
+    cli_gc.routes[RESULTS] = state("error", error={"message": "Out of memory"})
+    assert cli.main(["run", "mriqc", SES, "--wait"]) == 1
+    err = capsys.readouterr().err
+    assert "e.log_tail" not in err and "run.log()" not in err and "girder-bids job j1 --log" in err

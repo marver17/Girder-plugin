@@ -18,7 +18,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from hive_worker import check_version, clean_env, register
+from hive_worker import check_version, clean_env, limits, register, run_version
 from hive_worker.report import inline_html_reports, linked_images
 
 log = logging.getLogger("hive_worker")
@@ -46,11 +46,7 @@ def kill_proc(proc):
 
 
 def tool_version(cmd_name):
-    try:
-        r = subprocess.run([cmd_name, "--version"], capture_output=True, text=True, timeout=10, env=clean_env())
-        return r.stdout.strip() or r.stderr.strip()
-    except Exception:
-        return "unknown"
+    return run_version([cmd_name, "--version"])
 
 
 def now_iso():
@@ -210,6 +206,14 @@ def run(ctx, params):
 
     cmd = ["mriqc", str(inp), str(out), "participant", "--participant-label", pl, "--no-sub", "--notrack",
            "-w", str(work), "--verbose-reports"]
+    # come i default del manifest (`limit:`): senza, MRIQC vede CPU e memoria del nodo, non del contenitore
+    cpus, memory = limits.cpus(), limits.memory_gb()
+    if cpus:
+        cmd += ["--nprocs", str(cpus)]
+        ctx.resources["nprocs"] = cpus
+    if memory:
+        ctx.resources["mem_gb"] = max(1, int(memory))
+        cmd += ["--mem-gb", str(ctx.resources["mem_gb"])]
     # su file, non pipe (niente stallo): il log va nel job a blocchi e intero tra i derivati
     with ctx.open_tool_log() as out_log:
         proc = subprocess.Popen(cmd, stdout=out_log, stderr=subprocess.STDOUT, start_new_session=True,

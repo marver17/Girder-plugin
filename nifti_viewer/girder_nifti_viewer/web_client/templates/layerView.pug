@@ -25,6 +25,9 @@
         label.checkbox-inline
           input.g-crosshair(type="checkbox", checked)
           |  Crosshair (C)
+        label.checkbox-inline(title="Show or hide orientation labels (L: left, R: right, A: anterior, P: posterior, S: superior, I: inferior). The two letters in the top-left corner of each slice name its edges: first = left edge of the screen, second = top edge. E.g. RA = right-anterior corner: patient right on the left, anterior on top. Key: L.")
+          input.g-orient(type="checkbox")
+          |  Orientation labels (L)
         label.checkbox-inline
           input.g-smooth(type="checkbox", checked)
           |  Interpolation (I)

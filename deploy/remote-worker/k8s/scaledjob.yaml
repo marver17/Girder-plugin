@@ -9,14 +9,14 @@ spec:
   jobTargetRef:
     parallelism: 1
     completions: 1
-    backoffLimit: 0
+    backoffLimit: 2  # riavvii del contenitore (OOM): il job lo chiude il worker ripartito
     activeDeadlineSeconds: 86400  # oltre il timeout massimo dei manifest (82800 s) + 1 h per download e upload: sotto, un job lungo verrebbe rilanciato fino a esaurire i tentativi
     template:
       metadata:
         labels:
           app: hive-worker
       spec:
-        restartPolicy: Never
+        restartPolicy: OnFailure
         automountServiceAccountToken: false
         terminationGracePeriodSeconds: 60  # SIGTERM: ferma il tool e restituisce il job
         securityContext:
@@ -25,6 +25,18 @@ spec:
           runAsGroup: 1000
           seccompProfile:
             type: RuntimeDefault
+        # il secret del worker arriva come file in un volume in memoria: il worker lo legge e lo cancella prima di
+        # eseguire i tool, e il contenitore dei tool non monta il Secret
+        initContainers:
+          - name: secret
+            image: registry.example.org/hive-mriqc-worker:26.1.1
+            imagePullPolicy: IfNotPresent
+            command: [sh, -c, "umask 077; cat /src/secret > /run/worker-secret/secret"]
+            securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+            resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 100m, memory: 64Mi}}
+            volumeMounts:
+              - {name: secret-src, mountPath: /src, readOnly: true}
+              - {name: worker-secret, mountPath: /run/worker-secret}
         containers:
           - name: hive-worker
             # costruita con hive-worker/mriqc.Dockerfile e pubblicata sul proprio registry
@@ -42,11 +54,7 @@ spec:
                 value: "120"
               - name: WORKER_READY_FILE  # creato al claim: il pod e' "Ready" solo quando ha un job
                 value: /tmp/claimed
-              - name: WORKER_SECRET
-                valueFrom:
-                  secretKeyRef:
-                    name: hive-worker
-                    key: WORKER_SECRET
+              - {name: WORKER_SECRET_FILE, value: /run/worker-secret/secret}
             readinessProbe:
               exec:
                 command: ["test", "-f", "/tmp/claimed"]
@@ -57,6 +65,7 @@ spec:
               capabilities:
                 drop: [ALL]
             volumeMounts:
+              - {name: worker-secret, mountPath: /run/worker-secret}
               - {name: tmp, mountPath: /tmp}  # cartella di lavoro dei job
               - {name: mriqc-cache, mountPath: /home/mriqc/.cache/mriqc}
             resources:  # MRIQC su un T1w clinico: con 8Gi di limite va in OOM
@@ -69,6 +78,10 @@ spec:
                 memory: 16Gi
                 ephemeral-storage: 20Gi
         volumes:
+          - name: secret-src
+            secret: {secretName: hive-worker, items: [{key: WORKER_SECRET, path: secret}]}
+          - name: worker-secret
+            emptyDir: {medium: Memory, sizeLimit: 1Mi}
           - name: tmp
             emptyDir: {sizeLimit: 15Gi}
           - name: mriqc-cache

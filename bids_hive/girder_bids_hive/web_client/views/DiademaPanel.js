@@ -138,12 +138,19 @@ const DiademaPanel = {
         const $btn = $panel.find('.g-diadema-run-btn');
         const $cancelBtn = $panel.find('.g-diadema-cancel-btn');
         const $resetBtn = $panel.find('.g-diadema-reset-btn');
+        // motivo dell'attesa (#80), solo finche' il job del tool selezionato e' in coda
+        if (status !== 'queued') {
+            $panel.removeData(`queue-note-${tool.id}`); // al rilancio non si rivede il motivo del job di prima
+        }
+        $panel.find('.g-diadema-queue-note')
+            .html(status === 'queued' ? esc($panel.data(`queue-note-${tool.id}`) || '') : '');
         if (tool.unavailable && !ACTIVE.includes(status)) {  // resta solo lo stato di run precedenti
             $btn.prop('disabled', true).html('<i class="icon-play"></i> Run');
             $cancelBtn.hide();
             $resetBtn.hide();
         } else if (ACTIVE.includes(status)) {
-            $btn.prop('disabled', true).html('<i class="icon-spin3 animate-spin"></i> Running…');
+            $btn.prop('disabled', true).html(
+                `<i class="icon-spin3 animate-spin"></i> ${status === 'queued' ? 'Queued…' : 'Running…'}`);
             if (status === 'cancelling') {
                 $cancelBtn.hide();
                 $resetBtn.show().prop('disabled', false);
@@ -191,6 +198,8 @@ const DiademaPanel = {
                     </button>
                 </div>
 
+                <div class="g-diadema-queue-note text-muted small" role="status" style="margin-top: 6px;"></div>
+
                 <div class="g-diadema-advanced-panel" style="display: none; margin-top: 12px; padding: 12px; background: #fff; border: 1px solid #ddd; border-radius: 4px;">
                     <div class="g-diadema-params-form"></div>
                 </div>
@@ -225,7 +234,6 @@ const DiademaPanel = {
     // ── Binding eventi ────────────────────────────────────────────────────────
 
     _bindEvents(itemView, $panel) {
-        const item = itemView.model;
 
         // Evidenzia la riga selezionata
         $panel.on('change', 'input[name="diadema-tool"]', function () {
@@ -876,6 +884,20 @@ const DiademaPanel = {
                     DiademaPanel._updateRunButtonState(view, $panel);
 
                 } else if (pollCount < maxPolls) {
+                    // queued -> running: il pulsante segue lo stato
+                    const curDia = Object.assign({}, DiademaPanel._getViewModel(view).get('diadema') || {});
+                    if (status && curDia[toolId]?.status !== status) {
+                        curDia[toolId] = Object.assign({}, curDia[toolId] || {}, { status });
+                        DiademaPanel._getViewModel(view).set('diadema', curDia);
+                        DiademaPanel._updateRunButtonState(view, $panel);
+                    }
+                    if (status === 'queued' && toolData.job_id) {
+                        // il motivo sta nel job: lo legge solo chi l'ha lanciato o un admin, per gli altri niente
+                        restRequest({ method: 'GET', url: `job/${toolData.job_id}`, error: null }).done((job) => {
+                            $panel.data(`queue-note-${toolId}`, job.progress?.message || '');
+                            DiademaPanel._updateRunButtonState(view, $panel);
+                        });
+                    }
                     setTimeout(check, intervalMs);
 
                 } else {

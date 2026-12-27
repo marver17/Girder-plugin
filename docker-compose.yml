@@ -1,3 +1,4 @@
+# Stack di SOLO SVILUPPO: credenziali di default e Girder (8080) aperto sulla rete. Per un server usare deploy/.
 # Log dei container ruotati (10 MB x 3): senza limite il json-file cresce senza fine
 # (i plugin_tests creano e cancellano un DB per test: il log di mongod era arrivato a ~10 GB)
 x-logging: &logging
@@ -26,7 +27,7 @@ services:
     logging: *logging
     restart: unless-stopped
     ports:
-      - "127.0.0.1:27017:27017" # solo localhost in produzione
+      - "127.0.0.1:27017:27017" # pubblicata solo su localhost
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
       interval: 10s
@@ -42,7 +43,7 @@ services:
       - girder-dev-net
     restart: unless-stopped
     ports:
-      - "127.0.0.1:6379:6379" # solo localhost in produzione
+      - "127.0.0.1:6379:6379" # pubblicata solo su localhost
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -57,7 +58,7 @@ services:
       - girder-dev-net
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5672:5672" # solo localhost in produzione
+      - "127.0.0.1:5672:5672" # pubblicata solo su localhost
       - "127.0.0.1:15672:15672" # Management UI: solo localhost
     environment:
       - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER:-girder}
@@ -100,13 +101,12 @@ services:
       - PYTHONUNBUFFERED=1
     volumes:
       - .:/workspace
-      - ./oauth2:/girder/oauth2
       - girder_data:/home/girder/.local
       # assetstore condiviso: deleteFolderTask (coda local) gira nel worker
       - girder_assetstore:/data/assetstore
       - girder_node_modules:/girder/girder/web/node_modules
     ports:
-      - "8080:8080"
+      - "8080:8080" # aperta sulla rete (solo sviluppo)
     stdin_open: true
     tty: true
     user: girder
@@ -138,13 +138,20 @@ services:
       - CELERY_BROKER_URL=amqp://${RABBITMQ_USER:-girder}:${RABBITMQ_PASS:-girder}@rabbitmq:5672//
       - CELERY_RESULT_BACKEND=mongodb://mongodb:27017/girder
       - PYTHONUNBUFFERED=1
+      # URL di Girder raggiungibile dai worker (diventa GIRDER_WORKER_API_URL)
+      - GIRDER_API_URL=${GIRDER_API_URL:-http://girder:8080/api/v1}
+      # --pool=solo: il thread principale resta occupato dal task, quindi niente heartbeat AMQP
+      - CELERY_BROKER_HEARTBEAT=0
+      - CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS=true
     volumes:
       - .:/workspace
       - girder_data:/home/girder/.local
       # assetstore condiviso: deleteFolderTask (coda local) gira nel worker
       - girder_assetstore:/data/assetstore
     entrypoint: ["/sbin/tini", "--"]
-    command: ["bash", "/workspace/start-dev.sh", "worker"]
+    # Code 'celery' e 'local' (vedi sopra); 'local' va servita solo qui, sul nodo Girder.
+    command: ["celery", "-A", "girder_worker.app", "worker", "-l", "info", "--pool=solo",
+              "--queues=celery,local", "--heartbeat-interval=0"]
     user: girder
     restart: unless-stopped
 

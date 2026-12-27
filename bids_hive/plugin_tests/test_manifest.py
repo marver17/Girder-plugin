@@ -95,7 +95,7 @@ def _approve(server, user, tool="mriqc", name="w1", seen=None):
 
 def test_mriqc_manifest_is_valid_and_public_view_hides_the_command():
     m = validate_manifest(MANIFEST, "mriqc")
-    assert m["version"] == 6 and m["inputs"]["modalities"] == ["T1w", "T2w", "bold", "dwi"]
+    assert m["version"] == 7 and m["inputs"]["modalities"] == ["T1w", "T2w", "bold", "dwi"]
     assert [w["widget"] for w in m["display"]] == ["metrics", "files"]
     pub = public_view(m)
     assert "command" not in pub and "results" not in pub and "runner" not in pub
@@ -159,10 +159,10 @@ def test_test_button_reports_offered_and_approved_versions(server, owner, worker
                               params={"name": "w1"}, exception=True).json["manifests"]
 
     seen = digest(MANIFEST)
-    common = {"version": 6, "digest": seen, "command": MANIFEST["command"]}
+    common = {"version": 7, "digest": seen, "command": MANIFEST["command"]}
     assert test() == {"mriqc": {**common, "approved": None, "current": False}}
-    assert _approve(server, owner, seen=seen).json == {"tool": "mriqc", "version": 6}
-    assert test() == {"mriqc": {**common, "approved": 6, "current": True}}
+    assert _approve(server, owner, seen=seen).json == {"tool": "mriqc", "version": 7}
+    assert test() == {"mriqc": {**common, "approved": 7, "current": True}}
     # stesso numero di versione, comando cambiato: non e' piu' quello approvato
     worker_offers.manifests["mriqc"]["command"].append("--no-datalad-get")
     assert test()["mriqc"]["current"] is False
@@ -264,13 +264,3 @@ def test_dispatch_only_to_workers_with_the_approved_manifest(server, owner, mri_
         assert job["status"] == JobStatus.RUNNING
     else:
         assert sent == [] and job["status"] == JobStatus.QUEUED
-
-
-def test_old_rest_path_is_an_alias_of_bids_hive(server, owner):
-    """Nome BIDS Hive: il vecchio percorso /diadema_pipeline serve le stesse route (worker gia' distribuiti)."""
-    from girder.plugin import getPlugin
-
-    new = server.request(path="/bids_hive/tools", user=owner)
-    old = server.request(path="/diadema_pipeline/tools", user=owner)
-    assert new.status == old.status == "200 OK" and new.json == old.json
-    assert getPlugin("bids_hive").DISPLAY_NAME == "BIDS Hive"

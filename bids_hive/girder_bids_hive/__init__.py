@@ -31,9 +31,7 @@ class DiademaPlugin(GirderPlugin):
         getPlugin("worker").load(info)
 
         from .rest import DiademaResource
-        from .settings import (
-            PluginSettings,
-        )  # registra validatori e default  # noqa: F401
+        from .settings import PluginSettings  # noqa: F401 (registra validatori e default)
 
         from .models.batch import DiademaBatch
 
@@ -58,9 +56,12 @@ class DiademaPlugin(GirderPlugin):
         # Stato DIADEMA della sessione scritto dal server dagli eventi del job pull
         from girder import events
 
-        from .rest import sync_diadema_from_job
+        from .rest import hide_job_labels, sync_diadema_from_job
 
         events.bind("jobs.job.update.after", "diadema_status", sync_diadema_from_job)
+        # le route di girder_jobs che restituiscono job all'utente
+        for route in ("get.job", "get.job/all", "get.job/:id", "put.job/:id", "put.job/:id/cancel"):
+            events.bind(f"rest.{route}.after", "bids_hive_job_labels", hide_job_labels)
 
         # Bersagli generici (I3): un altro plugin li registra con targets.register_target
         from . import targets
@@ -78,9 +79,6 @@ class DiademaPlugin(GirderPlugin):
 
         qc.bind_routes(resource)
         info["apiRoot"].bids_hive = resource
-        # vecchio percorso (prima del nome BIDS Hive): lo usano worker e immagini gia' distribuiti.
-        # shortcut: alias senza scadenza, da togliere quando nessun worker chiama piu' /diadema_pipeline
-        info["apiRoot"].diadema_pipeline = resource
 
         registerPluginStaticContent(
             plugin="bids_hive",

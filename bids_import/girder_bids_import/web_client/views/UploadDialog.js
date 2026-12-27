@@ -16,7 +16,6 @@
  * un file interrotto chiudendo la finestra lascia un upload parziale che solo un admin puo' eliminare
  * (system/uploads), e alla ripresa quel file riparte da capo.
  */
-import $ from 'jquery';
 import View from '@girder/core/views/View';
 import FileModel from '@girder/core/models/FileModel';
 import FolderModel from '@girder/core/models/FolderModel';

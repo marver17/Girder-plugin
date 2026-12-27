@@ -57,7 +57,7 @@ import time
 
 import pytest
 
-from conftest import CANCELED, ERROR, SUCCESS, JOB_TOKEN, SESSION
+from conftest import ERROR, SUCCESS, JOB_TOKEN
 
 def _import():
     import hive_worker

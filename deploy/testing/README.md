@@ -3,7 +3,7 @@
 Configurazione Docker Compose simil-produzione per la fase di testing.
 Avvia tutti i servizi automaticamente con `docker compose up -d`.
 
-A differenza del setup di sviluppo (`start-dev.sh`), qui:
+A differenza del setup di sviluppo (`docker-compose.yml` in radice), qui:
 
 - Girder parte come **processo non interattivo** (nessun bash manuale)
 - Il celery worker generico è un **container separato** da Girder

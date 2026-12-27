@@ -10,6 +10,7 @@ from .errors import (
     ParameterError,
     PermissionDenied,
     ResultsExist,
+    GirderUnavailable,
     ResultsNotAvailable,
     ToolNotAvailable,
     WaitTimeout,
@@ -20,4 +21,5 @@ __all__ = [
     "connect", "Hive", "Dataset", "Subject", "Session", "Tool", "Run", "Batch", "Validation", "DatasetRun",
     "GirderBidsError", "PermissionDenied", "NotFound", "Conflict", "JobAlreadyActive", "ToolNotAvailable",
     "ParameterError", "JobFailed", "BatchFailed", "WaitTimeout", "ResultsExist", "ResultsNotAvailable",
+    "GirderUnavailable",
 ]

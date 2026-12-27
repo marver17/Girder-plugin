@@ -75,3 +75,13 @@ scade e il job torna in coda da solo (circa 4 minuti), ma rifarebbe lo stesso OO
 Prova del passo 7 (stesso giorno, pod 11Gi, `nprocs=1`, `mem_gb=6`): su due soggetti con volumi identici
 (208x320x320, 0,8 mm) `sub-00002` è riuscito (anon massimo campionato 8,5 GiB), `sub-00003` è stato ucciso due volte in
 `synthstrip` (anon-rss 10,8 GiB). 11Gi non ha margine: per un batch serve un limite più alto.
+
+## OOM: il kernel puo' uccidere anche il worker (alfa-2, 2026-12-26)
+
+Con cgroup v2 Kubernetes imposta `memory.oom.group=1`: l'OOM di un tool uccide tutto il contenitore, PID 1
+compreso. In Compose muore solo il processo piu' grosso. Il worker copre i due casi: contatore `oom_kill` di
+`memory.events` attorno al tool, e marcatore `job.json` nella cartella del job, letto al riavvio del contenitore
+(serve `restartPolicy: OnFailure`; la cartella deve sopravvivere al riavvio, come un `emptyDir` o il volume `/tmp`).
+Il codice d'uscita non basta: in recon-all muore `mri_synthseg`, un nipote, e lo script esce con un codice suo.
+`resources.memory_gb` di un manifest e' il picco: un worker con meno memoria non riceve il job.
+

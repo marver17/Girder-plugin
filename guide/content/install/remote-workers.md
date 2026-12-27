@@ -27,6 +27,16 @@ Pull needs no open inbound port and no VPN. The worker checks Girder's certifica
 | `WORKER_MAX_JOBS` | Pull only: exit after N jobs (0 = never, the default). The pull compose file passes it on |
 | `WORKER_MAX_IDLE` | Pull only: exit after N seconds without work (0 = never, the default). The pull compose file passes it on |
 | `REQUESTS_CA_BUNDLE` | Path to the internal CA, to verify Girder (see the full stack) |
+| `WORKER_SECRET_FILE` | Instead of `WORKER_SECRET`: a file with the secret. The worker reads it and **deletes** it before any tool runs, so the file must be a writable copy |
+| `WORKER_MEMORY_GB` | Memory the worker declares to Girder, used only when the container has no memory limit |
+| `WORKER_IMAGE` | Image reference with its digest, recorded as `Container` in the derivatives (the registry host is removed). Set it in the container environment. In `compose.push.yml` the same name also selects the image |
+| `WORKER_TOOL_VERSION` | Tool version used if the tool does not answer in time. The tool images already set it |
+
+## Memory
+
+Each manifest states the peak memory of its tool: MRIQC 12 GiB, FreeSurfer 30 GiB, LST-AI 16 GiB. A worker declares
+its container memory limit (or `WORKER_MEMORY_GB`) and gets only the jobs that fit. A worker that declares nothing
+gets all jobs of its tools. Each job log records the memory peak.
 
 ## Push: Docker on the same network
 
@@ -91,7 +101,7 @@ Pull needs no open inbound port and no VPN. The worker checks Girder's certifica
 Notes:
 
 - The container filesystem is read-only. Only `/tmp` and the MRIQC cache are writable.
-- The compose file limits the container to 4 CPUs and 10 GB of memory by default (`WORKER_CPUS`, `WORKER_MEMORY`).
+- The compose file limits the container to 4 CPUs and 12 GB of memory by default (`WORKER_CPUS`, `WORKER_MEMORY`).
   Set them in `.env` too.
 - The pull compose file restarts the worker after it exits (`restart: unless-stopped`). Compose refuses to start the
   file when `WORKER_SECRET` or `GIRDER_API_URL` is empty, and says which variable is missing.
@@ -115,7 +125,20 @@ Notes:
 
 To install the whole suite on a cluster, see [Kubernetes](kubernetes.md). The steps below add a remote worker only.
 
-Build and push the image, replace the placeholders in `deploy/remote-worker/k8s/`, then apply the manifests:
+**You need:** `kubectl` access to the cluster, a registry, and the secret of a pull worker. `scaledjob.yaml` also needs
+[KEDA](https://keda.sh) installed first.
+
+1. Build the image with `hive-worker/mriqc.Dockerfile` and push it to your registry.
+2. Before `kubectl apply`, replace these placeholders in `deploy/remote-worker/k8s/`:
+
+    | Placeholder | Where |
+    |---|---|
+    | `registry.example.org/hive-mriqc-worker:26.1.1` (the image) | `deployment.yaml`; in `scaledjob.yaml` the worker **and** the init container |
+    | `https://girder.example.org/api/v1` (`GIRDER_API_URL`) | `deployment.yaml`, `scaledjob.yaml` |
+    | `https://girder.example.org/api/v1/bids_hive/workers/queue` (queue URL) | `scaledjob.yaml` |
+    | `203.0.113.10/32` | `networkpolicy.yaml`: put Girder's address, or the worker cannot reach Girder. The policy allows port 443 only |
+
+3. Apply the manifests:
 
 ```bash
 cd deploy/remote-worker/k8s
@@ -125,7 +148,14 @@ kubectl apply -f secret.yaml
 kubectl apply -f deployment.yaml       # always-on replicas; start with this one
 ```
 
-`scaledjob.yaml` scales from zero with KEDA. Use it only after `deployment.yaml` works.
+**Internal CA.** If Girder's certificate comes from an internal CA (the full stack), the manifests do not include it.
+Create a ConfigMap with `ca.crt`, mount it in the worker container, and set `REQUESTS_CA_BUNDLE` to the file path.
+With `scaledjob.yaml`, KEDA must trust the same CA too (see *MRIQC with KEDA* in `deploy/k8s/README.md`).
+
+`scaledjob.yaml` scales from zero with KEDA. Use it only after `deployment.yaml` works. It restarts the container after
+a failure (`restartPolicy: OnFailure`), so that an out-of-memory job is reported. It uses `imagePullPolicy: IfNotPresent`,
+so pin the image by digest and change the digest after every rebuild. An init container hands the secret to the worker
+as a file (`WORKER_SECRET_FILE`). Set the image of the init container too.
 
 !!! warning "To verify"
     The Kubernetes path and KEDA were not run for this guide. The first pod of a new worker must start once so the admin

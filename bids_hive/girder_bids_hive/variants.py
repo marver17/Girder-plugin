@@ -86,13 +86,16 @@ def default_name(specs, generic_values):
         return None
 
 
-def _case_clash(root, root_type, pipeline):
+def _case_clash(root, root_type, pipeline, user):
     """`Mine` e `mine` sono la stessa variante (e la stessa cartella su un disco senza maiuscole).
     shortcut: in `reserve` gira dopo createFolder, finestra quasi nulla; atomico solo con un indice con collation."""
     top = find_path(root, root_type, ("derivatives",))
     for f in Folder().find({"parentId": top["_id"], "parentCollection": "folder",
                             "name": {"$regex": f"^{re.escape(pipeline)}$", "$options": "i"}}) if top else ():
         if f["name"] != pipeline:
+            # il nome esistente si dice solo a chi puo' scrivere quella variante
+            if not Folder().hasAccess(f, user=user, level=AccessType.WRITE):
+                raise AccessException(f"No write permission on derivatives/{pipeline}")
             raise RestException(f"derivatives/{f['name']} already exists: variant names differing only in case "
                                 "collide. Use that name or choose another one.", 400)
 
@@ -123,7 +126,7 @@ def resolve(root, root_type, tool, p, specs, generic_values, user):
     validate_name(given)
     name = given or _hash(_identity(specs, generic_values(p)))
     pipeline = f"{tool}-{name}"
-    _case_clash(root, root_type, pipeline)
+    _case_clash(root, root_type, pipeline, user)
     folder = find_path(root, root_type, ("derivatives", pipeline))
     doc = (folder or {}).get("diademaVariant")
     if folder and not Folder().hasAccess(folder, user=user, level=AccessType.WRITE):
@@ -154,7 +157,7 @@ def reserve(root, root_type, tool, kwargs, user):
         parent = Folder().createFolder(parent, part, parentType=parent_type, creator=user, reuseExisting=True)
         parent_type = "folder"
     # dopo la creazione: due prenotazioni concorrenti `Mine`/`mine` si vedono a vicenda (al peggio 400 a entrambe)
-    _case_clash(root, root_type, pipeline)
+    _case_clash(root, root_type, pipeline, user)
     doc = {"tool": tool, "name": name, "params": kwargs["variant_params"], "creatorId": str(user["_id"]),
            "created": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     Folder().update({"_id": parent["_id"], "diademaVariant": {"$exists": False}},
@@ -235,7 +238,7 @@ def _record(job):
         sources.append({"fileId": str(fid), "sha512": f.get("sha512")})  # None: file importato senza checksum
     return {
         "jobId": str(job["_id"]),
-        "userId": str(job.get("userId")),
+        # niente userId: chi ha lanciato resta in Girder (jobId), il file esce con i derivati
         "worker": job.get("diademaWorker"),
         "tool": job.get("tool"),
         "manifest": job.get("diademaManifest"),

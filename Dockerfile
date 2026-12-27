@@ -1,6 +1,6 @@
 ######### Dockerfile for Girder 5 #########
-# Builds a Girder 5 server image with the DIADEMA plugins
-# (oauth2, nifti_viewer, bids_hive) pre-installed.
+# Builds a Girder 5 server image with the BIDS Hive plugins
+# (oauth2, nifti_viewer, bids_hive, bids_import) pre-installed.
 #
 # Girder is served as an ASGI app via uvicorn, as recommended by the
 # Girder 5 deployment guide:
@@ -38,12 +38,16 @@ RUN groupadd -g 1000 girder && \
     useradd -m -u 1000 -g girder -s /bin/bash girder
 
 # tini for correct signal handling / zombie reaping (PID 1)
-RUN curl -LJ https://github.com/krallin/tini/releases/download/v0.19.0/tini -o /sbin/tini && \
+RUN curl -fsSL https://github.com/krallin/tini/releases/download/v0.19.0/tini -o /sbin/tini && \
+    echo "93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c  /sbin/tini" | sha256sum -c - && \
     chmod +x /sbin/tini
 
-# Node.js (for building plugin web clients)
-RUN curl -sL https://deb.nodesource.com/setup_22.x | bash - && \
-    apt-get install -qy nodejs && \
+# Node.js (for building plugin web clients): repository apt di NodeSource con chiave, senza eseguire script remoti
+RUN mkdir -p /etc/apt/keyrings && \
+    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o /etc/apt/keyrings/nodesource.asc && \
+    echo "deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_22.x nodistro main" \
+        > /etc/apt/sources.list.d/nodesource.list && \
+    apt-get update && apt-get install -qy nodejs && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Isolated virtualenv instead of --break-system-packages (PEP 668)

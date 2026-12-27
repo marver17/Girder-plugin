@@ -5,7 +5,9 @@
 ## Follow a job
 
 1. In the web client, click your name (user menu, top right), then **My jobs**.
-2. Use the **Type** and **Status** filters to narrow the list. Status has *Success*, *Error* and *Canceled*.
+2. Use the **Type** and **Status** filters to narrow the list. Status has *Success*, *Error* and *Canceled*. **Type**
+   shows internal job names: `diadema_mriqc` (and `diadema_freesurfer`, `diadema_lstai`) for the BIDS Hive tools,
+   `bids_hive.<tool>` for tools added later, `celery` for Girder's own jobs.
 3. Click a job title. The job detail page shows its status, timeline, log output and parameters.
 - In Python: `run = h.job("<job-id>")`, then `run.wait(verbose=True)` to print progress and new log lines.
 - On the command line: `girder-bids job <job-id> --wait`.
@@ -13,6 +15,28 @@
 `wait()` raises `JobFailed` when the job ends in error or is cancelled. The command line returns exit code 1 in that case.
 Without `--wait`, `girder-bids job <job-id>` only prints the status and exits with 0, even if the job failed or was
 cancelled.
+
+## Queued or running
+
+The web client keeps the two states apart:
+
+- **Session panel:** the run button reads **Queued…** until a worker takes the job, then **Running…**. When the server
+  knows why the job waits, the reason is written under the button. Only the person who launched the job and admins see
+  the reason.
+- **Dataset page, batch panel:** queued jobs are counted apart, for example
+  *MRI QC 1 completed · 0 running · 2 queued · 1 to do (of 4)*. The *queued* count shows only when it is not zero.
+- **Batch table:** a queued row shows the reason in its progress column.
+- **Command line:** `girder-bids job <job-id>` prints `job <job-id> mriqc: queued (<reason>)`. With `--json` the
+  reason is in the field `message`.
+- **Python:** `run.queue_reason()` returns the reason. The `wait()` timeout message includes it.
+
+A job that goes back to the queue because its worker stopped or was revoked shows that cause, for example
+`Worker terminated: job released.` or `Worker revoked by an administrator.`. When a job is cancelled or fails, its progress notice
+(for example *MRIQC running*) closes.
+
+!!! warning "To verify"
+    **Queued…**, the reason under the button and in the batch table were read from the code, not seen on screen. The
+    batch panel line without queued jobs was read on the stack.
 
 ## Read the log
 
@@ -32,7 +56,7 @@ of each tool, with the values below.
 
 | State | Meaning | What to do |
 |---|---|---|
-| queued | Waiting for a free worker | Wait, or check that the worker is enabled and offers the tool |
+| queued | No worker has taken the job yet | Read the reason ([My job stays queued](../troubleshooting.md#my-job-stays-queued)) |
 | running | Executing on the worker | Wait |
 | completed (job: *Success*) | Finished, results written | Open the results |
 | error (job: *Error*) | The tool or the worker failed | Read the log tail, then the cause below |
@@ -48,7 +72,10 @@ of each tool, with the values below.
 |---|---|
 | `Assetstore is unavailable or has insufficient free space` | The assetstore disk is below the reserve (10 GiB by default). See [Testing and full deployments](../install/deployments.md) |
 | Worker unreachable, `Unreachable (ConnectionError)` in the admin page | The worker is not running, or its URL is wrong. See [Workers](../admin/workers.md) |
-| Job stays *queued* | The worker is disabled, does not offer the tool, or the manifest is not approved |
+| Job stays *queued* | See [My job stays queued](../troubleshooting.md#my-job-stays-queued) |
+| `Out of memory: limit X GiB, peak Y GiB` | The tool needed more memory than the worker container has. The job is not run again. Ask the admin to raise the limit, or lower `nprocs` (MRIQC), then launch again |
+| `Out of memory (worker killed, probably for lack of memory): limit X GiB` | The whole worker was killed; the restarted worker reported it. Same remedy. The job is not run again |
+| `Worker lost, attempt N of 3` | The worker stopped answering for 5 minutes. The job goes back to the queue; after the third attempt it ends in error. Ask the admin to check the worker |
 | Manifest not approved | An admin must Approve the manifest |
 | `ResultsExist` on launch | The variant already has results. See [Variants](variants.md) |
 | `This session is not inside a BIDS dataset: ...` (400) | No folder above the session has a `dataset_description.json`. Move the subjects into a dataset folder. See [Launch a tool](launch-tool.md) |
@@ -69,6 +96,10 @@ of each tool, with the values below.
     The messages above come from the code and were not triggered on the stack (a launch starts a job). The batch
     warning text was read on the stack. The assetstore message reaches the worker as an HTTP 400 error and can be hard to
     read in the log.
+
+Each job log also has the memory peak of the worker container, for example
+`Container memory peak 9.8 GiB (limit 16.0 GiB)`. The peak includes the file cache. `unknown` means the worker has no
+value (for example a container without a memory limit). Logs of jobs run before alpha 2 do not have this line.
 
 ## You should now see
 

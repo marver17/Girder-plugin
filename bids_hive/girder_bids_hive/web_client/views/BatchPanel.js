@@ -18,7 +18,7 @@ import { TOOLS } from './tools/index';
 
 import BatchLaunchDialog from './BatchLaunchDialog';
 import BatchMonitor from './BatchMonitor';
-import { isPending } from './status';
+import { summaryText } from './status';
 import { batchPanelHeadingHtml, batchWarningsHtml, esc } from './html';
 
 
@@ -103,16 +103,12 @@ const BatchPanel = View.extend({
 
         const rows = launchable().map(tool => {
             const targets = this.targetsByTool[tool.id] || [];
-            const done = targets.filter(t => t.status === 'completed').length;
-            const active = targets.filter(t => isPending(t.status)).length;
-            const failed = targets.filter(t => t.status === 'error').length;
-            const todo = targets.length - done - active - failed;
 
             return `
                 <tr>
                   <td style="font-weight:600;">${esc(tool.label)}</td>
                   <td class="text-muted">
-                    ${done} completed · ${active} running · ${todo} to do${failed ? ` · ${failed} failed` : ''}
+                    ${summaryText(targets)}
                     <span class="text-muted">(of ${targets.length})</span>
                   </td>
                   <td style="text-align:right;">

@@ -12,7 +12,7 @@ spec:
   jobTargetRef:
     parallelism: 1
     completions: 1
-    backoffLimit: 0  # i ritentativi li gestisce Girder (lease, max 3)
+    backoffLimit: 2  # riavvii del contenitore: vedi restartPolicy; i ritentativi del job li gestisce Girder (lease)
     activeDeadlineSeconds: 86400  # timeout massimo del manifest lstai (82800 s) + 1 h per download e upload
     template:
       metadata:
@@ -20,7 +20,8 @@ spec:
         annotations:
           cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
       spec:
-        restartPolicy: Never
+        # il contenitore ucciso per memoria riparte, dice a Girder che il job e' andato in OOM ed esce
+        restartPolicy: OnFailure
         imagePullSecrets: [{name: registry}]
         # nodi dedicati: le immagini di FreeSurfer (26,5 GB) e LST-AI (19,3 GB) insieme saturano il disco effimero
         # di un nodo (circa 45 GB allocabili). Etichette: README, "FreeSurfer and LST-AI with KEDA".
@@ -36,10 +37,22 @@ spec:
         terminationGracePeriodSeconds: 60  # SIGTERM: ferma il tool e restituisce il job
         securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999,
                           seccompProfile: {type: RuntimeDefault}}
+        # il secret del worker arriva come file in un volume in memoria: il worker lo legge e lo cancella prima di
+        # eseguire i tool, e il contenitore dei tool non monta il Secret
+        initContainers:
+          - name: secret
+            image: lstai-worker
+            imagePullPolicy: IfNotPresent
+            command: [sh, -c, "umask 077; cat /src/secret > /run/worker-secret/secret"]
+            securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+            resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 100m, memory: 64Mi}}
+            volumeMounts:
+              - {name: secret-src, mountPath: /src, readOnly: true}
+              - {name: worker-secret, mountPath: /run/worker-secret}
         containers:
           - name: worker
             image: lstai-worker
-            imagePullPolicy: Always  # stesso tag dopo una ricostruzione: i nodi non devono tenere quella vecchia
+            imagePullPolicy: IfNotPresent  # immagini per digest (o un tag nuovo a ogni ricostruzione): pod anche a registry fermo
             env:
               - {name: WORKER_MODE, value: pull}
               - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
@@ -48,8 +61,7 @@ spec:
               - {name: WORKER_MAX_JOBS, value: "1"}  # il pod termina dopo un job
               - {name: WORKER_MAX_IDLE, value: "120"}  # o dopo 2 minuti a vuoto
               - {name: WORKER_READY_FILE, value: /tmp/claimed}  # creato al claim
-              - name: WORKER_SECRET
-                valueFrom: {secretKeyRef: {name: neurogirder, key: LSTAI_PULL_SECRET}}
+              - {name: WORKER_SECRET_FILE, value: /run/worker-secret/secret}
             readinessProbe:  # "Ready" solo con un job preso: vedi pendingPodConditions
               exec: {command: [test, -f, /tmp/claimed]}
               periodSeconds: 5
@@ -63,10 +75,15 @@ spec:
               requests: {cpu: "8", memory: 16Gi, ephemeral-storage: 5Gi}
               limits: {cpu: "8", memory: 16Gi, ephemeral-storage: 15Gi}
             volumeMounts:
+              - {name: worker-secret, mountPath: /run/worker-secret}
               - {name: ca, mountPath: /ca, readOnly: true}
               - {name: tmp, mountPath: /tmp}
               - {name: shm, mountPath: /dev/shm}
         volumes:
+          - name: secret-src
+            secret: {secretName: neurogirder, items: [{key: LSTAI_PULL_SECRET, path: secret}]}
+          - name: worker-secret
+            emptyDir: {medium: Memory, sizeLimit: 1Mi}
           - name: ca
             configMap: {name: ca}
           - name: tmp

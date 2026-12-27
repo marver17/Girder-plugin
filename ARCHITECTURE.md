@@ -1,6 +1,6 @@
-# DIADEMA – System architecture
+# BIDS Hive – System architecture
 
-This document describes how the components of the DIADEMA stack interact with one another, from container boot up to the execution of an analysis job.
+This document describes how the components of the BIDS Hive stack interact with one another, from container boot up to the execution of an analysis job.
 
 ---
 
@@ -199,6 +199,12 @@ each one in `diadema.workers`; see `docs/aggiungere-un-worker.md`.
 ```
 
 A lease with a reaper requeues the jobs of a worker that stops answering.
+
+**Memory.** A worker declares its cgroup memory limit (`memory_gib` in the claim body and in `/health`); Girder does
+not give it, nor count for KEDA, jobs whose approved manifest asks for more (`resources.memory_gb`, the peak). A tool
+killed for memory (`oom_kill` in `memory.events`) ends the job in `ERROR`, with no new attempt. While a job runs, the
+worker keeps a marker file (0600, **holds the job token**) in the job directory: if the whole container is killed, the
+restarted process finds it and reports the `ERROR` (or releases the job if the node was rebooted).
 
 ### Job state diagram
 

@@ -126,21 +126,3 @@ export function applyParamValues($container, values) {
         else $el.val(value);
     });
 }
-
-/**
- * Sottoinsieme dei valori che si discosta dai default dello schema.
- * Usato per il riepilogo pre-lancio: mostrare 25 parametri tutti al default
- * non aiuta a decidere se lanciare.
- */
-export function diffFromDefaults(tool, values) {
-    const diff = {};
-    (tool.params || []).forEach(p => {
-        const current = values[p.name];
-        if (current === undefined) return;
-        // Confronto lasco: i valori dai <input> sono sempre stringhe.
-        if (String(current) !== String(p.default)) {
-            diff[p.name] = { label: p.label, value: current };
-        }
-    });
-    return diff;
-}

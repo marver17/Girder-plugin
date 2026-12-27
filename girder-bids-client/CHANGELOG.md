@@ -1,6 +1,26 @@
 # Changelog
 
-## 1.0.0b1
+## 1.0.0b2 - 2026-12-26
+
+### Fixed
+
+- `girder-bids job <id>` (text and `--json`, field `message`) and the `wait()` timeout say why a job is still queued
+  (who launched it and administrators only). New `Run.queue_reason()` (#80).
+- `Run.download()` (and `Batch.download()`) includes the `README` of the derivative, as `download_derivatives()` (#82).
+- `wait()` (job and batch) and `status()` no longer stop at the first transient error of Girder. HTTP 500, 502,
+  503 and 504, connection errors, read timeouts and broken chunked responses are retried with growing waits (5, 10,
+  20, 40, then 60 s), with a warning per retry. 4xx errors and SSL certificate errors raise at once. The budget
+  `wait(..., retry_for=900)` (seconds, measured on the clock from the first error, reset by each good answer; `0`
+  disables it) applies per request, and the `timeout` of `wait()` is respected during retries. After the budget the
+  error is `GirderUnavailable`, a subclass of `GirderBidsError`. The jobs keep running on the server meanwhile.
+- Launching, cancelling and downloading are never retried. `girder-bids job <id>` without `--wait` reads the status
+  once, without retries. A batch whose job failed is reported as `BatchFailed` even if Girder is down at that moment.
+- A `wait()` timeout on a job that is still queued says so ("no worker has taken it yet") instead of "keeps
+  running" (#73).
+- `girder-bids` error messages show CLI commands (`--force`, `--replace`, `girder-bids job ID`) instead of Python
+  calls, and no longer end with a double period (#74).
+
+## 1.0.0b1 - 2026-12-25
 
 ### Added
 

@@ -62,11 +62,33 @@ The dialog opens on the subject and session of the active panel. It never remove
 | C | Show or hide the crosshair |
 | I | Linear or nearest-neighbour interpolation |
 | V | Show or hide the top layer (before and after comparison) |
+| L | Show or hide the orientation labels (all panels) |
 | O | Open an image |
 | P, N | Previous or next subject or session |
 
 The 3D view is available with one panel only. With two or more panels, the **3D** button is disabled; its tooltip says
 to close the other panels first.
+
+## Orientation labels
+
+Each slice shows two letters in its top-left corner, for example `RA`. They describe the edges of the screen, not the
+orientation code of the image:
+
+- The first letter is the edge on the **left** of the slice. `R` means the patient's right is on the left of the screen
+  (radiological convention).
+- The second letter is the edge at the **top** of the slice. `A` means anterior is at the top.
+
+The letters follow the view you see, so they change with the plane (Axial, Coronal, Sagittal). Use them to check which
+way the slice is turned. Do not read them as the orientation stored in the file header.
+
+To hide the letters:
+
+- In the **Compare** view (`#nifti/compare`), clear the **Orientation labels (L)** box in the toolbar, or press **L**.
+  The change applies to all panels.
+- On the NIfTI item page, click the **Labels** button next to **Auto Contrast**. The button is pressed while the
+  letters are shown. Click it again to switch them back. The **L** key does not work on this page.
+
+The viewer remembers your choice in the browser, also after a reload.
 
 ## Subject and session
 
@@ -88,6 +110,12 @@ Some base images are oblique: their header is not aligned with the axes. On an o
 
 !!! warning "To verify"
     The oblique behaviour was read from the viewer code, not checked on an oblique image.
+
+## 3D view and colour table
+
+- Rotating the 3D view is smooth: the viewer draws once per screen frame while you drag.
+- The bundled FreeSurfer colour table has only FreeSurfer's own labels. Its license is in
+  `FreeSurferColorLUT.LICENSE.txt`, shipped with the plugin (FreeSurfer Software License, Part B).
 
 ## Older links
 

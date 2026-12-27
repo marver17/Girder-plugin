@@ -20,6 +20,8 @@ RUN mkdir -p /opt/fs-fix && printf '%s\n' '#!/bin/bash' 'args=()' \
         'exec "$FREESURFER_HOME/bin/mris_volmask" "${args[@]}"' > /opt/fs-fix/mris_volmask \
     && chmod 755 /opt/fs-fix/mris_volmask
 ENV PATH=/opt/fs-fix:$PATH
+# ripiego se `recon-all --version` non risponde; va cambiata insieme al FROM
+ENV WORKER_TOOL_VERSION=8.1.0
 
 # utente non root; /data/subjects: cartelle dei soggetti tenute fra una fase e l'altra (volume)
 RUN useradd --system --create-home --home-dir /home/worker worker \

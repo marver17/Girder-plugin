@@ -1,4 +1,5 @@
 import { computeMaxSlices } from '../utils/slices';
+import { orientationLabelsSaved, saveOrientationLabels } from '../utils/orientation';
 import View from '@girder/core/views/View';
 import { Niivue } from '@niivue/niivue';
 import { NIFTI_CONFIG } from '../constants/NiftiConfig';
@@ -167,6 +168,9 @@ const NiftiSliceImageWidget = View.extend({
             multiplanarForceRender: false,
             sliceType: this._getSliceType(),
             isRadiologicalConvention: true,
+            isCornerOrientationText: true,
+            // scelta del pulsante A·R anche se cliccato prima che NiiVue esista
+            isOrientationTextVisible: orientationLabelsSaved(),
             logging: false,
             // FIX: Usa dragMode pan per permettere spostamento con tasto destro
             // 0 = none, 1 = contrast (windowing), 2 = measurement, 3 = pan
@@ -260,7 +264,6 @@ const NiftiSliceImageWidget = View.extend({
     _applySlice: function () {
         if (!this.nv || this.nv.volumes.length === 0) return;
 
-        const vol = this.nv.volumes[0];
         const maxSlice = this.maxSlices[this.currentOrientation] || 1;
         const frac = maxSlice > 1 ? this.currentSliceIndex / (maxSlice - 1) : 0.5;
 
@@ -351,6 +354,15 @@ const NiftiSliceImageWidget = View.extend({
             };
         }
         return null;
+    },
+
+    /** Mostra o nasconde le lettere di orientamento (pulsante Labels) e ricorda la scelta. */
+    setOrientationText: function (visible) {
+        saveOrientationLabels(visible);
+        if (this.nv) {
+            this.nv.opts.isOrientationTextVisible = visible;
+            this.nv.drawScene();
+        }
     },
 
     /**

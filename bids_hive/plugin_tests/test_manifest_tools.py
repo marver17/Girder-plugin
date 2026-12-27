@@ -23,7 +23,6 @@ from girder.models.setting import Setting
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
-from girder_bids_hive import rest
 from girder_bids_hive.manifest import validate_manifest
 from girder_bids_hive.settings import PluginSettings
 
@@ -175,15 +174,6 @@ def test_permissions(toy, server, owner, outsider, mri_session):
     Setting().set(PluginSettings.LAUNCH_USERS, [str(owner["_id"])])
     assert _run(server, outsider, ses, tool=TOOL).status == "403 Forbidden"
     assert not list(Job().find({}))
-
-
-def test_processing_is_written_only_by_the_server(toy, server, owner, mri_session):
-    ses, files = mri_session
-    for path in (f"/bids_hive/session/{ses['_id']}/processing/{TOOL}",
-                 f"/bids_hive/{files['T1w'][0]['_id']}/processing/{TOOL}"):
-        resp = server.request(path=path, method="PUT", user=owner, body='{"status": "completed"}',
-                              type="application/json", exception=True)
-        assert resp.status == "403 Forbidden", resp.json
 
 
 # ── stato, risultati, cancel ─────────────────────────────────────────────────

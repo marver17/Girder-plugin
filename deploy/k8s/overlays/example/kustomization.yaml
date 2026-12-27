@@ -39,6 +39,10 @@ images:
   - {name: rabbitmq, newName: harbor.example.internal/neurogirder/rabbitmq, newTag: "3-management-alpine"}
   - {name: postgres, newName: harbor.example.internal/neurogirder/postgres, newTag: "17-alpine"}
   - {name: keycloak, newName: harbor.example.internal/neurogirder/keycloak, newTag: "26.4"}
+  # worker: gli ScaledJob hanno imagePullPolicy IfNotPresent, quindi qui va il DIGEST, da aggiornare a ogni
+  # ricostruzione (un nodo con lo stesso tag terrebbe l'immagine vecchia). Al posto di `newTag`:
+  #   - {name: mriqc-worker, newName: harbor.example.internal/neurogirder/mriqc-worker, digest: "sha256:<digest>"}
+  # README di deploy/k8s, "Memory and peaks"
   - {name: mriqc-worker, newName: harbor.example.internal/neurogirder/mriqc-worker, newTag: "26.1.1"}
   - {name: freesurfer-worker, newName: harbor.example.internal/neurogirder/freesurfer-worker, newTag: "8.1.0"}
   - {name: lstai-worker, newName: harbor.example.internal/neurogirder/lstai-worker, newTag: "1.2.0"}

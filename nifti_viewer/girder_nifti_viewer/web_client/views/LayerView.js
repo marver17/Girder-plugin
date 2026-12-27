@@ -20,7 +20,9 @@ import {
     loadFailedText, remapLayers, round4, sharedSpace, shortcutKey, skippedNotice, surfacesForUrl, switchLayers,
     addVolumes, asLabel16, layerViewState, segmentationKind, sharedCopy, voxelToMm,
 } from '../utils/layers';
-import { carryNotice, takeNotice } from '../utils/notice';
+import { coalesceDraws } from '../utils/drawing';
+import { addNotice, carryNotice, removeNotice, takeNotice } from '../utils/notice';
+import { orientationLabelsSaved, saveOrientationLabels } from '../utils/orientation';
 import {
     applyStack, bindCanvasInput, cursorText, freesurferTable, labelInfo, newLayer, perLayerOutline,
 } from '../utils/render';
@@ -89,6 +91,13 @@ const LayerView = View.extend({
         },
         'change .g-crosshair': function (e) {
             this.panes.forEach((p) => p.nv.setCrosshairWidth(e.currentTarget.checked ? 1 : 0));
+        },
+        'change .g-orient': function (e) {
+            saveOrientationLabels(e.currentTarget.checked);
+            this.panes.forEach((p) => {
+                p.nv.opts.isOrientationTextVisible = e.currentTarget.checked;
+                p.nv.drawScene();
+            });
         },
         'change .g-smooth': function (e) {
             this.panes.forEach((p) => {
@@ -242,24 +251,22 @@ const LayerView = View.extend({
         this.shared = { zoom: 1, offset: [0, 0, 0] }; // zoom e pan comuni ai pannelli (vedi linkedPans)
         this.panes = [];
         this.active = null;
+        this.notices = [];
         this.render();
     },
 
     render: function () {
         this.$el.html(LayerViewTemplate());
+        this.$('.g-orient').prop('checked', orientationLabelsSaved());
         this.memory = remembered.get(this.specs.map((p) => p.items.join()).join('|')) || { panes: [], label: '' };
         // gli avvisi della navigazione (strati mancanti, soggetti saltati) stanno sulla stessa riga
-        const notices = [];
         const lost = this.memory.panes.flatMap((p) => p.missing);
         if (lost.length) {
-            notices.push(`Not available for ${this.memory.label}: ${lost.map((m) => m.name).join(', ')}`);
+            this._notify(`Not available for ${this.memory.label}: ${lost.map((m) => m.name).join(', ')}`);
         }
         const carried = takeNotice();
         if (carried) {
-            notices.push(carried);
-        }
-        if (notices.length) {
-            this._notify(notices.join(' '));
+            this._notify(carried);
         }
         this.active = this._newPane();
         this._software = isSoftwareRenderer(rendererName(this.nv.gl));
@@ -289,6 +296,9 @@ const LayerView = View.extend({
             backColor: [0, 0, 0, 1],
             isRadiologicalConvention: true,
             crosshairWidth: this.$('.g-crosshair').prop('checked') ? 1 : 0,
+            // lettere di orientamento nell'angolo, non a meta' dei bordi sopra l'anatomia
+            isCornerOrientationText: true,
+            isOrientationTextVisible: this.$('.g-orient').prop('checked'),
             // rotella = scorri le fette (con dragMode pan farebbe zoom); tasto destro = pan
             dragMode: 0,
             mouseEventConfig: { rightButton: 3 },
@@ -309,6 +319,7 @@ const LayerView = View.extend({
         const canvas = $el.find('canvas')[0];
         canvas.addEventListener('contextmenu', (e) => e.preventDefault());
         pane.nv.attachToCanvas(canvas);
+        pane.stopDraws = coalesceDraws(pane.nv); // rotazione del 3D fluida (#77)
         pane.nv.setInterpolation(!this.$('.g-smooth').prop('checked'));
         pane.outlineOk = perLayerOutline(pane.nv);
         this._surfaceShaders(pane);
@@ -329,6 +340,7 @@ const LayerView = View.extend({
     _destroyPane: function (pane) {
         pane.dead = true;
         cancelAnimationFrame(pane.frame);
+        pane.stopDraws?.();
         pane.resize.disconnect();
         this._clearSurfaces(pane);
         pane.nv.cleanup();
@@ -967,14 +979,18 @@ const LayerView = View.extend({
     },
 
     _hideAxialNotice: function () {
-        const $notice = this.$('.g-nifti-layers-notice');
-        if ($notice.text() === AXIAL_NOTICE) {
-            $notice.hide();
-        }
+        this.notices = removeNotice(this.notices, AXIAL_NOTICE);
+        this._showNotices();
     },
 
+    /** Un avviso si aggiunge a quelli presenti: uno nuovo non ne cancella un altro (es. "Not available" e asse). */
     _notify: function (text) {
-        this.$('.g-nifti-layers-notice').text(text).show();
+        this.notices = addNotice(this.notices, text);
+        this._showNotices();
+    },
+
+    _showNotices: function () {
+        this.$('.g-nifti-layers-notice').text(this.notices.join(' ')).toggle(this.notices.length > 0);
     },
 
     /** Vista e cursore dell'URL; da qui in poi l'URL segue le modifiche. */
@@ -1159,7 +1175,7 @@ const LayerView = View.extend({
         });
     },
 
-    /** C mirino, I interpolazione, V strato in cima (confronto prima/dopo), O apre un'immagine. */
+    /** C mirino, L lettere di orientamento, I interpolazione, V strato in cima (confronto prima/dopo), O apre un'immagine. */
     _shortcut: function (e) {
         const key = shortcutKey(e);
         if ($('.modal.in').length || !this.panes.some((p) => p.layers.length)) {
@@ -1167,6 +1183,8 @@ const LayerView = View.extend({
         }
         if (key === 'c') {
             this.$('.g-crosshair').trigger('click');
+        } else if (key === 'l') {
+            this.$('.g-orient').trigger('click');
         } else if (key === 'i') {
             this.$('.g-smooth').trigger('click');
         } else if (key === 'o') {

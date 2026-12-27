@@ -1,0 +1,19 @@
+FreeSurfer color table (constants/FreeSurferColorLUT.json in nifti_viewer)
+=========================================================================
+
+This product contains a MODIFIED copy of FreeSurferColorLUT.txt from FreeSurfer
+(https://github.com/freesurfer/freesurfer, distribution/FreeSurferColorLUT.txt):
+converted to JSON (index, name, R, G, B; the alpha column dropped) and with the sections that
+cite sources other than FreeSurfer removed (labels 601-632 SUIT/FastSurfer-CerebNet, 901-931
+SAMSEG-CHARM, 951-952 FastSurfer OB, 961-984 FastSurfer HypVINN, 5024-5027). It is not the
+original file and is not endorsed or promoted by The General Hospital Corporation (MGH) or the
+FreeSurfer contributors.
+
+The original file is distributed under the FreeSurfer Software License Agreement, Version 1.0
+(February 2011), whose Part B applies to this copy:
+https://surfer.nmr.mgh.harvard.edu/fswiki/FreeSurferSoftwareLicense
+https://github.com/freesurfer/freesurfer/blob/dev/LICENSE.txt
+
+TO DO BEFORE PUBLICATION: paste below, verbatim from the links above, the sentence required by
+Part B section 1(b) ("All or portions of this licensed product ...") followed by the full text of
+Part B. Until then this copy must not be published.

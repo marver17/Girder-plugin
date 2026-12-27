@@ -20,6 +20,8 @@ Image quality metrics for T1w, T2w, BOLD and DWI. Runs on a session, or on a sub
 **Output:** `derivatives/mriqc-<variant>/` in the nearest BIDS dataset above the session, or `derivatives/mriqc-<fingerprint>/` without a variant. Metrics in `results()`, reports at the root of the download. See [Variants](../user/variants.md).
 On a subject without sessions the names have no `ses-`: the report `sub-01_T1w.html` is at the root of `derivatives/mriqc-<variant>/`, the metrics in `sub-01/anat/`.
 
+**Memory:** the manifest (v7) asks for 12 GiB. A worker with a lower limit gets no MRIQC job.
+
 **Limits:** long BOLD series take longer; `start_idx` and `stop_idx` are deprecated in MRIQC.
 
 ```python

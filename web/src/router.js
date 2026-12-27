@@ -6,10 +6,13 @@ import { ROUTES } from './routes.js';
 import AccountHelpView from './views/AccountHelpView.vue';
 import CollectionsView from './views/CollectionsView.vue';
 import CustomizeView from './views/CustomizeView.vue';
+import DatasetsView from './views/DatasetsView.vue';
 import LoginView from './views/LoginView.vue';
 import PlaceholderView from './views/PlaceholderView.vue';
 
-const views = { login: LoginView, collections: CollectionsView, customize: CustomizeView,
+// la matrice porta con se' la tabella di Vuetify: si scarica solo quando serve
+const DatasetView = () => import('./views/DatasetView.vue');
+const views = { datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, customize: CustomizeView,
     register: AccountHelpView, resetPassword: AccountHelpView };
 
 // una funzione, non un modulo gia' pronto: la history legge l'URL, che prima va ripulito dal token
@@ -31,7 +34,7 @@ export function createAppRouter() {
             return to.name === 'login' ? '/' : true;
         }
         if (to.meta.public) return true;
-        if (to.path !== '/collections') rememberRoute(to.fullPath);
+        if (to.path !== '/datasets') rememberRoute(to.fullPath);
         return { name: 'login' };
     });
     return router;

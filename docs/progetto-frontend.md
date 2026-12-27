@@ -619,6 +619,9 @@ di lato (testo per screen reader nell'intestazione della tabella) e un nome senz
 
 **Personalizzazione (§13):** fatta nell'app; provata con un Girder finto.
 
+**Aggiornamento (tappa 1a):** la voce "Datasets" apre `#/datasets`, che è anche l'atterraggio predefinito; le
+collezioni restano in `#/collections` con una voce propria. Stato in §14.
+
 **Per i test:** `npm test` usa anche il Chromium di Playwright (sanitizzazione del Markdown, che vuole un DOM vero):
 una volta, `npx playwright install chromium-headless-shell`.
 
@@ -683,3 +686,95 @@ Licenza HPND-MNI: nota di copyright nel commento del file SVG (resta nel bundle)
 `brain-axial.LICENSE.txt` e riga in About nel login. Tratto Cobalt al 10% con sfumatura radiale, statica, nascosta
 sotto i 600 px; modulo su card bianca.
 
+
+## 14. Tappa 1: dataset e sessioni (2026-12-27)
+
+Parere del ricercatore (anche da sistemista), accettato dall'utente:
+- pagina del dataset: testata compatta (nome, accesso, permesso dell'utente; soggetti, sessioni, datatype, dimensione,
+  validazione con data, licenza; azioni Upload, Download, Cite), poi la matrice; About, Participants (aggregati),
+  Derivatives, Validation, Permissions a richiesta;
+- matrice e tabella sono una sola vista: riga per unità (sessione, o soggetto senza sessioni), colonne datatype con
+  suffissi e conteggi e una colonna per tool (stato in sola lettura in questa tappa, totali nell'intestazione, clic che
+  filtra); filtri nell'URL (etichette incollate, modalità mancante, stato), ordinamento naturale, righe virtualizzate,
+  selezione multipla conservata fra i filtri, export TSV; età/sesso/gruppo spenti di default, nessun'altra colonna del TSV;
+- sessione in un pannello laterale con link stabile: una riga per immagine con i sidecar sotto, parametri per modalità,
+  problemi in riga (bval/volumi, IntendedFor rotto), Viewer e Download;
+- upload: riquadro persistente con avanzamento, pausa e ripresa, esito per file; sessione scaduta a metà: rientro
+  senza perdere l'upload; la regola di ripresa (nome e dimensione) scritta accanto alla casella;
+- permessi per gruppi sull'intero dataset, ricorsivi di default; "Public" con conferma scritta.
+
+Server: nuova route `GET bids_hive/dataset/:id/matrix` (una chiamata per tutta la matrice).
+Decisione dell'utente: **il download (zip con layout BIDS, selezioni, derivati scelti) resta in sviluppo**, non entra
+in questa tappa; ordine 1a matrice e pagina del dataset, 1b sessione, 1c upload, poi permessi.
+
+**Stato della tappa 1a (2026-12-27).** Fatto in `web/`, provato solo con un Girder finto:
+- `#/datasets`: `GET bids_import/datasets` con ricerca per nome e filtro raw/derivative (nell'URL);
+- `#/folder/:id` (e `#/collection/:id/folder/:folderId`): testata, "Cite", matrice da
+  `GET bids_hive/dataset/:id/matrix`; una cartella che non è un dataset mostra "Coming soon"; un derivativo ha la
+  testata senza matrice;
+- matrice: `v-data-table-virtual` con righe di 40 px, filtri nella query (`q`, `mod`, `s.<tool>`, `attention`,
+  `sort`, `unit`), selezione con Shift conservata fra i filtri, export TSV nel browser (`src/matrix.js`);
+- clic su una riga: pannello laterale vuoto con link stabile `?unit=<id>` (lo riempie la 1b).
+
+Scelte: "in coda" è Slate (§10) e diventa "Waiting" Amber quando il server dà un motivo; il filtro "Queued" comprende
+entrambi, come i totali del server, e "Not run" comprende i cancellati. "Needs attention" = almeno un tool fallito o in
+attesa con un motivo. Con più etichette incollate il confronto è esatto e le etichette assenti sono elencate. Il filtro
+sui dati è uno alla volta. Le etichette cercate stanno nel frammento dell'URL: non arrivano al server né ai suoi log,
+ma restano nella cronologia del browser.
+
+Limiti: lo stato non si aggiorna da solo (il polling arriva con la tappa 2).
+
+**Elenco (richiesta dell'utente, 2026-12-27).** I derivati annidati in `<raw>/derivatives/` non compaiono
+nell'elenco (casella "Show nested derivatives", spenta, `?nested=1`): stanno nella sezione "Derivatives" della pagina
+del dataset grezzo (nome, `GeneratedBy` e versione, numero di cartelle `sub-*`, link). "Annidato" = la cartella madre si
+chiama `derivatives` e sua madre è un dataset in elenco; se la madre non è leggibile il derivato resta nell'elenco.
+Soggetti, sessioni, datatype, dimensione e validazione vengono dal campo `summary` di `GET bids_import/datasets`.
+
+**Stato della tappa 1b (2026-12-27).** Pannello di sessione (`?unit=<id>`), provato solo con un Girder finto:
+- file per datatype, una riga per immagine con sidecar propri ed ereditati (soggetto e radice), matrice, voxel,
+  volumi e peso da `item.nifti.meta`; parametri per modalità;
+- problemi in riga: sidecar mancante, header non letto, numero di valori in bval/bvec diverso dai volumi,
+  `IntendedFor` verso un file che non c'è;
+- si scaricano solo piccoli file di testo che l'item non ha già: `bval`, `bvec`, sidecar ereditati o non fusi
+  nell'item, e il sidecar delle `fmap` (`IntendedFor` non è fra i campi salvati);
+- risultati per tool: report MRIQC in un riquadro senza script (`iframe sandbox`, CSP propria), elenco dei derivati,
+  log del job in sola lettura; download di un file con il link diretto e il cookie di Girder, senza token nell'URL;
+- "Viewer" disabilitato fino alla tappa 3.
+
+Limiti: un solo livello di cartelle sotto la sessione; una richiesta `item/:id/files` per item; dei derivati si
+elencano i primi 50; nel report non funzionano i link verso file esterni al report.
+
+**Server (proposta):** salvare in `nifti.meta.json_metadata` anche `IntendedFor`, o una rotta di sessione che dia
+file, sidecar ereditati e lunghezze di bval/bvec in una risposta.
+
+**Stato della tappa 1c (2026-12-27).** Upload BIDS, provato solo con un Girder finto:
+- "Upload BIDS dataset" nell'elenco (destinazione: collezioni e cartelle personali con WRITE) e "Upload derivative"
+  nella pagina del dataset (in `derivatives/`);
+- un file alla volta a blocchi di 10 MB; pausa al blocco successivo, ripresa dal byte ricevuto (`file/offset`), esito
+  per file, "Retry failed files"; il riquadro resta cambiando pagina;
+- con una sessione scaduta la coda resta e riparte dopo l'accesso con password. Con OAuth la pagina si ricarica e i file
+  scelti si perdono: si riseleziona la cartella e la ripresa salta i file già caricati (stesso percorso e dimensione,
+  salvati dopo l'ultima modifica locale);
+- controllo della struttura come avvisi, validazione facoltativa, "Publish dataset".
+
+Limiti: la destinazione non può essere una sottocartella (manca il browser delle cartelle); niente cancellazione dello
+staging dall'app.
+
+### Prova del ricercatore sulla tappa 1 (2026-12-27)
+
+Sullo stack di sviluppo, con il login dell'utente. Per guardare un dataset è meglio della CLI (matrice con totali, sidecar mancanti
+segnalati); per lavorare mancano ancora il download e la lettura degli avvisi. Rogne da portare nelle tappe successive, in ordine:
+
+1. Avvisi di validazione non apribili: la riga "0 errors, N warnings" deve aprire l'elenco per codice, come la UI classica.
+2. Righe uguali nell'elenco dei dataset: mostrare collezione e cartella (o dataset madre per i derivati).
+3. Errore del job: mostrare l'ultima riga di errore del log, senza codici ANSI, nella matrice e nel pannello.
+4. Versione del tool per sessione (oggi solo nel log).
+5. Filtro dei soggetti: accettare le etichette senza `sub-`.
+6. Upload: elencare prima di "Publish" i file dello staging che non sono più nella cartella locale e offrire di toglierli.
+7. Pagina di un derivato: link al dataset grezzo ed elenco dei file.
+8. Risultati: percorso dentro `derivatives/` e download in blocco (con il download BIDS).
+9. LST-AI "Cancelled" con file: dire se i file sono validi.
+10. Da ricontrollare: un `?q=` diverso nella stessa scheda ha lasciato il filtro vecchio (visto una volta).
+
+Non provati nel browser: upload vero con pausa, ripresa e pubblicazione (il selettore di cartelle non si pilota dagli strumenti;
+simulato in Node), export TSV, sidecar ereditati e `IntendedFor`, report MRIQC in riquadro.

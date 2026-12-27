@@ -31,7 +31,10 @@ gc.get("bids_import/datasets", parameters={"name": "study", "limit": 50, "offset
 gc.getFolder(folder_id)["bids"]["description"]["Name"]
 ```
 
-La ricerca restituisce solo i dataset che l'utente può leggere.
+La ricerca restituisce solo i dataset che l'utente può leggere. Ogni dataset porta un `summary` calcolato su ciò
+che l'utente può leggere (`subjects`, `sessions`, `datatypes`, `sizeBytes`, `validation`; `summary=false` per
+ometterlo); `sizeBytes` e `datatypes` come la matrice di BIDS Hive (file della radice e cartelle
+`sub-*`, senza derivatives, sourcedata, code); per i derivati solo `subjects` (da participants.tsv) e `validation`.
 
 ### participants.tsv (D5): solo aggregati
 

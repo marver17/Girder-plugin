@@ -4,6 +4,7 @@ import { onMounted, ref } from 'vue';
 
 import { fetchCollections } from '../api/collections.js';
 import { errorText } from '../api/errors.js';
+import { day, size } from '../format.js';
 
 const rows = ref([]);
 const more = ref(false);
@@ -23,14 +24,6 @@ async function load() {
         loading.value = false;
     }
 }
-
-function size(bytes) {
-    if (bytes === undefined) return '';
-    const units = ['B', 'kB', 'MB', 'GB', 'TB'];
-    const i = bytes ? Math.min(Math.floor(Math.log10(bytes) / 3), units.length - 1) : 0;
-    return `${(bytes / 1000 ** i).toFixed(i ? 1 : 0)} ${units[i]}`;
-}
-const day = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '');
 
 onMounted(load);
 </script>

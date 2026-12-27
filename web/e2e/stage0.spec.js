@@ -42,7 +42,7 @@ test('token in a link without an OAuth round trip is ignored', async ({ page, gi
 test('a 401 sends the user back to the login page', async ({ page, girder }) => {
     girder.routes.collection = () => ({ status: 401, json: { message: 'You must be logged in.' } });
     await signedIn(page);
-    await page.goto('');
+    await page.goto('#/collections');
     await expect(signInHeading(page)).toBeVisible();
     await expect(page.getByText('Your session has expired.')).toBeVisible();
     expect(await storedToken(page)).toBeNull();
@@ -59,7 +59,7 @@ test('user/me answering null with a stored token means the session expired', asy
 
 test('collections are listed', async ({ page, girder }) => {
     await signedIn(page);
-    await page.goto('');
+    await page.goto('#/collections');
     await expect(page.getByRole('heading', { name: 'Collections' })).toBeVisible();
     for (const { name } of COLLECTIONS) {
         await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
@@ -81,7 +81,7 @@ test.describe('390px wide screen', () => {
 
     test('collections page does not scroll sideways', async ({ page, girder }) => {
         await signedIn(page);
-        await page.goto('');
+        await page.goto('#/collections');
         await expect(page.getByRole('cell', { name: COLLECTIONS[0].name })).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
         await expect(page.getByRole('link', { name: COLLECTIONS[0].name })).toBeInViewport({ ratio: 1 });
@@ -97,7 +97,7 @@ test('no CSP Report-Only violation on login, collections and menus', async ({ pa
     girder.routes['user/authentication'] = { authToken: { token: TOKEN }, user: { _id: 'u1', login: 'ada' } };
     await page.getByLabel('Password').fill('synthetic');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Collections' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Datasets' })).toBeVisible();
     await page.getByRole('button', { name: 'ada' }).click();
     await expect(page.getByText('Sign out')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);

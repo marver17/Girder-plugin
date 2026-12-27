@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `GET bids_import/datasets` returns a `summary` for each dataset (subjects, sessions, images per datatype,
+  raw data size, last validation), limited to what you can read; `summary=false` leaves it out.
+
 ## [1.0.0b1] - 2026-12-25 (beta)
 
 - **Changed:** the plugin moves to beta (`1.0.0b1`).

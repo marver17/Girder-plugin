@@ -13,7 +13,7 @@ test('sidebar: admin group, expanded state remembered', async ({ page, girder })
     await signedIn(page);
     await page.goto('');
     const nav = page.getByRole('navigation', { name: 'Sections' });
-    await expect(nav.getByRole('link')).toHaveCount(8);
+    await expect(nav.getByRole('link')).toHaveCount(9);
     await expect(nav.getByText('Admin')).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Datasets' })).toHaveCSS('font-size', '13px');
     await nav.getByRole('button', { name: 'Expand' }).click();
@@ -28,7 +28,7 @@ test('a regular user has no admin group', async ({ page, girder }) => {
     await signedIn(page);
     await page.goto('');
     const nav = page.getByRole('navigation', { name: 'Sections' });
-    await expect(nav.getByRole('link')).toHaveCount(6);
+    await expect(nav.getByRole('link')).toHaveCount(7);
     await expect(nav.getByText('Admin')).toHaveCount(0);
 });
 
@@ -46,6 +46,7 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         girder.routes.collection = [{ ...COLLECTIONS[0], description: LONG }, COLLECTIONS[1]];
         girder.routes['system/setting'] = { 'core.brand_name': 'Girder' };
         await signedIn(page);
+        await page.goto('#/collections');
         await page.reload();
         const first = page.getByRole('row').nth(1);
         await expect(first).toBeVisible();

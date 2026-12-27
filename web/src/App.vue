@@ -1,7 +1,7 @@
 <script setup>
 import {
     mdiAccountGroupOutline, mdiAccountOutline, mdiCheckDecagramOutline, mdiChevronDoubleLeft, mdiChevronDoubleRight,
-    mdiChevronDown, mdiCogPlayOutline, mdiDatabaseOutline, mdiMenu, mdiServerOutline, mdiTableLarge, mdiTuneVariant,
+    mdiChevronDown, mdiCogPlayOutline, mdiDatabaseOutline, mdiFolderMultipleOutline, mdiMenu, mdiServerOutline, mdiTableLarge, mdiTuneVariant,
 } from '@mdi/js';
 import { inject, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -12,6 +12,7 @@ import { errorText } from './api/errors.js';
 import { logout } from './auth.js';
 import BrandMark from './components/BrandMark.vue';
 import PoweredBy from './components/PoweredBy.vue';
+import UploadPanel from './components/UploadPanel.vue';
 import { forgetRoute } from './returnTo.js';
 
 const session = inject('session');
@@ -24,7 +25,8 @@ const { smAndUp } = useDisplay();
 const groups = () => [
     {
         items: [
-            { label: 'Datasets', to: '/collections', icon: mdiDatabaseOutline },
+            { label: 'Datasets', to: '/datasets', icon: mdiDatabaseOutline },
+            { label: 'Collections', to: '/collections', icon: mdiFolderMultipleOutline },
             { label: 'Cohort', to: '/bids_hive/cohort', icon: mdiTableLarge },
             { label: 'QC', to: '/bids_hive/qc', icon: mdiCheckDecagramOutline },
             { label: 'Jobs', to: `/jobs/user/${session.user._id}`, icon: mdiCogPlayOutline },
@@ -114,6 +116,8 @@ const reload = () => window.location.reload();
                 </button>
             </template>
         </v-navigation-drawer>
+        <!-- fuori dalle viste: l'upload continua cambiando pagina -->
+        <UploadPanel v-if="session.user && !session.unreachable" />
         <v-main>
             <v-alert v-if="brand.banner" type="warning" class="ng-banner" role="status">{{ brand.banner }}</v-alert>
             <div class="ng-page">

@@ -79,6 +79,10 @@ class DiademaPlugin(GirderPlugin):
 
         cohort.bind_routes(resource)
 
+        from . import matrix  # matrice soggetti x tool di un dataset (app web)
+
+        matrix.bind_routes(resource)
+
         from . import qc  # revisione QC v1
 
         qc.bind_routes(resource)

@@ -1,0 +1,208 @@
+<script setup>
+import { mdiArrowDown, mdiArrowUp, mdiChevronDown, mdiClose } from '@mdi/js';
+import { computed, ref, shallowRef } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { VDataTableVirtual } from 'vuetify/components';
+
+import {
+    GROUPS, filterUnits, readFilters, sortUnits, suffixText, toTsv, toggle,
+} from '../matrix.js';
+import SessionPanel from './SessionPanel.vue';
+import StatusBadge from './StatusBadge.vue';
+
+const props = defineProps({ matrix: { type: Object, required: true } });
+const route = useRoute();
+const router = useRouter();
+
+// i filtri stanno nell'URL (nel frammento: non arriva ai log del server)
+const filters = computed(() => readFilters(route.query));
+const setQuery = (patch) => router.replace({ query: { ...route.query, ...patch } });
+const sortedBy = computed(() => filters.value.sort.replace(/^-/, ''));
+const sortDown = computed(() => filters.value.sort.startsWith('-'));
+const sortBy = (key) => {
+    const next = filters.value.sort === key ? `-${key}` : key;
+    setQuery({ sort: next === 'subject' ? undefined : next });
+};
+const clearFilters = () => router.replace({ query: route.query.unit ? { unit: route.query.unit } : {} });
+const filtering = computed(() => {
+    const f = filters.value;
+    return !!(f.q || f.mod || f.attention || Object.keys(f.status).length);
+});
+
+const found = computed(() => filterUnits(props.matrix.units, filters.value));
+const rows = computed(() => sortUnits(found.value.units, filters.value.sort));
+const ids = computed(() => rows.value.map((u) => u.id));
+
+const selected = shallowRef(new Set());
+const anchor = ref(null);
+const visible = computed(() => ids.value.filter((id) => selected.value.has(id)).length);
+const hidden = computed(() => selected.value.size - visible.value);
+function select(id, event) {
+    selected.value = toggle(selected.value, ids.value, id, anchor.value, event.shiftKey);
+    anchor.value = id;
+}
+const selectAll = () => {
+    selected.value = new Set([...selected.value, ...ids.value]);
+};
+
+const datatypes = computed(() => Object.keys(props.matrix.dataset.datatypes).sort());
+const headers = computed(() => [
+    { key: 'select', width: 44 },
+    { key: 'subject', width: 128 },
+    { key: 'session', width: 96 },
+    ...datatypes.value.map((dt) => ({ key: `dt-${dt}`, title: dt, minWidth: 110 })),
+    ...props.matrix.tools.map((t) => ({ key: `tool-${t.id}`, width: 190 })),
+].map((h) => ({ ...h, sortable: false })));
+
+const total = computed(() => props.matrix.units.length);
+
+function exportTsv() {
+    const units = selected.value.size
+        ? sortUnits(props.matrix.units.filter((u) => selected.value.has(u.id)), filters.value.sort)
+        : rows.value;
+    const url = URL.createObjectURL(new Blob([toTsv(units, props.matrix.tools)],
+        { type: 'text/tab-separated-values' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'units.tsv' });
+    a.click();
+    URL.revokeObjectURL(url);
+}
+
+const open = computed(() => route.query.unit);
+const openUnit = computed(() => props.matrix.units.find((u) => u.id === open.value));
+const unitLink = (id) => ({ query: { ...route.query, unit: id } });
+const close = () => setQuery({ unit: undefined });
+const rowClick = (event, { item }) => {
+    if (!event.target.closest('a, input, button')) router.replace(unitLink(item.id));
+};
+const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } });
+</script>
+
+<template>
+    <div class="ng-matrix" @keydown.esc="open && close()">
+        <div class="ng-filters">
+            <v-textarea :model-value="filters.q" label="Filter by label, or paste a list" rows="1" auto-grow
+                        max-rows="3" hide-details class="ng-grow"
+                        @update:model-value="setQuery({ q: $event || undefined })" />
+            <label class="ng-select">
+                Data
+                <select :value="filters.mod" @change="setQuery({ mod: $event.target.value || undefined })">
+                    <option value="">Any</option>
+                    <option v-for="dt in datatypes" :key="dt" :value="dt">Has {{ dt }}</option>
+                    <option v-for="dt in datatypes" :key="`-${dt}`" :value="`-${dt}`">Missing {{ dt }}</option>
+                </select>
+            </label>
+            <label class="ng-check">
+                <input type="checkbox" :checked="filters.attention"
+                       @change="setQuery({ attention: $event.target.checked ? '1' : undefined })">
+                Only needs attention
+            </label>
+            <v-btn v-if="filtering" size="small" variant="text" @click="clearFilters">Clear filters</v-btn>
+        </div>
+
+        <p v-if="found.missing.length" class="ng-note" role="status">
+            Not in this dataset: {{ found.missing.slice(0, 20).join(', ') }}<template v-if="found.missing.length > 20">
+                and {{ found.missing.length - 20 }} more</template>
+        </p>
+
+        <div class="ng-toolbar">
+            <span role="status">{{ rows.length }} of {{ total }} {{ total === 1 ? 'row' : 'rows' }}</span>
+            <span v-if="selected.size" role="status">
+                {{ selected.size }} selected<template v-if="hidden"> ({{ hidden }} hidden by filters)</template>
+            </span>
+            <v-btn v-if="visible < rows.length" size="small" variant="text" color="primary" @click="selectAll">
+                Select all filtered ({{ rows.length }})
+            </v-btn>
+            <v-btn v-if="selected.size" size="small" variant="text" @click="selected = new Set()">
+                Clear selection
+            </v-btn>
+            <v-btn size="small" variant="outlined" color="primary" class="ml-auto"
+                   :disabled="!selected.size && !rows.length" @click="exportTsv">
+                Export {{ selected.size ? `${selected.size} selected` : 'list' }} (TSV)
+            </v-btn>
+        </div>
+
+        <div class="ng-surface">
+            <v-data-table-virtual class="ng-table ng-units" density="compact" fixed-header hover item-value="id"
+                                  :headers="headers" :items="rows" :item-height="40" :row-props="rowProps"
+                                  :height="rows.length > 12 ? 'max(360px, calc(100vh - 360px))' : undefined"
+                                  @click:row="rowClick">
+                <template #[`header.select`]><span class="d-sr-only">Select</span></template>
+                <template #[`header.subject`]>
+                    <button type="button" class="ng-head" @click="sortBy('subject')">
+                        Subject
+                        <v-icon v-if="sortedBy === 'subject'" :icon="sortDown ? mdiArrowDown : mdiArrowUp" size="14"
+                                :aria-label="sortDown ? 'sorted descending' : 'sorted ascending'" />
+                    </button>
+                </template>
+                <template #[`header.session`]>Session</template>
+                <template v-for="t in matrix.tools" :key="t.id" #[`header.tool-${t.id}`]>
+                    <v-menu>
+                        <template #activator="{ props: menu }">
+                            <button v-bind="menu" type="button" class="ng-head ng-head-tool" :title="t.title">
+                                <span class="ng-cut">{{ t.title }}
+                                    <v-icon :icon="sortedBy === t.id ? (sortDown ? mdiArrowDown : mdiArrowUp)
+                                        : mdiChevronDown" size="14" /></span>
+                                <span class="ng-totals">
+                                    {{ matrix.totals[t.id].completed }}/{{ total }} done<template
+                                        v-if="matrix.totals[t.id].failed">,
+                                        <b class="ng-bad">{{ matrix.totals[t.id].failed }} failed</b></template>
+                                </span>
+                                <span v-if="filters.status[t.id]" class="ng-filtered">
+                                    Only {{ GROUPS[filters.status[t.id]].toLowerCase() }}
+                                </span>
+                            </button>
+                        </template>
+                        <v-list density="compact" :aria-label="`${t.title} status`">
+                            <v-list-item title="Any status" :active="!filters.status[t.id]"
+                                         @click="setQuery({ [`s.${t.id}`]: undefined })" />
+                            <v-list-item v-for="(label, key) in GROUPS" :key="key"
+                                         :title="`${label} (${matrix.totals[t.id][key]})`"
+                                         :active="filters.status[t.id] === key"
+                                         @click="setQuery({ [`s.${t.id}`]: key })" />
+                            <v-list-item title="Sort by status" @click="sortBy(t.id)" />
+                        </v-list>
+                    </v-menu>
+                </template>
+
+                <template #[`item.select`]="{ item }">
+                    <input type="checkbox" class="ng-pick" :checked="selected.has(item.id)"
+                           :aria-label="`Select ${item.subject} ${item.session ?? ''}`" @click="select(item.id, $event)">
+                </template>
+                <template #[`item.subject`]="{ item }">
+                    <router-link class="ng-id" :to="unitLink(item.id)" :title="item.subject" replace>
+                        {{ item.subject }}
+                    </router-link>
+                </template>
+                <template #[`item.session`]="{ item }">
+                    <span class="ng-id" :title="item.session ?? 'No session'">{{ item.session ?? '—' }}</span>
+                </template>
+                <template v-for="dt in datatypes" :key="dt" #[`item.dt-${dt}`]="{ item }">
+                    <span class="ng-cut ng-data" :title="suffixText(item.datatypes[dt])">
+                        {{ suffixText(item.datatypes[dt]) || '—' }}
+                    </span>
+                </template>
+                <template v-for="t in matrix.tools" :key="t.id" #[`item.tool-${t.id}`]="{ item }">
+                    <StatusBadge :state="item.status[t.id]" />
+                </template>
+                <template #bottom />
+            </v-data-table-virtual>
+            <p v-if="!total" class="pa-4">
+                No subjects or sessions found. A BIDS dataset needs sub-* folders with data.
+            </p>
+            <p v-else-if="!rows.length" class="pa-4">No row matches these filters.</p>
+        </div>
+
+        <aside v-if="open" class="ng-panel" aria-label="Session details">
+            <div class="d-flex align-center">
+                <h2 class="ng-id">
+                    {{ openUnit ? [openUnit.subject, openUnit.session].filter(Boolean).join(' / ') : 'Not found' }}
+                </h2>
+                <v-btn :icon="mdiClose" variant="text" size="small" class="ml-auto" aria-label="Close details"
+                       @click="close" />
+            </div>
+            <SessionPanel v-if="openUnit" :key="openUnit.id" :unit="openUnit" :root-id="matrix.dataset.id"
+                          :tools="matrix.tools" />
+            <p v-else>This session is not in this dataset, or you can't read it.</p>
+        </aside>
+    </div>
+</template>

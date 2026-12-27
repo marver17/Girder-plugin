@@ -9,6 +9,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **Security:** credentials in URLs (`girderToken`, `token`, `code`, `state`, API keys, …) are redacted in every log
   record of the Girder process, access logs included (#89). The nginx of `deploy/full` logs paths without query string
   or Referer.
+- **Added:** `GET /bids_hive/dataset/:id/matrix` (logged-in users): the sessions, or subjects without sessions, of a raw
+  BIDS dataset with data counts, size and per-tool status, in one response. Only folders the user can read appear.
 - **Added:** setting `diadema.instance` (maintenance banner with optional end date, landing collection), written by the
   admin with `PUT system/setting` and read by anyone with `GET /bids_hive/instance`.
 

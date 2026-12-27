@@ -162,7 +162,7 @@ export function previewHtml(p, skipped = 0) {
             + `<th>Data types</th><th class="text-right">Files</th></tr></thead><tbody>${rows}${more}</tbody></table>` : '');
 }
 
-const WARNING_TEXT = {
+export const WARNING_TEXT = {
     MISSING_DATASET_DESCRIPTION: 'dataset_description.json is missing',
     INVALID_DATASET_DESCRIPTION: 'dataset_description.json needs at least Name and BIDSVersion',
     UNEXPECTED_TOP_LEVEL_FILE: 'Unexpected file at the top level',

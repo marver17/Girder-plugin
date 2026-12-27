@@ -71,5 +71,5 @@ export async function fetchBranding() {
 /** Dove andare appena entrati. Il server risponde null se l'utente non puo' leggere la collezione. */
 export async function landingPath() {
     const id = (await optional('bids_hive/instance'))?.landingCollection;
-    return /^[0-9a-f]{24}$/i.test(id) ? `/collection/${id}` : '/collections';
+    return /^[0-9a-f]{24}$/i.test(id) ? `/collection/${id}` : '/datasets';
 }

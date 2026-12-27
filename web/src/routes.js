@@ -3,14 +3,15 @@
  * `title` = segnaposto per cio' che non e' ancora portato; `public` = si apre senza login.
  */
 export const ROUTES = [
-    { path: '/', redirect: '/collections' },
+    { path: '/', redirect: '/datasets' },
     { path: '/login', name: 'login', public: true },
     { path: '/register', name: 'register', title: 'Create an account', public: true },
     { path: '/reset-password', name: 'resetPassword', title: 'Forgot your password?', public: true },
+    { path: '/datasets', name: 'datasets' },
     { path: '/collections', name: 'collections' },
     { path: '/collection/:id', title: 'Collection' },
-    { path: '/collection/:id/folder/:folderId', title: 'Folder' },
-    { path: '/folder/:id', title: 'Folder' },
+    { path: '/collection/:id/folder/:folderId', name: 'collectionFolder' },
+    { path: '/folder/:id', name: 'folder' },
     { path: '/item/:id', title: 'Item' },
     { path: '/admin/customize', name: 'customize' },
     { path: '/users', title: 'Users' },

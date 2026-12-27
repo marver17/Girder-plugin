@@ -61,7 +61,7 @@ test('upstream defaults show as NeuroGirder, with the fixed footer', async ({ pa
     await expect(page.getByRole('link', { name: 'Privacy notice' })).toHaveCount(0);
     await expect(page.getByText(/kitware@|Welcome to Girder/)).toHaveCount(0);
     await signInWithPassword(page, girder);
-    await expect(page.getByRole('heading', { name: 'Collections' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Datasets' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Powered by Girder · Kitware' })).toBeVisible();
 });
 
@@ -88,7 +88,7 @@ test('a server without the instance route still works', async ({ page, girder })
     girder.routes['bids_hive/instance'] = () => ({ status: 404, json: { message: 'No route' } });
     await page.goto('');
     await signInWithPassword(page, girder);
-    await expect(page.getByRole('heading', { name: 'Collections' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Datasets' })).toBeVisible();
 });
 
 test('after sign-in the landing collection opens', async ({ page, girder }) => {

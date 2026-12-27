@@ -26,6 +26,7 @@ export const test = base.extend({
                 homepage: {},
                 'bids_hive/instance': { banner: { text: '', enabled: false, until: null }, landingCollection: null },
                 collection: COLLECTIONS,
+                'bids_import/datasets': [],
             },
             sentTokens: [],
             consoleErrors: [],
@@ -62,6 +63,7 @@ export const test = base.extend({
 /** Sessione gia' aperta: il token si scrive una volta sola, non a ogni ricarica. */
 export async function signedIn(page) {
     await page.addInitScript((token) => {
+        if (window.origin === 'null') return; // il riquadro chiuso del report: niente storage
         if (!sessionStorage.getItem('e2e.seeded')) localStorage.setItem('girderToken', token);
         sessionStorage.setItem('e2e.seeded', '1');
     }, TOKEN);

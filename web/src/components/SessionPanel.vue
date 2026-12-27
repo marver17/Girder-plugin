@@ -1,0 +1,228 @@
+<script setup>
+import { mdiAlertOutline, mdiDownload } from '@mdi/js';
+import { computed, inject, onMounted, reactive, ref, shallowRef } from 'vue';
+
+import { collectLogs } from '../../../bids_hive/girder_bids_hive/web_client/views/logsHtml.js';
+import { errorText } from '../api/errors.js';
+import { restRequest, getApiRoot } from '../api/rest.js';
+import { fetchItems, fetchJob, fetchResults, itemText, loadSession } from '../api/session.js';
+import { day, plural, size } from '../format.js';
+import { isImage, kindOf, parameters, problems, safeReport, volumesOf } from '../session.js';
+import StatusBadge from './StatusBadge.vue';
+
+const props = defineProps({
+    unit: { type: Object, required: true },
+    rootId: { type: String, required: true },
+    tools: { type: Array, required: true },
+});
+const session = inject('session');
+
+const groups = shallowRef(null);
+const filesError = ref('');
+async function loadFiles() {
+    filesError.value = '';
+    try {
+        groups.value = await loadSession(props.unit, props.rootId);
+    } catch (e) {
+        filesError.value = errorText(e);
+    }
+}
+
+// il download lo fa il browser col cookie di Girder: in streaming e senza token nell'URL
+const fileUrl = (id) => `${getApiRoot()}/file/${id}/download`;
+const itemUrl = (id) => `${getApiRoot()}/item/${id}/download`;
+
+const facts = ({ file }) => {
+    const meta = file.nifti?.meta;
+    const list = [];
+    if (meta?.dimensions) {
+        list.push(meta.dimensions.slice(0, 3).join(' × '));
+        list.push(`${meta.pixelSpacing.slice(0, 3).map((v) => +v.toFixed(2)).join(' × ')} mm`);
+        list.push(plural(volumesOf(meta), 'volume'));
+    }
+    list.push(size(file.size));
+    return list;
+};
+
+// --- derivati e job: indipendenti dai file, un errore qui non nasconde le immagini ---
+const results = shallowRef({});
+const logs = shallowRef([]);
+const derivativesError = ref('');
+const listed = reactive({});
+const reports = shallowRef([]);
+
+const ran = computed(() => props.tools.filter((t) => props.unit.status[t.id]));
+const derivativeIds = (tool) => results.value[tool]?.results?.derivative_item_ids ?? [];
+const logOf = (tool) => logs.value.find((e) => e.tool === tool);
+
+async function loadDerivatives() {
+    derivativesError.value = '';
+    const get = (url, data) => restRequest({ url, data, error: null });
+    const user = session.user && { id: session.user._id, admin: session.user.admin };
+    try {
+        const [found, entries] = await Promise.all([
+            fetchResults(props.unit.id), collectLogs(get, 'folder', props.unit.id, user)]);
+        results.value = found.diadema;
+        logs.value = entries;
+    } catch (e) {
+        derivativesError.value = errorText(e);
+    }
+}
+
+// il report di MRIQC e' il primo derivato di ogni immagine (hive_worker/mriqc.py)
+async function loadReports() {
+    const ids = (groups.value ?? []).flatMap((g) => g.images)
+        .map((i) => i.file.results?.mriqc?.derivative_item_ids?.[0]).filter(Boolean);
+    reports.value = (await fetchItems(ids)).filter((i) => i.name.endsWith('.html'));
+}
+
+async function showFiles(tool) {
+    listed[tool] = await fetchItems(derivativeIds(tool));
+}
+
+const report = ref(null); // { name, html, error }
+const dialog = ref(null);
+async function openReport(item) {
+    report.value = { name: item.name, html: '' };
+    dialog.value.showModal();
+    try {
+        report.value = { name: item.name, html: safeReport(await itemText(item.id)) };
+    } catch (e) {
+        report.value = { name: item.name, error: errorText(e) };
+    }
+}
+
+const log = reactive({}); // per tool: { text } | { error } | { loading }
+async function toggleLog(tool) {
+    if (log[tool]) {
+        delete log[tool];
+        return;
+    }
+    log[tool] = { loading: true };
+    const entry = logOf(tool);
+    try {
+        let text = '';
+        if (entry.files?.length) text = await itemText(entry.files[0]._id);
+        else if (entry.canOpenJob) text = ((await fetchJob(entry.job_id)).log ?? []).join('');
+        log[tool] = { text: text || 'No log was saved for this run, or you can’t read it.' };
+    } catch (e) {
+        log[tool] = { error: errorText(e) };
+    }
+}
+
+onMounted(() => {
+    loadFiles().then(loadReports);
+    loadDerivatives();
+});
+</script>
+
+<template>
+    <p class="ng-secondary">{{ size(unit.sizeBytes) }}</p>
+
+    <template v-if="filesError">
+        <v-alert type="error" class="mb-2" role="alert">{{ filesError }}</v-alert>
+        <v-btn size="small" @click="loadFiles">Try again</v-btn>
+    </template>
+    <v-skeleton-loader v-else-if="!groups" type="list-item-two-line@4" aria-label="Loading files" />
+    <p v-else-if="!groups.length">No files you can read in this session.</p>
+    <section v-for="g in groups ?? []" :key="g.datatype" class="ng-group-files">
+        <h3>{{ g.datatype }}</h3>
+        <article v-for="image in g.images" :key="image.file.id" class="ng-image">
+            <p class="ng-id ng-file">{{ image.file.name }}</p>
+            <ul class="ng-facts">
+                <li v-for="fact in facts(image)" :key="fact">{{ fact }}</li>
+            </ul>
+            <dl v-if="image.datatype !== 'other'" class="ng-params">
+                <template v-for="[label, value] in parameters(image, image.content)" :key="label">
+                    <dt>{{ label }}</dt>
+                    <dd>{{ value }}</dd>
+                </template>
+            </dl>
+            <ul v-if="problems(image, image.content).length" class="ng-problems">
+                <li v-for="text in problems(image, image.content)" :key="text">
+                    <v-icon :icon="mdiAlertOutline" size="16" />{{ text }}
+                </li>
+            </ul>
+            <div class="ng-buttons">
+                <v-btn size="small" variant="outlined" disabled>Viewer (coming in stage 3)</v-btn>
+                <a class="ng-download" :href="fileUrl(image.file.id)" download
+                   :aria-label="`Download ${image.file.name}`">
+                    <v-icon :icon="mdiDownload" size="16" />Download</a>
+            </div>
+            <ul class="ng-sidecars">
+                <li v-for="s in image.sidecars" :key="s.id">
+                    <span class="ng-id">{{ s.name }}</span>
+                    <a :href="fileUrl(s.id)" download :aria-label="`Download ${s.name}`">
+                        <v-icon :icon="mdiDownload" size="16" /></a>
+                </li>
+                <li v-for="s in image.inherited" :key="s.id">
+                    <span><span class="ng-id">{{ s.name }}</span> (inherited {{ kindOf(s.name) }})</span>
+                    <a :href="fileUrl(s.id)" download :aria-label="`Download ${s.name}`">
+                        <v-icon :icon="mdiDownload" size="16" /></a>
+                </li>
+            </ul>
+        </article>
+        <ul v-if="g.others.length" class="ng-sidecars">
+            <li v-for="f in g.others" :key="f.id">
+                <span class="ng-id">{{ f.name }}</span>
+                <span v-if="!isImage(f.name)" class="ng-secondary">{{ size(f.size) }}</span>
+                <a :href="fileUrl(f.id)" download :aria-label="`Download ${f.name}`">
+                    <v-icon :icon="mdiDownload" size="16" /></a>
+            </li>
+        </ul>
+    </section>
+
+    <section class="ng-group-files">
+        <h3>Results by tool</h3>
+        <v-alert v-if="derivativesError" type="error" class="mb-2" role="alert">{{ derivativesError }}</v-alert>
+        <p v-if="!ran.length">No tool has run on this session.</p>
+        <article v-for="t in ran" :key="t.id" class="ng-image" :aria-label="t.title">
+            <p class="ng-tool"><b>{{ t.title }}</b><StatusBadge :state="unit.status[t.id]" />
+                <span class="ng-secondary">{{ day(unit.status[t.id].updated) }}</span></p>
+            <p v-if="unit.status[t.id].message" class="ng-bad">{{ unit.status[t.id].message }}</p>
+            <ul v-if="t.id === 'mriqc' && reports.length" class="ng-sidecars">
+                <li v-for="r in reports" :key="r.id">
+                    <span class="ng-id">{{ r.name }}</span>
+                    <button type="button" class="ng-link" :aria-label="`Open report ${r.name}`"
+                            @click="openReport(r)">Open report</button>
+                    <a :href="itemUrl(r.id)" download :aria-label="`Download ${r.name}`">
+                        <v-icon :icon="mdiDownload" size="16" /></a>
+                </li>
+            </ul>
+            <div class="ng-buttons">
+                <v-btn v-if="derivativeIds(t.id).length && !listed[t.id]" size="small" variant="text"
+                       color="primary" @click="showFiles(t.id)">
+                    Show files ({{ derivativeIds(t.id).length }})
+                </v-btn>
+                <v-btn v-if="logOf(t.id)" size="small" variant="text" color="primary"
+                       :aria-expanded="!!log[t.id]" @click="toggleLog(t.id)">
+                    {{ log[t.id] ? 'Hide log' : 'Show log' }}
+                </v-btn>
+            </div>
+            <ul v-if="listed[t.id]" class="ng-sidecars">
+                <li v-for="f in listed[t.id]" :key="f.id">
+                    <span class="ng-id">{{ f.name }}</span>
+                    <a :href="itemUrl(f.id)" download :aria-label="`Download ${f.name}`">
+                        <v-icon :icon="mdiDownload" size="16" /></a>
+                </li>
+                <li v-if="derivativeIds(t.id).length > 50">Only the first 50 files are listed.</li>
+            </ul>
+            <template v-if="log[t.id]">
+                <p v-if="log[t.id].loading" role="status">Loading the log…</p>
+                <v-alert v-else-if="log[t.id].error" type="error" role="alert">{{ log[t.id].error }}</v-alert>
+                <pre v-else class="ng-log" tabindex="0" :aria-label="`${t.title} log`">{{ log[t.id].text }}</pre>
+            </template>
+        </article>
+    </section>
+
+    <dialog ref="dialog" class="ng-report" :aria-label="report?.name" @keydown.esc.stop @close="report = null">
+        <div class="ng-buttons">
+            <span class="ng-id">{{ report?.name }}</span>
+            <v-btn size="small" variant="outlined" class="ml-auto" @click="dialog.close()">Close report</v-btn>
+        </div>
+        <v-alert v-if="report?.error" type="error" role="alert">{{ report.error }}</v-alert>
+        <p v-else-if="!report?.html" role="status">Loading the report…</p>
+        <!-- nessuno script e origine separata: il report e' un file caricato, non e' codice nostro -->
+        <iframe v-else :srcdoc="report.html" sandbox="" title="MRIQC report" />
+    </dialog>
+</template>

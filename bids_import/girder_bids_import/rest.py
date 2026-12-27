@@ -10,7 +10,7 @@ import re
 from girder import events
 from girder.api import access
 from girder.api.describe import Description, autoDescribeRoute
-from girder.api.rest import Resource, filtermodel
+from girder.api.rest import Resource, filtermodel, setResponseHeader
 from girder.constants import AccessType, TokenScope
 from girder.exceptions import RestException
 from girder.models.collection import Collection
@@ -20,6 +20,7 @@ from girder.models.item import Item
 
 from .check import check_paths
 from .dataset import _reindex, index_dataset, read_description
+from .summary import summaries
 
 logger = logging.getLogger("girder.plugins.bids_import")
 
@@ -331,10 +332,13 @@ class BidsImportResource(Resource):
         return {"folderId": folder["_id"], "present": bids is not None, **(bids or {})}
 
     @access.public(scope=TokenScope.DATA_READ)
-    @filtermodel(model=Folder)
+    @filtermodel(model=Folder, addFields={"summary"})
     @autoDescribeRoute(
         Description("Find BIDS datasets you can read.")
-        .notes("Filters combine with AND. The result is the dataset folders with their `bids` field.")
+        .notes("Filters combine with AND. The result is the dataset folders with their `bids` field and a "
+               "`summary` computed on what you can read: subjects, sessions, datatypes (NIfTI images per "
+               "datatype), sizeBytes (root files and sub-* folders, without derivatives, sourcedata, code) and the last validation. For "
+               "derivatives only subjects (from participants.tsv) and validation are set.")
         .param("datasetType", "raw or derivative.", required=False, enum=["raw", "derivative"])
         .param("name", "Substring of the dataset Name (case-insensitive).", required=False)
         .param("bidsVersion", "Exact BIDSVersion.", required=False)
@@ -344,10 +348,12 @@ class BidsImportResource(Resource):
         .param("hasColumn", "participants.tsv has this column (e.g. age, sex, group).", required=False)
         .param("includeStaging", "Also list staging folders not yet promoted.", required=False,
                dataType="boolean", default=False)
+        .param("summary", "Add the `summary` of each dataset.", required=False, dataType="boolean",
+               default=True)
         .pagingParams(defaultSort="bids.description.Name")
     )
     def findDatasets(self, datasetType, name, bidsVersion, generatedBy, minParticipants, hasColumn,
-                     includeStaging, limit, offset, sort):
+                     includeStaging, summary, limit, offset, sort):
         q = {"bids": {"$exists": True}}
         if minParticipants is not None:
             q["bids.participants.count"] = {"$gte": minParticipants}
@@ -363,5 +369,15 @@ class BidsImportResource(Resource):
             q["bids.description.BIDSVersion"] = bidsVersion
         if generatedBy:
             q["bids.description.GeneratedBy.Name"] = generatedBy
-        return Folder().findWithPermissions(q, sort=sort, user=self.getCurrentUser(), level=AccessType.READ,
-                                            limit=limit, offset=offset)
+        user = self.getCurrentUser()
+        cursor = Folder().findWithPermissions(q, sort=sort, user=user, level=AccessType.READ, limit=limit,
+                                              offset=offset)
+        if not summary:
+            return cursor
+        docs = list(cursor)
+        # con una lista filtermodel non mette il totale: stesso header che metterebbe per il cursore
+        count = getattr(cursor, "count_documents", None) or getattr(cursor, "count", None)
+        if count:
+            setResponseHeader("Girder-Total-Count", count())
+        found = summaries(docs, user)
+        return [{**d, "summary": found[d["_id"]]} for d in docs]

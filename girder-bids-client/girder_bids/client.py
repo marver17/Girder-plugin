@@ -513,7 +513,7 @@ class Hive:
         """Dataset BIDS indicizzati e leggibili (`GET bids_import/datasets`): name, datasetType,
         bidsVersion, generatedBy, minParticipants, hasColumn."""
         with translate():
-            docs = list(self.gc.listResource("bids_import/datasets", params=filters))
+            docs = list(self.gc.listResource("bids_import/datasets", params={"summary": "false", **filters}))
         return [Dataset(self, d) for d in docs]
 
     def mount(self, folder, mountpoint, cache_dir=None, cache_size="2G", keep_cache=False, debug=False):

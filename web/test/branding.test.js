@@ -50,9 +50,9 @@ test('atterraggio: la collezione indicata, altrimenti l\'elenco', async () => {
     fakeFetch([200, { landingCollection: ID }]);
     assert.equal(await landingPath(), `/collection/${ID}`);
     fakeFetch([200, { landingCollection: null }]);
-    assert.equal(await landingPath(), '/collections');
+    assert.equal(await landingPath(), '/datasets');
     fakeFetch([400, { message: 'No matching route' }]);
-    assert.equal(await landingPath(), '/collections');
+    assert.equal(await landingPath(), '/datasets');
 });
 
 test('salva solo cio\' che cambia, le stringhe restano stringhe, errore per chiave', async () => {

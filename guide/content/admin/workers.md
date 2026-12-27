@@ -16,7 +16,7 @@ Hive → Configure Plugin**, in the section **Workers**. Container setup is in [
 | URL | The address Girder calls. Push only. Plain `http` only on internal networks (Docker, Kubernetes, private IP) |
 | Tools (comma separated) | Tools the worker offers, for example `mriqc` |
 | Enabled | Ticked: the worker takes jobs |
-| Secret | Generated on save and shown once: copy it into the worker's `WORKER_SECRET`. Later the page shows only *set*. **Regenerate**, or a changed mode or URL, issues a new one |
+| Secret | Generated on save and shown once: copy it into the worker's `WORKER_SECRET`. Later the page shows only *set*. **Regenerate**, or a changed name, mode or URL, issues a new one |
 | (no header) | The actions: **Test** (push) or **Last contact** (pull), and **Remove** |
 
 ## Add a worker

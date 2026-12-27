@@ -38,7 +38,8 @@ The dialog opens on the subject and session of the active panel. It never remove
 - Close a panel with the **X** in its header.
 - All panels share the scale in millimetres, the zoom and the pan. Each panel has its own cursor readout.
 - Same subject: the cursor and the centre of the view are shared. Different subjects: the cursor follows the relative
-  position in the volume, not the millimetre position (no registration is applied), and a warning says so.
+  position in each volume along the anatomical axes (left stays left, also between a FreeSurfer `.mgz` and a NIfTI),
+  not the millimetre position (no registration is applied), and a warning says so.
 
 !!! info "Research notice"
     The line **research results, not a diagnosis** appears above the toolbar only when a label map or a derivative is one

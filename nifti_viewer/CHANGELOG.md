@@ -4,6 +4,13 @@ All notable changes to the **girder-nifti-viewer** plugin are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Side-by-side panels of different subjects: the linked cursor follows the same relative position along the anatomical
+  axes of each field of view, even when the volumes have different orientations (for example a FreeSurfer `.mgz` next to a RAS NIfTI). Before, the position was
+  matched on voxel indices, which could mirror left and right and swap axes.
+
 ## [1.1.0b2] - 2026-12-26 (beta)
 
 ### Fixed

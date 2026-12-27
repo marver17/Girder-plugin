@@ -28,17 +28,28 @@ test('mm -> frazione -> mm: andata e ritorno su volumi diversi', () => {
         const span = dims.slice(1).map((n) => n - 1);
         for (const ijk of [[0, 0, 0], [1, 2, 3], span]) {
             const mm = voxelToMm(affine, ijk);
-            const f = mmToFraction(affine, dims, mm);
-            near(f, ijk.map((v, a) => v / span[a]));
-            near(fractionToMm(affine, dims, f), mm, 1e-7);
+            near(fractionToMm(affine, dims, mmToFraction(affine, dims, mm)), mm, 1e-7);
         }
     }
+    const [affine, dims] = VOLUMES.identity;
+    near(mmToFraction(affine, dims, voxelToMm(affine, [1, 2, 3])), [1, 2, 3].map((v, a) => v / (dims[a + 1] - 1)));
 });
 
-test('frazione 0 e 1 agli estremi del volume, anche con assi invertiti', () => {
+test('assi invertiti: la frazione segue il lato anatomico, non l\'indice', () => {
     const [affine, dims] = VOLUMES.flipped;
-    near(mmToFraction(affine, dims, voxelToMm(affine, [0, 0, 0])), [0, 0, 0]);
-    near(mmToFraction(affine, dims, voxelToMm(affine, [90, 108, 90])), [1, 1, 1]);
+    // voxel 0 e' il lato destro e anteriore (x e y piu' grandi): frazione 1 su x e y
+    near(mmToFraction(affine, dims, voxelToMm(affine, [0, 0, 0])), [1, 1, 0]);
+    near(mmToFraction(affine, dims, voxelToMm(affine, [90, 108, 90])), [0, 0, 1]);
+});
+
+test('LIA (FreeSurfer) contro RAS: stesso punto anatomico, niente specchio ne\' scambio di assi', () => {
+    // conformato 256^3 LIA: i -> -x, j -> -z, k -> +y
+    const lia = [[[-1, 0, 0, 128], [0, 0, 1, -128], [0, -1, 0, 128], [0, 0, 0, 1]], [3, 257, 257, 257]];
+    const ras = [[[2, 0, 0, -128], [0, 2, 0, -128], [0, 0, 2, -128], [0, 0, 0, 1]], [3, 129, 129, 129]];
+    const mm = [35.5, -15.5, -11.5]; // a destra del paziente
+    const there = fractionToMm(...ras, mmToFraction(...lia, mm));
+    near(there, mm, 1e-7);
+    assert.ok(there[0] > 0, 'resta a destra');
 });
 
 test('stessa estensione con risoluzioni diverse: stessa frazione per lo stesso punto', () => {
@@ -50,16 +61,13 @@ test('stessa estensione con risoluzioni diverse: stessa frazione per lo stesso p
     near(fractionToMm(...fine, [0.25, 0.25, 0.25]), [2.5, 2.5, 2.5]);
 });
 
-test('volume obliquo: la frazione e\' sugli indici, non sugli assi anatomici (limite dichiarato)', () => {
+test('volume obliquo: 1 mm lungo x del mondo cambia solo la frazione x', () => {
     const [affine, dims] = VOLUMES.oblique;
-    // un voxel lungo i sopra la griglia: frazione solo sul primo asse
-    near(mmToFraction(affine, dims, voxelToMm(affine, [1, 0, 0])), [1 / 39, 0, 0]);
-    // uno spostamento di 1 mm lungo x del mondo sposta anche il secondo indice: la frazione non e' per asse anatomico
     const centre = voxelToMm(affine, [10, 10, 10]);
     const f0 = mmToFraction(affine, dims, centre);
     const f1 = mmToFraction(affine, dims, [centre[0] + 1, centre[1], centre[2]]);
-    assert.ok(Math.abs(f1[1] - f0[1]) > 0.01, `${f0} ${f1}`);
-    // ma il ritorno resta esatto
+    assert.ok(f1[0] > f0[0]);
+    near(f1.slice(1), f0.slice(1));
     near(fractionToMm(affine, dims, f1), [centre[0] + 1, centre[1], centre[2]], 1e-7);
 });
 

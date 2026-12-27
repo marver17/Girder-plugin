@@ -98,17 +98,31 @@ Ultimo aggiornamento: 2026-12-27.
 - [ ] **#88 Motivo d'attesa impreciso con più worker**: un worker piccolo o con un manifest vecchio scrive "Waiting
   for a worker with at least N GiB" o "differs from the approved one" anche se il worker adatto è solo occupato
   (`pull_jobs._eligible`, `_fits`). Accettato per l'alfa (revisione del 2026-12-27).
+- [ ] **#90 NIfTI `.nii.gz` troncato non rilevato**: un file gzip tagliato a metà passa sia il controllo di struttura di
+  bids_import sia il bids-validator (test D5 sul cluster, 2026-12-27); l'errore emerge solo quando un tool apre il file.
+  Possibile correzione: leggere la coda gzip (CRC e lunghezza) all'indicizzazione o nel controllo dello staging.
+- [ ] **#91 Token di sessione nel log di MongoDB**: il log "Slow query" di `mongod` su `girder.token` riporta il filtro
+  `_id`, cioè il token in chiaro (S5 ripetuto sul cluster il 2026-12-27: 1 riga all'avvio). Rimedio proposto: soglia
+  delle query lente alta o `slowOpSampleRate=0` nella configurazione di `mongod` (cluster e stack Compose); richiede
+  un riavvio di MongoDB, quindi dopo le prove C in corso.
 
 ## Corretti
+
+- [x] **#92 Cursore collegato specchiato fra soggetti con orientamento diverso** (prova del ricercatore sull'app nuova,
+  2026-12-27): con pannelli di soggetti diversi la posizione si riportava come frazione degli indici voxel, quindi un
+  `T1.mgz` (LIA) accanto a una T1w RAS specchiava destra e sinistra e scambiava gli assi. Riguardava anche il viewer di
+  nifti_viewer. Corretto: `utils/panels.js` calcola la frazione sulla scatola RAS del volume (test LIA contro RAS).
 - [x] **#89 Token di sessione nei log di accesso di Girder** (S5 sul cluster, 2026-12-27): il log del pod girder
   contiene il token in chiaro in `GET /?girderToken=…` (ritorno dall'OAuth della UI classica, anche come Referer della
   richiesta successiva) e in `WebSocket /notifications/me?token=…` (notifiche del core, loggate da uvicorn); compare anche
   il `code` del callback Keycloak (monouso, rischio minore). Chi legge i log del namespace può riusare una sessione
   valida. Rimedi: `oauth.token_in_redirect` falso (già previsto per l'app nuova) e un filtro dei log di accesso che
   tolga i valori della query (cherrypy e uvicorn), o i log di accesso spenti in produzione. Nel log di mongodb una
-  stringa di 64 caratteri da attribuire (S5 "token_like": 1).
+  stringa di 64 caratteri: è il token nel log delle query lente, ora #91.
   Corretto: `bids_hive/girder_bids_hive/log_redact.py` redige i valori di quei parametri in ogni record di log del
   processo Girder (cherrypy, uvicorn, notifiche); l'nginx di `deploy/full` registra il percorso senza query né Referer.
+  Verificato sul cluster (2026-12-27, immagine da ea408a7): `token=` e `apiKey=` compaiono come `[redacted]`, 0 in
+  chiaro; S5 senza FAIL su girder.
   Resta: il log dell'Ingress controller del cluster (configurazione del cluster, fuori dal repository) e i log già
   scritti prima della correzione (token di sessione, scadono).
 - [x] **#80 Motivo della coda poco visibile**: ora in `girder-bids job` (testo e `--json`), nel timeout di `wait` e

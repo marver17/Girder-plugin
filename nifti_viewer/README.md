@@ -162,7 +162,7 @@ total. Every layer kind works in a panel, label maps included.
 - **Linked scale**: all panels use the same pixels per millimetre; zoom (toolbar) and pan (right drag) apply to all.
   The wheel still scrolls slices.
 - Same subject (or the same `space-`): the cursor and the view centre are shared in mm.
-- Different subjects: the cursor follows the relative position of the volume (fraction of the base volume), and a
+- Different subjects: the cursor follows the relative position along the anatomical axes of each volume, and a
   warning says so.
 - P/N and the subject selector move every panel of the current subject; panels of another subject stay, and a notice
   says which. A panel whose images are missing in the new session stays empty and gets them back later.

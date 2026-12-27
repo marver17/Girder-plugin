@@ -94,17 +94,40 @@ export function cursorMode(panels) {
 }
 
 /**
- * Frazione del volume (0 primo voxel, 1 ultimo) del punto `mm`. `affine` 4x4 per righe come hdr.affine di NiiVue,
- * `dims` in formato NIfTI [n, x, y, z]. Limite: la frazione e' sugli indici voxel, non sugli assi anatomici; con un
- * volume obliquo "stessa frazione" vuol dire stessa posizione relativa nella griglia del file, non stesso punto.
+ * Scatola del volume in mm (RAS): minimo e massimo per asse anatomico sugli 8 angoli della griglia dei voxel.
+ * `affine` 4x4 per righe come hdr.affine di NiiVue, `dims` in formato NIfTI [n, x, y, z].
  */
-export function mmToFraction(affine, dims, mm) {
-    return mmToVoxel(affine, mm).map((v, a) => (dims[a + 1] > 1 ? v / (dims[a + 1] - 1) : 0));
+function rasBox(affine, dims) {
+    const span = [1, 2, 3].map((a) => Math.max((dims[a] || 1) - 1, 0));
+    const lo = [Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity];
+    for (let c = 0; c < 8; c++) {
+        const mm = voxelToMm(affine, span.map((n, a) => ((c >> a) & 1 ? n : 0)));
+        mm.forEach((v, a) => {
+            lo[a] = Math.min(lo[a], v);
+            hi[a] = Math.max(hi[a], v);
+        });
+    }
+    return { lo, hi };
 }
 
-/** Inversa di mmToFraction: punto in mm (RAS) per la frazione `fraction` del volume. */
+/**
+ * Frazione (0 lato minimo, 1 lato massimo) del punto `mm` lungo ogni asse RAS della scatola del volume: "stessa
+ * frazione" vuol dire stessa posizione relativa al campo di vista di ciascun volume, lungo gli stessi assi anatomici,
+ * anche fra orientamenti diversi (LIA di FreeSurfer contro RAS); non e' la linea mediana del paziente.
+ * Con un volume obliquo la scatola contiene la griglia ruotata: vicino ai bordi il punto puo' cadere fuori dai voxel.
+ */
+export function mmToFraction(affine, dims, mm) {
+    // affine non invertibile: nessuna frazione sensata, il pannello di destinazione resta fermo
+    if (!mmToVoxel(affine, mm).every(Number.isFinite)) return [NaN, NaN, NaN];
+    const { lo, hi } = rasBox(affine, dims);
+    return mm.map((v, a) => (hi[a] > lo[a] ? (v - lo[a]) / (hi[a] - lo[a]) : 0));
+}
+
+/** Inversa di mmToFraction: punto in mm (RAS) per la frazione `fraction` della scatola del volume. */
 export function fractionToMm(affine, dims, fraction) {
-    const mm = voxelToMm(affine, fraction.map((f, a) => f * (dims[a + 1] - 1)));
+    const { lo, hi } = rasBox(affine, dims);
+    const mm = fraction.map((f, a) => lo[a] + f * (hi[a] - lo[a]));
     // affine degenere sul volume sorgente: la frazione e' NaN, e il pannello di destinazione resta fermo
     return mm.every(Number.isFinite) ? mm : null;
 }

@@ -223,7 +223,7 @@ onMounted(() => {
     <section v-for="g in groups ?? []" :key="g.datatype" class="ng-group-files">
         <h3>{{ g.datatype }}</h3>
         <article v-for="image in g.images" :key="image.file.id" class="ng-image">
-            <p class="ng-id ng-file">{{ image.file.name }}</p>
+            <p class="ng-id ng-file"><router-link :to="`/item/${image.file.itemId}`">{{ image.file.name }}</router-link></p>
             <ul class="ng-facts">
                 <li v-for="fact in facts(image)" :key="fact">{{ fact }}</li>
             </ul>

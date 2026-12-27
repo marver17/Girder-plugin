@@ -19,8 +19,11 @@ Portato e provato con Girder finto (`web/e2e/viewer.spec.js`): strati, LUT, lege
 W/L (istogramma, numeri, Shift+trascina), 4 viste, lettere di orientamento, stato nell'URL, superfici, 1-4 pannelli con
 scala e cursore collegati, P/N e selettore di soggetto e sessione, "Open image".
 
-Non ancora portato: scelta di una LUT da un item (i link con `lutItemId` funzionano), apertura di un item qualsiasi e
-voce "Viewer" nel menu, pagina dell'item, rassegna QC, avviso del viewer di altri plugin.
+Portati anche: LUT scelta da un item, voce "Viewer" con scelta di un file, pagina dell'item (`#/item/:id`), rassegna di
+un caso QC (`#/nifti/review`), overlay sulle superfici (nuovo, non c'è nella UI di oggi).
+
+Non ancora portato: elenco, creazione e gestione degli insiemi QC, "Parse NIfTI", ricerca nei metadati NIfTI, viewer a
+fette sulla pagina dell'item, contatore dei frame 4D a parte, avviso del viewer di altri plugin.
 
 ## Visualizzazione
 
@@ -251,6 +254,14 @@ pannello di sessione con parametri dal manifest, dry-run, conferma, annullamento
 pagine Jobs e Job. **Restano:** creare, rinominare, spostare e cancellare cartelle e item; widget `files` e viste QC
 dei risultati; modo `collapsed` dei pannelli; batch (tappa 4); download di elenchi oltre ~250 cartelle (serve il POST
 di `resource/download`).
+
+Nell'app nuova (`web/`, tappa 4, 2026-12-27, Girder finto): portate tutte le funzioni di **Batch** e **Coorte**
+qui sopra marcate "fatto", compresi variante e dry-run con conferma di sostituzione. **Differenze:** la scelta delle
+sessioni è quella della tabella del dataset (niente "hide completed": c'è "Skip sessions already completed" e il filtro
+per stato); il lancio si fa dalla tabella del dataset radice, non dalla pagina di una cartella `sub-*` (si filtra per
+soggetto); batch riagganciato dall'URL; "Your batches" elenca anche i batch di tutti i dataset. **Restano:** batch su
+più dataset (#26), coorte condivisa (#38), colonna QC (#42). La versione dei risultati per variante è fra "Show all
+columns".
 
 # oauth2
 

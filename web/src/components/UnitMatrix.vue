@@ -11,12 +11,13 @@ import { errorLineOf } from '../api/session.js';
 import {
     GROUPS, filterUnits, readFilters, sortUnits, suffixText, toTsv, toggle, toolName,
 } from '../matrix.js';
+import BatchLaunch from './BatchLaunch.vue';
 import DownloadLink from './DownloadLink.vue';
 import SessionPanel from './SessionPanel.vue';
 import StatusBadge from './StatusBadge.vue';
 
 const props = defineProps({ matrix: { type: Object, required: true } });
-const emit = defineEmits(['changed']);
+const emit = defineEmits(['changed', 'launched']);
 const route = useRoute();
 const router = useRouter();
 
@@ -69,6 +70,18 @@ const headers = computed(() => [
 const total = computed(() => props.matrix.units.length);
 // senza sessioni le righe sono soggetti
 const noun = computed(() => (props.matrix.units.some((u) => u.session) ? 'session' : 'subject'));
+
+// batch: le sessioni scelte, o tutte quelle filtrate (un soggetto = filtro per soggetto); il permesso e' del server
+const canBatch = ref(false);
+restRequest({ url: 'bids_hive/widget_settings', error: null }).then((s) => {
+    canBatch.value = s.can_launch !== false && s['diadema.panel_modes']?.dataset !== 'hidden';
+}, () => {});
+const batch = shallowRef(null); // cartelle del lancio in preparazione
+const batchIds = computed(() => (selected.value.size ? [...selected.value] : ids.value));
+function launched(id) {
+    emit('changed');
+    emit('launched', id);
+}
 
 function exportTsv() {
     const units = selected.value.size
@@ -155,6 +168,10 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
             </v-btn>
             <v-btn v-if="selected.size === 1" size="small" variant="text" color="primary"
                    :to="unitLink([...selected][0])" replace>Run a pipeline…</v-btn>
+            <v-btn v-if="canBatch && selected.size !== 1 && batchIds.length" size="small" variant="text"
+                   color="primary" @click="batch = true">
+                Run a pipeline on {{ selected.size ? `${selected.size} selected` : `all ${rows.length}` }}…
+            </v-btn>
             <DownloadLink v-if="selected.size" :href="selection.href" :size="selection.size"
                           label="Download selected" />
             <v-btn size="small" variant="outlined" color="primary" class="ml-auto"
@@ -162,6 +179,9 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
                 Export {{ selected.size ? `${selected.size} selected` : 'session table' }} (TSV)
             </v-btn>
         </div>
+
+        <BatchLaunch v-if="batch" :root-id="matrix.dataset.id" :folder-ids="batchIds" @launched="launched"
+                     @close="batch = null" />
 
         <div class="ng-surface">
             <v-data-table-virtual class="ng-table ng-units" density="compact" fixed-header hover item-value="id"

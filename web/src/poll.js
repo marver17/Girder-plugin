@@ -1,6 +1,7 @@
 /**
  * Rilettura periodica: `load()` risponde true se serve un altro giro. A scheda nascosta aspetta di tornare visibile;
- * con risposte lente si dirada (5 volte la durata, al massimo un minuto).
+ * con risposte lente si dirada (5 volte la durata, al massimo un minuto). Se `load()` risponde un numero, e' l'attesa
+ * minima del prossimo giro (backoff dopo un errore).
  */
 import { onBeforeUnmount, onMounted } from 'vue';
 
@@ -17,15 +18,15 @@ export function poller(load, ms = 8000, doc = globalThis.document) {
         const start = Date.now();
         const again = await load();
         last = Date.now() - start;
-        if (again) later();
+        if (again) later(typeof again === 'number' ? again : 0);
     }
-    function later() {
+    function later(min = 0) {
         clearTimeout(timer);
         if (alive) {
             timer = setTimeout(() => {
                 if (doc?.hidden) waiting = true;
                 else run();
-            }, delayFor(last, ms));
+            }, Math.max(min, delayFor(last, ms)));
         }
     }
     const visible = () => {

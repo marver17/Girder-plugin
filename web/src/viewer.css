@@ -676,3 +676,23 @@
         justify-content: start;
     }
 }
+
+.ng-overlay-range {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ng-overlay-range input {
+    width: 72px;
+    border: 1px solid rgb(var(--v-theme-secondary));
+    border-radius: var(--ng-control);
+    padding: 2px 6px;
+    background: rgb(var(--v-theme-surface));
+}
+
+.ng-overlay-bar {
+    flex: 1;
+    min-width: 40px;
+    height: 10px;
+}

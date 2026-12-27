@@ -269,7 +269,7 @@ h1 {
 }
 
 /* --- dataset: elenco, testata e matrice unita' x tool --- */
-.ng-page:has(.ng-matrix, .ng-datasets) {
+.ng-page:has(.ng-matrix, .ng-datasets, .ng-cohort) {
     max-width: none;
 }
 
@@ -923,4 +923,58 @@ h1 {
 
 .ng-results [class^='icon-'] {
     display: none;
+}
+
+/* batch e coorte */
+.ng-h2 {
+    font-size: 16px;
+}
+
+.ng-progress {
+    width: 100%;
+    height: 8px;
+    margin: 8px 0 4px;
+    accent-color: rgb(var(--v-theme-primary));
+}
+
+.ng-failed {
+    margin: 4px 0 12px;
+    padding-left: 18px;
+    overflow-wrap: anywhere;
+}
+
+.ng-narrow input {
+    width: 120px;
+}
+
+.ng-range {
+    display: flex;
+    gap: 4px;
+    border: 0;
+    font-size: 12px;
+}
+
+.ng-range input {
+    width: 90px;
+}
+
+.ng-saved {
+    padding: 0;
+    list-style: none;
+}
+
+.ng-cohort td,
+.ng-cohort th {
+    white-space: nowrap;
+}
+
+.ng-select,
+.ng-filters .ng-field {
+    max-width: 100%;
+}
+
+.ng-select select,
+.ng-filters select {
+    min-width: 0;
+    max-width: 100%;
 }

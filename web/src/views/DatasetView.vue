@@ -1,7 +1,7 @@
 <script setup>
 import { mdiEarth, mdiLockOutline } from '@mdi/js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { ACTIVE_STATUSES } from '../../../bids_hive/girder_bids_hive/web_client/views/status.js';
 
@@ -10,6 +10,7 @@ import {
 } from '../api/datasets.js';
 import { errorText } from '../api/errors.js';
 import AccessDialog from '../components/AccessDialog.vue';
+import BatchList from '../components/BatchList.vue';
 import CiteMenu from '../components/CiteMenu.vue';
 import DatasetInfo from '../components/DatasetInfo.vue';
 import DownloadMenu from '../components/DownloadMenu.vue';
@@ -34,7 +35,10 @@ const matrixError = ref('');
 const upload = ref(null);
 const derivatives = ref(null);
 const derivativesError = ref('');
-const tab = ref('sessions');
+const router = useRouter();
+const tab = ref(route.query.batch ? 'batches' : 'sessions');
+// dopo il lancio il batch nell'URL: la scheda Batches lo segue, l'esito del lancio resta nella scheda Sessions
+const launched = (batch) => router.replace({ query: { ...route.query, batch } });
 const source = ref(null); // il dataset grezzo di un derivato in <raw>/derivatives/
 
 const description = computed(() => index.value?.description ?? {});
@@ -202,8 +206,10 @@ onMounted(load);
         <v-tabs v-model="tab" density="compact" color="primary" class="mb-3">
             <v-tab value="sessions">Sessions</v-tab>
             <v-tab value="about">About this dataset</v-tab>
+            <v-tab value="batches">Batches</v-tab>
         </v-tabs>
         <DatasetInfo v-if="tab === 'about'" v-model:index="index" v-model:validation="validation" :folder="folder" />
+        <BatchList v-if="tab === 'batches'" :root-id="folder._id" />
         <!-- v-show: tornando qui filtri e selezione della tabella restano -->
         <div v-show="tab === 'sessions'">
         <template v-if="matrixError">
@@ -219,7 +225,7 @@ onMounted(load);
                     and {{ matrix.mixedSubjects.length - 5 }} more subjects</template>.
                 Move it into a session folder.
             </v-alert>
-            <UnitMatrix :matrix="matrix" @changed="poll.run" />
+            <UnitMatrix :matrix="matrix" @changed="poll.run" @launched="launched" />
         </template>
         </div>
         </template>

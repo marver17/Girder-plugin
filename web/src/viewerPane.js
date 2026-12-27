@@ -20,6 +20,7 @@ import {
     surfacePlan, surfacesOfBase,
 } from '../../nifti_viewer/girder_nifti_viewer/web_client/utils/surfaces.js';
 import { sampleValues, summary, windowOf } from './histogram.js';
+import { annotLayer, isAnnot, mapLayer, readAnnot, readCurv } from './surfaceOverlay.js';
 import { is3dOnly, surfaceColor } from './surfaces.js';
 import { ZOOM_RANGE, dragZoom, wheelAction } from './viewer.js';
 
@@ -35,6 +36,9 @@ export function createPane() {
         surfaces: [],
         surfacesChosen: false,
         surfaceErrors: new Map(),
+        overlays: [], // overlay per vertice trovati (annot, thickness, curv)
+        overlay: null, // quello scelto: {name, colormap, min, max}
+        overlayData: new Map(), // id dell'item -> promessa del file letto
         slot: {}, // {name, sub, ses} di un pannello svuotato da P/N
         missing: [], // strati chiesti che la sessione a video non ha
         mm: null,
@@ -308,6 +312,9 @@ export function setSurfaces(pane, found, listed, onChange) {
     pane.onSurfaces = onChange;
     pane.surfacesChosen = !!listed;
     pane.surfaceErrors = new Map();
+    pane.overlays = [];
+    pane.overlay = null;
+    pane.overlayData = new Map();
     pane.surfaces = found.map((s) => ({
         ...s, visible: !!listed?.includes(s.id), color: surfaceColor(s.name), opacity: 1,
         mesh: null, baseId: null, loading: false,
@@ -328,7 +335,10 @@ export function applySurfaces(pane) {
         }
         const plan = surfacePlan(s, own.has(s.id), base.id);
         if (plan.load) loadSurface(pane, s, base, own.has(s.id));
-        if (s.mesh) s.mesh.visible = plan.visible;
+        if (s.mesh) {
+            s.mesh.visible = plan.visible;
+            if (plan.visible) paint(pane, s);
+        }
     }
     const world = !baseAligned(pane) && pane.surfaces.some((s) => s.visible);
     if (world !== pane.nv.opts.isSliceMM) pane.nv.setSliceMM(world);
@@ -339,7 +349,7 @@ export function applySurfaces(pane) {
 export function styleSurface(pane, s) {
     if (s.mesh) {
         s.mesh.opacity = s.opacity;
-        s.mesh.rgba255 = new Uint8Array([...s.color, 255]);
+        s.mesh.rgba255 = meshColor(s);
         s.mesh.updateMesh(pane.nv.gl);
         pane.nv.drawScene();
     }
@@ -368,7 +378,7 @@ async function loadSurface(pane, s, base, own) {
         removeMesh(pane, s);
         pane.nv.addMesh(mesh);
         pane.nv.setMeshThicknessOn2D(0.5); // fetta di 0,5 mm attorno al piano
-        Object.assign(s, { mesh, baseId: base.id });
+        Object.assign(s, { mesh, baseId: base.id, painted: '' });
         pane.surfaceErrors.delete(s.id);
     } catch (e) {
         if (!pane.dead) {
@@ -379,6 +389,59 @@ async function loadSurface(pane, s, base, own) {
         s.loading = false;
     }
     if (!pane.dead) applySurfaces(pane);
+}
+
+// con un overlay il fondo e' grigio neutro, come freeview: il colore della superficie si confonderebbe
+const meshColor = (s) => new Uint8Array([...(s.mesh?.layers?.length ? [150, 150, 150] : s.color), 255]);
+
+function overlayData(pane, o, vertices) {
+    if (!pane.overlayData.has(o.id)) {
+        const read = surfaceFile(o.id, o.file).then(async (file) => {
+            if (!file) throw new Error('no file in the item');
+            assertSurfaceSize(file.size);
+            const bytes = await loadSurfaceBytes(file);
+            return isAnnot(o.file) ? readAnnot(bytes, vertices) : readCurv(bytes, vertices);
+        });
+        pane.overlayData.set(o.id, read);
+        read.catch(() => pane.overlayData.delete(o.id));
+    }
+    return pane.overlayData.get(o.id);
+}
+
+/** Mette (o toglie) sulla superficie l'overlay scelto, quello della sua ricostruzione e del suo emisfero. */
+async function paint(pane, s) {
+    const choice = pane.overlay;
+    const o = choice && pane.overlays.find((x) => x.name === choice.name && x.path === s.path
+        && x.hemi === s.name.slice(0, 2));
+    const key = o ? `${o.id} ${choice.colormap} ${choice.min} ${choice.max}` : '';
+    const { mesh } = s;
+    if ((s.painted || '') === key) return;
+    s.painted = key;
+    try {
+        const data = o && await overlayData(pane, o, mesh.pts.length / 3);
+        // intanto la scelta puo' essere cambiata, o la superficie ricaricata
+        if (pane.dead || s.mesh !== mesh || s.painted !== key) return;
+        mesh.layers = o ? [isAnnot(o.file) ? annotLayer(data) : mapLayer(data, choice)] : [];
+        mesh.rgba255 = meshColor(s);
+        mesh.updateMesh(pane.nv.gl);
+        pane.nv.drawScene();
+    } catch (e) {
+        if (pane.dead || s.mesh !== mesh || s.painted !== key) return;
+        // via l'overlay di prima: resterebbe a video sotto il nome di quello nuovo
+        mesh.layers = [];
+        mesh.rgba255 = meshColor(s);
+        mesh.updateMesh(pane.nv.gl);
+        pane.nv.drawScene();
+        pane.surfaceErrors.set(s.id, `Could not show ${o.file} (${e.responseJSON?.message || e.message || 'request failed'}).`);
+        pane.onSurfaces?.(pane);
+    }
+}
+
+/** Overlay scelto per tutte le superfici del pannello (null = nessuno). */
+export function setOverlay(pane, choice) {
+    pane.overlay = choice;
+    pane.surfaceErrors.clear();
+    applySurfaces(pane);
 }
 
 /** Perche' le superfici si vedono cosi' (o no): le stesse note del viewer di oggi. */
@@ -394,6 +457,8 @@ export function surfaceNotes(pane) {
         notes.unshift('Oblique base: slices are drawn in scanner space while surfaces are shown.');
     }
     if (on.some((s) => is3dOnly(s.name))) notes.push('Inflated surfaces are drawn in the 3D view only.');
+    if (pane.overlay && !on.length) notes.push('Turn on a surface to see the overlay.');
+    if (pane.overlay && on.length) notes.push('With an overlay, outlines on the slices take its colors.');
     return notes;
 }
 

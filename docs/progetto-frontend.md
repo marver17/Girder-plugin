@@ -319,6 +319,11 @@ Stato al 2026-12-27: tappe 1, 2 e 3a scritte in `web/`, provate solo con il Gird
 ricercatore, revisione, guida e prova sul server vero). Le parti rimaste fuori sono in
 `docs/frontend-da-portare.md`.
 
+Tappa 4 (batch e coorte, 2026-12-27) scritta in `web/`, provata solo con il Girder finto. Scelte: niente dialogo a due
+passi, le sessioni si scelgono nella tabella del dataset (filtri, Shift, "Select all filtered") e il pannello di lancio
+chiede solo pipeline e parametri; i batch stanno nella scheda "Batches" del dataset e sotto la coorte; il batch seguito
+sta nell'URL (`?batch=`) invece che in `localStorage`, e l'elenco viene dal server. Nessuna route nuova.
+
 ## 7. Vue o React
 
 **Vue.** Porta prima a un'app completa: Vuetify ha tabelle, moduli e dialoghi già pronti, e l'eventuale libreria di
@@ -837,7 +842,17 @@ moduli puri `viewer.js`, `histogram.js`, `labelList.js`, `bidsName.js`, `surface
   di 360 px ridimensionabile (larghezza ricordata), sezioni Layers, Surfaces, Window and level, Labels; superfici per
   coppia lh/rh con il preset "Show white + pial"; contrasto iniziale 2–98% per tutte le immagini non a etichette
   (la brainmask in sovrapposizione tiene la sua soglia).
-- **Rimandato**: overlay sulle superfici (`aparc.annot`, `thickness`, `curv`).
+- **Overlay sulle superfici** (`src/surfaceOverlay.js`): una scelta sola nel pannello Surfaces, per tutte le superfici
+  del pannello, con il file della stessa ricostruzione ed emisfero (`label/?h.*.annot` con i colori della LUT del file,
+  `surf/?h.thickness` e `?h.curv` con colormap, Min e Max). Si controllano formato e numero di vertici. Con un overlay
+  il fondo è grigio e i contorni sulle fette prendono i suoi colori. La scelta non sta nel link.
+- **Pagina dell'item** (`#/item/:id`): file e download, "Open in viewer", nome BIDS, header NIfTI e sidecar (stessi campi
+  della scheda di sessione), link a cartella, dataset e sessione. Ci si arriva dai nomi dei file.
+- **Voce "Viewer"** nel menu: senza immagini, "Choose an image…" sfoglia collezioni e cartelle
+  (`components/ItemPicker.vue`, lo stesso di "Choose label table…").
+- **Rassegna** (`#/nifti/review?set=&case=`): stesso viewer con il pannello `components/ReviewPanel.vue` sulle route
+  `bids_hive/qc` e la logica di `utils/review.js`; tasti 1/2/3, spazio, Z, F, Ctrl+Invio come oggi. Niente altre
+  immagini, soggetti, LUT, drag and drop né scrittura dell'URL. Manca l'elenco degli insiemi ("Visual QC").
 
 | Passo | Contenuto | Stato |
 |---|---|---|
@@ -845,7 +860,8 @@ moduli puri `viewer.js`, `histogram.js`, `labelList.js`, `bidsName.js`, `surface
 | 2 | Etichette (legenda), istogramma e W/L, zoom, "Go to", scelta di un'immagine della sessione | fatto |
 | 3 | Superfici FreeSurfer con colore e opacità; inflated solo in 3D | fatto |
 | 4 | 1-4 pannelli con cursore e zoom collegabili, P/N fra sessioni e soggetti | fatto |
-| 5 | Scelta di una LUT da un item, contatore delle fette, preset FreeSurfer da menu, voce "Viewer" nel menu, metadati, pagina dell'item, rassegna QC (`utils/review.js`), tempi su GPU vera | da fare |
+| 5 | LUT da un item, voce "Viewer" nel menu, pagina dell'item con metadati, overlay sulle superfici, rassegna QC | fatto (Girder finto) |
+| 6 | Contatore delle fette, tempi su GPU vera, "Parse NIfTI" sulla pagina dell'item, apertura diretta dalla matrice | da fare |
 
 **Limiti noti**: colori e opacità delle superfici non stanno nel link; lh e rh inflated si sovrappongono in 3D;
 `MAX_LAYERS` resta 8 per pannello.

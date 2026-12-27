@@ -18,7 +18,7 @@ import {
     MAX_LEGEND_LABELS, labelCentroidVoxel, legendEntries, legendFileName, nearestLabelVoxel, parseLut,
 } from '../../../nifti_viewer/girder_nifti_viewer/web_client/utils/labels.js';
 import {
-    COLORMAPS, MAX_LAYERS, bidsEntities, boundingBox, boxesOverlap, freesurferPreset, layerViewState, moveLayer,
+    COLORMAPS, MAX_LAYERS, VOLUME_RE, bidsEntities, boundingBox, boxesOverlap, freesurferPreset, layerViewState, moveLayer,
     parseTriple, relPath, remapLayers, sharedSpace, shortcutKey, skippedNotice, surfacesForUrl, switchLayers,
     voxelToMm,
 } from '../../../nifti_viewer/girder_nifti_viewer/web_client/utils/layers.js';
@@ -31,6 +31,8 @@ import {
 } from '../../../nifti_viewer/girder_nifti_viewer/web_client/utils/panels.js';
 import { cursorText, freesurferTable, labelInfo } from '../../../nifti_viewer/girder_nifti_viewer/web_client/utils/render.js';
 import { restRequest } from '../api/rest.js';
+import ItemPicker from '../components/ItemPicker.vue';
+import ReviewPanel from '../components/ReviewPanel.vue';
 import ViewerHistogram from '../components/ViewerHistogram.vue';
 import ViewerLabels from '../components/ViewerLabels.vue';
 import ViewerOpenDialog from '../components/ViewerOpenDialog.vue';
@@ -42,8 +44,9 @@ import { allSubjects, linkFor, loadError, readLink } from '../viewer.js';
 import { TEXT } from '../viewerText.js';
 import {
     applyPane, applySurfaces, attachPane, baseOf, clearSurfaces, createPane, destroyPane, identity, insertLayers, refreshPane,
-    removeLayer, setSurfaces, statsOf, styleSurface, surfaceNotes,
+    removeLayer, setOverlay, setSurfaces, statsOf, styleSurface, surfaceNotes,
 } from '../viewerPane.js';
+import { COLORMAP_STOPS, MAP_DEFAULTS, findOverlays, isAnnot } from '../surfaceOverlay.js';
 
 const VIEWS = TEXT.views;
 const PANEL_KEY = 'ng.viewer.panel';
@@ -53,6 +56,10 @@ const AXIAL_NOTICE = 'Showing the axial plane with 3 or more views open: choose 
 
 const route = useRoute();
 const router = useRouter();
+// la vista si ricrea a ogni percorso: confronto e rassegna non si mescolano
+const review = route.path === '/nifti/review';
+const reviewKey = ref(0); // cambia a ogni caso: il pannello esiti si ricrea
+const reviewReady = ref(false);
 
 // i pannelli non sono reattivi: dopo ogni modifica `bump` ricalcola l'istantanea `ui`
 const panes = shallowRef([]);
@@ -408,6 +415,28 @@ function insert(pane, entries) {
 
 const getJson = (url, data) => restRequest({ url, data, error: null });
 
+// --- tabella delle label da un item ---
+
+const imagePicker = ref(null);
+const lutPicker = ref(null);
+let lutTarget = null;
+const openImageFromGirder = (id) => router.push(`/nifti/compare?items=${id}`);
+function chooseLut(layer) {
+    lutTarget = { pane: active(), layer };
+    lutPicker.value.open(layer.context.chain);
+}
+async function lutPicked(id) {
+    const { pane, layer } = lutTarget;
+    if (pane.dead || !pane.layers.includes(layer)) return;
+    const before = { table: layer.table, lutName: layer.lutName, lutItemId: layer.lutItemId };
+    Object.assign(layer, { lutItemId: id, lutName: '', lutError: '' });
+    await loadLut(pane, layer);
+    // LUT non leggibile: resta quella di prima, e il link non la nomina
+    if (!layer.lutName) Object.assign(layer, before);
+    syncUrl();
+    bump();
+}
+
 /** Volumi e superfici della sessione della base. */
 async function findSession(pane) {
     let dataset;
@@ -426,6 +455,12 @@ async function findSession(pane) {
         syncUrl();
     });
     updateSubject();
+    bump();
+    if (!surfaces.length) return;
+    // stesso soggetto e sessione delle superfici: stanno nella stessa ricostruzione
+    const overlays = await findOverlays(surfaces, getJson).catch(() => []);
+    if (pane.dead || pane.dataset !== dataset) return;
+    pane.overlays = overlays;
     bump();
 }
 
@@ -446,6 +481,72 @@ function destroyAll() {
     for (const key of Object.keys(readouts)) delete readouts[key];
     cancelAnimationFrame(linkFrame);
     linkFrame = 0;
+}
+
+// --- rassegna QC ---
+
+/** Un pannello vuoto per il caso: le immagini le chiede il pannello esiti con `showCase`. Niente URL ne' sessione. */
+async function loadCase() {
+    const job = ++generation;
+    clearTimeout(urlTimer);
+    ready = false;
+    reviewReady.value = false;
+    destroyAll();
+    errors.value = [];
+    message.value = '';
+    notice.value = '';
+    const pane = newPane();
+    pane.loading = false;
+    view.value = 3;
+    panes.value = [pane];
+    activeKey.value = pane.key;
+    bump();
+    await nextTick();
+    if (job !== generation || !attach(pane)) return;
+    // trascinare un file sul canvas non deve sostituire l'immagine del caso
+    pane.nv.opts.dragAndDropEnabled = false;
+    layout();
+    reviewKey.value++;
+    reviewReady.value = true;
+}
+
+/** Strati del caso, dal basso in alto: la base entra per prima, senza di lei nessun overlay. */
+async function showCase(layers, revision) {
+    const job = generation;
+    const pane = panes.value[0];
+    pane.loading = true;
+    bump();
+    const errorsById = new Map();
+    const loaded = await Promise.all(layers.map((l) => loadLayer(l.itemId, revision).catch((e) => {
+        errorsById.set(l.itemId, loadError(e));
+        return null;
+    })));
+    if (job !== generation) return { loadedIds: new Set(), errors: errorsById };
+    const entry = (i) => [loaded[i], {
+        ...(typeof layers[i].contour === 'boolean' && { outline: layers[i].contour }),
+        ...(Number.isFinite(layers[i].opacity) && { opacity: layers[i].opacity }),
+    }];
+    if (loaded[0] && insert(pane, [entry(0)]) === 1) {
+        insert(pane, loaded.map((_, i) => i).slice(1).filter((i) => loaded[i]).map(entry));
+    }
+    pane.loading = false;
+    bump();
+    return { loadedIds: new Set(pane.layers.map((l) => l.id)), errors: errorsById };
+}
+
+/** F: spegne tutto tranne la base, e al secondo tasto rimette com'era. */
+function flicker(off) {
+    const pane = panes.value[0];
+    for (const layer of pane.layers.slice(1)) {
+        if (off) {
+            layer.flickerSaved = layer.visible;
+            layer.visible = false;
+        } else {
+            layer.visible = layer.flickerSaved ?? true;
+        }
+    }
+    applyPane(pane);
+    bump();
 }
 
 /** Costruisce i pannelli da un link. */
@@ -594,6 +695,7 @@ function setActive(pane) {
 }
 
 async function openImage() {
+    if (review) return;
     const target = active();
     const source = target?.layers.length ? target : filled()[0];
     if (!source || ui.value.loading) return;
@@ -760,6 +862,22 @@ function setSurface(surfaces, key, value) {
         bump();
     }
 }
+const overlayNames = computed(() => [...new Set((ui.value.pane?.overlays ?? []).map((o) => o.name))]);
+const overlayChoice = computed(() => {
+    rev.value; // eslint-disable-line no-unused-expressions
+    const choice = ui.value.pane?.overlay;
+    return choice && { ...choice, gradient: COLORMAP_STOPS[choice.colormap]?.join(', ') };
+});
+function chooseOverlay(name) {
+    setOverlay(active(), name ? { name, ...(!isAnnot(name) && MAP_DEFAULTS[name]) } : null);
+    bump();
+}
+function styleOverlay(key, value) {
+    if (value === '' || Number.isNaN(value)) return;
+    setOverlay(active(), { ...active().overlay, [key]: value });
+    bump();
+}
+
 /** Il preset di "Show": solo white e pial. */
 function showCortex() {
     const cortex = (s) => /\.(white|pial)$/.test(s.name);
@@ -858,6 +976,10 @@ function shortcut(event) {
 }
 
 watch(() => route.fullPath, (path) => {
+    if (review) {
+        if (route.path === '/nifti/review') loadCase();
+        return;
+    }
     if (route.path !== '/nifti/compare' || path === written) return;
     written = path;
     load(route.query);
@@ -866,7 +988,8 @@ watch(() => route.fullPath, (path) => {
 onMounted(() => {
     document.addEventListener('keydown', shortcut, true);
     written = route.fullPath;
-    load(route.query);
+    if (review) loadCase();
+    else load(route.query);
 });
 
 onBeforeUnmount(() => {
@@ -882,10 +1005,10 @@ onBeforeUnmount(() => {
         <header class="ng-v-head">
             <button v-if="ui.panes.length" type="button" class="ng-icon" :aria-label="TEXT.back" :title="TEXT.back"
                     @click="router.back()"><v-icon :icon="mdiArrowLeft" size="20" /></button>
-            <h1>{{ TEXT.title }}</h1>
+            <h1>{{ review ? 'Image review' : TEXT.title }}</h1>
             <ViewerSubjects v-if="subject" :key="subject.dataset.root._id" :root="subject.dataset.root"
                             :current="subject" :select="switchTo" />
-            <v-btn v-if="ui.panes.length" class="ng-v-open" size="small" variant="outlined"
+            <v-btn v-if="ui.panes.length && !review" class="ng-v-open" size="small" variant="outlined"
                    :prepend-icon="mdiFolderImage" :disabled="ui.loading" :title="`${TEXT.openImage} (O)`"
                    @click="openImage">{{ TEXT.openImage }}</v-btn>
         </header>
@@ -893,8 +1016,11 @@ onBeforeUnmount(() => {
         <section v-if="!ui.panes.length" class="ng-v-empty">
             <v-icon :icon="mdiCubeOutline" size="40" />
             <h2>No image open</h2>
-            <p>Pick a session and choose “Open in viewer” on one of its images.</p>
-            <v-btn color="primary" to="/datasets">Go to datasets</v-btn>
+            <p>Pick a session and choose “Open in viewer” on one of its images, or choose a file here.</p>
+            <p>
+                <v-btn color="primary" class="mr-2" @click="imagePicker.open()">{{ TEXT.chooseImage }}</v-btn>
+                <v-btn variant="outlined" to="/datasets">Go to datasets</v-btn>
+            </p>
         </section>
 
         <template v-else>
@@ -983,7 +1109,10 @@ onBeforeUnmount(() => {
                      :aria-valuemax="SIDE.max" @pointerdown="dragSide" @keydown="keySide" />
 
                 <aside v-show="panelOpen" class="ng-v-panel" :aria-label="TEXT.sidebar">
-                    <p v-if="ui.disclaimer" class="ng-v-msg ng-v-warn">{{ TEXT.disclaimer }}</p>
+                    <p v-if="ui.disclaimer || review" class="ng-v-msg ng-v-warn">{{ TEXT.disclaimer }}</p>
+                    <ReviewPanel v-if="review && reviewReady" :key="reviewKey" :set-id="String(route.query.set ?? '')"
+                                 :case-id="String(route.query.case ?? '')" :show="showCase" :flicker="flicker"
+                                 @reload="loadCase" />
                     <details open>
                     <summary><h2>{{ TEXT.layers }}</h2></summary>
                     <ul class="ng-layers">
@@ -992,7 +1121,7 @@ onBeforeUnmount(() => {
                                 <label class="ng-id" :title="`${l.path}/${l.name}`">
                                     <input type="checkbox" :checked="l.visible"
                                            @change="set(l, 'visible', $event.target.checked)"> {{ titleOf(l) }}</label>
-                                <span v-if="ui.layers.length > 1" class="ng-layer-tools">
+                                <span v-if="ui.layers.length > 1 && !review" class="ng-layer-tools">
                                     <button type="button" class="ng-icon" aria-label="Move up" :disabled="i === 0"
                                             @click="move(l, 1)"><v-icon :icon="mdiArrowUp" size="16" /></button>
                                     <button type="button" class="ng-icon" aria-label="Move down (bottom is the base)"
@@ -1024,6 +1153,8 @@ onBeforeUnmount(() => {
                                             : 'Labels have no names' }}</p>
                                 <p v-if="l.lutNote" class="ng-secondary">{{ l.lutNote }}</p>
                                 <p v-if="l.lutError" role="alert">{{ l.lutError }}</p>
+                                <button v-if="!review" type="button" class="ng-chip" @click="chooseLut(l)">
+                                    {{ TEXT.chooseLut }}</button>
                             </template>
                             <label v-if="l.volume.nFrame4D > 1" class="ng-row">
                                 Volume {{ l.frame + 1 }} of {{ l.volume.nFrame4D }}
@@ -1040,6 +1171,30 @@ onBeforeUnmount(() => {
                             <button type="button" class="ng-chip" @click="setSurface(ui.surfaces, 'visible', false)">
                                 {{ TEXT.hideAll }}</button>
                         </p>
+                        <div v-if="overlayNames.length" class="ng-overlay">
+                            <label class="ng-row ng-wide">{{ TEXT.overlay }}
+                                <select :value="overlayChoice?.name ?? ''" @change="chooseOverlay($event.target.value)">
+                                    <option value="">{{ TEXT.noOverlay }}</option>
+                                    <option v-for="n in overlayNames" :key="n" :value="n">{{ n }}</option>
+                                </select></label>
+                            <template v-if="overlayChoice?.colormap">
+                                <label class="ng-row">{{ TEXT.colormap }}
+                                    <select :value="overlayChoice.colormap"
+                                            @change="styleOverlay('colormap', $event.target.value)">
+                                        <option v-for="(_, c) in COLORMAP_STOPS" :key="c" :value="c">{{ c }}</option>
+                                    </select></label>
+                                <span class="ng-overlay-range">
+                                    <label>Min <input type="number" step="0.1" :value="overlayChoice.min"
+                                                      @change="styleOverlay('min', $event.target.valueAsNumber)"></label>
+                                    <span class="ng-overlay-bar" aria-hidden="true"
+                                          :style="{ background: `linear-gradient(to right, ${overlayChoice.gradient})` }" />
+                                    <label>Max <input type="number" step="0.1" :value="overlayChoice.max"
+                                                      @change="styleOverlay('max', $event.target.valueAsNumber)"></label>
+                                </span>
+                                <p v-if="overlayChoice.colormap !== 'blue-red'" class="ng-secondary">
+                                    Values below Min are not colored.</p>
+                            </template>
+                        </div>
                         <component :is="section.key === 'other' ? 'details' : 'div'"
                                    v-for="section in surfaceSections(ui.surfaces)" :key="section.key">
                             <summary v-if="section.key === 'other'">{{ TEXT.otherSurfaces }}</summary>
@@ -1103,6 +1258,10 @@ onBeforeUnmount(() => {
             </div>
         </template>
         <ViewerOpenDialog ref="openDialog" @pick="picked" />
+        <ItemPicker ref="imagePicker" :title="TEXT.chooseImage" :accept="VOLUME_RE" @pick="openImageFromGirder"
+                    hint="Open a collection and pick a NIfTI (.nii, .nii.gz) or FreeSurfer (.mgz) item." />
+        <ItemPicker ref="lutPicker" title="Choose a label table" :accept="/\.(tsv|txt|ctbl|label|lut)$/i"
+                    hint="Pick a dseg.tsv, an ITK-SNAP label file or a FreeSurferColorLUT.txt." @pick="lutPicked" />
     </div>
 </template>
 

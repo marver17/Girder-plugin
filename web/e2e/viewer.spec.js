@@ -83,6 +83,28 @@ const MRI = folder('mri', RECON);
 for (const name of ['rawavg.mgz', 'T1.mgz']) item(name, MRI, nifti(brain));
 const A = T1['sub-01 ses-1'];
 
+// overlay per vertice delle superfici sintetiche (6 vertici) e una LUT scelta a mano
+const ints = (...values) => {
+    const b = Buffer.alloc(4 * values.length);
+    values.forEach((v, i) => b.writeInt32BE(v, 4 * i));
+    return b;
+};
+const curv = (values) => {
+    const b = Buffer.alloc(15 + 4 * values.length);
+    b.fill(0xff, 0, 3);
+    b.writeInt32BE(values.length, 3);
+    b.writeInt32BE(1, 11);
+    values.forEach((v, i) => b.writeFloatBE(v, 15 + 4 * i));
+    return b;
+};
+const parcel = (i, name, rgb) => [ints(i, name.length + 1), Buffer.from(`${name}\0`), ints(...rgb, 0)];
+const annot = Buffer.concat([ints(6), ...[0, 1, 2, 3, 4, 5].map((v) => ints(v, 60 + (20 << 8) + (220 << 16))),
+    ints(1, -2, 1, 0, 1), ...parcel(0, 'precentral', [60, 20, 220])]);
+item('lh.thickness', SURF, curv([0, 1, 2, 3, 4, 5]));
+item('lh.aparc.annot', folder('label', RECON), annot);
+item('custom_lut.tsv', folder('ses-1', folder('sub-01', folder('luts', DERIVATIVES))),
+    Buffer.from('index\tname\n17\tMy region\n'));
+
 function serve(girder) {
     const query = (request) => new URL(request.url()).searchParams;
     Object.assign(girder.routes, {
@@ -438,3 +460,163 @@ test('the sidebar is resizable and keeps its width', async ({ page }) => {
     expect(await width()).toBe(wide);
     await noScroll(page);
 });
+
+test('surface overlays: annot and thickness of the same reconstruction, with range', async ({ page }) => {
+    await page.setViewportSize(SIZES.desktop);
+    await page.goto(`#/nifti/compare?items=${A}&view=4`);
+    const panel = page.getByRole('complementary', { name: 'Sidebar' });
+    await panel.getByRole('checkbox', { name: 'lh.pial' }).check();
+    const overlay = panel.getByLabel('Overlay');
+    await expect(overlay.locator('option')).toHaveText(['None (surface color)', 'aparc.annot', 'thickness']);
+    const shot = () => page.locator('canvas').screenshot();
+    await page.waitForTimeout(500);
+    const plain = await shot();
+    await overlay.selectOption('aparc.annot');
+    await expect.poll(async () => (await shot()).equals(plain)).toBe(false);
+    const annotated = await shot();
+    await overlay.selectOption('thickness');
+    await expect(panel.getByRole('spinbutton', { name: 'Min' }).first()).toHaveValue('1');
+    await expect.poll(async () => (await shot()).equals(annotated)).toBe(false);
+    await panel.getByRole('spinbutton', { name: 'Max' }).first().fill('5');
+    await panel.getByRole('spinbutton', { name: 'Max' }).first().press('Tab');
+    await expect(panel.getByText('Could not show')).toHaveCount(0);
+    await page.screenshot({ path: `${DIR}/s3-overlay.png` });
+});
+
+test('surface overlay with another vertex count is refused', async ({ page, girder }) => {
+    const bad = [...items.values()].find((i) => i.doc.name === 'lh.thickness').doc._id;
+    girder.routes[`file/f${bad}/download`] = () => ({ contentType: 'application/octet-stream', body: curv([1, 2]) });
+    await page.goto(`#/nifti/compare?items=${A}`);
+    const panel = page.getByRole('complementary', { name: 'Sidebar' });
+    await panel.getByRole('checkbox', { name: 'lh.pial' }).check();
+    await panel.getByLabel('Overlay').selectOption('thickness');
+    await expect(panel.getByText('Could not show lh.thickness (vertex count differs from the surface).')).toBeVisible();
+});
+
+test('Viewer menu: pick an image from Girder, then a label table for its segmentation', async ({ page, girder }) => {
+    girder.routes.collection = [{ _id: COLLECTION, name: 'Synthetic study' }];
+    await page.goto('#/datasets');
+    await page.getByRole('link', { name: 'Viewer' }).click();
+    await page.getByRole('button', { name: 'Choose an image…' }).click();
+    const picker = page.getByRole('dialog', { name: 'Choose an image…' });
+    for (const name of ['Synthetic study', 'Synthetic BIDS', 'derivatives', 'synthseg', 'sub-01', 'ses-1']) {
+        await picker.getByRole('button', { name, exact: true }).click();
+    }
+    await picker.getByRole('button', { name: 'sub-01_ses-1_aseg.nii.gz' }).click();
+    await expect(page).toHaveURL(new RegExp(`items=${SEG}`));
+    await expect(readouts(page)).toContainText('aseg.nii.gz');
+    const panel = page.getByRole('complementary', { name: 'Sidebar' });
+    await panel.getByRole('button', { name: 'Choose label table…' }).click();
+    const lut = page.getByRole('dialog', { name: 'Choose a label table' });
+    // parte dalla cartella dell'immagine
+    for (const name of ['derivatives', 'luts', 'sub-01', 'ses-1']) {
+        await lut.getByRole('button', { name, exact: true }).click();
+    }
+    await lut.getByRole('button', { name: 'custom_lut.tsv' }).click();
+    await expect(panel.getByText('Labels from custom LUT file')).toBeVisible();
+    await expect(readouts(page)).toContainText('17 My region');
+    const chosen = [...items.values()].find((i) => i.doc.name === 'custom_lut.tsv').doc._id;
+    await expect(page).toHaveURL(new RegExp(chosen));
+});
+
+test('item page: BIDS name, header, allowed sidecar fields only, links', async ({ page, girder }) => {
+    const json = 'e'.repeat(24);
+    const sidecar = { EchoTime: 0.003, InstitutionName: 'Nowhere hospital' };
+    const doc = items.get(A).doc;
+    girder.routes.item = () => ({ json: [doc,
+        { _id: json, name: doc.name.replace('.nii.gz', '.json'), folderId: doc.folderId }] });
+    girder.routes[`item/${json}/files`] = [{ _id: 'j1', name: 'sub-01_ses-1_T1w.json', size: 80 }];
+    girder.routes['file/j1/download'] = sidecar;
+    girder.routes[`item/${A}`] = { ...doc, size: 1000, nifti: { meta: { dimensions: [N, N, N] } } };
+    await page.goto(`#/item/${A}`);
+    await expect(page.getByRole('heading', { name: doc.name })).toBeVisible();
+    const meta = page.getByRole('region', { name: 'Image metadata' });
+    await expect(meta).toContainText('32 × 32 × 32');
+    await expect(meta).toContainText('EchoTime');
+    await expect(meta).not.toContainText('Nowhere');
+    await expect(page.getByRole('link', { name: 'Session sub-01 ses-1' })).toHaveAttribute('href', /\?unit=/);
+    await expect(page.getByRole('link', { name: 'Dataset Synthetic BIDS' })).toHaveAttribute('href', `#/folder/${DS}`);
+    await page.screenshot({ path: `${DIR}/s3-item.png` });
+    await page.getByRole('link', { name: 'Open in viewer' }).click();
+    await expect(readouts(page)).toContainText('T1w.nii.gz');
+});
+
+test('image review: layers of the case, outcomes, reasons, flicker and next case', async ({ page, girder }) => {
+    const saved = [];
+    const layers = [{ itemId: SEG, name: 'aseg.nii.gz', role: 'labels' },
+        { itemId: A, name: 'T1w.nii.gz', role: 'base' }];
+    const found = { revision: 'r1', setStatus: 'open', layers, myOutcome: null, sub: 'sub-01', ses: 'ses-1' };
+    girder.routes['bids_hive/qc/s1/cases'] = [{ id: 'c1', order: 1 }, { id: 'c2', order: 2 }];
+    girder.routes['bids_hive/qc/s1/case/c1'] = found;
+    girder.routes['bids_hive/qc/s1/case/c2'] = found;
+    girder.routes['bids_hive/qc/s1/case/c1/outcome'] = (request) => {
+        saved.push(request.postDataJSON());
+        return { json: { ...saved.at(-1), stale: false } };
+    };
+    await page.setViewportSize(SIZES.desktop);
+    await page.goto('#/nifti/review?set=s1');
+    const panel = page.getByRole('region', { name: 'Review' });
+    await expect(panel.getByRole('heading', { name: 'Case 1 of 2' })).toBeVisible();
+    await expect(panel).toContainText('Labels aseg.nii.gz · loaded');
+    await expect(page.getByRole('button', { name: 'Open image…' })).toHaveCount(0);
+    await page.keyboard.press('2');
+    await expect(panel.getByRole('alert')).toContainText('A fail needs at least one reason.');
+    await panel.getByRole('checkbox', { name: 'Motion' }).check();
+    // con una bozza non salvata non si cambia caso
+    await page.locator('canvas').focus();
+    await page.keyboard.press(' ');
+    await expect(panel.getByRole('alert')).toContainText('not saved');
+    await page.locator('canvas').focus();
+    await page.keyboard.press('2');
+    await expect(panel.getByText('Saved: Fail')).toBeVisible();
+    expect(saved[0]).toMatchObject({ outcome: 'fail', revision: 'r1' });
+    await page.keyboard.press('f');
+    await expect(panel.getByRole('button', { name: 'Flicker overlays (F)' })).toHaveAttribute('aria-pressed', 'true');
+    await page.screenshot({ path: `${DIR}/s3-review.png` });
+    await page.keyboard.press(' ');
+    await expect(panel.getByRole('heading', { name: 'Case 2 of 2' })).toBeVisible();
+    await expect(panel.getByText('No outcome yet.')).toBeVisible();
+    await expect(readouts(page)).toContainText('aseg.nii.gz');
+    await page.keyboard.press('z');
+    await expect(panel.getByRole('heading', { name: 'Case 1 of 2' })).toBeVisible();
+});
+
+test('a failed overlay removes the one that was drawn before', async ({ page, girder }) => {
+    await page.setViewportSize(SIZES.desktop);
+    const bad = [...items.values()].find((i) => i.doc.name === 'lh.thickness').doc._id;
+    girder.routes[`file/f${bad}/download`] = () => ({ contentType: 'application/octet-stream', body: curv([1, 2]) });
+    await page.goto(`#/nifti/compare?items=${A}&view=4`);
+    const panel = page.getByRole('complementary', { name: 'Sidebar' });
+    await panel.getByRole('checkbox', { name: 'lh.pial' }).check();
+    const shot = () => page.locator('canvas').screenshot();
+    await page.waitForTimeout(500);
+    const plain = await shot();
+    await panel.getByLabel('Overlay').selectOption('aparc.annot');
+    await expect.poll(async () => (await shot()).equals(plain)).toBe(false);
+    await panel.getByLabel('Overlay').selectOption('thickness');
+    await expect(panel.getByText('Could not show lh.thickness')).toBeVisible();
+    await expect.poll(async () => (await shot()).equals(plain)).toBe(true);
+});
+
+test('image review: a changed case (409) keeps the note, surfaces are announced, a closed set is locked',
+    async ({ page, girder }) => {
+        const layers = [{ itemId: A, name: 'T1w.nii.gz', role: 'base' },
+            { itemId: SURFACES['lh.pial'], name: 'lh.pial', role: 'surface' }];
+        const found = { revision: 'r1', setStatus: 'open', layers, myOutcome: null };
+        girder.routes['bids_hive/qc/s1/cases'] = [{ id: 'c1', order: 1 }];
+        girder.routes['bids_hive/qc/s1/case/c1'] = found;
+        girder.routes['bids_hive/qc/s1/case/c1/outcome'] = () => ({ status: 409,
+            json: { message: 'The files of this case changed.' } });
+        await page.goto('#/nifti/review?set=s1&case=c1');
+        const panel = page.getByRole('region', { name: 'Review' });
+        await expect(panel.getByText('Surfaces are not shown in review yet.')).toBeVisible();
+        await expect(panel.getByRole('button', { name: '1 Pass' })).toBeEnabled();
+        await panel.getByLabel('Note for this case').fill('synthetic note');
+        await panel.getByRole('button', { name: '1 Pass' }).click();
+        await expect(panel.getByRole('alert')).toContainText('The files of this case changed.');
+        found.setStatus = 'closed';
+        await panel.getByRole('button', { name: 'Reload case (keeps your note)' }).click();
+        await expect(panel.getByText('This review set is closed.')).toBeVisible();
+        await expect(panel.getByRole('button', { name: '1 Pass' })).toBeDisabled();
+        await expect(panel.getByLabel('Note for this case')).toHaveValue('synthetic note');
+    });

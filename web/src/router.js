@@ -17,7 +17,10 @@ import PlaceholderView from './views/PlaceholderView.vue';
 const DatasetView = () => import('./views/DatasetView.vue');
 // NiiVue pesa: si scarica solo aprendo il viewer
 const ViewerView = () => import('./views/ViewerView.vue');
-const views = { viewer: ViewerView, datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, collection: CollectionView, jobs: JobsView, job: JobView, customize: CustomizeView,
+const ItemView = () => import('./views/ItemView.vue');
+// pagina a parte: si scarica aprendola
+const CohortView = () => import('./views/CohortView.vue');
+const views = { cohort: CohortView, viewer: ViewerView, review: ViewerView, item: ItemView, datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, collection: CollectionView, jobs: JobsView, job: JobView, customize: CustomizeView,
     register: AccountHelpView, resetPassword: AccountHelpView };
 
 // una funzione, non un modulo gia' pronto: la history legge l'URL, che prima va ripulito dal token

@@ -13,7 +13,7 @@ test('sidebar: admin group, expanded state remembered', async ({ page, girder })
     await signedIn(page);
     await page.goto('');
     const nav = page.getByRole('navigation', { name: 'Sections' });
-    await expect(nav.getByRole('link')).toHaveCount(9);
+    await expect(nav.getByRole('link')).toHaveCount(10);
     await expect(nav.getByText('Admin')).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Datasets' })).toHaveCSS('font-size', '13px');
     await nav.getByRole('button', { name: 'Expand' }).click();
@@ -28,7 +28,7 @@ test('a regular user has no admin group', async ({ page, girder }) => {
     await signedIn(page);
     await page.goto('');
     const nav = page.getByRole('navigation', { name: 'Sections' });
-    await expect(nav.getByRole('link')).toHaveCount(7);
+    await expect(nav.getByRole('link')).toHaveCount(8);
     await expect(nav.getByText('Admin')).toHaveCount(0);
 });
 

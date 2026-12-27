@@ -86,7 +86,7 @@ onMounted(load);
                     </td>
                 </tr>
                 <tr v-for="i in list.items.slice(0, MAX)" :key="i._id">
-                    <td class="ng-id">{{ i.name }}</td>
+                    <td class="ng-id"><router-link :to="`/item/${i._id}`">{{ i.name }}</router-link></td>
                     <td class="text-right text-no-wrap">{{ size(i.size) }}</td>
                     <td class="text-right">
                         <a :href="`${getApiRoot()}/item/${i._id}/download`" download :aria-label="`Download ${i.name}`">

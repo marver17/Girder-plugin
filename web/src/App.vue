@@ -1,7 +1,7 @@
 <script setup>
 import {
     mdiAccountGroupOutline, mdiAccountOutline, mdiCheckDecagramOutline, mdiChevronDoubleLeft, mdiChevronDoubleRight,
-    mdiChevronDown, mdiCogPlayOutline, mdiDatabaseOutline, mdiFolderMultipleOutline, mdiMenu, mdiServerOutline, mdiTableLarge, mdiTuneVariant,
+    mdiChevronDown, mdiCogPlayOutline, mdiDatabaseOutline, mdiEyeOutline, mdiFolderMultipleOutline, mdiMenu, mdiServerOutline, mdiTableLarge, mdiTuneVariant,
 } from '@mdi/js';
 import { inject, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -26,6 +26,7 @@ const groups = () => [
         items: [
             { label: 'Datasets', to: '/datasets', icon: mdiDatabaseOutline },
             { label: 'Collections', to: '/collections', icon: mdiFolderMultipleOutline },
+            { label: 'Viewer', to: '/nifti/compare', icon: mdiEyeOutline },
             { label: 'Cross-dataset table', to: '/bids_hive/cohort', icon: mdiTableLarge },
             { label: 'Visual QC (alpha)', to: '/bids_hive/qc', icon: mdiCheckDecagramOutline },
             { label: 'Jobs', to: `/jobs/user/${session.user._id}`, icon: mdiCogPlayOutline },
@@ -131,9 +132,11 @@ const reload = () => window.location.reload();
                     </v-alert>
                     <v-btn color="primary" @click="reload">Try again</v-btn>
                 </template>
-                <!-- al cambio di utente o di pagina la vista si ricrea: nessun dato passa da uno all'altro -->
+                <!-- al cambio di utente o di pagina la vista si ricrea: nessun dato passa da uno all'altro; la coorte no,
+                     il suo percorso cambia col dataset e ordinamento, colonne e focus devono restare -->
                 <router-view v-else v-slot="{ Component, route }">
-                    <component :is="Component" :key="route.name === 'login' ? 'login' : `${session.user?._id} ${route.path}`" />
+                    <component :is="Component" :key="route.name === 'login' ? 'login'
+                        : `${session.user?._id} ${route.name === 'cohort' ? 'cohort' : route.path}`" />
                 </router-view>
             </div>
         </v-main>

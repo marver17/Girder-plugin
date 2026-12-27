@@ -1,5 +1,5 @@
 /** Lettura di una sessione con le route di Girder: cartelle, item, file, sidecar, derivati e job. */
-import { errorLine, groupFiles, intendedPaths, isImage, kindOf, numbers, DATATYPES } from '../session.js';
+import { errorLine, groupFiles, intendedPaths, isImage, isOwn, kindOf, numbers, DATATYPES } from '../session.js';
 import { pool } from './datasets.js';
 import { restRequest } from './rest.js';
 
@@ -48,6 +48,33 @@ async function exists(rootId, path, listFolders = folders, listItems = items) {
     return (await listItems(id)).some((i) => i.name === name);
 }
 
+/** Lettore dei sidecar di un caricamento: un file si scarica una volta, con un tetto alla dimensione. */
+function reader() {
+    const read = new Map();
+    return (file) => {
+        if (!read.has(file.id)) {
+            read.set(file.id, file.size > MAX_TEXT_BYTES ? Promise.reject(new Error('too large'))
+                : get(`file/${file.id}/download`, undefined, 'text'));
+        }
+        return read.get(file.id);
+    };
+}
+
+/**
+ * Un'immagine con i sidecar suoi ed ereditati, come nella scheda di sessione. `chain`: le cartelle dalla sua alla
+ * radice del dataset compresa. null se l'item non ha un NIfTI.
+ */
+export async function loadImage(item, chain) {
+    // l'item gia' letto, che ha l'header NIfTI, piu' i suoi sidecar
+    const here = [item, ...(await items(item.folderId)).filter((i) => i._id !== item._id && isOwn(i.name, item.name))];
+    const datatype = DATATYPES.includes(chain[0]?.name) ? chain[0].name : 'other';
+    const files = await filesOf(here, datatype);
+    const above = await Promise.all(chain.slice(1).reverse().map((f) => inheritedFiles(f._id).catch(() => [])));
+    const image = groupFiles(files, above.flat()).flatMap((g) => g.images).find((i) => i.file.itemId === item._id);
+    if (image) image.content = await contents(image, reader());
+    return image ?? null;
+}
+
 export async function loadSession(unit, rootId) {
     const [folder, subfolders] = await Promise.all([get(`folder/${unit.id}`), folders(unit.id)]);
     const places = [{ _id: unit.id, datatype: 'other' },
@@ -58,14 +85,7 @@ export async function loadSession(unit, rootId) {
     const above = [rootId, unit.session ? folder.parentId : null].filter(Boolean);
     const inherited = (await Promise.all(above.map((id) => inheritedFiles(id).catch(() => [])))).flat();
     const groups = groupFiles(files, inherited);
-    const read = new Map();
-    const text = (file) => {
-        if (!read.has(file.id)) {
-            read.set(file.id, file.size > MAX_TEXT_BYTES ? Promise.reject(new Error('too large'))
-                : get(`file/${file.id}/download`, undefined, 'text'));
-        }
-        return read.get(file.id);
-    };
+    const text = reader();
     const found = new Map();
     const [listFolders, listItems] = [cached(folders), cached(items)];
     await pool(groups.flatMap((g) => g.images), async (image) => {

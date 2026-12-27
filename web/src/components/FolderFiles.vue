@@ -45,7 +45,7 @@ onMounted(load);
             </details>
         </li>
         <li v-for="i in list.items.slice(0, MAX)" :key="i._id">
-            <span class="ng-id">{{ i.name }}</span>
+            <router-link class="ng-id" :to="`/item/${i._id}`">{{ i.name }}</router-link>
             <span class="ng-secondary">{{ size(i.size) }}</span>
             <a :href="`${getApiRoot()}/item/${i._id}/download`" download :aria-label="`Download ${i.name}`">
                 <v-icon :icon="mdiDownload" size="16" /></a>

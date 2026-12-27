@@ -20,7 +20,7 @@ Source: `hive-worker/hive_worker/manifests/lstai.yaml` (manifest v3 on the devel
 
 **Input files:** `t1w` (`--t1`), `flair` (`--flair`).
 
-**Output:** `derivatives/lstai-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/lstai-<fingerprint>/` without a variant). The result is a lesion mask in FLAIR space and its statistics. See [Variants](../user/variants.md).
+**Output:** `derivatives/lstai-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/lstai/` with default parameters and no variant ([Variants](../user/variants.md))). The result is a lesion mask in FLAIR space and its statistics. See [Variants](../user/variants.md).
 
 !!! warning "To verify"
     No LST-AI job was run for this guide. The manifest v3 is approved on the development stack; check its outputs

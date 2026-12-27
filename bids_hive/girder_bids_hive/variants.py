@@ -1,7 +1,10 @@
 """
 Varianti e provenienza dei derivati (F4 passo 1).
 
-Una variante e' un dataset derivato a se', `derivatives/<tool>-<variante>/`: la sua identita' sono i parametri
+Un run con i soli default (e senza nome) scrive in `derivatives/<tool>/`, come la CLI (#96, se la cartella e' libera
+o gia' sua: `_tool_folder_usable`); nei kwargs la variante
+e' None e sul campo `diademaVariant` il nome e' `DEFAULT` ("-", non digitabile). Ogni altra variante e' un dataset
+derivato a se', `derivatives/<tool>-<variante>/`: la sua identita' sono i parametri
 che cambiano il comando (senza quelli `variant: false` del manifest) piu' la versione del tool, registrati nel
 campo protetto `diademaVariant` della cartella. La provenienza sta nel campo protetto `diademaProvenance` di
 ogni item derivato e in un file in `logs/` (escluso da .bidsignore). Solo id: mai nomi o email degli utenti.
@@ -23,6 +26,7 @@ from girder_jobs.models.job import Job
 
 NAME_RE = re.compile(r"[A-Za-z0-9]{1,32}")
 NAME_HELP = "Variant name: 1-32 letters and digits (no - or _: the folder is <tool>-<name>)"
+DEFAULT = "-"  # nome di `derivatives/<tool>` in `diademaVariant` (come LEGACY in targets.py e nel client)
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+\S*")  # come hive_worker.runner.short_version
 
 
@@ -86,7 +90,17 @@ def default_name(specs, generic_values):
         return None
 
 
-def _case_clash(root, root_type, pipeline, user):
+def _tool_folder_usable(root, root_type, tool, fingerprint, identity):
+    """Un run di default va in `derivatives/<tool>` solo se e' libera o e' gia' la cartella dei default con gli
+    stessi parametri; altrimenti (manifest cambiato, derivato non di BIDS Hive come quello caricato dalla CLI,
+    risultati gia' nella cartella con l'impronta) resta sull'impronta, come prima di #96."""
+    folder = find_path(root, root_type, ("derivatives", tool))
+    if folder:
+        return (folder.get("diademaVariant") or {}).get("params") == identity
+    return not find_path(root, root_type, ("derivatives", f"{tool}-{fingerprint}"))
+
+
+def _case_clash(root, root_type, pipeline, user, default=False):
     """`Mine` e `mine` sono la stessa variante (e la stessa cartella su un disco senza maiuscole).
     shortcut: in `reserve` gira dopo createFolder, finestra quasi nulla; atomico solo con un indice con collation."""
     top = find_path(root, root_type, ("derivatives",))
@@ -96,8 +110,10 @@ def _case_clash(root, root_type, pipeline, user):
             # il nome esistente si dice solo a chi puo' scrivere quella variante
             if not Folder().hasAccess(f, user=user, level=AccessType.WRITE):
                 raise AccessException(f"No write permission on derivatives/{pipeline}")
+            advice = ("Rename it, or set a variant name." if default
+                      else "Use that name or choose another one.")
             raise RestException(f"derivatives/{f['name']} already exists: variant names differing only in case "
-                                "collide. Use that name or choose another one.", 400)
+                                f"collide. {advice}", 400)
 
 
 def _creator(doc):
@@ -107,13 +123,15 @@ def _creator(doc):
 
 
 def _check_same(pipeline, name, doc, identity):
+    """400 se la cartella e' di altri parametri. `name` None: `derivatives/<tool>`, quella dei default."""
     keys = sorted(k for k in {*doc["params"], *identity} if doc["params"].get(k) != identity.get(k))
     if not keys:
         return
     diff = "; ".join(f"{k}: {doc['params'].get(k, 'unset')} in the variant, {identity.get(k, 'unset')} requested"
                      for k in keys)
-    raise RestException(f"Variant '{name}' ({pipeline}) already exists with different parameters ({diff}). "
-                        f"It was created by {_creator(doc)}. Choose another variant name.", 400)
+    what = f"Variant '{name}' ({pipeline})" if name else f"derivatives/{pipeline}"
+    raise RestException(f"{what} already exists with different parameters ({diff}). It was created by "
+                        f"{_creator(doc)}. Choose {'another' if name else 'a'} variant name.", 400)
 
 
 def resolve(root, root_type, tool, p, specs, generic_values, user):
@@ -124,9 +142,15 @@ def resolve(root, root_type, tool, p, specs, generic_values, user):
     """
     given = str(p.get("variant") or "")
     validate_name(given)
-    name = given or _hash(_identity(specs, generic_values(p)))
-    pipeline = f"{tool}-{name}"
-    _case_clash(root, root_type, pipeline, user)
+    name = given
+    if not given:
+        identity = _identity(specs, generic_values(p))
+        name = _hash(identity)
+        if name == default_name(specs, generic_values) and _tool_folder_usable(root, root_type, tool, name,
+                                                                                identity):
+            name = None  # solo default: derivatives/<tool>
+    pipeline = pipeline_name(tool, {"variant": name})
+    _case_clash(root, root_type, pipeline, user, default=name is None)
     folder = find_path(root, root_type, ("derivatives", pipeline))
     doc = (folder or {}).get("diademaVariant")
     if folder and not Folder().hasAccess(folder, user=user, level=AccessType.WRITE):
@@ -152,18 +176,34 @@ def resolve(root, root_type, tool, p, specs, generic_values, user):
 def reserve(root, root_type, tool, kwargs, user):
     """Registra la variante sulla sua cartella (atomico: chi arriva secondo deve avere gli stessi parametri)."""
     name, pipeline = kwargs["variant"], pipeline_name(tool, kwargs)
+    new = find_path(root, root_type, ("derivatives", pipeline)) is None
     parent, parent_type = root, root_type
     for part in ("derivatives", pipeline):
         parent = Folder().createFolder(parent, part, parentType=parent_type, creator=user, reuseExisting=True)
         parent_type = "folder"
     # dopo la creazione: due prenotazioni concorrenti `Mine`/`mine` si vedono a vicenda (al peggio 400 a entrambe)
-    _case_clash(root, root_type, pipeline, user)
-    doc = {"tool": tool, "name": name, "params": kwargs["variant_params"], "creatorId": str(user["_id"]),
-           "created": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    _case_clash(root, root_type, pipeline, user, default=not name)
+    doc = {"tool": tool, "name": name or DEFAULT, "params": kwargs["variant_params"], "creatorId": str(user["_id"]),
+           "created": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+           # cartella creata da BIDS Hive (non preesistente): se resta vuota si puo' togliere (discard_if_empty)
+           "ownFolder": new}
     Folder().update({"_id": parent["_id"], "diademaVariant": {"$exists": False}},
                     {"$set": {"diademaVariant": doc}}, multi=False)
     _check_same(pipeline, name, Folder().load(parent["_id"], force=True)["diademaVariant"],
                 kwargs["variant_params"])
+
+
+def discard_if_empty(root, root_type, pipeline):
+    """Toglie `derivatives/<pipeline>` se l'ha creata BIDS Hive e non ha nessun item nel sottoalbero."""
+    top = find_path(root, root_type, ("derivatives", pipeline))
+    if not top or not (top.get("diademaVariant") or {}).get("ownFolder"):
+        return
+    ids = [top["_id"]]
+    for folder_id in ids:  # la lista cresce mentre la si scorre: visita tutto il sottoalbero
+        ids += [f["_id"] for f in Folder().find({"parentId": folder_id, "parentCollection": "folder"},
+                                                fields=["_id"])]
+    if not Item().findOne({"folderId": {"$in": ids}}):
+        Folder().remove(top)
 
 
 def check_version(folder, raw):

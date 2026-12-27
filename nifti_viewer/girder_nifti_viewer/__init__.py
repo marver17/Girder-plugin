@@ -409,7 +409,7 @@ def _buildSearchConditions(query):
 
     Cerca in:
     - Campi stringa header NIfTI (orientation, datatype, units, ecc.)
-    - Campi metadati BIDS JSON (ProtocolName, Manufacturer, ecc.)
+    - Campi metadati BIDS JSON (Manufacturer, SequenceName, ecc.)
     - Nomi file
     - Campi array numerici quando la query è un numero
 
@@ -451,11 +451,10 @@ def _buildSearchConditions(query):
         # Non è un numero, salta ricerca array numerici
         pass
 
-    # Campi metadati BIDS JSON (alto valore per utenti)
+    # Campi metadati BIDS JSON (alto valore per utenti). Niente ProtocolName e SeriesDescription: testo libero
+    # che puo' contenere identificativi; restano nei metadati dell'item per chi ha READ, ma non si cercano
     bids_fields = [
         # Protocollo/Sequenza (più cercati)
-        "nifti.meta.json_metadata.ProtocolName",
-        "nifti.meta.json_metadata.SeriesDescription",
         "nifti.meta.json_metadata.SequenceName",
         "nifti.meta.json_metadata.PulseSequenceType",
         "nifti.meta.json_metadata.ScanningSequence",
@@ -489,7 +488,7 @@ def niftiSubstringSearchHandler(query, types, user=None, level=None, limit=0, of
 
     Esegue ricerca case-insensitive substring completa su:
     - Tutti i campi header NIfTI (orientation, datatype, dimensions, spacing, ecc.)
-    - Tutti i campi metadati BIDS JSON (ProtocolName, Manufacturer, ecc.)
+    - Campi metadati BIDS JSON (Manufacturer, SequenceName, ecc.)
     - Nomi file
 
     :param query: Stringa di ricerca (substring case-insensitive)

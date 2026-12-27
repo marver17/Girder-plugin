@@ -454,8 +454,9 @@ def _cmd_run(h, args):
                    variant=args.variant, replace=args.replace, **params)
     if not isinstance(run, Batch):
         if not args.wait:
-            _emit(args, {"job_id": run.job_id, "tool": run.tool, "folder_id": run.folder_id},
-                  f"job {run.job_id} queued")
+            _emit(args, {"job_id": run.job_id, "tool": run.tool, "folder_id": run.folder_id,
+                         **({"destination": run.destination} if run.destination else {})},
+                  f"job {run.job_id} queued" + (f" -> {run.destination}" if run.destination else ""))
             return OK
         return _report(h, args, run)
     jobs, rows = _batch_rows(args, [{"session": run._sessions.get(r.folder_id), "folder_id": r.folder_id,

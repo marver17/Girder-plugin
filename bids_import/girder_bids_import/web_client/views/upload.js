@@ -172,6 +172,8 @@ export const WARNING_TEXT = {
     INVALID_DATATYPE_FOLDER: 'Unknown data type folder',
     INVALID_FILENAME: 'File name does not follow BIDS',
     NAME_DOES_NOT_MATCH_FOLDERS: 'File name does not match its subject or session folder',
+    CORRUPT_GZIP: 'Truncated or corrupt .nii.gz file',
+    UNREADABLE_FILE: 'The file could not be read from storage',
 };
 
 /** Avvisi del controllo del server, raggruppati per codice; non bloccano la promozione. */

@@ -38,7 +38,8 @@ def sample_json_metadata():
         'FlipAngle': 90,
         'MagneticFieldStrength': 3.0,
         'Manufacturer': 'TestScanner',
-        'ProtocolName': 'T1_MPRAGE',
+        'ProtocolName': 'ProtocolloRossi',
+        'SeriesDescription': 'SerieRossi',
         # identificativi: non devono finire nei metadati dell'item
         'InstitutionName': 'Ospedale Test',
         'DeviceSerialNumber': '12345',
@@ -226,12 +227,12 @@ def test_nifti_search_handler(server, admin, folder, sample_nifti_file, sample_j
 
     # Test 1: Ricerca per filename
     assert str(item['_id']) in _ids('brain')
-    # Test 2: Ricerca per BIDS ProtocolName
-    assert str(item['_id']) in _ids('T1_MPRAGE')
+    # Test 2: ProtocolName e SeriesDescription sono testo libero: non si cercano
+    assert str(item['_id']) not in _ids('rossi')
     # Test 3: Ricerca per BIDS Manufacturer
     assert str(item['_id']) in _ids('TestScanner')
     # Test 4: Ricerca case-insensitive
-    assert str(item['_id']) in _ids('mprage')
+    assert str(item['_id']) in _ids('testscanner')
     # Test 5: Ricerca valore numerico nelle dimensioni
     assert str(item['_id']) in _ids('64')
 

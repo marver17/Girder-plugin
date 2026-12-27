@@ -70,6 +70,9 @@ def test_non_json_body_on_a_json_route_is_400(toy, server, owner, mri_session, c
 
 def test_session_completed_before_variants_needs_name_or_replace(toy, server, owner, mri_session):
     ses, _ = mri_session
+    cur = Folder().findOne({"name": "BIDSDataset"})
+    for name in ("derivatives", TOOL):  # scritta prima delle varianti: senza diademaVariant
+        cur = Folder().createFolder(cur, name, creator=owner, reuseExisting=True)
     Folder().update({"_id": ses["_id"]}, {"$set": {f"diadema.{TOOL}.status": "completed"}}, multi=False)
 
     dry = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True))

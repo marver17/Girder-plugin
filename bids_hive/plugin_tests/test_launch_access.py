@@ -287,9 +287,14 @@ def test_job_title_loses_labels_when_the_folder_is_no_longer_readable(server, ow
         return one.json["title"], next(j["title"] for j in listed.json if j["_id"] == job_id), \
             next(j["title"] for j in every.json if j["_id"] == job_id)
 
+    Job().updateJob(Job().load(job_id, force=True), log="reading sub-001_T1w\n", progressMessage="sub-001")
     before = titles(reader)
     assert all("sub-" in t for t in before), before
     _grant(_root(ses), reader, None)
     one, listed, every = titles(reader)
     assert "sub-" not in one + listed and "ses-" not in one + listed, (one, listed)
     assert "sub-" in every  # l'admin legge la cartella: titolo intero
+    # #56: anche log e messaggio di avanzamento
+    hidden = server.request(path=f"/job/{job_id}", user=reader).json
+    assert "sub-" not in "".join(hidden["log"]) + (hidden["progress"] or {}).get("message", "")
+    assert "sub-001_T1w" in "".join(server.request(path=f"/job/{job_id}", user=admin).json["log"])

@@ -603,3 +603,20 @@ def test_batch_status_of_relaunched_sessions_follows_the_batch_job(server, fsAss
     old = status(batch["batch_id"])
     assert old["targets"][0]["status"] == "cancelled"
     assert old["done"] is True
+
+
+def test_batch_reads_the_common_ancestors_once(server, fsAssetstore, admin_user, monkeypatch):
+    """#64: radice del dataset e manifest si leggono una volta per batch, non una per sessione."""
+    subjects = ("sub-001", "sub-002", "sub-003")
+    root = _make_dataset(admin_user, subjects=subjects, sessions=("ses-01",), with_files=True)
+    targets = [{"folderId": str(f["_id"])} for f in Folder().find({"name": "ses-01"})]
+    original, seen = Item.findOne, []
+
+    def spy(self, query=None, *args, **kwargs):
+        if query == {"folderId": root["_id"], "name": "dataset_description.json"}:
+            seen.append(query)
+        return original(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(Item, "findOne", spy)
+    resp = _run_batch(server, admin_user, "mriqc", root, targets)
+    assert resp.json["queued"] == 3 and len(seen) == 2  # una per "e la radice?", una per il DatasetType

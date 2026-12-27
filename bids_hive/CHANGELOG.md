@@ -6,6 +6,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Changed:** a run with default parameters and no variant name writes to `derivatives/<tool>/`, as the command line
+  does; only real variants get a `-<name or fingerprint>` suffix (#96). Existing `<tool>-<fingerprint>` folders are not
+  moved. A default run stays on the fingerprint folder when `derivatives/<tool>/` was not created by BIDS Hive or holds
+  other parameters, or when the fingerprint folder already exists and `derivatives/<tool>/` does not.
+- **Added:** `GET /bids_hive/batch/:id/status` returns the resolved `variant` (null: `derivatives/<tool>`) and the
+  `code` of skipped targets.
+- **Fixed:** a job cancelled or failed before any result no longer leaves an empty derivative folder behind.
+- **Security:** `GET system/setting` (core, admin) returns the workers without secrets, only `hasSecret`.
+- **Security:** after READ is revoked, the job log and progress message are hidden together with the labels in the title.
+- **Fixed:** the FreeSurfer form offers FLAIR and several T1w images (#86).
+- **Removed:** `bids.ancestor_unit`, unused.
 - **Security, changed API:** `GET /bids_hive/settings` no longer returns the worker secrets, only `hasSecret` (#94).
   `PUT` keeps the saved secret of a worker with the same name, mode and URL when `secret` is missing or empty; a new
   worker, a changed mode or URL, or `"regenerate": true` gets a new one, returned in clear only in that response.

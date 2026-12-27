@@ -86,7 +86,8 @@ export const VARIANT_PARAM = {
     name: 'variant', label: 'Variant name', type: 'text', default: '',
     placeholder: 'letters and digits',
     hint: '1-32 letters and digits (no - or _: the folder is <tool>-<name>). '
-        + 'Empty: a fingerprint of the parameters. An existing name reuses its parameters.',
+        + 'Empty: default parameters go to <tool> when possible, otherwise to a fingerprint of the parameters. '
+        + 'An existing name reuses its parameters.',
 };
 
 /** Con un nome di variante si mandano solo i parametri cambiati: gli altri li mette il server (quelli della
@@ -119,7 +120,7 @@ export function confirmText(plan, sessions, named) {
     const folders = [...new Set(sessions.map(t => t.folder).filter(Boolean))];
     const variant = named
         ? `${plan.variant || named}${plan.variantExists ? ' (existing)' : ' (new)'}`
-        : `automatic (from parameters)${plan.variant ? `: ${plan.variant}` : ''}`;
+        : plan.variant ? `automatic (from parameters): ${plan.variant}` : 'none (default parameters)';
     const list = Object.entries(plan.effective || {})
         .map(([name, value]) => `  ${name}: ${Array.isArray(value) ? value.join(' ') : value}`);
     const out = [`Destination: ${folders.join(', ') || '-'}`, `Variant: ${variant}`, 'Parameters:', ...list];

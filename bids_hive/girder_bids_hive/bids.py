@@ -4,6 +4,8 @@ L'unita' di acquisizione (`is_unit`) lavora sui modelli Girder; le funzioni `bid
 sul loopback (`rest._internal_api_url`).
 """
 
+import contextlib
+import contextvars
 import logging
 import re
 
@@ -29,9 +31,39 @@ _BIDS_MODALITY_DATATYPE = {
 }
 
 
+_memo = contextvars.ContextVar("bids_hive_memo", default=None)
+
+
+@contextlib.contextmanager
+def memo():
+    """Dentro il blocco (un batch: un solo utente, che non scrive nel grezzo) le letture ripetute sugli antenati
+    comuni delle sessioni si fanno una volta sola. Usabile anche come decoratore."""
+    token = _memo.set({})
+    try:
+        yield
+    finally:
+        _memo.reset(token)
+
+
+def cached(key, read):
+    """`read()`, ricordato per `key` dentro `memo()`; fuori legge sempre."""
+    cache = _memo.get()
+    if cache is None:
+        return read()
+    if key not in cache:
+        cache[key] = read()
+    return cache[key]
+
+
+def load_folder(folder_id):
+    """Cartella senza controllo dei permessi, per risalire l'albero; non va modificata."""
+    return cached(("folder", folder_id), lambda: Folder().load(folder_id, force=True, exc=False))
+
+
 def is_dataset_root(folder):
     """True se la cartella contiene dataset_description.json (radice BIDS)."""
-    return Item().findOne({"folderId": folder["_id"], "name": "dataset_description.json"}) is not None
+    return cached(("root", folder["_id"]), lambda: Item().findOne(
+        {"folderId": folder["_id"], "name": "dataset_description.json"}) is not None)
 
 
 def _in_skipped_dir(folder, max_levels=32):
@@ -41,7 +73,7 @@ def _in_skipped_dir(folder, max_levels=32):
     for _ in range(max_levels):
         if folder.get("parentCollection", "folder") != "folder":
             break
-        folder = Folder().load(folder["parentId"], force=True, exc=False)
+        folder = load_folder(folder["parentId"])
         if not folder:
             break
         if is_dataset_root(folder):
@@ -102,25 +134,6 @@ def session_label(folder):
     """Etichetta di sessione (senza 'ses-') della cartella, o None se non e' una ses-*."""
     m = SESSION_FOLDER_NAME_RE.match(folder.get("name") or "")
     return m.group(1) if m else None
-
-
-def ancestor_unit(folder_id, max_levels=8):
-    """L'unita' che contiene la cartella (lei compresa), senza salire oltre la radice del dataset: il primo
-    antenato ses-* (per nome, come il lancio) o sub-* (solo se e' un'unita')."""
-    fid = folder_id
-    for _ in range(max_levels):
-        folder = Folder().load(fid, force=True, exc=False) if fid else None
-        if not folder:
-            return None
-        name = folder.get("name") or ""
-        if SESSION_FOLDER_NAME_RE.match(name):
-            return folder
-        if SUBJECT_FOLDER_NAME_RE.match(name):
-            return folder if is_unit(folder) else None
-        if is_dataset_root(folder) or folder.get("parentCollection", "folder") != "folder":
-            return None
-        fid = folder.get("parentId")
-    return None
 
 
 def bids_prefix(pl, sl=None):

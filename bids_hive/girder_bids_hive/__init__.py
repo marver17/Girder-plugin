@@ -60,12 +60,14 @@ class DiademaPlugin(GirderPlugin):
         # Stato DIADEMA della sessione scritto dal server dagli eventi del job pull
         from girder import events
 
-        from .rest import hide_job_labels, sync_diadema_from_job
+        from .rest import hide_job_labels, hide_worker_secrets, sync_diadema_from_job
 
         events.bind("jobs.job.update.after", "diadema_status", sync_diadema_from_job)
         # le route di girder_jobs che restituiscono job all'utente
         for route in ("get.job", "get.job/all", "get.job/:id", "put.job/:id", "put.job/:id/cancel"):
             events.bind(f"rest.{route}.after", "bids_hive_job_labels", hide_job_labels)
+
+        events.bind("rest.get.system/setting.after", "bids_hive_worker_secrets", hide_worker_secrets)
 
         # Bersagli generici (I3): un altro plugin li registra con targets.register_target
         from . import targets

@@ -30,6 +30,8 @@ Structure problems are warnings: they do not stop the publication.
     | `INVALID_FILENAME` | A file name does not follow the BIDS pattern |
     | `NAME_DOES_NOT_MATCH_FOLDERS` | The `sub-` or `ses-` label in the file name differs from its folders |
     | `UNEXPECTED_FILE` | A file where BIDS does not expect one |
+    | `CORRUPT_GZIP` | A `.nii.gz` file is truncated or corrupt (not checked under `derivatives/`, `sourcedata/`, `code/`); upload it again |
+    | `UNREADABLE_FILE` | A `.nii.gz` file could not be read from the server storage; upload it again or ask the administrator |
     | `MISSING_DATASET_DESCRIPTION`, `INVALID_DATASET_DESCRIPTION` | `dataset_description.json` is missing, unreadable or lacks `Name` or `BIDSVersion` |
 
 6. If the validator worker is approved, click **Validate** to run the full check on the staging copy.

@@ -239,8 +239,7 @@ export function workerRowHtml(w, i) {
           <td><input type="checkbox" class="g-dw-enabled" ${w.enabled !== false ? 'checked' : ''} aria-label="Enabled"></td>
           <td>${secretCell(w)}</td>
           <td style="white-space:nowrap">
-            <button class="btn btn-default btn-xs g-diadema-worker-test" ${w.hasSecret ? '' : 'disabled'}
-                    title="Save first">${pull ? 'Last contact' : 'Test'}</button>
+            <button class="btn btn-default btn-xs g-diadema-worker-test" ${w.hasSecret ? '' : 'disabled title="Save first"'}>${pull ? 'Last contact' : 'Test'}</button>
             <a class="g-diadema-worker-remove" style="cursor:pointer" title="Remove"><i class="icon-cancel"></i></a>
             <div class="small g-dw-result"></div>
           </td>

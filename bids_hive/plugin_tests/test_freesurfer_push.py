@@ -321,7 +321,7 @@ def test_tree_upload_and_results(approved, server, owner, mri_session):
     for name, path in (("aparc+aseg.mgz", "mri"), ("aseg.stats", "stats"), ("talairach.xfm", "mri/transforms")):
         resp = _tree(server, job_id, token, name, path)
         assert resp.status == "200 OK", resp.json
-    base = ["derivatives", f"freesurfer-{kw['variant']}", "sub-001_ses-01"]
+    base = ["derivatives", "freesurfer", "sub-001_ses-01"]
     mri = _walk(_dataset_root(), base + ["mri"])
     assert Item().findOne({"folderId": mri["_id"], "name": "aparc+aseg.mgz"})
     assert _walk(_dataset_root(), base + ["mri", "transforms"])

@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Security:** `ProtocolName` and `SeriesDescription` (free text) are no longer searchable; they are still shown in the
+  image metadata to whoever can read the item (#52).
+
 ### Fixed
 - Side-by-side panels of different subjects: the linked cursor follows the same relative position along the anatomical
   axes of each field of view, even when the volumes have different orientations (for example a FreeSurfer `.mgz` next to a RAS NIfTI). Before, the position was

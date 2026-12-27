@@ -423,17 +423,20 @@ const DiademaPanel = {
 
         // FreeSurfer / LST-AI: select per ogni modalità richiesta/opzionale
         const modalities = toolId === 'freesurfer'
-            ? [{ key: 't1wFileId', label: 'T1w', required: true }, { key: 't2wFileId', label: 'T2w', required: false }]
+            // recon-all accetta piu' T1w; il FLAIR non si preseleziona (il server non lo sceglie, ed esclude il T2w)
+            ? [{ key: 't1wFileId', label: 'T1w', required: true, multiple: true },
+                { key: 't2wFileId', label: 'T2w', required: false },
+                { key: 'flairFileId', label: 'FLAIR', required: false, auto: false }]
             : [{ key: 't1wFileId', label: 'T1w', required: true }, { key: 'flairFileId', label: 'FLAIR', required: true }];
 
-        return modalities.map(({ key, label, required }) => {
+        return modalities.map(({ key, label, required, multiple, auto = true }) => {
             return `
                 <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
                     <span style="width:54px;font-weight:600;color:${required ? '#c0392b' : '#555'};">
                         ${label}${required ? ' *' : ''}
                     </span>
-                    <select class="form-control" data-session-file="${key}" style="flex:1;height:28px;padding:2px 6px;font-size:12px;">
-                        ${roleOptionsHtml(files, label, required)}
+                    <select class="form-control" data-session-file="${key}" aria-label="${label}"${multiple ? ' multiple size="3" title="Ctrl/Cmd-click to select several"' : ''} style="flex:1;${multiple ? '' : 'height:28px;'}padding:2px 6px;font-size:12px;">
+                        ${roleOptionsHtml(files, auto ? label : '', required)}
                     </select>
                 </div>`;
         }).join('');
@@ -454,7 +457,7 @@ const DiademaPanel = {
         // FreeSurfer / LST-AI: select
         $adv.find('[data-session-file]').each(function () {
             const key = $(this).data('session-file');
-            const val = $(this).val();
+            const val = [].concat($(this).val() || []).filter(Boolean).join(',');  // multiple: lista
             if (val) overrides[key] = val;
         });
 

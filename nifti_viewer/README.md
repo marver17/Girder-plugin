@@ -40,8 +40,8 @@ A plugin for viewing and analyzing NIfTI (Neuroimaging Informatics Technology In
 The plugin offers a dedicated "**NIfTI metadata search**" mode accessible from Girder's search bar.
 
 **Search examples:**
-- `T1` - Find all T1 scans (from ProtocolName, SeriesDescription)
-- `MPRAGE` - Find MPRAGE sequences
+- `T1` - Find all T1 scans (from file names and sequence name)
+- `MPRAGE` - Find MPRAGE sequences (from file names and sequence name)
 - `Siemens` - Find scans by scanner manufacturer
 - `RAS` - Find by anatomical orientation
 - `256` - Find scans with specific dimensions
@@ -49,13 +49,13 @@ The plugin offers a dedicated "**NIfTI metadata search**" mode accessible from G
 
 **Searchable fields:**
 - **NIfTI Header**: orientation, datatype, dimensions, pixelSpacing, units, time_units, file_type
-- **BIDS JSON**: ProtocolName, SeriesDescription, Manufacturer, ManufacturersModelName, MagneticFieldStrength, ImageType, InstitutionName, and many more
+- **BIDS JSON**: SequenceName, Manufacturer, ManufacturersModelName, MagneticFieldStrength, ImageType, and more
 - **File names**: also searches in .nii/.nii.gz/.json file names
 
 Search is **case-insensitive** and supports **partial matches** (substring).
 
-`ProtocolName` and `SeriesDescription` are free text: anyone with READ access to an item can see and search
-them, so make sure they contain no patient identifiers.
+`ProtocolName` and `SeriesDescription` are free text and are not searchable: they are only shown in the image
+metadata to whoever has READ access to the item, so make sure they contain no patient identifiers.
 
 ## Requirements
 

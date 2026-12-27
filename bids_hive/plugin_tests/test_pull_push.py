@@ -132,7 +132,7 @@ def test_settings_endpoint_is_admin_only(server, owner):
     assert resp.status == "403 Forbidden"  # i secret dei worker li vede solo l'admin
 
 
-def test_settings_endpoint_never_returns_worker_secrets(server, owner):
+def test_settings_endpoint_never_returns_worker_secrets(server, owner, monkeypatch):
     def put(*workers):
         resp = server.request(path="/bids_hive/settings", method="PUT", user=owner, type="application/json",
                               body=json.dumps({"diadema.workers": list(workers)}))
@@ -155,6 +155,21 @@ def test_settings_endpoint_never_returns_worker_secrets(server, owner):
     before = stored()
     out = put(got[0], {**b, "secret": ""}, c)  # campo assente o vuoto: resta quello salvato
     assert stored() == before and not any("secret" in w for w in out.values())
+
+    # anche GET system/setting del core (admin), con `key` o con `list`; riscrivendolo i secret restano
+    cached = Setting().get(PluginSettings.WORKERS)  # come con core.cache.enabled: sempre lo stesso oggetto
+    real_get = Setting.get
+    monkeypatch.setattr(Setting, "get", lambda self, key, *a, **k: cached if key == PluginSettings.WORKERS
+                        else real_get(self, key, *a, **k))
+    one = server.request(path="/system/setting", user=owner, params={"key": PluginSettings.WORKERS}).json
+    many = server.request(path="/system/setting", user=owner,
+                          params={"list": json.dumps([PluginSettings.WORKERS])}).json[PluginSettings.WORKERS]
+    assert one == many and all(w["hasSecret"] is True and "secret" not in w for w in one)
+    assert all(w["secret"] for w in cached)
+    monkeypatch.undo()
+    resp = server.request(path="/system/setting", method="PUT", user=owner,
+                          params={"key": PluginSettings.WORKERS, "value": json.dumps(one)})
+    assert resp.status == "200 OK" and stored() == before
 
     out = put({**a, "regenerate": True, "secret": before["a"]}, b, c)
     assert out["a"]["secret"] == stored()["a"] != before["a"]

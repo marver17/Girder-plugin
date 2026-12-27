@@ -25,6 +25,7 @@ from girder.models.user import User
 from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
+from girder_bids_hive import rest, variants
 from girder_bids_hive.manifest import validate_manifest
 from girder_bids_hive.settings import PluginSettings
 from girder_bids_hive.targets import _group_input
@@ -33,7 +34,7 @@ from girder_bids_hive.variants import job_kwargs
 from .test_manifest_tools import TOOL, TOY
 from .test_pull_jobs import _claim, _worker_api_url  # noqa: F401
 from .test_pull_results import _results
-from .test_pull_switch import _assetstore, _make_session, _run, mri_session, outsider, owner  # noqa: F401
+from .test_pull_switch import _assetstore, _add_item, _make_session, _run, mri_session, outsider, owner  # noqa: F401
 
 # `threads`: esecuzione, non definisce la variante
 MANIFEST = {**TOY, "params": {**TOY["params"], "threads": {
@@ -113,12 +114,104 @@ def test_manifest_variant_keys_are_validated(server):
 # ── nome e identita' ─────────────────────────────────────────────────────────
 
 
-def test_empty_name_is_a_fingerprint_of_the_parameters(toy, server, owner, mri_session):
+def test_empty_name_is_derivatives_tool_for_defaults_else_a_fingerprint(toy, server, owner, mri_session):
     ses, _ = mri_session
-    first = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True))
-    assert first["folder"] == f"derivatives/{TOOL}-{first['variant']}"
-    assert _ok(_run(server, owner, ses, tool=TOOL, dryRun=True, threads=4))["variant"] == first["variant"]
-    assert _ok(_run(server, owner, ses, tool=TOOL, dryRun=True, level="high"))["variant"] != first["variant"]
+    for params in ({}, {"threads": 4}, {"level": "low"}):  # default espliciti o senza effetto sul risultato
+        plan = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True, **params))
+        assert (plan["variant"], plan["folder"]) == (None, f"derivatives/{TOOL}")
+    other = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True, level="high"))
+    assert other["variant"] and other["folder"] == f"derivatives/{TOOL}-{other['variant']}"
+
+
+def test_default_run_writes_derivatives_tool(toy, server, owner, mri_session):
+    ses, _ = mri_session
+    launched, _ = _complete(server, owner, ses)
+    assert launched["folder"] == f"derivatives/{TOOL}"
+    folder = _path("derivatives", TOOL)
+    assert folder["diademaVariant"]["name"] == "-" and folder["diademaVariant"]["version"] == "1.0.0"
+    assert "variant" not in Folder().load(ses["_id"], force=True)["diadema"][TOOL]
+    desc = json.loads(_text(folder, "dataset_description.json"))
+    assert desc["GeneratedBy"][0]["Description"].startswith("Default parameters:")
+    assert _run(server, owner, ses, tool=TOOL).json["extra"]["code"] == "results_exist"
+    assert _batch(server, owner, ses)["targets"][0]["message"] == "already completed (skipCompleted)"
+    assert _group_input(Folder().findOne({"name": "BIDSDataset"}), TOOL, None) == (None, TOOL)
+
+
+def _derivative_folder(owner, name):
+    cur = Folder().findOne({"name": "BIDSDataset"})
+    for part in ("derivatives", name):
+        cur = Folder().createFolder(cur, part, creator=owner, reuseExisting=True)
+    Item().createItem("dataset_description.json", owner, cur, reuseExisting=True)
+    return cur
+
+
+def _default_hash():
+    return variants.default_name(rest._manifest(TOOL)["params"],
+                                 lambda values: rest._generic_param_values(TOOL, values))
+
+
+def _plan(server, owner, ses, **params):
+    plan = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True, **params))
+    return plan["variant"], plan["folder"]
+
+
+def test_default_run_after_a_default_changed_in_the_manifest(toy, server, owner, mri_session):
+    ses, _ = mri_session
+    _complete(server, owner, ses)
+    approved = Setting().get(PluginSettings.TOOL_MANIFESTS)
+    approved[TOOL]["params"]["level"]["default"] = "high"
+    Setting().set(PluginSettings.TOOL_MANIFESTS, approved)
+    new = _default_hash()
+    assert _plan(server, owner, ses) == (new, f"derivatives/{TOOL}-{new}")  # niente 400, niente miscuglio
+    _ok(_run(server, owner, ses, tool=TOOL))
+
+
+def test_default_run_leaves_a_foreign_derivative_alone(toy, server, owner, mri_session):
+    """derivatives/<tool> caricata dalla CLI (senza diademaVariant): non ci si scrive."""
+    ses, _ = mri_session
+    foreign = _derivative_folder(owner, TOOL)
+    old = _default_hash()
+    launched, _ = _complete(server, owner, ses)
+    assert launched["folder"] == f"derivatives/{TOOL}-{old}"
+    assert not Folder().findOne({"parentId": foreign["_id"]})
+    assert "diademaVariant" not in Folder().load(foreign["_id"], force=True)
+
+
+def test_default_run_stays_on_an_existing_fingerprint_folder(toy, server, owner, mri_session):
+    """Risultati di prima di #96 in derivatives/<tool>-<impronta>: non si dividono su due cartelle."""
+    ses, _ = mri_session
+    old = _default_hash()
+    _complete(server, owner, ses, variant=old)
+    assert _plan(server, owner, ses) == (old, f"derivatives/{TOOL}-{old}")
+    dry = _batch(server, owner, ses, dryRun=True)
+    assert dry["targets"][0]["message"] == "already completed (skipCompleted)"
+
+
+def test_session_completed_before_variants_is_not_repeated_by_a_batch(toy, server, owner, mri_session):
+    ses, _ = mri_session
+    _derivative_folder(owner, TOOL)
+    Folder().update({"_id": ses["_id"]}, {"$set": {f"diadema.{TOOL}.status": "completed"}}, multi=False)
+    dry = _batch(server, owner, ses, dryRun=True)
+    assert (dry["wouldQueue"], dry["targets"][0]["code"]) == (0, "legacy_results")
+    assert _batch(server, owner, ses, skipCompleted=False, dryRun=True)["wouldQueue"] == 1
+    resp = _run(server, owner, ses, tool=TOOL, force=True)
+    assert resp.status == "409 Conflict" and resp.json["extra"]["legacy"]["folder"] == f"derivatives/{TOOL}"
+    assert _batch(server, owner, ses, {"variant": "seed42"})["queued"] == 1
+
+
+def test_default_run_case_clash_says_what_to_do(toy, server, owner, mri_session):
+    _derivative_folder(owner, TOOL.upper())
+    resp = _run(server, owner, mri_session[0], tool=TOOL)
+    assert resp.status == "400 Bad Request" and "set a variant name" in resp.json["message"]
+
+
+def test_upload_recreates_a_removed_variant_folder_with_its_identity(toy, server, owner, mri_session):
+    ses, _ = mri_session
+    launched = _ok(_run(server, owner, ses, tool=TOOL))
+    claim = _claim(server, "w1", caps=(TOOL,)).json
+    Folder().remove(_path("derivatives", TOOL))
+    _ok(_upload(server, claim))
+    assert _path("derivatives", TOOL)["diademaVariant"]["name"] == "-" and launched["folder"]
 
 
 def test_dry_run_writes_nothing(toy, server, owner, mri_session):
@@ -171,7 +264,7 @@ def test_relaunch_over_results_needs_replace(toy, server, owner, mri_session):
     resp = _run(server, owner, ses, tool=TOOL, force=True)  # force non basta
     assert resp.status == "409 Conflict"
     extra = resp.json["extra"]
-    assert extra["code"] == "results_exist" and extra["variant"] == launched["variant"]
+    assert extra["code"] == "results_exist" and extra["variant"] is None
     assert extra["existing"]["jobs"][0]["jobId"] == job_id and extra["existing"]["modified"] == 0
     assert _ok(_run(server, owner, ses, tool=TOOL, dryRun=True))["existing"]["files"] == 1
     _ok(_run(server, owner, ses, tool=TOOL, replace=True))
@@ -180,7 +273,7 @@ def test_relaunch_over_results_needs_replace(toy, server, owner, mri_session):
 def test_manual_edits_are_reported(toy, server, owner, mri_session):
     ses, _ = mri_session
     launched, _ = _complete(server, owner, ses)
-    folder = _path("derivatives", f"{TOOL}-{launched['variant']}", "sub-001", "ses-01", "anat")
+    folder = _path("derivatives", TOOL, "sub-001", "ses-01", "anat")
     File().createLinkFile("edit.txt", Item().createItem("edit.txt", owner, folder), "item",
                           "http://example.invalid/x", owner)
     resp = _run(server, owner, ses, tool=TOOL)
@@ -222,17 +315,6 @@ def test_batch_skips_existing_results_and_skip_completed_is_per_variant(toy, ser
     assert (busy["wouldQueue"], busy["wouldSkip"]) == (0, 1) and busy["targets"][0]["activeJobId"]
 
 
-def test_session_completed_before_variants_runs_with_a_new_name(toy, server, owner, mri_session):
-    ses, _ = mri_session
-    Folder().update({"_id": ses["_id"]}, {"$set": {f"diadema.{TOOL}.status": "completed"}}, multi=False)
-    dry = _batch(server, owner, ses, dryRun=True)
-    assert (dry["wouldQueue"], dry["wouldSkip"]) == (0, 1) and dry["targets"][0]["code"] == "legacy_results"
-    assert _batch(server, owner, ses)["skipped"] == 1
-    assert _batch(server, owner, ses, {"level": "high"}, dryRun=True)["wouldQueue"] == 1
-    assert _batch(server, owner, ses, skipCompleted=False, dryRun=True)["wouldQueue"] == 1
-    assert _batch(server, owner, ses, {"variant": "seed42"})["queued"] == 1
-
-
 def test_variant_names_collide_ignoring_case(toy, server, owner, mri_session):
     ses, _ = mri_session
     _complete(server, owner, ses, variant="Mine")
@@ -268,7 +350,7 @@ def test_provenance_needs_read_access(toy, server, owner, outsider, mri_session)
 def test_empty_item_of_a_failed_upload_is_not_a_result(toy, server, owner, mri_session):
     ses, _ = mri_session
     launched, _ = _complete(server, owner, ses)
-    folder = _path("derivatives", f"{TOOL}-{launched['variant']}", "sub-001", "ses-01", "anat")
+    folder = _path("derivatives", TOOL, "sub-001", "ses-01", "anat")
     Item().createItem("broken.nii.gz", owner, folder)
     existing = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True))["existing"]
     assert (existing["files"], existing["modified"]) == (1, 0)
@@ -359,3 +441,50 @@ def _subfolders(folder):
     for child in Folder().find({"parentId": folder["_id"], "parentCollection": "folder"}):
         yield child
         yield from _subfolders(child)
+
+
+def test_cancel_removes_the_empty_variant_folder_only(toy, server, owner, mri_session):
+    """Annullo prima di ogni risultato: niente dataset derivato vuoto; con file o altri job attivi la cartella resta."""
+    ses = mri_session[0]
+    root = Folder().findOne({"name": "BIDSDataset"})
+    other = root
+    for name in ("sub-002", "ses-01"):
+        other = Folder().createFolder(other, name, creator=owner)
+    anat = Folder().createFolder(other, "anat", creator=owner)
+    _add_item(anat, owner, "sub-002_ses-01_T1w.nii.gz")
+
+    def launch(session):
+        return Job().load(_ok(_run(server, owner, session, TOOL))["job_id"], force=True)
+
+    def variant_dir(job):
+        return _path("derivatives", TOOL)  # solo default
+
+    first, second = launch(ses), launch(other)
+    Job().cancelJob(first)
+    assert variant_dir(second)  # il job di un'altra sessione la aspetta ancora
+    Job().cancelJob(second)
+    assert not variant_dir(second)
+
+    third = launch(ses)
+    Item().createItem("kept.txt", owner, variant_dir(third))
+    Job().cancelJob(third)
+    assert variant_dir(third)
+
+
+def test_batch_status_returns_the_resolved_variant_and_skip_code(toy, server, owner, mri_session):
+    ses, _ = mri_session
+
+    def status(params):
+        out = _batch(server, owner, ses, params)
+        return _ok(server.request(path=f"/bids_hive/batch/{out['batch_id']}/status", user=owner))
+
+    named = status({"variant": "one"})
+    assert named["variant"] == "one" and "code" not in named["targets"][0]
+    Job().cancelJob(Job().load(named["targets"][0]["jobId"], force=True))
+    assert status({})["variant"] is None  # solo default: derivatives/<tool>
+    Job().cancelJob(Job().findOne({"status": {"$ne": JobStatus.CANCELED}}))
+    _derivative_folder(owner, TOOL)  # prima delle varianti: senza diademaVariant
+    Folder().update({"_id": ses["_id"]}, {"$set": {f"diadema.{TOOL}.status": "completed"},
+                                          "$unset": {f"diadema.{TOOL}.variant": ""}}, multi=False)
+    skipped = status({})
+    assert skipped["variant"] and skipped["targets"][0]["code"] == "legacy_results"

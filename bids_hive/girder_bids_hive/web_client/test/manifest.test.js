@@ -164,6 +164,8 @@ test('confirmText: sempre, con cartella, nome, parametri effettivi e cosa si sos
     assert.match(fresh, /Destination: derivatives\/t-44136fa3\nVariant: automatic \(from parameters\)/);
     assert.match(fresh, /level: low\n {2}flags: -a -b\n {2}timeout: 1800/);
     assert.match(fresh, /Run\?$/);
+    const plain = { ...plan, variant: null, folder: 'derivatives/t' };
+    assert.match(confirmText(plain, [plain], ''), /derivatives\/t\nVariant: none \(default parameters\)/);
     const named = { ...plan, variant: 'mine', variantExists: true, folder: 'derivatives/t-mine',
         existing: { modified: 2, jobs: [{ jobId: 'j1', date: '2026-12-01T10:00:00' }] } };
     const over = confirmText(named, [named], 'mine');

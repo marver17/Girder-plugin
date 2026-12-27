@@ -171,7 +171,7 @@ def test_run_creates_pull_job(server, owner, mri_session):
         "tool": "mriqc",
         "status": "queued",
         "variant": job["kwargs"]["variant"],  # F4
-        "folder": f"derivatives/mriqc-{job['kwargs']['variant']}",
+        "folder": "derivatives/mriqc",  # solo default (#96)
     }
     assert job["handler"] == "diadema_pull"
     assert job["type"] == "diadema_mriqc"

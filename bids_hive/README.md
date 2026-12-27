@@ -125,10 +125,12 @@ Avvia un'elaborazione su una sessione BIDS (accesso WRITE sulla cartella). Cance
 
 **Risposta:** `{job_id, session_folder_id, tool, status, variant, folder}`. FreeSurfer e LST-AI richiedono il manifest approvato (400 altrimenti).
 
-Parametri di F4: `variant` (lettere e cifre; vuoto = impronta dei parametri), `replace` (senza, un lancio su risultati
+Parametri di F4: `variant` (lettere e cifre; vuoto = `derivatives/<tool>` se i parametri sono quelli di default,
+altrimenti la loro impronta; l'impronta anche per i default se
+`derivatives/<tool>` non e' di BIDS Hive, ha altri parametri, o esiste gia' solo la cartella con l'impronta), `replace` (senza, un lancio su risultati
 esistenti e' un 409 con `extra.code = results_exist`), `dryRun` (solo il piano: cartella, parametri, cosa verrebbe
 sostituito). Nel batch: `params.variant`, `replace` e `dryRun` nel corpo (il dry-run conta `wouldQueue` e
-`wouldSkip`). `mriqc-group`: `variant=-` indica `derivatives/mriqc` di prima delle varianti.
+`wouldSkip`). `mriqc-group`: `variant=-` indica `derivatives/mriqc`.
 
 ---
 
@@ -166,7 +168,7 @@ I risultati vengono caricati nella struttura:
 
 ```
 <derivatives_root>/
-  <toolId>-<variante>/        # un dataset derivato per configurazione (parametri + versione del tool)
+  <toolId>[-<variante>]/      # un dataset derivato per configurazione; senza suffisso: parametri di default
     dataset_description.json  # GeneratedBy con versione e parametri della variante
     logs/..._provenance.json  # provenienza del job (in .bidsignore)
     sub-<participantLabel>/

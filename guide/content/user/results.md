@@ -4,7 +4,7 @@
 
 Results go to `derivatives/<tool>-<variant>/` in the nearest BIDS dataset above the session (the folder with
 `dataset_description.json`). New derivatives have `SourceDatasets` in their `dataset_description.json`. Without a variant name, the folder is
-`derivatives/<tool>-<fingerprint>/` ([Variants](variants.md)). Each derivative keeps its provenance: which job and which
+`derivatives/<tool>/` for default parameters, or `derivatives/<tool>-<fingerprint>/` ([Variants](variants.md)). Each derivative keeps its provenance: which job and which
 parameters made it.
 
 A subject without sessions (`sub-01/anat/...`, no `ses-*` folder) has no session level. Its derivatives follow the

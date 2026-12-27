@@ -14,9 +14,25 @@ run = h.freesurfer.recon_all(ses, variant="t3", three_t=True)   # derivatives/fr
 On the command line, add `--variant t3` to `girder-bids run` (the tool parameters follow the target; see
 `girder-bids tools <tool>` for their names).
 
-Without `variant`, the name comes from the parameters: a fingerprint of the parameters that change the command, and the
-tool version. The folder is then `derivatives/<tool>-<fingerprint>/`. Two launches with the same parameters go to the same
-folder.
+Without `variant`:
+
+- **default parameters** (nothing changed): the results go to `derivatives/<tool>/`, as with the tool's command line;
+- **changed parameters**: the name is a fingerprint of the parameters that change the command, and the folder is
+  `derivatives/<tool>-<fingerprint>/`. Two launches with the same parameters go to the same folder.
+
+A default run uses `derivatives/<tool>/` only if that folder does not exist yet, or already holds default runs with
+the same parameters. Otherwise it goes to `derivatives/<tool>-<fingerprint>/`:
+
+- the default parameters of the tool changed since `derivatives/<tool>/` was created;
+- `derivatives/<tool>/` was not created by BIDS Hive (for example you uploaded the output of the command line);
+- the dataset already has the fingerprint folder of the current defaults, and no `derivatives/<tool>/`.
+
+The launch confirmation and the launch result tell you the destination.
+
+A variant also keeps one tool version: after a tool upgrade, launch with a new variant name.
+
+!!! note "Sessions completed before variants existed"
+    A batch does not repeat them, unless you turn off *skip completed*; a single launch asks you to confirm.
 
 ## Replace a result
 

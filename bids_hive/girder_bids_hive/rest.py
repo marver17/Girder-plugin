@@ -25,6 +25,7 @@ from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 from . import variants
+from .bids import cached, load_folder, memo
 from .bids import SESSION_FOLDER_NAME_RE as _SESSION_FOLDER_NAME_RE
 from .bids import SUBJECT_FOLDER_NAME_RE as _SUBJECT_FOLDER_NAME_RE
 from .bids import SKIP_DIRS as _SKIP_DIRS
@@ -54,7 +55,7 @@ def _manifest(tool_id):
     """Manifest approvato del tool, o None."""
     from .settings import PluginSettings
 
-    return (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).get(tool_id)
+    return (cached("manifests", lambda: Setting().get(PluginSettings.TOOL_MANIFESTS)) or {}).get(tool_id)
 
 
 def _tool_config(tool_id):
@@ -269,6 +270,25 @@ def _close_progress(job):
         estimateTime=False, _id=str(job["_id"])).flush()
 
 
+def _discard_empty_derivative(job):
+    """Job di sessione finito senza risultati (errore o annullo): la cartella della variante prenotata al lancio,
+    se e' rimasta vuota e nessun altro job attivo la aspetta, si toglie."""
+    variant = variants.job_kwargs(job).get("variant")
+    folder = Folder().load(job["sessionFolderId"], force=True, exc=False)
+    if not folder:
+        return
+    _, root, root_type = _derivatives_root(job, folder)
+    # shortcut: un lancio concorrente fra `reserve` e la creazione del job non si vede qui (la cartella verrebbe
+    # ricreata al caricamento, senza `diademaVariant`); prenotazione con contatore se succede
+    for other in Job().find({"handler": HANDLER, "tool": job["tool"], "_id": {"$ne": job["_id"]},
+                             "status": {"$in": [JobStatus.INACTIVE, JobStatus.QUEUED, JobStatus.RUNNING]}}):
+        if variants.job_kwargs(other).get("variant") == variant and other.get("sessionFolderId"):
+            session = Folder().load(other["sessionFolderId"], force=True, exc=False)
+            if session and _derivatives_root(other, session)[1]["_id"] == root["_id"]:
+                return
+    variants.discard_if_empty(root, root_type, variants.pipeline_name(job["tool"], variants.job_kwargs(job)))
+
+
 def sync_diadema_from_job(event):
     """`jobs.job.update.after`: stato DIADEMA della sessione guidato dal job `diadema_pull`.
 
@@ -282,6 +302,12 @@ def sync_diadema_from_job(event):
     if job.get("handler") != HANDLER or not folder_id or not tool:
         return
     res = update_folder_from_job(job, folder_id, tool)
+    if job["status"] in (JobStatus.ERROR, JobStatus.CANCELED):
+        try:
+            _discard_empty_derivative(job)
+        except Exception as exc:  # pulizia: non deve far fallire il PUT del job o il cancel
+            logger.warning("[diadema] empty derivative folder not removed (job=%s): %s", job["_id"],
+                           type(exc).__name__)
     if res is not None and res.matched_count == 1:
         new = job_folder_status(job["status"])
         # Job pull: lo stato va solo agli item in input (gli altri NIfTI non vengono elaborati)
@@ -331,6 +357,22 @@ def _public_workers(workers, reveal=()):
     """I worker senza `secret` (solo `hasSecret`), tranne quelli in `reveal`."""
     return [{**{k: v for k, v in w.items() if k != "secret"}, "hasSecret": bool(w.get("secret")),
              **({"secret": w["secret"]} if w["name"] in reveal else {})} for w in workers or []]
+
+
+def hide_worker_secrets(event):
+    """`GET system/setting` del core (admin) per `diadema.workers`: solo `hasSecret`, come bids_hive/settings.
+    Chi riscrive il setting senza secret conserva quello salvato (validatore)."""
+    from .settings import PluginSettings
+
+    value = event.info.get("returnVal")
+    key = PluginSettings.WORKERS
+    # mai sul posto: con core.cache.enabled e' l'oggetto in cache, e perderebbe i secret
+    if isinstance(value, dict):  # ?list=[...]
+        if key in value:
+            event.info["returnVal"][key] = _public_workers(value[key])
+    elif isinstance(value, list) and value == Setting().get(key):  # ?key=: il parametro non arriva piu' qui
+        event.addResponse(_public_workers(value))
+        event.preventDefault()
 
 
 def _internal_api_url() -> str:
@@ -700,7 +742,7 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
             break
         if cur.get("parentCollection") != "folder":
             break
-        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        cur = load_folder(cur["parentId"])
         if not cur:
             break
     # il token dura TOKEN_DAYS: il timeout del tool resta sotto il giorno
@@ -765,7 +807,7 @@ def _is_ancestor(root, folder):
             return True
         if cur.get("parentCollection") != "folder":
             return False
-        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        cur = load_folder(cur["parentId"])
         if not cur:
             return False
     return False
@@ -788,7 +830,7 @@ def _bids_metadata(user, folder, inputs, pl, sl):
     file ereditati con il percorso relativo alla radice: cartella dei dati, sessione, soggetto, radice del
     dataset (con il suo dataset_description.json). Solo cartelle che l'utente puo' leggere.
     """
-    subject = Folder().load(folder["parentId"], force=True, exc=False) \
+    subject = load_folder(folder["parentId"]) \
         if folder.get("parentCollection") == "folder" else None
     if subject and not _SUBJECT_FOLDER_NAME_RE.match(subject.get("name") or ""):
         subject = None
@@ -799,22 +841,20 @@ def _bids_metadata(user, folder, inputs, pl, sl):
             break
         if cur.get("parentCollection") != "folder":
             break
-        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        cur = load_folder(cur["parentId"])
         if not cur:
             break
     base = f"sub-{pl}" + (f"/ses-{sl}" if sl else "")
     levels = [(folder, base)] + ([(subject, f"sub-{pl}")] if subject else []) + ([(root, "")] if root else [])
 
-    cache = {}
+    def read(where):
+        if not Folder().hasAccess(where, user=user, level=AccessType.READ):
+            return []
+        ids = [i["_id"] for i in Folder().childItems(where, fields=["_id"])]
+        return list(File().find({"itemId": {"$in": ids}}, sort=[("name", 1)]))
 
     def files_of(where):
-        if where["_id"] not in cache:
-            if not Folder().hasAccess(where, user=user, level=AccessType.READ):
-                cache[where["_id"]] = []
-            else:
-                ids = [i["_id"] for i in Folder().childItems(where, fields=["_id"])]
-                cache[where["_id"]] = list(File().find({"itemId": {"$in": ids}}, sort=[("name", 1)]))
-        return cache[where["_id"]]
+        return cached(("files", where["_id"]), lambda: read(where))
 
     aux = {}
     for it in inputs:
@@ -914,10 +954,13 @@ def _session_parts(kwargs):
     return (f"sub-{pl}", f"ses-{sl}") if sl else (f"sub-{pl}",)
 
 
-def _legacy_results(folder, tool_id, named):
+def _legacy_results(folder, root, root_type, tool_id, named):
     """Sessione completata prima delle varianti (derivatives/<tool>/), con nome di variante vuoto; altrimenti None."""
     state = (folder.get("diadema") or {}).get(tool_id) or {}
     if named or state.get("status") != "completed" or state.get("variant"):
+        return None
+    top = variants.find_path(root, root_type, ("derivatives", tool_id))
+    if not top or top.get("diademaVariant"):  # niente risultati li', o sono di un run di default (#96)
         return None
     job_id = state.get("job_id")
     job = Job().load(job_id, force=True, exc=False) if job_id and ObjectId.is_valid(job_id) else None
@@ -940,7 +983,7 @@ def _plan_run(folder, tool_id, kwargs, root_id, named):
         # quello che il run usa davvero, anche cio' che non definisce la variante (timeout, thread)
         "effective": {**{k: v for k, v in kwargs["requested"].items() if k == "modality"},
                       **(kwargs.get("params") or {}), "timeout": kwargs["timeout"]},
-        "legacy": _legacy_results(folder, tool_id, named),
+        "legacy": _legacy_results(folder, root, root_type, tool_id, named),
         "existing": variants.existing_results(root, root_type, pipeline, _session_parts(kwargs)),
     }
 
@@ -1061,9 +1104,10 @@ def _readable_folder_ids(folder, user):
 
 
 def hide_job_labels(event):
-    """Titolo dei job DIADEMA in `GET/PUT job...`: senza piu' READ sulla cartella non ripete soggetto, sessione o
-    nome (il creatore continua a vedere i suoi job anche dopo una revoca). Cartella cancellata: titolo ridotto
-    per tutti, admin compreso (scelta prudente). Copre solo il titolo: log e notifiche live no (docs/bug-noti.md)."""
+    """Job DIADEMA in `GET/PUT job...`: senza piu' READ sulla cartella il titolo non ripete soggetto, sessione o
+    nome, e log e messaggio di avanzamento sono nascosti (il creatore continua a vedere i suoi job anche dopo una
+    revoca). Cartella cancellata: ridotti per tutti, admin compreso (scelta prudente). Le notifiche live di
+    girder_jobs non passano da qui (docs/bug-noti.md)."""
     value = event.info.get("returnVal")
     jobs = {str(j["_id"]): j for j in (value if isinstance(value, list) else [value])
             if isinstance(j, dict) and " – " in str(j.get("title")) and ObjectId.is_valid(str(j.get("_id")))}
@@ -1080,6 +1124,10 @@ def hide_job_labels(event):
         if not readable[folder_id]:
             job = jobs[str(raw["_id"])]
             job["title"] = job["title"].split(" – ")[0]
+            if job.get("log"):  # il log del tool contiene percorsi e nomi BIDS
+                job["log"] = ["Log hidden: you no longer have read access to this data.\n"]
+            if job.get("progress"):
+                job["progress"]["message"] = ""
 
 
 def _job_entry(job, users):
@@ -1243,6 +1291,15 @@ def _pipeline_folder(root, root_type, tool, owner):
     return parent
 
 
+def _job_pipeline_folder(job, root, root_type, tool, owner):
+    """La cartella della variante del job; se nel frattempo e' stata tolta si ricrea con il suo `diademaVariant`."""
+    kwargs = variants.job_kwargs(job)
+    name = variants.pipeline_name(tool, kwargs)
+    if "variant_params" in kwargs and not variants.find_path(root, root_type, ("derivatives", name)):
+        variants.reserve(root, root_type, tool, kwargs, owner)
+    return _pipeline_folder(root, root_type, name, owner)
+
+
 def _ensure_text_item(folder, name, text, owner, update=None):
     """Crea `name` nella cartella se non c'e'. Un file gia' presente, magari dell'utente, si tocca solo se
     `update(contenuto)` ritorna il nuovo contenuto (None: resta com'e')."""
@@ -1359,7 +1416,7 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
     owner = User().load(job["userId"], force=True)
     model, root, root_type = _write_root(job, folder)
     kwargs = variants.job_kwargs(job)
-    pipeline = _pipeline_folder(root, root_type, variants.pipeline_name(tool, kwargs), owner)
+    pipeline = _job_pipeline_folder(job, root, root_type, tool, owner)
     manifest = (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).get(tool) or {}
     # `mriqc --version` stampa "MRIQC v25.1.0...": in GeneratedBy.Version va solo il numero
     raw = str(results.get(f"{tool}_version") or "")
@@ -1382,6 +1439,9 @@ def _ensure_derivative_dataset(job, folder, tool, results, bidsignore=_BIDSIGNOR
         description["GeneratedBy"][0]["Description"] = (
             f"Variant '{kwargs['variant']}', parameters: "
             f"{json.dumps(kwargs.get('variant_params') or {}, sort_keys=True)}")
+    elif "variant_params" in kwargs:  # derivatives/<tool>: solo default
+        description["GeneratedBy"][0]["Description"] = (
+            f"Default parameters: {json.dumps(kwargs['variant_params'], sort_keys=True)}")
     if _is_source_dataset(root, root_type, folder):
         description["DatasetLinks"] = {"raw": _RAW_LINK}
         description["SourceDatasets"] = [{"URL": _RAW_LINK}]  # solo nei file nuovi
@@ -1575,7 +1635,7 @@ def _derivatives_root(job, folder):
             return Folder(), cur, "folder"
         if cur.get("parentCollection") != "folder":
             break
-        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        cur = load_folder(cur["parentId"])
         if not cur:
             break
     raise RestException("This session is not inside a BIDS dataset: dataset_description.json not found above it "
@@ -1594,22 +1654,26 @@ def _in_derivative_dataset(folder):
             break
         if cur.get("parentCollection") != "folder":
             return False
-        cur = Folder().load(cur["parentId"], force=True, exc=False)
+        cur = load_folder(cur["parentId"])
         if not cur:
             return False
     up = cur
     for _ in range(2):  # genitore e nonno della radice: un antenato piu' lontano non conta
         if up.get("parentCollection") != "folder":
             break
-        up = Folder().load(up["parentId"], force=True, exc=False)
+        up = load_folder(up["parentId"])
         if not up:
             break
         if up["name"] == "derivatives":
             return True
-    # DatasetType: l'indice di bids_import sulla cartella, altrimenti il file
-    description = (cur.get("bids") or {}).get("description")
+    return cached(("derivative", cur["_id"]), lambda: _described_as_derivative(cur))
+
+
+def _described_as_derivative(root):
+    """DatasetType "derivative": dall'indice di bids_import sulla cartella, altrimenti dal file."""
+    description = (root.get("bids") or {}).get("description")
     if not description:
-        item = Item().findOne({"folderId": cur["_id"], "name": "dataset_description.json"})
+        item = Item().findOne({"folderId": root["_id"], "name": "dataset_description.json"})
         # il file piu' recente, come bids_import; un errore di lettura (assetstore) non fa passare il lancio
         file = item and File().findOne({"itemId": item["_id"]}, sort=[("created", -1)])
         if not file:
@@ -1774,7 +1838,7 @@ class DiademaResource(Resource):
         if not _can_write_derivatives(model, root, root_type, variants.pipeline_name(tool, kwargs), owner):
             raise RestException("The owner no longer has WRITE on the derivatives root", 403)
 
-        parent = _pipeline_folder(root, root_type, variants.pipeline_name(tool, kwargs), owner)
+        parent = _job_pipeline_folder(job, root, root_type, tool, owner)
         variants.check_version(parent, toolVersion)  # prima di scrivere: mai due versioni nella stessa variante
         if tree:  # convenzione SUBJECTS_DIR: derivatives/<tool>/sub-<pl>[_ses-<sl>]/<albero del soggetto>
             parts = (prefix[:-1], *subdirs)
@@ -1944,7 +2008,7 @@ class DiademaResource(Resource):
                 logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"],
                                type(e).__name__)
             try:
-                _write_provenance(_pipeline_folder(root, root_type, pipeline, owner), owner, job, raw_version,
+                _write_provenance(_job_pipeline_folder(job, root, root_type, tool, owner), owner, job, raw_version,
                                   results)
             except Exception as e:  # la provenienza resta sugli item
                 logger.warning("[diadema] provenance file not written (job=%s): %s", job["_id"], type(e).__name__)
@@ -2009,7 +2073,9 @@ class DiademaResource(Resource):
         )
         .param("force", "Force a re-run", required=False, dataType="boolean", default=False)
         .param("variant", "Variant name (letters and digits): results go to derivatives/<tool>-<variant>/. "
-                          "Empty: a fingerprint of the parameters", required=False, default="")
+                          "Empty: derivatives/<tool>/ with default parameters (if that folder is free or already holds "
+                          "them), otherwise a fingerprint of the parameters",
+               required=False, default="")
         .param("replace", "Overwrite the results already present in the variant", required=False,
                dataType="boolean", default=False)
         .param("dryRun", "Only tell where the results would go and what they would replace", required=False,
@@ -2392,6 +2458,7 @@ class DiademaResource(Resource):
         .param("toolId", "Tool whose current status is reported for each target", required=True)
         .errorResponse("Unsupported tool", 400)
     )
+    @memo()  # antenati comuni a tutte le sessioni letti una volta (#64)
     def listBatchTargets(self, folder, toolId, params):
         _require_tool(toolId)
 
@@ -2436,6 +2503,7 @@ class DiademaResource(Resource):
         .errorResponse("Unsupported tool / invalid payload / too many targets", 400)
         .errorResponse("Root folder not found", 404)
     )
+    @memo()  # antenati comuni a tutte le sessioni letti una volta (#64)
     def runBatch(self, toolId, body, params):
         cfg = _require_tool(toolId)
 
@@ -2695,6 +2763,7 @@ class DiademaResource(Resource):
                 "dispatch": target.get("dispatch"),
                 "status": status,
                 "message": target.get("message"),
+                **({"code": target["code"]} if target.get("code") else {}),
                 "progress": (job or {}).get("progress"),
             })
 
@@ -2711,6 +2780,8 @@ class DiademaResource(Resource):
         return {
             "batch_id": str(batch["_id"]),
             "tool": tool_id,
+            # risolta al lancio (None: derivatives/<tool>): al client serve per riagganciare il batch
+            "variant": next((t["variant"] for t in targets if "variant" in t), None),
             "root_folder_id": str(batch["rootFolderId"]),
             "root_folder_name": _batch_root_name(batch, user),
             "created": batch.get("created"),

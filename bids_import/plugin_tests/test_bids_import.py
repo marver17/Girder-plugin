@@ -1,13 +1,17 @@
+import gzip
 import io
 import json
+import os
+import struct
 
 import pytest
 from girder import events
+from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.upload import Upload
 
-from girder_bids_import.check import check_paths
+from girder_bids_import.check import check_paths, gzip_intact
 
 pytestmark = pytest.mark.plugin("bids_import")
 
@@ -52,6 +56,51 @@ def test_check_dataset_description(description, code):
     assert check_paths([], description)["warnings"][0]["code"] == code
 
 
+# --- integrita' dei .nii.gz ---
+
+def _nifti(members=1):
+    head = bytearray(352)
+    struct.pack_into("<i", head, 0, 348)
+    struct.pack_into("<8h", head, 40, 3, 16, 16, 16, 1, 1, 1, 1)
+    struct.pack_into("<h", head, 72, 16)
+    struct.pack_into("<f", head, 108, 352)
+    head[344:348] = b"n+1\0"
+    data = bytes(head) + bytes(range(256)) * 32  # 16*16*16 voxel a 16 bit
+    step = -(-len(data) // members)
+    return b"".join(gzip.compress(data[i:i + step]) for i in range(0, len(data), step))
+
+
+@pytest.mark.parametrize("data, intact", [
+    (_nifti(), True),
+    (_nifti(members=3), True),  # ISIZE e' solo dell'ultimo membro: si decide decomprimendo
+    (_nifti()[:len(_nifti()) // 2], False),
+    (_nifti()[:-3], False),
+    (gzip.compress(b"not a nifti"), True),  # gzip integro, header sconosciuto
+    (b"\x00" * 8, False),
+])
+def test_gzip_intact(data, intact):
+    assert gzip_intact(io.BytesIO(data)) is intact
+
+
+def test_check_warns_on_truncated_nifti(server, people):
+    staging = _staged(server, people)
+    _put(staging, people["uploader"], "sub-01/ses-01/anat/sub-01_ses-01_T2w.nii.gz", _nifti()[:100])
+    resp = server.request(path=f"/bids_import/staging/{staging['_id']}/check", user=people["uploader"])
+    assert resp.json["warnings"] == [{"code": "CORRUPT_GZIP", "path": "sub-01/ses-01/anat/sub-01_ses-01_T2w.nii.gz"}]
+
+
+def test_check_skips_links_and_warns_on_unreadable_files(server, people):
+    staging = _staged(server, people, ["dataset_description.json"])
+    item = Item().createItem("sub-01_T1w.nii.gz", people["uploader"], staging)
+    File().createLinkFile("sub-01_T1w.nii.gz", item, "item", "http://example.invalid/x", people["uploader"])
+    lost = _put(staging, people["uploader"], "sub-01/anat/sub-01_T2w.nii.gz", _nifti())
+    os.remove(File().getLocalFilePath(lost))
+    resp = server.request(path=f"/bids_import/staging/{staging['_id']}/check", user=people["uploader"])
+    assert resp.status == "200 OK", resp.json
+    assert [w for w in resp.json["warnings"] if w["code"].startswith(("CORRUPT", "UNREADABLE"))] == [
+        {"code": "UNREADABLE_FILE", "path": "sub-01/anat/sub-01_T2w.nii.gz"}]
+
+
 # --- route ---
 
 def _create(server, user, coll, name="ds-001"):
@@ -73,7 +122,8 @@ def _staged(server, people, files=None):
     staging = Folder().load(resp.json["_id"], force=True)
     for rel in files or ["dataset_description.json", "sub-01/ses-01/anat/sub-01_ses-01_T1w.nii.gz",
                          "sub-01/ses-01/anat/sub-01_ses-01_T1w.json"]:
-        body = json.dumps(DESCRIPTION).encode() if rel == "dataset_description.json" else b"\x00" * 8
+        body = (json.dumps(DESCRIPTION).encode() if rel == "dataset_description.json"
+                else _nifti() if rel.endswith(".nii.gz") else b"\x00" * 8)
         _put(staging, people["uploader"], rel, body)
     return staging
 

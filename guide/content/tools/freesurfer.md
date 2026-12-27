@@ -29,10 +29,11 @@ gets no FreeSurfer job.
 
 !!! warning "FLAIR is not automatic"
     A run without `flair=` is a T1w (and T2w, if present) reconstruction. It does not use the FLAIR of the session.
-    The web form offers one **T1w** and one **T2w** file under **Files to process**. It has no FLAIR selector: to use a
-    FLAIR, or more than one T1w, launch from Python (`flair=<id>`, `t1w=[id1, id2]`).
+    The web form, under **Files to process**, offers one or more **T1w** files (Ctrl or Cmd click), one **T2w** and one
+    **FLAIR**. **FLAIR** starts empty: choose it to use it, and set **T2w** to *none*, because only one of the two can
+    refine the pial surface.
 
-**Output:** `derivatives/freesurfer-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/freesurfer-<fingerprint>/` without a variant), with the subject folders. A subject without sessions has a `sub-XX/` folder with no `ses-` level. The client downloads them as a SUBJECTS_DIR. See [Variants](../user/variants.md).
+**Output:** `derivatives/freesurfer-<variant>/` in the nearest BIDS dataset above the session (or `derivatives/freesurfer/` with default parameters and no variant ([Variants](../user/variants.md))), with the subject folders. A subject without sessions has a `sub-XX/` folder with no `ses-` level. The client downloads them as a SUBJECTS_DIR. See [Variants](../user/variants.md).
 
 ```python
 run = h.freesurfer.recon_all(ses, directive="-all", openmp=8, three_t=True, flags=["-qcache"])

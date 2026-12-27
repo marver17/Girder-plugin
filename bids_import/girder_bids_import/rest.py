@@ -18,7 +18,7 @@ from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 
-from .check import check_paths
+from .check import OTHER_TOP_DIRS, check_paths, gzip_intact
 from .dataset import _reindex, index_dataset, read_description
 from .summary import summaries
 
@@ -100,7 +100,23 @@ def _walk(folder, prefix=""):
 
 
 def _check(folder):
-    return check_paths([path for path, _ in _walk(folder)], read_description(folder))
+    items = list(_walk(folder))
+    report = check_paths([path for path, _ in items], read_description(folder))
+    for path, item in items:
+        if not path.lower().endswith(".nii.gz") or path.split("/")[0] in OTHER_TOP_DIRS:
+            continue
+        for file in Item().childFiles(item):
+            if file.get("linkUrl") or not file["name"].lower().endswith(".nii.gz"):
+                continue  # un link non ha byte da controllare
+            try:
+                with File().open(file) as f:
+                    code = None if gzip_intact(f) else "CORRUPT_GZIP"
+            except Exception:  # assetstore irraggiungibile o file mancante: avviso, non un 500
+                logger.warning("unreadable file %s in staging", file["_id"])
+                code = "UNREADABLE_FILE"
+            if code:
+                report["warnings"].append({"code": code, "path": path})
+    return report
 
 
 def _group_sidecars(folder):
@@ -242,7 +258,7 @@ class BidsImportResource(Resource):
 
     @access.user(scope=TokenScope.DATA_READ)
     @autoDescribeRoute(
-        Description("Check the BIDS structure of a staging folder (names only).")
+        Description("Check the BIDS structure of a staging folder and the integrity of its .nii.gz files.")
         .notes("Problems are warnings: they do not block the promotion.")
         .modelParam("id", "The staging folder.", model=Folder, level=AccessType.WRITE)
         .errorResponse("Not a staging folder.", 400)

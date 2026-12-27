@@ -134,7 +134,7 @@ def test_upload_and_results_in_bids_layout(server, owner, mri_session, approved)
     assert resp.status == "200 OK", resp.json
     items = {i["item_id"]: {"lesion_count": 0} for i in kwargs["inputs"]}
     assert _results(server, job_id, token, {"results": {"lesion_count": 0}, "items": items}).status == "200 OK"
-    root = ["derivatives", f"lstai-{kwargs['variant']}"]
+    root = ["derivatives", "lstai"]
     anat = _walk(_dataset_root(), root + ["sub-001", "ses-01", "anat"])
     assert _content(Item().findOne({"folderId": anat["_id"], "name": name})) == b"x"
     ignore = Item().findOne({"folderId": _walk(_dataset_root(), root)["_id"], "name": ".bidsignore"})

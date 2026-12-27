@@ -79,18 +79,6 @@ def test_session_label_and_prefix(server):
     assert bids_prefix("001", None) == "sub-001_"
 
 
-def test_ancestor_unit(server, owner):
-    from girder_bids_hive.bids import ancestor_unit
-
-    anat = _mk(owner, "sub-001", "anat", ptype="user", creator=owner)
-    assert ancestor_unit(anat["_id"])["name"] == "sub-001"
-    ses_anat = _mk(owner, "sub-002", "ses-01", "anat", ptype="user", creator=owner)
-    assert ancestor_unit(ses_anat["_id"])["name"] == "ses-01"
-    direct = _mk(owner, "sub-002", "anat", ptype="user", creator=owner)  # soggetto misto
-    assert ancestor_unit(direct["_id"]) is None
-    assert ancestor_unit(_mk(owner, "other", ptype="user", creator=owner)["_id"]) is None
-
-
 def test_subject_query_skips_session_folders(server, owner):
     from girder_bids_hive.rest import _list_session_nifti_items
 
@@ -250,12 +238,11 @@ def _items(sub):
 
 
 def test_dataset_under_user_folder_named_code(server, owner):
-    from girder_bids_hive.bids import ancestor_unit, is_unit
+    from girder_bids_hive.bids import is_unit
 
     _fcd(owner, subjects=("sub-00001",), root_parent=_mk(owner, "code", "derivatives", ptype="user", creator=owner))
     sub = _named("sub-00001")
     assert is_unit(sub)
-    assert ancestor_unit(_mk(sub, "anat", creator=owner)["_id"])["_id"] == sub["_id"]
 
 
 def test_derivative_dataset_inside_dataset_is_not_a_unit(server, owner):

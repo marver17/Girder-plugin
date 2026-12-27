@@ -121,11 +121,13 @@ class Run:
         self.job_id = job_id
         self._command = command
         self._path = None
+        self.destination = None  # `derivatives/...` scelta dal server al lancio
 
     def __repr__(self):
         self._path = self._path or bids_path(self.hive, self.folder_id)
         suffix = f": {self._command}" if self._command else ""
-        return f"<{type(self).__name__} {self.tool} {self._path} job={self.job_id}{suffix}>"
+        where = f" -> {self.destination}" if self.destination else ""
+        return f"<{type(self).__name__} {self.tool} {self._path}{where} job={self.job_id}{suffix}>"
 
     def _job(self):
         """Documento del job, con il log: il server lo da' solo a chi l'ha lanciato e agli admin."""
@@ -362,6 +364,8 @@ class Batch:
         self._sessions = {t["folderId"]: t.get("path") for t in targets}
         self.runs = [Run(hive, tool, t["folderId"], t["jobId"], command=command)
                      for t in targets if t.get("jobId")]
+        for run, target in zip(self.runs, (t for t in targets if t.get("jobId"))):
+            run.destination = target.get("folder")
         self.skipped = [{"session": t.get("path"), "folderId": t["folderId"], "dispatch": t["dispatch"],
                          "message": redact(t.get("message") or ""), "activeJobId": t.get("activeJobId"), "code": t.get("code")}
                         for t in targets if not t.get("jobId")]
@@ -502,7 +506,9 @@ def launch_run(hive, tool, session, params, force, command="", variant=None, rep
             out = hive.gc.post(f"bids_hive/session/{session.id}/run/{tool}", parameters={**query, "force": force})
     except JobAlreadyActive as e:
         raise already_active(e, Run(hive, tool, session.id, None)) from None
-    return Run(hive, tool, session.id, out["job_id"], command)
+    run = Run(hive, tool, session.id, out["job_id"], command)
+    run.destination = out.get("folder")
+    return run
 
 
 def launch_dataset(hive, tool, dataset, timeout, force, command="", variant=None):

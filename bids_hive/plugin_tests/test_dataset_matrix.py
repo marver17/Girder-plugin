@@ -6,6 +6,7 @@ per tool in una sola risposta, con i permessi di Girder. Solo dati sintetici.
 import time
 
 import pytest
+from bson import ObjectId
 
 pytestmark = [
     pytest.mark.plugin("jobs"),
@@ -81,9 +82,11 @@ def test_matrix_units_counts_and_status(server, owner):
     _item(_folder(_folder(root, "derivatives", owner), "x", owner), "big.nii.gz", owner, size=10**9)
 
     waiting = "Waiting for a worker with at least 30 GiB of memory"
-    _state(ses1, "mriqc", status="queued", job_id=_queued_job(ses1, owner, waiting))
+    job_id = _queued_job(ses1, owner, waiting)
+    Job().update({"_id": ObjectId(job_id)}, {"$set": {"diademaToolVersion": "MRIQC v26.1.1"}}, multi=False)
+    _state(ses1, "mriqc", status="queued", job_id=job_id)
     _state(ses1, "freesurfer", status="error", error={"message": "x" * 500, "timestamp": "2026-01-01T00:00:00"})
-    _state(ses1, "lstai", status="completed", error={"message": "vecchio"})
+    _state(ses1, "lstai", status="completed", error={"message": "vecchio"}, results={"lstai_version": "1.2"})
     _state(ses2, "mriqc", status="queued", job_id=_queued_job(ses2, owner, "patient John Doe"))
     _state(ses2, "freesurfer", status="uploading")
     _state(ses2, "lstai", status="cancelled")
@@ -101,8 +104,10 @@ def test_matrix_units_counts_and_status(server, owner):
     assert units[1]["datatypes"] == {"func": {"bold": 2}}
     first = units[0]["status"]
     assert first["mriqc"]["message"] == waiting and first["mriqc"]["updated"]
-    assert first["freesurfer"] == {"status": "error", "message": "x" * 200, "updated": "2026-01-01T00:00:00"}
+    assert first["freesurfer"] == {"status": "error", "message": "x" * 200, "updated": "2026-01-01T00:00:00",
+                                  "version": None}
     assert first["lstai"]["message"] is None  # errore di un run precedente
+    assert first["lstai"]["version"] == "1.2" and first["mriqc"]["version"] == "MRIQC v26.1.1"
     assert units[1]["status"]["mriqc"]["message"] is None  # testo non del server
     assert units[2]["status"] == {}
     assert out["mixedSubjects"] == [{"subject": "sub-3", "folders": ["dwi"]}]

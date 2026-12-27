@@ -96,10 +96,10 @@ def _jobs(units, tools):
     ids = [ObjectId(i) for folder, _, _ in units for t in tools
            if ObjectId.is_valid(i := str(((folder.get("diadema") or {}).get(t) or {}).get("job_id")))]
     return {str(j["_id"]): j for j in Job().collection.find(
-        {"_id": {"$in": ids}}, ["sessionFolderId", "status", "updated", "progress.message"])}
+        {"_id": {"$in": ids}}, ["sessionFolderId", "status", "updated", "progress.message", "diademaToolVersion"])}
 
 
-def _status(folder, state, jobs):
+def _status(folder, tool, state, jobs):
     job = jobs.get(str(state.get("job_id")))
     if job and job.get("sessionFolderId") != str(folder["_id"]):
         job = None
@@ -111,7 +111,11 @@ def _status(folder, state, jobs):
     elif status == "queued" and job and job.get("status") == JobStatus.QUEUED:
         said = str((job.get("progress") or {}).get("message") or "")
         message = said[:200] if said.startswith(_WAITING) else None
-    return {"status": status, "message": message, "updated": updated}
+    # versione dal job (scritta con i risultati); i risultati sulla cartella valgono solo se completata
+    results = (state.get("results") or {}) if status == "completed" else {}
+    version = (job or {}).get("diademaToolVersion") or results.get(f"{tool}_version")
+    return {"status": status, "message": message, "updated": updated,
+            "version": str(version)[:200] if version else None}
 
 
 def matrix(root, user):
@@ -137,7 +141,7 @@ def matrix(root, user):
     rows = []
     for i, (folder, subject, session) in enumerate(units):
         state = folder.get("diadema") or {}
-        status = {t: _status(folder, state[t], jobs) for t in ids if (state.get(t) or {}).get("status")}
+        status = {t: _status(folder, t, state[t], jobs) for t in ids if (state.get(t) or {}).get("status")}
         for t in ids:
             totals[t][_TOTAL.get(status.get(t, {}).get("status"), "none")] += 1
         rows.append({"id": str(folder["_id"]), "subject": subject, "session": session,

@@ -25,7 +25,7 @@ Open **Admin console → Plugins → BIDS Hive → Configure Plugin**. The secti
 the tools** holds a list of user logins.
 
 - Add a login in the field and click **Add**, then **Save configuration**.
-- An empty list means: anyone with write access to the session can run tools.
+- An empty list means: anyone who can read the session and write in the dataset's `derivatives/` folder can run tools.
 - Administrators are always allowed.
 
 ## Which panels appear

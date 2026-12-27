@@ -1,6 +1,7 @@
 # Launch a tool
 
-**You need:** write access to the session (or to the sessions of a batch), a worker that offers the tool, and the tool's
+**You need:** read access to the session (or to the sessions of a batch) and write access to the dataset's
+`derivatives/` folder, where the results go, a worker that offers the tool, and the tool's
 manifest approved by an admin. Check the tools with `girder-bids tools`, or in the BIDS Hive panel.
 
 Tools run on **sessions**. A session launch fans out over the NIfTI files of the session.

@@ -409,3 +409,4 @@ deploy/remote-worker/k8s/secret.yaml
 
 # Note private (IP, accessi, info dei cluster): mai in git
 docs/privato/
+docs/paper-privato/

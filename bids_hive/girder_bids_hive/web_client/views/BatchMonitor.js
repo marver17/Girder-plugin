@@ -193,7 +193,7 @@ const BatchMonitor = View.extend({
         }).done((resp) => {
             events.trigger('g:alert', {
                 icon: 'ok', type: 'info', timeout: 4000,
-                text: `${resp.cancelled} jobs cancelled (${resp.skipped} not active)`,
+                text: `${resp.cancelled} jobs cancelled (${resp.skipped} not active or not part of this batch)`,
             });
             this._poll();
         }).fail((err) => {

@@ -1194,7 +1194,8 @@ def _cancel_session_job(folder, tool_id):
     # Update condizionale sullo stato attivo: se la sessione si è chiusa dopo il load
     # del documento, non si sovrascrive nulla.
     res = Folder().update(
-        {"_id": folder["_id"], key: {"$in": list(_ACTIVE_STATUSES)}},
+        # job_id: un rilancio successivo al load del documento non si tocca
+        {"_id": folder["_id"], key: {"$in": list(_ACTIVE_STATUSES)}, f"diadema.{tool_id}.job_id": job_id},
         {"$set": {key: "cancelled"}},
         multi=False,
     )
@@ -2665,13 +2666,20 @@ class DiademaResource(Resource):
                 hidden_active = hidden_active or (own_job or {}).get("status") in (
                     JobStatus.INACTIVE, JobStatus.QUEUED, JobStatus.RUNNING, 824)
                 continue
-            status = ((folder.get("diadema") or {}).get(tool_id) or {}).get("status")
+            state = (folder.get("diadema") or {}).get(tool_id) or {}
+            status = state.get("status")
+            job = jobs.get(target.get("jobId") or "")
+            if state.get("job_id") != target.get("jobId"):  # lo stato della cartella e' di un altro run
+                if target.get("jobId"):  # job cancellato dal DB: non e' piu' attivo
+                    status = _JOB_STATUS.get((job or {}).get("status"), "cancelled")
+                    status = "queued" if status == "inactive" else status
+                elif status in _ACTIVE_STATUSES:
+                    status = None
             if not status:
                 # Target mai lanciato (skipped/failed): l'esito del dispatch è
                 # l'unico stato che abbia senso mostrare.
                 status = target.get("dispatch")
 
-            job = jobs.get(target.get("jobId") or "")
             out_targets.append({
                 "folderId": target["folderId"],
                 "subjectLabel": target.get("subjectLabel"),
@@ -2727,6 +2735,11 @@ class DiademaResource(Resource):
             folder = _load_folder(target["folderId"], user) or _own_job_folder(target["folderId"], tool_id, user)
             if not folder:
                 skipped.append({"folderId": target["folderId"], "reason": "insufficient permissions"})
+                continue
+            # solo il job lanciato dal batch: un rilancio successivo (anche di altri) non si tocca
+            job_id = ((folder.get("diadema") or {}).get(tool_id) or {}).get("job_id")
+            if not target.get("jobId") or job_id != target["jobId"]:
+                skipped.append({"folderId": target["folderId"], "reason": "not part of this batch"})
                 continue
             ok, detail, _code = _cancel_session_job(folder, tool_id)
             if ok:

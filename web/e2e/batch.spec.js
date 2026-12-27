@@ -87,7 +87,7 @@ test('batch from the session table: dry-run, confirm, outcome, monitor, cancel',
     await page.screenshot({ path: `${DIR}/t4-monitor.png`, fullPage: true });
     await monitor.getByRole('button', { name: 'Cancel batch…' }).click();
     await monitor.getByRole('button', { name: 'Cancel the jobs' }).click();
-    await expect(monitor).toContainText('1 job cancelled (1 not active).');
+    await expect(monitor).toContainText('1 job cancelled (1 not active or not part of this batch).');
     await expect(monitor).toContainText('2 of 2 finished');
 });
 

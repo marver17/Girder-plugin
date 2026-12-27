@@ -302,8 +302,8 @@ Limiti:
   e' sempre un `Batch`, anche di un elemento. Un soggetto con sia `ses-` sia cartelle di dati lancia solo le `ses-`;
 - i tool di livello dataset accettano solo `timeout`; `h.validate` non accetta parametri (la route di
   `bids_import` usa il timeout del manifest);
-- `run.cancel()` e `batch.cancel()` usano route che annullano il job *corrente* della sessione, che puo'
-  essere stato rilanciato da altri (le route non accettano `job_id`);
+- `run.cancel()` usa una route che annulla il job *corrente* della sessione, che puo' essere stato rilanciato
+  da altri fra il controllo e la richiesta. `batch.cancel()` annulla solo i job lanciati dal batch;
 - `download` cerca i derivati nel dataset BIDS piu' vicino alla sessione: i job di versioni precedenti del
   server lanciati con un'altra radice non sono riconoscibili. Serve READ sulle cartelle fino alla radice del dataset.
 

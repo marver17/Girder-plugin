@@ -62,7 +62,7 @@ def test_cancel_batch_skips_unwritable_target(server, fsAssetstore, admin_user, 
     )
     created = DiademaBatch().createBatch(
         creator=user, tool_id="mriqc", root_folder=own_root, params={},
-        targets=[{"folderId": str(own_folder["_id"]), "dispatch": "queued"},
+        targets=[{"folderId": str(own_folder["_id"]), "dispatch": "queued", "jobId": str(own_job["_id"])},
                  {"folderId": str(foreign_folder["_id"]), "dispatch": "queued"}],
     )
     batch = {"batch_id": str(created["_id"])}

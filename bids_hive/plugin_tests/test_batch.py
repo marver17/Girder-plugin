@@ -534,3 +534,72 @@ def test_batch_targets_skip_sourcedata_derivatives_and_code(server, admin_user):
     resp = server.request(path="/bids_hive/batch/targets", user=admin_user,
                           params={"folderId": str(root["_id"]), "toolId": "mriqc"})
     assert [t["path"] for t in resp.json["targets"]] == ["sub-001/ses-01"]
+
+
+def test_batch_cancel_leaves_later_runs_alone(server, fsAssetstore, admin_user):
+    """Cancel batch annulla solo i job del batch: una sessione rilanciata dopo resta in coda."""
+    root = _make_dataset(admin_user, with_files=True)
+    listing = server.request(
+        path="/bids_hive/batch/targets", method="GET", user=admin_user,
+        params={"folderId": str(root["_id"]), "toolId": "mriqc"},
+    ).json["targets"]
+    batch = _run_batch(server, admin_user, "mriqc", root,
+                       [{"folderId": t["folder_id"]} for t in listing]).json
+    relaunched, untouched = batch["targets"]
+
+    resp = server.request(path=f"/bids_hive/session/{relaunched['folderId']}/run/mriqc", method="POST",
+                          user=admin_user, params={"force": True})
+    assert resp.status == "200 OK", resp.json
+    new_id = Folder().load(relaunched["folderId"], force=True)["diadema"]["mriqc"]["job_id"]
+    assert new_id != relaunched["jobId"]
+    before = Job().load(new_id, force=True)["status"]
+
+    resp = server.request(path=f"/bids_hive/batch/{batch['batch_id']}/cancel", method="POST", user=admin_user)
+    assert resp.status == "200 OK", resp.json
+    assert resp.json["cancelled"] == 1
+    assert resp.json["details"]["cancelled"] == [{"folderId": untouched["folderId"], "jobId": untouched["jobId"]}]
+    assert resp.json["details"]["skipped"] == [
+        {"folderId": relaunched["folderId"], "reason": "not part of this batch"}]
+    assert Job().load(new_id, force=True)["status"] == before
+    assert Folder().load(relaunched["folderId"], force=True)["diadema"]["mriqc"]["status"] == "queued"
+    assert Folder().load(untouched["folderId"], force=True)["diadema"]["mriqc"]["status"] == "cancelled"
+
+
+def test_cancel_does_not_touch_a_run_started_after_the_load(server, fsAssetstore, admin_user):
+    """Rilancio fra il load della sessione e l'update condizionale: il run nuovo non viene segnato cancelled."""
+    from girder_bids_hive.rest import _cancel_session_job
+
+    root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
+    session = Folder().findOne({"name": "ses-01"})
+    resp = _run_batch(server, admin_user, "mriqc", root, [{"folderId": str(session["_id"])}])
+    old = Job().load(resp.json["targets"][0]["jobId"], force=True)
+    Job().cancelJob(old)
+    _set_status(session["_id"], "mriqc", "running")
+    stale = Folder().load(session["_id"], force=True)
+    Folder().update({"_id": session["_id"]}, {"$set": {"diadema.mriqc.job_id": "0" * 24}}, multi=False)
+
+    assert _cancel_session_job(stale, "mriqc")[::2] == (False, 409)
+    assert Folder().load(session["_id"], force=True)["diadema"]["mriqc"]["status"] == "running"
+
+
+def test_batch_status_of_relaunched_sessions_follows_the_batch_job(server, fsAssetstore, admin_user):
+    """Il batch vecchio non eredita lo stato del run nuovo: risulta done."""
+    root = _make_dataset(admin_user, subjects=("sub-001",), with_files=True)
+    session = Folder().findOne({"name": "ses-01"})
+    target = [{"folderId": str(session["_id"])}]
+    batch = _run_batch(server, admin_user, "mriqc", root, target).json
+    busy = _run_batch(server, admin_user, "mriqc", root, target).json  # saltato: gia' in corso
+
+    def status(batch_id):
+        return server.request(path=f"/bids_hive/batch/{batch_id}/status", user=admin_user).json
+
+    assert status(batch["batch_id"])["done"] is False
+    assert status(busy["batch_id"])["done"] is True
+    assert status(busy["batch_id"])["targets"][0]["status"] == "skipped"
+
+    resp = server.request(path=f"/bids_hive/session/{session['_id']}/run/mriqc", method="POST",
+                          user=admin_user, params={"force": True})
+    assert resp.status == "200 OK", resp.json
+    old = status(batch["batch_id"])
+    assert old["targets"][0]["status"] == "cancelled"
+    assert old["done"] is True

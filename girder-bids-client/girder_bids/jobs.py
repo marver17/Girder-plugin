@@ -411,8 +411,8 @@ class Batch:
         return self
 
     def cancel(self):
-        """Annulla i job attivi sulle sessioni del batch. La route annulla il job *corrente* di ogni sessione,
-        anche se rilanciato nel frattempo da altri (non accetta job_id)."""
+        """Annulla i job del batch ancora attivi. Le sessioni rilanciate nel frattempo (anche da altri) restano
+        intatte: nella risposta sono in `details.skipped` come "not part of this batch"."""
         with translate():
             return self.hive.gc.post(f"bids_hive/batch/{self.id}/cancel")
 

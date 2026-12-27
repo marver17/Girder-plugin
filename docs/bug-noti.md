@@ -108,6 +108,10 @@ Ultimo aggiornamento: 2026-12-27.
 
 ## Corretti
 
+- [x] **#93 "Cancel batch" annullava i run successivi**: annullava il job attivo di ogni sessione, anche se rilanciata
+  dopo il batch (anche da un altro utente). Ora solo se il job attivo è quello registrato nel target del batch
+  (`jobId`); le altre sono saltate come "not part of this batch". Anche l'update di `_cancel_session_job` filtra su
+  `job_id`, e lo stato del batch per le sessioni rilanciate viene dal job del batch (un batch vecchio risulta `done`).
 - [x] **#92 Cursore collegato specchiato fra soggetti con orientamento diverso** (prova del ricercatore sull'app nuova,
   2026-12-27): con pannelli di soggetti diversi la posizione si riportava come frazione degli indici voxel, quindi un
   `T1.mgz` (LIA) accanto a una T1w RAS specchiava destra e sinistra e scambiava gli assi. Riguardava anche il viewer di

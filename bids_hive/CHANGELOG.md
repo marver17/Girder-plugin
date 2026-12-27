@@ -6,6 +6,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Fixed:** "Cancel batch" cancels only the jobs launched by that batch: a session run again afterwards (also by another
+  user) is left alone and reported as "not part of this batch" (#93). The batch status follows the batch's own job for
+  those sessions, so an old batch is shown as done.
 - **Security:** credentials in URLs (`girderToken`, `token`, `code`, `state`, API keys, …) are redacted in every log
   record of the Girder process, access logs included (#89). The nginx of `deploy/full` logs paths without query string
   or Referer.

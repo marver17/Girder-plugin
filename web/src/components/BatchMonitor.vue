@@ -61,7 +61,7 @@ async function cancel() {
     note.value = '';
     try {
         const out = await restRequest({ url: `${url()}/cancel`, method: 'POST', error: null });
-        note.value = `${plural(out.cancelled, 'job')} cancelled (${out.skipped} not active).`;
+        note.value = `${plural(out.cancelled, 'job')} cancelled (${out.skipped} not active or not part of this batch).`;
         refresh();
     } catch (e) {
         error.value = errorText(e);

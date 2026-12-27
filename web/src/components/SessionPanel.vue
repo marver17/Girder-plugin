@@ -8,7 +8,7 @@ import { restRequest, getApiRoot } from '../api/rest.js';
 import { errorLineOf, fetchItems, fetchResults, itemText, loadSession, logText } from '../api/session.js';
 import { day, plural, size } from '../format.js';
 import {
-    cleanLog, isImage, kindOf, parameters, problems, safeReport, shortVersion, volumesOf,
+    cleanLog, imageMetadata, isImage, kindOf, parameters, problems, safeReport, shortVersion, volumesOf,
 } from '../session.js';
 import { failureText, GENERIC_ERROR, shortName, toolName } from '../matrix.js';
 import { isVolume, viewerLink } from '../viewer.js';
@@ -158,6 +158,18 @@ onMounted(() => {
                     <dd>{{ value }}</dd>
                 </template>
             </dl>
+            <details class="ng-meta">
+                <summary>Image metadata</summary>
+                <template v-for="[title, rows] in imageMetadata(image, image.content?.sidecar)" :key="title">
+                    <h4>{{ title }}</h4>
+                    <dl class="ng-params">
+                        <template v-for="[label, value] in rows" :key="label">
+                            <dt>{{ label }}</dt>
+                            <dd>{{ value }}</dd>
+                        </template>
+                    </dl>
+                </template>
+            </details>
             <ul v-if="problems(image, image.content).length" class="ng-problems">
                 <li v-for="text in problems(image, image.content)" :key="text">
                     <v-icon :icon="mdiAlertOutline" size="16" />{{ text }}

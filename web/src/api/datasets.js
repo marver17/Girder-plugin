@@ -1,5 +1,8 @@
 /** Dataset BIDS: indice di bids_import e matrice unita' x tool di bids_hive. */
-import { restRequest } from './rest.js';
+import {
+    MAX_TEXT_BYTES, TEXT_FILE,
+} from '../../../bids_import/girder_bids_import/web_client/views/card.js';
+import { getApiRoot, restRequest } from './rest.js';
 
 const get = (url, data) => restRequest({ url, data, error: null });
 
@@ -10,6 +13,32 @@ export const fetchIndex = (id) => get(`bids_import/dataset/${encodeURIComponent(
 export const fetchMatrix = (id) => get(`bids_hive/dataset/${encodeURIComponent(id)}/matrix`);
 
 export const fetchValidation = (id) => get(`bids_import/dataset/${encodeURIComponent(id)}/validation`);
+
+export const reindex = (id) => restRequest({ url: `bids_import/dataset/${encodeURIComponent(id)}/index`,
+    method: 'POST', error: null });
+export const runValidation = (id, cancel = false) => restRequest({
+    url: `bids_import/dataset/${encodeURIComponent(id)}/validate${cancel ? '/cancel' : ''}`, method: 'POST',
+    error: null });
+
+/** README e CHANGES della radice, README prima: testo, oppure `missing` e solo il link (regole di bids_import). */
+export async function fetchTextFiles(folderId) {
+    const items = await get('item', { folderId, limit: 200, sort: 'name' });
+    const found = items.filter((i) => TEXT_FILE.test(i.name))
+        .sort((a, b) => /^README/i.test(b.name) - /^README/i.test(a.name));
+    return Promise.all(found.map(async (item) => {
+        const base = { name: item.name, url: `${getApiRoot()}/item/${item._id}/download` };
+        if (item.size > MAX_TEXT_BYTES) return { ...base, missing: 'Too large to show here' };
+        try {
+            const files = await get(`item/${item._id}/files`, { limit: 2 });
+            // con piu' file il download dell'item e' uno zip
+            if (files.length !== 1) return { ...base, missing: 'This item does not hold exactly one file' };
+            const text = await restRequest({ url: `file/${files[0]._id}/download`, dataType: 'text', error: null });
+            return { ...base, text };
+        } catch {
+            return { ...base, missing: 'Could not be read' };
+        }
+    }));
+}
 
 /** Stato della rotta `validation` ({status, results}) o del riassunto dell'elenco ({status, errors, warnings}). */
 export function validationText(state) {

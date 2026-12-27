@@ -68,6 +68,42 @@ export function shells(bvals) {
 const seconds = (v) => (typeof v === 'number' ? `${+v.toFixed(4)} s` : null);
 const missing = 'not in sidecar';
 
+// come SIDECAR_FIELDS di nifti_viewer: solo parametri di acquisizione, mai istituto, date o dati del paziente
+const SIDECAR_SHOWN = ['Modality', 'Manufacturer', 'ManufacturersModelName', 'MagneticFieldStrength',
+    'SoftwareVersions', 'ProtocolName', 'SeriesDescription', 'SequenceName', 'PulseSequenceType', 'ScanningSequence',
+    'SequenceVariant', 'ScanOptions', 'ImageType', 'MRAcquisitionType', 'ReceiveCoilName', 'TransmitCoilName',
+    'BodyPartExamined', 'TaskName', 'RepetitionTime', 'EchoTime', 'InversionTime', 'FlipAngle', 'SliceThickness',
+    'SpacingBetweenSlices', 'SliceTiming', 'EchoTrainLength', 'PhaseEncodingDirection', 'EffectiveEchoSpacing',
+    'TotalReadoutTime', 'PixelBandwidth', 'ParallelReductionFactorInPlane', 'PartialFourier', 'PercentPhaseFOV',
+    'AcquisitionMatrixPE', 'ConversionSoftware', 'ConversionSoftwareVersion'];
+
+const shown = (v) => {
+    const text = [v].flat().join(', ');
+    return text.length > 100 ? `${text.slice(0, 100)}…` : text;
+};
+
+/** Metadati BIDS di un'immagine in tre gruppi [titolo, [[etichetta, valore]]]: nome, header NIfTI, sidecar. */
+export function imageMetadata({ file }, sidecar = {}) {
+    const { suffix, entities } = parse(file.name);
+    const meta = file.nifti?.meta ?? {};
+    const header = [
+        ['Dimensions', meta.dimensions?.join(' × ')],
+        ['Voxel size', meta.pixelSpacing && `${meta.pixelSpacing.slice(0, 3).map((v) => +v?.toFixed(3)).join(' × ')} mm`],
+        ['Orientation', meta.orientation],
+        ['Data type', meta.dataType],
+        ['Format', meta.file_type],
+        ['qform / sform code', meta.qform_code !== undefined ? `${meta.qform_code} / ${meta.sform_code}` : undefined],
+    ];
+    return [
+        ['File name', [...entities.map((e) => [e.slice(0, e.indexOf('-')), e.slice(e.indexOf('-') + 1)]),
+            ['suffix', suffix]]],
+        ['NIfTI header', header.filter(([, v]) => v)],
+        // unita' BIDS: tempi in secondi, FlipAngle in gradi
+        ['Sidecar', SIDECAR_SHOWN.filter((k) => sidecar[k] !== undefined && sidecar[k] !== null)
+            .map((k) => [k, shown(sidecar[k])])],
+    ].filter(([, rows]) => rows.length);
+}
+
 /** Parametri della modalita', [etichetta, valore]; il sidecar usa i nomi e le unita' BIDS (secondi, tesla). */
 export function parameters({ datatype, file, sidecars, inherited }, { sidecar = {}, bvals = null }) {
     const meta = file.nifti?.meta;

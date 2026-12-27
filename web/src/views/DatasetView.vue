@@ -8,6 +8,7 @@ import {
 } from '../api/datasets.js';
 import { errorText } from '../api/errors.js';
 import CiteMenu from '../components/CiteMenu.vue';
+import DatasetInfo from '../components/DatasetInfo.vue';
 import FolderFiles from '../components/FolderFiles.vue';
 import UploadDialog from '../components/UploadDialog.vue';
 import UnitMatrix from '../components/UnitMatrix.vue';
@@ -27,6 +28,7 @@ const matrixError = ref('');
 const upload = ref(null);
 const derivatives = ref(null);
 const derivativesError = ref('');
+const tab = ref('sessions');
 const source = ref(null); // il dataset grezzo di un derivato in <raw>/derivatives/
 
 const description = computed(() => index.value?.description ?? {});
@@ -165,16 +167,25 @@ onMounted(load);
 
         <template v-if="derivative">
             <p class="ng-surface pa-4 mb-3">
-                This is a derivative dataset. The session table is shown on the raw dataset it belongs to<template
-                    v-if="source">: <router-link :to="`/folder/${source._id}`">{{
-                        source.bids.description?.Name || source.name }}</router-link></template>.
+                <template v-if="source">Derived from <router-link :to="`/folder/${source._id}`">{{
+                    source.bids.description?.Name || source.name }}</router-link>. </template>
+                This is a derivative dataset. The session table is shown on the raw dataset it belongs to.
             </p>
+            <DatasetInfo v-model:index="index" v-model:validation="validation" :folder="folder" />
             <section class="ng-surface ng-tree" aria-label="Files">
                 <h2>Files</h2>
                 <FolderFiles :folder-id="folder._id" />
             </section>
         </template>
-        <template v-else-if="matrixError">
+        <template v-else>
+        <v-tabs v-model="tab" density="compact" color="primary" class="mb-3">
+            <v-tab value="sessions">Sessions</v-tab>
+            <v-tab value="about">About this dataset</v-tab>
+        </v-tabs>
+        <DatasetInfo v-if="tab === 'about'" v-model:index="index" v-model:validation="validation" :folder="folder" />
+        <!-- v-show: tornando qui filtri e selezione della tabella restano -->
+        <div v-show="tab === 'sessions'">
+        <template v-if="matrixError">
             <v-alert type="error" class="mb-3" role="alert">{{ matrixError }}</v-alert>
             <v-btn @click="loadMatrix">Try again</v-btn>
         </template>
@@ -188,6 +199,8 @@ onMounted(load);
                 Move it into a session folder.
             </v-alert>
             <UnitMatrix :matrix="matrix" />
+        </template>
+        </div>
         </template>
     </template>
 </template>

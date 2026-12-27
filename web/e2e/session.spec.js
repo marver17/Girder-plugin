@@ -113,6 +113,10 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         await expect(image(T1)).toContainText('0.003 s');
         await expect(image(T1)).toContainText('sub-01_ses-1_T1w.json');
         await expect(image(T1)).not.toContainText('Sidecar missing');
+        await image(T1).getByText('Image metadata').click();
+        await expect(image(T1).locator('.ng-meta')).toContainText('NIfTI header');
+        await expect(image(T1).locator('.ng-meta')).toContainText('EchoTime');
+        await image(T1).getByText('Image metadata').click();
         await expect(image('task-rest_bold')).toContainText('150 volumes');
         await expect(image('task-rest_bold')).toContainText('300 s');
         await expect(image('task-rest_bold')).toContainText('present');

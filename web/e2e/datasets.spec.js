@@ -74,6 +74,7 @@ function serve(girder, data = matrix(12)) {
             return { json: lists[q.get('parentId')] ?? [] };
         },
         item: [],
+        'bids_hive/tools': {},
         'folder/u0': { _id: 'u0', parentId: 's1' },
         'folder/u0/rootpath': [],
         'bids_hive/folder/u0/jobs': [],
@@ -288,4 +289,53 @@ test('a derivative page links the raw dataset and lists its files', async ({ pag
         .toHaveAttribute('href', '/api/v1/item/i2/download');
     await shot(page, 'derivative-page');
     await expect(page.getByRole('link', { name: 'Synthetic BIDS' })).toHaveAttribute('href', /folder\/d1$/);
+});
+
+test('about tab: description with safe links, participant aggregates, README, validator and re-read', async ({ page, girder }) => {
+    serve(girder);
+    const posts = [];
+    let status = {};
+    Object.assign(girder.routes, {
+        'bids_import/dataset/d1': { present: true, isDerivative: false, description: {
+            Name: 'Synthetic BIDS', BIDSVersion: '1.9.0', Authors: ['A. Synthetic', 'B. Made-up'],
+            ReferencesAndLinks: ['https://example.org/paper', 'javascript:alert(1)', '<img src=x onerror=alert(1)>'],
+            GeneratedBy: [{ Name: 'synth', Version: '1.0' }], SourceDatasets: [{ DOI: '10.1234/abc' }] },
+        participants: { count: 6, columns: [{ name: 'age', kind: 'numeric', median: 30, q1: 25, q3: 40, n: 6 },
+            { name: 'sex', kind: 'categorical', counts: { F: 4, M: 2 } }] } },
+        item: (request) => ({ json: new URL(request.url()).searchParams.get('folderId') === 'd1'
+            ? [{ _id: 'r', name: 'README', size: 20 }, { _id: 'c', name: 'CHANGES', size: 1e7 }] : [] }),
+        'item/r/files': [{ _id: 'rf' }],
+        'file/rf/download': () => ({ contentType: 'text/plain', body: '# <b>plain</b>' }),
+        'bids_hive/tools': { 'bids-validator': {} },
+        'bids_import/dataset/d1/validation': () => ({ json: status }),
+        'bids_import/dataset/d1/validate': () => { posts.push('run'); status = { status: 'queued' }; return { json: {} }; },
+        'bids_import/dataset/d1/validate/cancel': () => {
+            posts.push('cancel');
+            status = { status: 'cancelled' };
+            return { json: {} };
+        },
+    });
+    girder.routes['bids_import/dataset/d1/index'] = () => ({ status: 403, json: { message: 'Write access denied.' } });
+    await page.goto('#/folder/d1');
+    await page.getByRole('tab', { name: 'About this dataset' }).click();
+    const info = page.locator('.ng-info');
+    await expect(info).toContainText('A. Synthetic, B. Made-up');
+    await expect(info).toContainText('javascript:alert(1)');
+    await expect(info.locator('a[href^="javascript"], img')).toHaveCount(0);
+    await expect(info.getByRole('link', { name: 'doi:10.1234/abc' })).toHaveAttribute('href', 'https://doi.org/10.1234/abc');
+    await expect(info).toContainText('median · IQR 25–40');
+    await expect(info.locator('pre')).toHaveText('# <b>plain</b>');
+    await expect(info).toContainText('Too large to show here');
+    await shot(page, 'about-desktop');
+    await info.getByRole('button', { name: 'Run BIDS Validator' }).click();
+    await expect(info).toContainText('Queued.');
+    await info.getByRole('button', { name: 'Cancel' }).click();
+    await expect(info).toContainText('Cancelled.');
+    expect(posts).toEqual(['run', 'cancel']);
+    await info.getByRole('button', { name: 'Re-read files' }).click();
+    await expect(info.getByRole('alert')).toContainText('Write access denied.');
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await shot(page, 'about-390');
+    girder.consoleErrors.length = 0;
 });

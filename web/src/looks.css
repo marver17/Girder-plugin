@@ -794,3 +794,87 @@ h1 {
 .ng-tree summary {
     cursor: pointer;
 }
+
+/* scheda del dataset; le classi g-bids-* vengono dal markup dei partecipanti di bids_import */
+.ng-info {
+    padding: 12px 16px;
+    overflow-wrap: anywhere;
+}
+
+.ng-info section,
+.ng-info > details {
+    margin-bottom: 16px;
+}
+
+.ng-info h2,
+.ng-info h5,
+.ng-info > details > summary {
+    font-size: 0.95rem;
+    font-weight: 700;
+    margin-bottom: 6px;
+}
+
+.ng-info ul {
+    padding-left: 18px;
+}
+
+.ng-desc {
+    display: grid;
+    grid-template-columns: minmax(110px, 190px) minmax(0, 1fr);
+    gap: 2px 12px;
+}
+
+.ng-desc dt,
+.ng-info .g-bids-muted {
+    color: rgb(var(--v-theme-secondary));
+}
+
+.ng-info .g-bids-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 10px;
+}
+
+.ng-info .g-bids-column {
+    border: 1px solid var(--ng-line);
+    border-radius: var(--ng-radius);
+    padding: 8px 10px;
+}
+
+.ng-info .g-bids-bar-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ng-info .g-bids-bar-label {
+    flex: 0 0 46%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ng-info .g-bids-bar {
+    flex: 1;
+    height: 8px;
+    background: var(--ng-line);
+}
+
+.ng-info .g-bids-bar-fill {
+    display: block;
+    height: 100%;
+    background: rgb(var(--v-theme-primary));
+}
+
+.ng-info .g-bids-bar-muted {
+    background: rgb(var(--v-theme-secondary));
+}
+
+.ng-meta {
+    margin: 4px 0;
+}
+
+.ng-meta h4 {
+    font-size: 0.85rem;
+    margin-top: 6px;
+}

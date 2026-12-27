@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { groupFiles, inherits, intendedPaths, parameters, problems, shells,
     cleanLog, errorLine, shortVersion,
+    imageMetadata,
 } from '../src/session.js';
 
 const file = (name, datatype, extra = {}) => ({ id: name, name, datatype, size: 1, ...extra });
@@ -67,4 +68,15 @@ test('riga di errore del log: senza ANSI, non la chiusura generica del worker', 
     assert.equal(shortVersion('MRIQC v25.1.0'), '25.1.0');
     assert.equal(shortVersion('freesurfer-linux-ubuntu22_x86_64-8.1.0-20250807-abc'), '8.1.0');
     assert.equal(shortVersion(undefined), '');
+});
+
+test('metadati di un\'immagine: entita\' del nome, header e solo i campi di acquisizione del sidecar', () => {
+    const image = { file: { name: 'sub-01_task-rest_bold.nii.gz',
+        nifti: { meta: { dimensions: [4, 4, 4, 10], pixelSpacing: [2, 2, 2, 1.5], orientation: 'RAS' } } } };
+    const groups = Object.fromEntries(imageMetadata(image, { FlipAngle: 90, EchoTime: 0.03,
+        InstitutionName: 'x', AcquisitionDateTime: 'y' }));
+    assert.deepEqual(groups['File name'], [['sub', '01'], ['task', 'rest'], ['suffix', 'bold']]);
+    assert.deepEqual(groups['NIfTI header'], [['Dimensions', '4 × 4 × 4 × 10'], ['Voxel size', '2 × 2 × 2 mm'],
+        ['Orientation', 'RAS']]);
+    assert.deepEqual(groups.Sidecar, [['EchoTime', '0.03'], ['FlipAngle', '90']]);
 });

@@ -96,6 +96,25 @@ export function parameters({ datatype, file, sidecars, inherited }, { sidecar = 
     return [];
 }
 
+// sequenze ANSI (colori e cursore) scritte dai tool
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+export const cleanLog = (text) => (text ?? '').replace(ANSI, '').replace(/\r\n/g, '\n');
+
+const ERROR_LINE = /\b(errors?|exception|failed|fatal|killed|denied|not found|no such|cannot|could not|out of memory|aborted?)\b|\w+Error\b/i;
+// righe di chiusura del worker: dicono solo che il comando e' finito male
+const WRAPPER = /^Error: RuntimeError: .+ failed \(exit -?\d+\)$| finished in \d+ s \(exit -?\d+\)$/;
+
+/** L'ultima riga del log che dice cosa e' andato storto; in mancanza, l'ultima riga. */
+export function errorLine(text) {
+    const lines = cleanLog(text).split(/[\r\n]+/).map((l) => l.trim()).filter((l) => /[a-z]/i.test(l));
+    const found = lines.findLast((l) => ERROR_LINE.test(l) && !WRAPPER.test(l)) ?? lines.at(-1) ?? '';
+    return found.length > 240 ? `${found.slice(0, 240)}…` : found;
+}
+
+/** "MRIQC v25.1.0" -> "25.1.0"; senza numero il testo cosi' com'e'. */
+export const shortVersion = (raw) => (raw ? String(raw).match(/\d+(?:\.\d+)+/)?.[0] ?? String(raw) : '');
+
 /**
  * IntendedFor -> percorsi dalla radice del dataset. Accetta l'URI BIDS "bids::sub-01/..." e la forma storica
  * relativa al soggetto ("ses-1/func/..."). Riferimenti ad altri dataset (bids:<nome>:) non si controllano.

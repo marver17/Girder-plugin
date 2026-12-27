@@ -3,9 +3,9 @@ import { test } from 'node:test';
 
 import { fakeFetch, fakeStorage } from './fake.js';
 
-import { nestedIds, pool, validationText } from '../src/api/datasets.js';
+import { places, pool, validationText } from '../src/api/datasets.js';
 import {
-    badge, filterUnits, matchLabels, natural, parseLabels, readFilters, sortUnits, suffixText, toTsv, toggle,
+    badge, failureText, filterUnits, toolName, matchLabels, natural, parseLabels, readFilters, sortUnits, suffixText, toTsv, toggle,
 } from '../src/matrix.js';
 
 const unit = (subject, session, status = {}, datatypes = { anat: { T1w: 1 } }) =>
@@ -68,15 +68,15 @@ test('TSV e suffissi', () => {
     assert.equal(suffixText({ T1w: 1, FLAIR: 1 }), 'FLAIR, T1w');
     assert.equal(suffixText({ bold: 3 }), 'bold×3');
     const tsv = toTsv([UNITS[0], unit('=sub\t1', 'ses-1')], [{ id: 'mriqc' }]);
-    assert.equal(tsv, 'subject\tsession\tdatatype\tmriqc\nsub-10\tn/a\tanat\tcompleted\n'
+    assert.equal(tsv, 'subject\tsession\tdatatypes\tmriqc\nsub-10\tn/a\tanat\tcompleted\n'
         + "'=sub 1\tses-1\tanat\tnot_run\n");
 });
 
 test('validazione e pool', async () => {
-    assert.equal(validationText({}), 'not validated');
+    assert.equal(validationText({}), 'not run');
     assert.equal(validationText({ status: 'completed', results: { errors: 1 } }), '1 error, 0 warnings');
     assert.equal(validationText({ status: 'completed', errors: 0, warnings: 2 }), '0 errors, 2 warnings');
-    assert.equal(validationText(null), 'not validated');
+    assert.equal(validationText(null), 'not run');
     let active = 0;
     let most = 0;
     await pool([1, 2, 3, 4, 5], async () => {
@@ -87,14 +87,39 @@ test('validazione e pool', async () => {
     assert.equal(most, 2);
 });
 
-test('derivati annidati: solo quelli sotto derivatives/ di un dataset in elenco', async () => {
+test('dove sta ogni dataset: collezione e cartella, o dataset madre per i derivati', async () => {
     fakeStorage();
-    fakeFetch([200, { name: 'derivatives', parentId: 'raw' }]);
     const derivative = { description: { DatasetType: 'derivative' } };
-    const nested = await nestedIds([{ _id: 'raw', bids: {}, parentCollection: 'collection' },
-        { _id: 'm', bids: derivative, parentCollection: 'folder', parentId: 'd' },
-        { _id: 'alone', bids: derivative, parentCollection: 'collection' }]);
-    assert.deepEqual([...nested], ['m']);
+    const inC = { baseParentType: 'collection', baseParentId: 'c' };
+    const calls = fakeFetch([200, { name: 'derivatives', parentId: 'raw' }], [200, [{ _id: 'c', name: 'Study' }]]);
+    const found = await places([
+        { _id: 'raw', name: 'ds', bids: { description: { Name: 'Raw one' } }, parentCollection: 'collection', ...inC },
+        { _id: 'm', bids: derivative, parentCollection: 'folder', parentId: 'd', ...inC },
+        { _id: 'n', bids: derivative, parentCollection: 'folder', parentId: 'd', ...inC },
+        { _id: 'alone', bids: derivative, parentCollection: 'collection', ...inC }]);
+    assert.deepEqual([...found.nested], ['m', 'n']);
+    assert.equal(found.where.get('raw'), 'Study');
+    assert.equal(found.where.get('m'), 'Study / derivative of Raw one');
+    assert.equal(calls.length, 2); // la cartella madre comune e le collezioni, una volta sola
+
     fakeFetch([403, { message: 'no' }]);
-    assert.equal((await nestedIds([{ _id: 'm', bids: derivative, parentCollection: 'folder', parentId: 'd' }])).size, 0);
+    const hidden = await places([{ _id: 'm', bids: derivative, parentCollection: 'folder', parentId: 'd' }]);
+    assert.deepEqual([hidden.nested.size, hidden.where.get('m')], [0, '']);
+});
+
+test('etichette del soggetto con e senza sub-', () => {
+    const found = matchLabels(UNITS, '2 sub-10');
+    assert.deepEqual([ids(found.units), found.missing], [['sub-10_null', 'sub-2_ses-1'], []]);
+    assert.deepEqual(ids(matchLabels(UNITS, '1/ses-2').units), ['sub-1_ses-2']);
+    assert.deepEqual(matchLabels(UNITS, '1 99').missing, ['99']);
+});
+
+test('nomi delle pipeline e testo di un run fallito', () => {
+    const mriqc = { id: 'mriqc', title: 'DIADEMA MRI QC' };
+    assert.equal(toolName(mriqc), 'MRIQC');
+    assert.equal(toolName({ id: 'altro', title: 'DIADEMA Altro' }), 'Altro');
+    assert.equal(failureText(mriqc, 'Error while running the job.', 'bad header'), 'MRIQC failed: bad header');
+    assert.equal(failureText({ id: 'freesurfer', title: '' }, null, ''), 'FreeSurfer failed (see log)');
+    assert.equal(failureText(mriqc, 'Out of memory: limit 8 GiB', ''), 'Out of memory: limit 8 GiB');
+    assert.equal(badge({ status: 'processing' }).text, 'Running');
 });

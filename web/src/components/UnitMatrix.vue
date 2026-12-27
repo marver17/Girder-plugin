@@ -1,11 +1,14 @@
 <script setup>
 import { mdiArrowDown, mdiArrowUp, mdiChevronDown, mdiClose } from '@mdi/js';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, inject, reactive, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { VDataTableVirtual } from 'vuetify/components';
 
+import { collectLogs } from '../../../bids_hive/girder_bids_hive/web_client/views/logsHtml.js';
+import { restRequest } from '../api/rest.js';
+import { errorLineOf } from '../api/session.js';
 import {
-    GROUPS, filterUnits, readFilters, sortUnits, suffixText, toTsv, toggle,
+    GROUPS, filterUnits, readFilters, sortUnits, suffixText, toTsv, toggle, toolName,
 } from '../matrix.js';
 import SessionPanel from './SessionPanel.vue';
 import StatusBadge from './StatusBadge.vue';
@@ -55,6 +58,8 @@ const headers = computed(() => [
 ].map((h) => ({ ...h, sortable: false })));
 
 const total = computed(() => props.matrix.units.length);
+// senza sessioni le righe sono soggetti
+const noun = computed(() => (props.matrix.units.some((u) => u.session) ? 'session' : 'subject'));
 
 function exportTsv() {
     const units = selected.value.size
@@ -62,9 +67,32 @@ function exportTsv() {
         : rows.value;
     const url = URL.createObjectURL(new Blob([toTsv(units, props.matrix.tools)],
         { type: 'text/tab-separated-values' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: 'units.tsv' });
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'sessions_status.tsv' });
     a.click();
     URL.revokeObjectURL(url);
+}
+
+// riga di errore del log: si legge solo quando ci si ferma su una cella fallita (puntatore o fuoco)
+const session = inject('session');
+const lines = reactive({});
+const unitLogs = new Map();
+const lineKey = (unit, tool) => `${unit.id} ${tool} ${unit.status[tool]?.updated}`;
+async function explain(unit, tool) {
+    const key = lineKey(unit, tool);
+    if (unit.status[tool]?.status !== 'error' || key in lines) return;
+    lines[key] = '';
+    try {
+        if (!unitLogs.has(unit.id)) {
+            const user = session.user && { id: session.user._id, admin: session.user.admin };
+            const get = (url, data) => restRequest({ url, data, error: null });
+            unitLogs.set(unit.id, collectLogs(get, 'folder', unit.id, user));
+        }
+        lines[key] = await errorLineOf((await unitLogs.get(unit.id)).find((e) => e.tool === tool));
+    } catch {
+        // resta il messaggio del server; al prossimo passaggio si riprova
+        delete lines[key];
+        unitLogs.delete(unit.id);
+    }
 }
 
 const open = computed(() => route.query.unit);
@@ -80,11 +108,11 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
 <template>
     <div class="ng-matrix" @keydown.esc="open && close()">
         <div class="ng-filters">
-            <v-textarea :model-value="filters.q" label="Filter by label, or paste a list" rows="1" auto-grow
+            <v-textarea :model-value="filters.q" label="Filter by subject or session ID (paste a list)" rows="1" auto-grow
                         max-rows="3" hide-details class="ng-grow"
                         @update:model-value="setQuery({ q: $event || undefined })" />
             <label class="ng-select">
-                Data
+                Datatype
                 <select :value="filters.mod" @change="setQuery({ mod: $event.target.value || undefined })">
                     <option value="">Any</option>
                     <option v-for="dt in datatypes" :key="dt" :value="dt">Has {{ dt }}</option>
@@ -94,7 +122,7 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
             <label class="ng-check">
                 <input type="checkbox" :checked="filters.attention"
                        @change="setQuery({ attention: $event.target.checked ? '1' : undefined })">
-                Only needs attention
+                Failed or waiting only
             </label>
             <v-btn v-if="filtering" size="small" variant="text" @click="clearFilters">Clear filters</v-btn>
         </div>
@@ -105,7 +133,7 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
         </p>
 
         <div class="ng-toolbar">
-            <span role="status">{{ rows.length }} of {{ total }} {{ total === 1 ? 'row' : 'rows' }}</span>
+            <span role="status">{{ rows.length }} of {{ total }} {{ total === 1 ? noun : `${noun}s` }}</span>
             <span v-if="selected.size" role="status">
                 {{ selected.size }} selected<template v-if="hidden"> ({{ hidden }} hidden by filters)</template>
             </span>
@@ -117,7 +145,7 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
             </v-btn>
             <v-btn size="small" variant="outlined" color="primary" class="ml-auto"
                    :disabled="!selected.size && !rows.length" @click="exportTsv">
-                Export {{ selected.size ? `${selected.size} selected` : 'list' }} (TSV)
+                Export {{ selected.size ? `${selected.size} selected` : 'session table' }} (TSV)
             </v-btn>
         </div>
 
@@ -138,12 +166,12 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
                 <template v-for="t in matrix.tools" :key="t.id" #[`header.tool-${t.id}`]>
                     <v-menu>
                         <template #activator="{ props: menu }">
-                            <button v-bind="menu" type="button" class="ng-head ng-head-tool" :title="t.title">
-                                <span class="ng-cut">{{ t.title }}
+                            <button v-bind="menu" type="button" class="ng-head ng-head-tool" :title="toolName(t)">
+                                <span class="ng-cut">{{ toolName(t) }}
                                     <v-icon :icon="sortedBy === t.id ? (sortDown ? mdiArrowDown : mdiArrowUp)
                                         : mdiChevronDown" size="14" /></span>
                                 <span class="ng-totals">
-                                    {{ matrix.totals[t.id].completed }}/{{ total }} done<template
+                                    {{ matrix.totals[t.id].completed }}/{{ total }} completed<template
                                         v-if="matrix.totals[t.id].failed">,
                                         <b class="ng-bad">{{ matrix.totals[t.id].failed }} failed</b></template>
                                 </span>
@@ -152,7 +180,7 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
                                 </span>
                             </button>
                         </template>
-                        <v-list density="compact" :aria-label="`${t.title} status`">
+                        <v-list density="compact" :aria-label="`${toolName(t)} status`">
                             <v-list-item title="Any status" :active="!filters.status[t.id]"
                                          @click="setQuery({ [`s.${t.id}`]: undefined })" />
                             <v-list-item v-for="(label, key) in GROUPS" :key="key"
@@ -182,14 +210,15 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
                     </span>
                 </template>
                 <template v-for="t in matrix.tools" :key="t.id" #[`item.tool-${t.id}`]="{ item }">
-                    <StatusBadge :state="item.status[t.id]" />
+                    <StatusBadge :state="item.status[t.id]" :tool="t" :detail="lines[lineKey(item, t.id)]"
+                                 @pointerenter="explain(item, t.id)" @focus="explain(item, t.id)" />
                 </template>
                 <template #bottom />
             </v-data-table-virtual>
             <p v-if="!total" class="pa-4">
                 No subjects or sessions found. A BIDS dataset needs sub-* folders with data.
             </p>
-            <p v-else-if="!rows.length" class="pa-4">No row matches these filters.</p>
+            <p v-else-if="!rows.length" class="pa-4">No {{ noun }} matches these filters.</p>
         </div>
 
         <aside v-if="open" class="ng-panel" aria-label="Session details">

@@ -89,6 +89,8 @@ async function submit() {
             </p>
             <p class="ng-secondary mt-6">
                 About: NeuroGirder {{ version }}<br>
+                <!-- unico ringraziamento a Girder nell'app; dicitura fissa, non personalizzabile -->
+                <a href="https://girder.readthedocs.io" target="_blank" rel="noopener noreferrer">Powered by Girder · Kitware</a><br>
                 <small>Background: MNI152 2009c template, © McConnell Brain Imaging Centre</small>
             </p>
         </section>

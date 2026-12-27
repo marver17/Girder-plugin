@@ -62,7 +62,8 @@ test('upstream defaults show as NeuroGirder, with the fixed footer', async ({ pa
     await expect(page.getByText(/kitware@|Welcome to Girder/)).toHaveCount(0);
     await signInWithPassword(page, girder);
     await expect(page.getByRole('heading', { name: 'Datasets' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Powered by Girder · Kitware' })).toBeVisible();
+    // il ringraziamento a Girder compare una volta sola, nella pagina di accesso
+    await expect(page.getByRole('link', { name: 'Powered by Girder · Kitware' })).toHaveCount(0);
 });
 
 test('logo replaces the name and carries it as alt text', async ({ page, girder }) => {
@@ -115,7 +116,7 @@ test('a regular user gets a clear 403 on the customize page', async ({ page, gir
     await expect(page.getByRole('heading', { name: '403: administrators only' })).toBeVisible();
     await page.getByRole('button', { name: 'ada' }).click();
     await expect(page.getByText('Sign out')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Customize' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Appearance' })).toHaveCount(0);
 });
 
 test('anonymous visitor of the customize page is sent to sign in', async ({ page, girder }) => {
@@ -148,7 +149,6 @@ test('admin edits with a live preview, sees server errors per field, restores de
 
     await page.getByLabel('Brand name').fill('New name');
     await expect(preview.getByText('Sign in to New name')).toBeVisible();
-    await expect(preview.getByRole('link', { name: 'Powered by Girder · Kitware' })).toBeVisible();
     await page.getByLabel('Contact email').fill('nobody');
     await page.getByLabel('Show a maintenance banner').check();
     await page.getByLabel('Banner text').fill('Back soon');

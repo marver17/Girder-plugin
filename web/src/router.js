@@ -12,7 +12,9 @@ import PlaceholderView from './views/PlaceholderView.vue';
 
 // la matrice porta con se' la tabella di Vuetify: si scarica solo quando serve
 const DatasetView = () => import('./views/DatasetView.vue');
-const views = { datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, customize: CustomizeView,
+// NiiVue pesa: si scarica solo aprendo il viewer
+const ViewerView = () => import('./views/ViewerView.vue');
+const views = { viewer: ViewerView, datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, customize: CustomizeView,
     register: AccountHelpView, resetPassword: AccountHelpView };
 
 // una funzione, non un modulo gia' pronto: la history legge l'URL, che prima va ripulito dal token

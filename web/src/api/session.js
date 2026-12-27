@@ -1,5 +1,5 @@
 /** Lettura di una sessione con le route di Girder: cartelle, item, file, sidecar, derivati e job. */
-import { groupFiles, intendedPaths, isImage, kindOf, numbers, DATATYPES } from '../session.js';
+import { errorLine, groupFiles, intendedPaths, isImage, kindOf, numbers, DATATYPES } from '../session.js';
 import { pool } from './datasets.js';
 import { restRequest } from './rest.js';
 
@@ -119,13 +119,28 @@ async function contents(image, text) {
 export const fetchResults = (folderId) => get(`bids_hive/session/${folderId}/results`);
 
 const MAX_DERIVATIVES = 50;
+/** "derivatives/<pipeline>/.../nome"; solo il nome se derivatives/ non si trova fra gli antenati. */
+async function pathInDerivatives({ folderId, name }, folderOf) {
+    const parts = [name];
+    for (let id = folderId, depth = 0; id && depth < 10; depth++) {
+        const folder = await folderOf(id);
+        parts.unshift(folder.name);
+        if (folder.name === 'derivatives') return parts.join('/');
+        id = folder.parentCollection === 'folder' ? folder.parentId : null;
+    }
+    return name;
+}
+
 /** Nomi dei derivati di un tool, con i permessi dell'utente (quelli non leggibili spariscono). */
 export async function fetchItems(ids) {
     const out = [];
     await pool(ids.slice(0, MAX_DERIVATIVES), async (id) => {
         const item = await get(`item/${id}`).catch(() => null);
-        if (item) out.push({ id: item._id, name: item.name, size: item.size });
+        if (item) out.push({ id: item._id, name: item.name, size: item.size, folderId: item.folderId });
     }, 6);
+    // percorso dentro derivatives/: le cartelle sono poche e si leggono una volta sola
+    const folderOf = cached((id) => get(`folder/${id}`));
+    for (const item of out) item.path = await pathInDerivatives(item, folderOf).catch(() => item.name);
     return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -137,3 +152,14 @@ export async function itemText(itemId) {
 }
 
 export const fetchJob = (id) => get(`job/${id}`);
+
+/** Testo del log di un run di `collectLogs`: dal file nei derivati o dal job (solo proprietario e admin). */
+export async function logText(entry, jobFirst = false) {
+    const job = async () => (entry.canOpenJob ? ((await fetchJob(entry.job_id)).log ?? []).join('') : '');
+    const file = async () => (entry.files?.length ? itemText(entry.files[0]._id) : '');
+    const [first, second] = jobFirst ? [job, file] : [file, job];
+    return (await first()) || second();
+}
+
+/** La riga di errore dell'ultimo run, se e' fallito. Il log del job ha anche l'eccezione finale del worker. */
+export const errorLineOf = async (entry) => (entry?.job_status === 4 ? errorLine(await logText(entry, true)) : '');

@@ -11,7 +11,6 @@ import { version } from '../package.json';
 import { errorText } from './api/errors.js';
 import { logout } from './auth.js';
 import BrandMark from './components/BrandMark.vue';
-import PoweredBy from './components/PoweredBy.vue';
 import UploadPanel from './components/UploadPanel.vue';
 import { forgetRoute } from './returnTo.js';
 
@@ -27,8 +26,8 @@ const groups = () => [
         items: [
             { label: 'Datasets', to: '/datasets', icon: mdiDatabaseOutline },
             { label: 'Collections', to: '/collections', icon: mdiFolderMultipleOutline },
-            { label: 'Cohort', to: '/bids_hive/cohort', icon: mdiTableLarge },
-            { label: 'QC', to: '/bids_hive/qc', icon: mdiCheckDecagramOutline },
+            { label: 'Cross-dataset table', to: '/bids_hive/cohort', icon: mdiTableLarge },
+            { label: 'Visual QC (alpha)', to: '/bids_hive/qc', icon: mdiCheckDecagramOutline },
             { label: 'Jobs', to: `/jobs/user/${session.user._id}`, icon: mdiCogPlayOutline },
             { label: 'Users', to: '/users', icon: mdiAccountOutline },
             { label: 'Groups', to: '/groups', icon: mdiAccountGroupOutline },
@@ -37,8 +36,8 @@ const groups = () => [
     ...(session.user.admin ? [{
         title: 'Admin',
         items: [
-            { label: 'Workers', to: '/plugins/bids_hive/config', icon: mdiServerOutline },
-            { label: 'Customize', to: '/admin/customize', icon: mdiTuneVariant },
+            { label: 'Compute nodes', to: '/plugins/bids_hive/config', icon: mdiServerOutline },
+            { label: 'Appearance', to: '/admin/customize', icon: mdiTuneVariant },
         ],
     }] : []),
 ];
@@ -122,6 +121,10 @@ const reload = () => window.location.reload();
             <v-alert v-if="brand.banner" type="warning" class="ng-banner" role="status">{{ brand.banner }}</v-alert>
             <div class="ng-page">
                 <v-alert v-if="error" type="error" class="mb-3" role="alert">{{ error }}</v-alert>
+                <v-alert v-if="session.stale" type="info" class="mb-3" role="alert">
+                    A new version is available.
+                    <v-btn size="small" color="primary" class="ml-3" @click="reload">Reload</v-btn>
+                </v-alert>
                 <template v-if="session.unreachable">
                     <v-alert type="error" role="alert" class="mb-3">
                         Could not reach Girder. Check the connection and try again.
@@ -132,7 +135,6 @@ const reload = () => window.location.reload();
                 <router-view v-else v-slot="{ Component, route }">
                     <component :is="Component" :key="route.name === 'login' ? 'login' : `${session.user?._id} ${route.path}`" />
                 </router-view>
-                <PoweredBy class="mt-6" />
             </div>
         </v-main>
     </v-app>

@@ -8,8 +8,10 @@ import {
 } from '../api/datasets.js';
 import { errorText } from '../api/errors.js';
 import CiteMenu from '../components/CiteMenu.vue';
+import FolderFiles from '../components/FolderFiles.vue';
 import UploadDialog from '../components/UploadDialog.vue';
 import UnitMatrix from '../components/UnitMatrix.vue';
+import ValidationDetails from '../components/ValidationDetails.vue';
 import { day, plural, size } from '../format.js';
 
 const route = useRoute();
@@ -25,11 +27,12 @@ const matrixError = ref('');
 const upload = ref(null);
 const derivatives = ref(null);
 const derivativesError = ref('');
+const source = ref(null); // il dataset grezzo di un derivato in <raw>/derivatives/
 
 const description = computed(() => index.value?.description ?? {});
 const derivative = computed(() => index.value?.isDerivative);
 const name = computed(() => description.value.Name || folder.value?.name);
-const RIGHTS = ['You can view', 'You can edit', 'You can manage'];
+const RIGHTS = ['Your access: view', 'Your access: edit', 'Your access: manage'];
 
 async function loadMatrix() {
     matrixError.value = '';
@@ -38,6 +41,15 @@ async function loadMatrix() {
     } catch (e) {
         matrixError.value = errorText(e);
     }
+}
+
+// un antenato non leggibile: niente link
+async function loadSource() {
+    if (folder.value.parentCollection !== 'folder') return;
+    const parent = await fetchFolder(folder.value.parentId);
+    if (parent.name !== 'derivatives' || parent.parentCollection !== 'folder') return;
+    const raw = await fetchFolder(parent.parentId);
+    if (raw.bids) source.value = raw;
 }
 
 async function load() {
@@ -55,7 +67,9 @@ async function load() {
         fetchValidation(id).then((v) => {
             validation.value = v;
         }, () => {});
-        if (!derivative.value) {
+        if (derivative.value) {
+            loadSource().catch(() => {});
+        } else {
             fetchDerivatives(id).then((list) => {
                 derivatives.value = list;
             }, (e) => {
@@ -70,15 +84,17 @@ async function load() {
 const facts = computed(() => {
     const d = matrix.value?.dataset;
     const out = d ? [plural(d.subjects, 'subject'), plural(d.sessions, 'session'),
-        Object.entries(d.datatypes).sort().map(([k, n]) => `${k} ${n}`).join(', ') || 'no images',
+        Object.entries(d.datatypes).sort().map(([k, n]) => plural(n, `${k} image`)).join(', ') || 'no images',
         size(d.sizeBytes)] : [];
-    if (validation.value) {
-        const at = validation.value.results?.timestamp ?? validation.value.error?.timestamp;
-        const date = at ? ` (${day(at)})` : '';
-        out.push(`validation: ${validationText(validation.value)}${date}`);
-    }
     out.push(`license: ${description.value.License || 'not specified'}`);
     return out;
+});
+const validated = computed(() => {
+    const v = validation.value;
+    if (!v) return null;
+    const at = v.results?.timestamp ?? v.error?.timestamp;
+    return { text: validationText(v), date: at ? ` (${day(at)})` : '', completed: v.status === 'completed',
+        label: v.status === 'error' ? 'BIDS Validator' : 'BIDS Validator:' };
 });
 
 onMounted(load);
@@ -117,6 +133,12 @@ onMounted(load);
             <UploadDialog ref="upload" :derivatives-of="folder._id" />
             <ul class="ng-facts">
                 <li v-for="fact in facts" :key="fact">{{ fact }}</li>
+                <li v-if="validated">
+                    {{ validated.label }}
+                    <ValidationDetails v-if="validated.completed" :dataset-id="folder._id" :label="validated.text"
+                                       :name="name" />
+                    <template v-else>{{ validated.text }}</template>{{ validated.date }}
+                </li>
             </ul>
         </header>
 
@@ -141,9 +163,17 @@ onMounted(load);
             </v-table>
         </details>
 
-        <p v-if="derivative" class="ng-surface pa-4">
-            This is a derivative dataset. The session table is shown on the raw dataset it belongs to.
-        </p>
+        <template v-if="derivative">
+            <p class="ng-surface pa-4 mb-3">
+                This is a derivative dataset. The session table is shown on the raw dataset it belongs to<template
+                    v-if="source">: <router-link :to="`/folder/${source._id}`">{{
+                        source.bids.description?.Name || source.name }}</router-link></template>.
+            </p>
+            <section class="ng-surface ng-tree" aria-label="Files">
+                <h2>Files</h2>
+                <FolderFiles :folder-id="folder._id" />
+            </section>
+        </template>
         <template v-else-if="matrixError">
             <v-alert type="error" class="mb-3" role="alert">{{ matrixError }}</v-alert>
             <v-btn @click="loadMatrix">Try again</v-btn>

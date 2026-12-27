@@ -26,5 +26,5 @@ events.on('g:login', (user) => {
 
 // ricaricare la pagina perde la coda (i file scelti non si possono conservare): il browser chiede conferma
 globalThis.addEventListener?.('beforeunload', (event) => {
-    if (store.job && store.job.status !== 'ready') event.preventDefault();
+    if (store.job && !['ready', 'finished'].includes(store.job.status)) event.preventDefault();
 });

@@ -5,6 +5,7 @@
 import {
     DATASET_NAME, STAGING_ROOT, alreadyThere, findResumable,
 } from '../../bids_import/girder_bids_import/web_client/views/upload.js';
+import { pool } from './api/datasets.js';
 import { errorText } from './api/errors.js';
 import { restRequest } from './api/rest.js';
 
@@ -12,6 +13,9 @@ export { DATASET_NAME };
 // shortcut: blocco fisso, sopra il minimo predefinito di Girder (5 MB); se un admin lo alza oltre, leggerlo
 export const CHUNK_BYTES = 10 * 1024 * 1024;
 const STOP = Symbol('stop');
+const FINISHED = 'This upload was already finished in another tab or window. Nothing was changed here.';
+// la rotta di controllo risponde 409 se lo staging e' gia' stato pubblicato: i suoi id puntano al dataset vero
+const stagingCheck = (job) => `bids_import/staging/${job.staging._id}/check`;
 const SIDECAR_RE = /\.(json|tsv|bval|bvec)$/i;
 
 export const createJob = ({ entries, name, destinationType, destinationId, derivativesOf, staging, userId }) => ({
@@ -24,6 +28,7 @@ export const createJob = ({ entries, name, destinationType, destinationId, deriv
     reason: '',
     pauseRequested: false,
     report: null,
+    stale: null, // { files, folders }: nello staging ma non nella selezione di adesso
 });
 
 export const totals = (job) => job.entries.reduce((t, e) => {
@@ -114,6 +119,7 @@ export async function run(job, signedIn, chunk = CHUNK_BYTES) {
     }
 
     try {
+        if (job.staging) await call({ url: stagingCheck(job) });
         if (!job.staging) {
             if (job.derivativesOf) job.destinationId = await newFolder(job.derivativesOf, 'derivatives');
             job.staging = await call({ url: 'bids_import/staging', method: 'POST', data: { name: job.name,
@@ -136,6 +142,10 @@ export async function run(job, signedIn, chunk = CHUNK_BYTES) {
         }
         await check(job);
     } catch (e) {
+        if (e?.status === 409 && e.responseJSON?.message?.includes('promoted')) {
+            Object.assign(job, { status: 'finished', reason: FINISHED });
+            return;
+        }
         job.checkExisting = true;
         job.status = 'paused';
         if (e === STOP) job.reason = signedIn() === job.userId ? '' : 'Your session expired. Resume to go on.';
@@ -148,11 +158,68 @@ export function retryFailed(job) {
     job.entries.filter((e) => e.status === 'failed').forEach((e) => Object.assign(e, { status: 'pending', error: '' }));
 }
 
+/**
+ * File e cartelle dello staging che non stanno nella selezione locale (tolti o rinominati prima di riprendere).
+ * `folders` e' dal piu' profondo: cancellati i file, quelle cartelle sono vuote.
+ */
+export async function findStale(job) {
+    // Girder toglie gli spazi ai bordi dei nomi
+    const local = job.entries.map((e) => e.path.split('/').map((part) => part.trim()));
+    const files = new Set(local.map((parts) => parts.join('/')));
+    const dirs = new Set(local.flatMap((parts) => parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'))));
+    const get = (url, data) => restRequest({ url, data: { ...data, limit: 0 }, error: null });
+    const stale = { files: [], folders: [] };
+    let level = [{ id: job.staging._id, prefix: '' }];
+    while (level.length) {
+        const next = [];
+        await pool(level, async ({ id, prefix }) => {
+            const [items, folders] = await Promise.all([
+                get('item', { folderId: id }), get('folder', { parentType: 'folder', parentId: id })]);
+            for (const item of items) {
+                if (!files.has(prefix + item.name)) stale.files.push({ id: item._id, path: prefix + item.name });
+            }
+            for (const f of folders) {
+                const path = prefix + f.name;
+                if (!dirs.has(path)) stale.folders.push({ id: f._id, path });
+                next.push({ id: f._id, prefix: `${path}/` });
+            }
+        }, 6);
+        level = next;
+    }
+    stale.files.sort((a, b) => a.path.localeCompare(b.path));
+    stale.folders.sort((a, b) => b.path.split('/').length - a.path.split('/').length);
+    return stale;
+}
+
+/** Toglie dallo staging privato cio' che `findStale` ha elencato, poi rifa' il controllo. */
+export async function removeStale(job) {
+    const { files, folders } = job.stale;
+    job.status = 'checking';
+    let reason = '';
+    try {
+        await restRequest({ url: stagingCheck(job), error: null });
+        const remove = (url) => restRequest({ url, method: 'DELETE', error: null });
+        await pool(files, (f) => remove(`item/${f.id}`), 4);
+        for (const f of folders) await remove(`folder/${f.id}`);
+    } catch (e) {
+        if (e?.status === 409) {
+            Object.assign(job, { status: 'finished', reason: FINISHED, stale: null });
+            return;
+        }
+        reason = `Some files were not removed. ${errorText(e)}`;
+    }
+    await check(job);
+    if (reason) job.reason = reason;
+}
+
 /** Controllo della struttura sul server: gli avvisi non bloccano la pubblicazione. */
 export async function check(job) {
     job.status = 'checking';
     try {
         job.report = await restRequest({ url: `bids_import/staging/${job.staging._id}/check`, error: null });
+        // uno staging nuovo e mai interrotto contiene solo cio' che si e' appena mandato
+        job.stale = job.checkExisting ? await findStale(job) : { files: [], folders: [] };
+        job.reason = '';
         job.status = 'ready';
     } catch (e) {
         job.status = 'incomplete';

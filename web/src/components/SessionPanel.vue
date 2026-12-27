@@ -5,9 +5,13 @@ import { computed, inject, onMounted, reactive, ref, shallowRef } from 'vue';
 import { collectLogs } from '../../../bids_hive/girder_bids_hive/web_client/views/logsHtml.js';
 import { errorText } from '../api/errors.js';
 import { restRequest, getApiRoot } from '../api/rest.js';
-import { fetchItems, fetchJob, fetchResults, itemText, loadSession } from '../api/session.js';
+import { errorLineOf, fetchItems, fetchResults, itemText, loadSession, logText } from '../api/session.js';
 import { day, plural, size } from '../format.js';
-import { isImage, kindOf, parameters, problems, safeReport, volumesOf } from '../session.js';
+import {
+    cleanLog, isImage, kindOf, parameters, problems, safeReport, shortVersion, volumesOf,
+} from '../session.js';
+import { failureText, GENERIC_ERROR, shortName, toolName } from '../matrix.js';
+import { isVolume, viewerLink } from '../viewer.js';
 import StatusBadge from './StatusBadge.vue';
 
 const props = defineProps({
@@ -50,6 +54,18 @@ const logs = shallowRef([]);
 const derivativesError = ref('');
 const listed = reactive({});
 const reports = shallowRef([]);
+const lines = reactive({}); // per tool fallito: riga di errore del log
+// la versione dei risultati mostrati; in mancanza quella del run che li ha scritti
+const versionOf = (tool) => {
+    const run = logOf(tool);
+    return shortVersion(results.value[tool]?.results?.[`${tool}_version`] ?? (run?.shown ?? run)?.tool_version);
+};
+// "FreeSurfer 8.1.0"; se il numero non si trova resta la stringa intera, che di solito ha gia' il nome
+const versionText = (tool) => {
+    const version = versionOf(tool.id);
+    if (!version) return '';
+    return version.toLowerCase().startsWith(shortName(tool).toLowerCase()) ? version : `${shortName(tool)} ${version}`;
+};
 
 const ran = computed(() => props.tools.filter((t) => props.unit.status[t.id]));
 const derivativeIds = (tool) => results.value[tool]?.results?.derivative_item_ids ?? [];
@@ -64,6 +80,12 @@ async function loadDerivatives() {
             fetchResults(props.unit.id), collectLogs(get, 'folder', props.unit.id, user)]);
         results.value = found.diadema;
         logs.value = entries;
+        for (const entry of entries) {
+            if (props.unit.status[entry.tool]?.status !== 'error') continue;
+            errorLineOf(entry).then((line) => {
+                lines[entry.tool] = line;
+            }, () => {});
+        }
     } catch (e) {
         derivativesError.value = errorText(e);
     }
@@ -101,9 +123,7 @@ async function toggleLog(tool) {
     log[tool] = { loading: true };
     const entry = logOf(tool);
     try {
-        let text = '';
-        if (entry.files?.length) text = await itemText(entry.files[0]._id);
-        else if (entry.canOpenJob) text = ((await fetchJob(entry.job_id)).log ?? []).join('');
+        const text = cleanLog(await logText(entry));
         log[tool] = { text: text || 'No log was saved for this run, or you can’t read it.' };
     } catch (e) {
         log[tool] = { error: errorText(e) };
@@ -144,7 +164,8 @@ onMounted(() => {
                 </li>
             </ul>
             <div class="ng-buttons">
-                <v-btn size="small" variant="outlined" disabled>Viewer (coming in stage 3)</v-btn>
+                <v-btn size="small" variant="outlined" :to="viewerLink(image.file.itemId)"
+                       :aria-label="`Open ${image.file.name} in viewer`">Open in viewer</v-btn>
                 <a class="ng-download" :href="fileUrl(image.file.id)" download
                    :aria-label="`Download ${image.file.name}`">
                     <v-icon :icon="mdiDownload" size="16" />Download</a>
@@ -173,16 +194,25 @@ onMounted(() => {
     </section>
 
     <section class="ng-group-files">
-        <h3>Results by tool</h3>
+        <h3>Processing (pipelines)</h3>
         <v-alert v-if="derivativesError" type="error" class="mb-2" role="alert">{{ derivativesError }}</v-alert>
-        <p v-if="!ran.length">No tool has run on this session.</p>
-        <article v-for="t in ran" :key="t.id" class="ng-image" :aria-label="t.title">
-            <p class="ng-tool"><b>{{ t.title }}</b><StatusBadge :state="unit.status[t.id]" />
-                <span class="ng-secondary">{{ day(unit.status[t.id].updated) }}</span></p>
-            <p v-if="unit.status[t.id].message" class="ng-bad">{{ unit.status[t.id].message }}</p>
+        <p v-if="!ran.length">No pipeline has run on this session.</p>
+        <article v-for="t in ran" :key="t.id" class="ng-image" :aria-label="toolName(t)">
+            <p class="ng-tool"><b>{{ toolName(t) }}</b><StatusBadge :state="unit.status[t.id]" />
+                <span class="ng-secondary">{{ day(unit.status[t.id].updated) }}</span>
+                <span v-if="versionOf(t.id)" class="ng-secondary">{{ versionText(t) }}</span></p>
+            <p v-if="unit.status[t.id].status === 'error'" class="ng-bad ng-errline">
+                {{ failureText(t, unit.status[t.id].message, lines[t.id]) }}</p>
+            <p v-else-if="unit.status[t.id].message && unit.status[t.id].message !== GENERIC_ERROR" class="ng-bad">
+                {{ unit.status[t.id].message }}</p>
+            <p v-if="unit.status[t.id].status === 'cancelled' && (derivativeIds(t.id).length || logOf(t.id))"
+               class="ng-note">
+                This run was cancelled. Any output files of this pipeline are not validated results of this run: they may be
+                partial, or left from an earlier run.
+            </p>
             <ul v-if="t.id === 'mriqc' && reports.length" class="ng-sidecars">
                 <li v-for="r in reports" :key="r.id">
-                    <span class="ng-id">{{ r.name }}</span>
+                    <span class="ng-id">{{ r.path }}</span>
                     <button type="button" class="ng-link" :aria-label="`Open report ${r.name}`"
                             @click="openReport(r)">Open report</button>
                     <a :href="itemUrl(r.id)" download :aria-label="`Download ${r.name}`">
@@ -192,7 +222,7 @@ onMounted(() => {
             <div class="ng-buttons">
                 <v-btn v-if="derivativeIds(t.id).length && !listed[t.id]" size="small" variant="text"
                        color="primary" @click="showFiles(t.id)">
-                    Show files ({{ derivativeIds(t.id).length }})
+                    Show output files ({{ derivativeIds(t.id).length }})
                 </v-btn>
                 <v-btn v-if="logOf(t.id)" size="small" variant="text" color="primary"
                        :aria-expanded="!!log[t.id]" @click="toggleLog(t.id)">
@@ -201,16 +231,18 @@ onMounted(() => {
             </div>
             <ul v-if="listed[t.id]" class="ng-sidecars">
                 <li v-for="f in listed[t.id]" :key="f.id">
-                    <span class="ng-id">{{ f.name }}</span>
+                    <span class="ng-id">{{ f.path }}</span>
+                    <router-link v-if="isVolume(f.name)" :to="viewerLink(f.id)"
+                                 :aria-label="`Open ${f.name} in viewer`">Open in viewer</router-link>
                     <a :href="itemUrl(f.id)" download :aria-label="`Download ${f.name}`">
                         <v-icon :icon="mdiDownload" size="16" /></a>
                 </li>
-                <li v-if="derivativeIds(t.id).length > 50">Only the first 50 files are listed.</li>
+                <li v-if="derivativeIds(t.id).length > 50">Only the first 50 output files are listed.</li>
             </ul>
             <template v-if="log[t.id]">
                 <p v-if="log[t.id].loading" role="status">Loading the log…</p>
                 <v-alert v-else-if="log[t.id].error" type="error" role="alert">{{ log[t.id].error }}</v-alert>
-                <pre v-else class="ng-log" tabindex="0" :aria-label="`${t.title} log`">{{ log[t.id].text }}</pre>
+                <pre v-else class="ng-log" tabindex="0" :aria-label="`${toolName(t)} log`">{{ log[t.id].text }}</pre>
             </template>
         </article>
     </section>

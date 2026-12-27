@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { groupFiles, inherits, intendedPaths, parameters, problems, shells } from '../src/session.js';
+import { groupFiles, inherits, intendedPaths, parameters, problems, shells,
+    cleanLog, errorLine, shortVersion,
+} from '../src/session.js';
 
 const file = (name, datatype, extra = {}) => ({ id: name, name, datatype, size: 1, ...extra });
 const meta = (volumes, more = {}) => ({ nifti: { meta: { dimensions: [64, 64, 30, volumes], ...more } } });
@@ -52,4 +54,17 @@ test('IntendedFor: URI BIDS, forma relativa al soggetto, altri dataset ignorati'
     assert.deepEqual(intendedPaths(['bids::sub-01/ses-1/func/a.nii.gz', 'ses-2/dwi/b.nii.gz', 'bids:other:x'], 'sub-01'),
         ['sub-01/ses-1/func/a.nii.gz', 'sub-01/ses-2/dwi/b.nii.gz']);
     assert.deepEqual(intendedPaths(undefined, 'sub-01'), []);
+});
+
+test('riga di errore del log: senza ANSI, non la chiusura generica del worker', () => {
+    const log = 'MRIQC running\n\x1b[31;1mValueError: synthetic bad header\x1b[0m\r\ncleaning up\n'
+        + 'mriqc finished in 3 s (exit 1)\nError: RuntimeError: mriqc failed (exit 1)\n';
+    assert.equal(errorLine(log), 'ValueError: synthetic bad header');
+    assert.equal(errorLine('step 1\nError: RuntimeError: mriqc failed (exit 1)\n'),
+        'Error: RuntimeError: mriqc failed (exit 1)');
+    assert.equal(errorLine(''), '');
+    assert.equal(cleanLog('\x1b]0;title\x07a\x1b[2Kb'), 'ab');
+    assert.equal(shortVersion('MRIQC v25.1.0'), '25.1.0');
+    assert.equal(shortVersion('freesurfer-linux-ubuntu22_x86_64-8.1.0-20250807-abc'), '8.1.0');
+    assert.equal(shortVersion(undefined), '');
 });

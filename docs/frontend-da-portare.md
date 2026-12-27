@@ -13,6 +13,15 @@ negli URL solo id, mai nomi; testi dell'interfaccia in inglese.
 
 Il viewer di `nifti_viewer` (NiiVue 0.65, `#nifti/compare`).
 
+## Stato nell'app `web/` (2026-12-27)
+
+Portato e provato con Girder finto (`web/e2e/viewer.spec.js`): strati, LUT, legenda delle etichette ed export TSV,
+W/L (istogramma, numeri, Shift+trascina), 4 viste, lettere di orientamento, stato nell'URL, superfici, 1-4 pannelli con
+scala e cursore collegati, P/N e selettore di soggetto e sessione, "Open image".
+
+Non ancora portato: scelta di una LUT da un item (i link con `lutItemId` funzionano), apertura di un item qualsiasi e
+voce "Viewer" nel menu, pagina dell'item, rassegna QC, avviso del viewer di altri plugin.
+
 ## Visualizzazione
 
 | Funzione | Stato | Note per il porting |
@@ -220,6 +229,12 @@ annullamento, metriche e widget dei risultati, viewer.
 Tappa 1c (app nuova, Girder finto): upload BIDS con staging, ripresa, controlli, validazione facoltativa e
 pubblicazione. **Differenze:** destinazione solo collezioni, cartelle personali e `derivatives/`; "Stop" è diventato
 "Pause".
+
+Correzioni della tappa 1 (2026-12-27, Girder finto): codici della validazione da elenco e pagina; posizione del dataset
+nell'elenco; link al dataset grezzo ed elenco dei file di un derivato; riga di errore del log, versione del tool e
+percorso in `derivatives/` nel pannello di sessione; file rimasti nello staging elencati e rimovibili prima di
+pubblicare. **Ancora da portare:** Validate/Cancel di un dataset già pubblicato, versione del tool nella matrice (serve
+il server), download in blocco.
 
 # oauth2
 

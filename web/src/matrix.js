@@ -11,6 +11,21 @@ export function group(state) {
     if (status === 'error') return 'failed';
     return ACTIVE_STATUSES.includes(status) ? 'running' : 'none';
 }
+const TOOL_NAMES = { mriqc: 'MRIQC', freesurfer: 'FreeSurfer (recon-all)', lstai: 'LST-AI',
+    'bids-validator': 'BIDS Validator' };
+/** Nome di una pipeline a video: quello vero, senza il prefisso d'istanza del titolo ("DIADEMA ..."). */
+export const toolName = (tool) => TOOL_NAMES[tool.id] ?? tool.title.replace(/^DIADEMA\s+/i, '');
+/** Il nome senza la parentesi, davanti a versioni ed errori. */
+export const shortName = (tool) => toolName(tool).replace(/ \(.*\)$/, '');
+
+// messaggio del server che non dice niente (update_folder_from_job)
+export const GENERIC_ERROR = 'Error while running the job.';
+/** Cosa dire di un run fallito: la causa nota del server, altrimenti la riga d'errore del log. */
+export function failureText(tool, message, line) {
+    if (message && message !== GENERIC_ERROR) return line ? `${message} Log: ${line}` : message;
+    return line ? `${shortName(tool)} failed: ${line}` : `${shortName(tool)} failed (see log)`;
+}
+
 export const GROUPS = { failed: 'Failed', queued: 'Queued', running: 'Running', none: 'Not run', completed: 'Completed' };
 // ordine per stato: prima cio' che chiede un intervento
 const RANK = Object.keys(GROUPS);
@@ -21,7 +36,9 @@ export function badge(state) {
     if (!status) return { kind: 'none', text: 'Not run', reason: null };
     if (status === 'queued' && state.message) return { kind: 'waiting', text: 'Waiting', reason: state.message };
     const kind = status === 'cancelled' ? 'cancelled' : group(state);
-    const text = status === 'error' ? 'Failed' : STATUS_LABELS[status]?.text ?? status;
+    // un solo vocabolario di stati: elaborazione e caricamento dei risultati sono "Running"
+    const text = status === 'error' ? 'Failed' : ['processing', 'uploading'].includes(status) ? 'Running'
+        : STATUS_LABELS[status]?.text ?? status;
     return { kind, text, reason: state.message || null };
 }
 
@@ -39,9 +56,11 @@ export function matchLabels(units, text) {
     const tokens = parseLabels(text);
     if (!tokens.length) return { units, missing: [] };
     const keys = units.map((u) => {
-        const sub = u.subject.toLowerCase();
+        const full = u.subject.toLowerCase();
         const ses = u.session?.toLowerCase();
-        return ses ? [sub, ses, `${sub}_${ses}`, `${sub}/${ses}`] : [sub];
+        // il soggetto si accetta anche senza "sub-"
+        const subs = [full, full.replace(/^sub-/, '')];
+        return ses ? [ses, ...subs.flatMap((sub) => [sub, `${sub}_${ses}`, `${sub}/${ses}`])] : subs;
     });
     const known = new Set(keys.flat());
     const wanted = new Set(tokens);
@@ -109,7 +128,7 @@ export const suffixText = (counts) => Object.entries(counts ?? {}).sort(([a], [b
 const cell = (value) => String(value ?? '').replace(/[\t\r\n]+/g, ' ').replace(/^[=+\-@]/, "'$&") || 'n/a';
 
 export function toTsv(units, tools) {
-    const rows = [['subject', 'session', 'datatype', ...tools.map((t) => t.id)]];
+    const rows = [['subject', 'session', 'datatypes', ...tools.map((t) => t.id)]];
     for (const u of units) {
         rows.push([u.subject, u.session, Object.keys(u.datatypes).sort().join(','),
             ...tools.map((t) => u.status[t.id]?.status ?? 'not_run')]);

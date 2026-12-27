@@ -106,7 +106,7 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         await page.goto('#/folder/d1?unit=u0');
         const panel = page.getByRole('complementary', { name: 'Session details' });
         await expect(panel.getByRole('heading', { level: 3 })).toHaveText(
-            ['anat', 'func', 'dwi', 'fmap', 'Results by tool']);
+            ['anat', 'func', 'dwi', 'fmap', 'Processing (pipelines)']);
         const image = (name) => panel.locator('article', { has: page.locator('.ng-file', { hasText: name }) });
         await expect(image(T1)).toContainText('176 × 256 × 256');
         await expect(image(T1)).toContainText('1 × 1 × 1.2 mm');
@@ -122,7 +122,8 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         await expect(image('_dwi.nii')).toContainText('Sidecar missing');
         await expect(image('dir-AP')).toContainText('missing file: sub-01/ses-1/func/sub-01_ses-1_task-nback_bold');
         await expect(image('dir-AP').locator('.ng-problems li')).toHaveCount(1);
-        await expect(panel.getByRole('button', { name: 'Viewer (coming in stage 3)' }).first()).toBeDisabled();
+        await expect(panel.getByRole('link', { name: `Open ${T1} in viewer` })).toHaveAttribute(
+            'href', '#/nifti/compare?items=i-t1');
         const download = panel.getByRole('link', { name: `Download ${T1}` });
         await expect(download).toHaveAttribute('href', '/api/v1/file/f-i-t1/download');
         await shot(page, `panel-${size}`);
@@ -130,7 +131,7 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         const tool = panel.getByRole('article', { name: 'MRIQC' });
         await tool.getByRole('button', { name: 'Show log' }).click();
         await expect(tool.locator('pre')).toHaveText('synthetic log line\n');
-        await tool.getByRole('button', { name: 'Show files (2)' }).click();
+        await tool.getByRole('button', { name: 'Show output files (2)' }).click();
         await expect(tool).toContainText('+iqms.json');
         await shot(page, `results-${size}`);
 
@@ -150,3 +151,41 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     });
 }
+
+test('failed and cancelled runs: log line without colours, version, path, partial files', async ({ page, girder }) => {
+    serve(girder);
+    const matrix = girder.routes['bids_hive/dataset/d1/matrix'];
+    matrix.tools = [{ id: 'mriqc', title: 'MRIQC' }, { id: 'lstai', title: 'LST-AI' }];
+    matrix.units[0].status = { mriqc: { status: 'error', message: 'Error while running the job.' },
+        lstai: { status: 'cancelled' } };
+    matrix.totals.lstai = { completed: 0, failed: 0, running: 0, queued: 0, none: 1 };
+    Object.assign(girder.routes, {
+        'bids_hive/folder/u0/jobs': [
+            { job_id: 'j9', tool: 'mriqc', job_status: 4, status: 'error', params: {}, user: { id: 'u1' },
+                tool_version: 'MRIQC v25.1.0' },
+            { job_id: 'j8', tool: 'lstai', job_status: 5, status: 'cancelled', params: {}, user: { id: 'u1' } }],
+        'job/j9': { log: ['MRIQC running\n\u001b[31mValueError: synthetic bad header\u001b[0m\n',
+            'Error: RuntimeError: mriqc failed (exit 1)\n'] },
+        'bids_hive/session/u0/results': { diadema: { lstai: { status: 'cancelled',
+            results: { derivative_item_ids: ['r2'] } } } },
+        'item/r2': { ...item('r2', 'mask.nii.gz'), folderId: 'dsub' },
+        'folder/dsub': { _id: 'dsub', name: 'sub-01', parentCollection: 'folder', parentId: 'dtool' },
+        'folder/dtool': { _id: 'dtool', name: 'lstai', parentCollection: 'folder', parentId: 'dtop' },
+        'folder/dtop': { _id: 'dtop', name: 'derivatives', parentCollection: 'folder', parentId: 'd1' },
+    });
+    await page.goto('#/folder/d1');
+    const cell = page.locator('.ng-units .ng-state-failed');
+    await cell.focus(); // anche da tastiera
+    await expect(cell).toHaveAttribute('title', /^MRIQC failed: ValueError: synthetic bad header/);
+    await page.getByRole('link', { name: 'sub-01' }).click();
+    const panel = page.getByRole('complementary', { name: 'Session details' });
+    const mriqc = panel.getByRole('article', { name: 'MRIQC' });
+    await expect(mriqc.locator('.ng-errline')).toHaveText('MRIQC failed: ValueError: synthetic bad header');
+    await expect(mriqc).toContainText('MRIQC 25.1.0');
+    const lstai = panel.getByRole('article', { name: 'LST-AI' });
+    await expect(lstai).toContainText('not validated results');
+    await lstai.getByRole('button', { name: 'Show output files (1)' }).click();
+    await expect(lstai).toContainText('derivatives/lstai/sub-01/mask.nii.gz');
+    await mriqc.scrollIntoViewIfNeeded();
+    await shot(page, 'failed-cancelled');
+});

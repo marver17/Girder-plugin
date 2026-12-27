@@ -7,7 +7,7 @@ import { fetchValidation, validationText } from '../api/datasets.js';
 import { errorText } from '../api/errors.js';
 import { restRequest } from '../api/rest.js';
 import { plural, size } from '../format.js';
-import { check, retryFailed, totals } from '../upload.js';
+import { check, removeStale, retryFailed, totals } from '../upload.js';
 import { resume, store } from '../uploadStore.js';
 
 const router = useRouter();
@@ -17,7 +17,18 @@ const open = ref(true);
 const error = ref('');
 
 const STATUS = { uploading: 'Uploading', paused: 'Paused', incomplete: 'Some files were not uploaded',
-    checking: 'Checking the structure', ready: 'Ready to publish', publishing: 'Publishing' };
+    checking: 'Quick folder check', ready: 'Ready to finish', publishing: 'Finishing the upload',
+    finished: 'Already finished' };
+
+const confirming = ref(false);
+const staleCount = computed(() => {
+    const { files: f = [], folders: d = [] } = job.value.stale ?? {};
+    return [f.length && plural(f.length, 'file'), d.length && plural(d.length, 'folder')].filter(Boolean).join(' and ');
+});
+function removeConfirmed() {
+    confirming.value = false;
+    removeStale(job.value);
+}
 
 // i falliti per primi: con migliaia di file se ne disegnano 200
 const ORDER = { failed: 0, pending: 1, done: 2, skipped: 3 };
@@ -92,6 +103,7 @@ function again() {
 }
 
 function close() {
+    confirming.value = false;
     job.value.pauseRequested = true;
     error.value = '';
     store.job = null;
@@ -102,7 +114,7 @@ function close() {
     <section v-if="job" class="ng-uploads" aria-label="Upload">
         <header>
             <b class="ng-id">{{ job.name }}</b>
-            <span role="status">{{ job.status === 'incomplete' && !count.failed ? 'The structure check failed'
+            <span role="status">{{ job.status === 'incomplete' && !count.failed ? 'The quick folder check failed'
                 : STATUS[job.status] }}</span>
             <v-btn size="small" variant="text" class="ml-auto" :aria-expanded="open" @click="open = !open">
                 {{ open ? 'Minimize' : 'Show' }}
@@ -119,9 +131,28 @@ function close() {
         <p v-if="error" class="ng-note" role="alert">{{ error }}</p>
         <div v-show="open">
             <template v-if="job.status === 'ready'">
-                <p v-if="!warnings.length">No structure problems found.</p>
+                <div v-if="job.stale?.files.length || job.stale?.folders.length">
+                    <p class="ng-note">
+                        The upload has {{ plural(job.stale.files.length, 'file') }}<template
+                            v-if="job.stale.folders.length"> and {{ plural(job.stale.folders.length, 'folder') }}</template>
+                        not found in the folder you selected. Finishing the upload keeps them.
+                    </p>
+                    <ul class="ng-upload-files ng-stale" tabindex="0" aria-label="Files not in your folder">
+                        <li v-for="f in job.stale.files" :key="f.id" class="ng-id">{{ f.path }}</li>
+                        <li v-for="f in job.stale.folders" :key="f.id" class="ng-id">{{ f.path }}/</li>
+                    </ul>
+                    <v-btn v-if="!confirming" size="small" variant="outlined" color="primary" @click="confirming = true">
+                        Remove them from the upload
+                    </v-btn>
+                    <div v-else class="ng-buttons" role="alert">
+                        <span>Delete {{ staleCount }} from the upload? Your local folder is not touched.</span>
+                        <v-btn size="small" color="primary" @click="removeConfirmed">Delete {{ staleCount }}</v-btn>
+                        <v-btn size="small" variant="text" @click="confirming = false">Keep them</v-btn>
+                    </div>
+                </div>
+                <p v-if="!warnings.length">Quick folder check: no problems found.</p>
                 <template v-else>
-                    <p>Structure warnings. You can still publish, or fix the files and upload again.</p>
+                    <p>Quick folder check: warnings. You can still finish the upload, or fix the files and upload again.</p>
                     <ul class="ng-warnings">
                         <li v-for="w in warnings" :key="w.text">
                             <b>{{ w.text }}</b> ({{ w.paths.length }})
@@ -129,7 +160,8 @@ function close() {
                         </li>
                     </ul>
                 </template>
-                <p v-if="validation?.status">bids-validator: {{ validationText(validation) }}</p>
+                <p v-if="validation?.status">BIDS Validator{{ validation.status === 'error' ? '' : ':' }}
+                    {{ validationText(validation) }}</p>
             </template>
             <details>
                 <summary>Files</summary>
@@ -158,18 +190,19 @@ function close() {
             </template>
             <template v-if="job.status === 'ready' || job.status === 'publishing'">
                 <v-btn size="small" color="primary" :disabled="job.status === 'publishing'" @click="publish">
-                    Publish dataset
+                    Finish upload
                 </v-btn>
                 <v-btn v-if="validator" size="small" variant="outlined" @click="validate">
-                    {{ validation?.status ? 'Validate again' : 'Validate' }}
+                    {{ validation?.status ? 'Run BIDS Validator again' : 'Run BIDS Validator' }}
                 </v-btn>
             </template>
             <v-btn v-if="job.status !== 'uploading' && job.status !== 'publishing'" size="small" variant="text"
                    @click="close">Close</v-btn>
         </div>
-        <p v-if="job.status !== 'uploading'" class="ng-secondary">
-            Closing keeps the files sent so far in your private "BIDS staging" folder. Choose the same folder again
-            to continue.
+        <p v-if="job.status === 'ready'" class="ng-secondary">Visibility follows the destination.</p>
+        <p v-if="job.status !== 'uploading' && job.status !== 'finished'" class="ng-secondary">
+            Your unfinished uploads are kept in the private folder 'BIDS staging'. Choose the same folder again to
+            continue.
         </p>
     </section>
 </template>

@@ -17,7 +17,11 @@ const fromProvider = takeTokenFromUrl(); // prima istruzione: nessuna richiesta 
 // al rientro da OAuth senza una pagina da riaprire si va a quella di atterraggio
 const goLanding = fromProvider && !peekRoute();
 
-const session = reactive({ user: null, expired: false, unreachable: false });
+const session = reactive({ user: null, expired: false, unreachable: false, stale: false });
+// build cambiata sotto la scheda: un pezzo caricato a richiesta non esiste piu' e il clic non farebbe nulla
+window.addEventListener('vite:preloadError', () => {
+    session.stale = true;
+});
 let router = null;
 
 const brand = reactive(makeBranding());
@@ -51,6 +55,9 @@ startSession()
         // senza risposta di Girder niente router: si rimanderebbe al login chi forse e' gia' entrato
         if (!session.unreachable) {
             router = createAppRouter();
+            router.onError((error) => {
+                if (/dynamically imported module|module script|preload/i.test(error?.message)) session.stale = true;
+            });
             app.use(router);
         }
         app.mount('#app');

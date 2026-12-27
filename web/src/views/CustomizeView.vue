@@ -10,7 +10,6 @@ import { makeBranding, upstreamNote } from '../branding.js';
 import BrandMark from '../components/BrandMark.vue';
 import LoginIntro from '../components/LoginIntro.vue';
 import LogoField from '../components/LogoField.vue';
-import PoweredBy from '../components/PoweredBy.vue';
 
 const session = inject('session');
 const brand = inject('brand');
@@ -103,7 +102,7 @@ onMounted(() => {
         </p>
     </template>
     <template v-else>
-        <h1>Customize</h1>
+        <h1>Appearance</h1>
         <template v-if="error">
             <v-alert type="error" class="mb-3" role="alert">{{ error }}</v-alert>
             <v-btn @click="load">Try again</v-btn>
@@ -190,7 +189,6 @@ onMounted(() => {
                     <div class="pa-3">
                         <p class="ng-title">Sign in to {{ preview.name }}</p>
                         <LoginIntro :brand="preview" />
-                        <PoweredBy class="mt-4" />
                     </div>
                 </div>
             </section>

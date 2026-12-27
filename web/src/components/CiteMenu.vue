@@ -23,7 +23,7 @@ async function copy() {
 <template>
     <v-menu :close-on-content-click="false" @update:model-value="said = ''">
         <template #activator="{ props: menu }">
-            <v-btn v-bind="menu" size="small" variant="outlined" color="primary">Cite</v-btn>
+            <v-btn v-bind="menu" size="small" variant="outlined" color="primary">Citation &amp; license</v-btn>
         </template>
         <div class="ng-surface ng-cite">
             <dl>

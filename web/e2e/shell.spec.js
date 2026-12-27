@@ -72,3 +72,14 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         await shot(page, `coming-soon-${size}`);
     });
 }
+
+test('a chunk that no longer exists asks to reload instead of doing nothing', async ({ page, girder }) => {
+    await signedIn(page);
+    await page.route('**/assets/DatasetView-*.js', (route) => route.fulfill({ status: 404, body: '' }));
+    await page.goto('');
+    await expect(page.getByRole('heading', { name: 'Datasets' })).toBeVisible();
+    await page.evaluate(() => { window.location.hash = '#/folder/x'; });
+    await expect(page.getByText('A new version is available.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
+    girder.consoleErrors.length = 0;
+});

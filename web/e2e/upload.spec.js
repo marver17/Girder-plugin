@@ -74,13 +74,14 @@ test('upload, session expiry, sign in again, resume, publish', async ({ page, gi
     await expect(panel).toContainText('1 of 3 files');
     await shot(page, 'paused');
     await panel.getByRole('button', { name: 'Resume' }).click();
-    await expect(panel).toContainText('Ready to publish');
+    await expect(panel).toContainText('Ready to finish');
     await expect(panel).toContainText('3 of 3 files');
     await expect(panel).toContainText('File outside a data type folder');
+    await expect(panel).toContainText('Visibility follows the destination');
     await panel.getByText('Files', { exact: true }).click();
     await expect(panel.getByText('uploaded')).toHaveCount(3);
     await shot(page, 'ready');
-    await panel.getByRole('button', { name: 'Publish dataset' }).click();
+    await panel.getByRole('button', { name: 'Finish upload' }).click();
     await expect(page).toHaveURL(/#\/folder\/d9/);
     await expect(panel).toHaveCount(0);
     expect(logged.join('\n')).not.toMatch(/sub-01/);
@@ -107,7 +108,7 @@ test('resume rule next to the checkbox; pause', async ({ page, girder }) => {
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Destination').selectOption('collection:c1');
     await dialog.getByLabel('Dataset folder').setInputFiles(root);
-    await expect(dialog.getByRole('checkbox', { name: /Continue the unpublished upload/ })).toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: /Continue the unfinished upload/ })).toBeChecked();
     await expect(dialog).toContainText('same path, same size');
     await shot(page, 'resume-390');
     await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
@@ -120,4 +121,37 @@ test('resume rule next to the checkbox; pause', async ({ page, girder }) => {
     await shot(page, 'paused-390');
     await panel.getByRole('button', { name: 'Close' }).click();
     await expect(panel).toHaveCount(0);
+});
+
+test('files left in staging are listed before publishing and can be removed', async ({ page, girder }) => {
+    serve(girder, {});
+    let removed = false;
+    girder.routes.folder = (request) => {
+        if (request.method() === 'POST') return { json: { _id: 'f' } };
+        const q = new URL(request.url()).searchParams;
+        if (q.get('name') === 'BIDS staging') return { json: [{ _id: 'root' }] };
+        return { json: q.get('parentId') === 'root' ? [{ _id: 'st', bidsImport: { name: 'ds-synthetic',
+            destinationId: 'c1', created: '2026-12-20T10:00:00Z' } }] : [] };
+    };
+    girder.routes.item = (request) => ({ json: !removed
+        && new URL(request.url()).searchParams.get('folderId') === 'st'
+        ? [{ _id: 'gone', name: 'old_notes.txt', size: 3 }] : [] });
+    girder.routes['item/gone'] = (request) => {
+        removed = request.method() === 'DELETE';
+        return { json: {} };
+    };
+    await page.goto('');
+    await choose(page);
+    const panel = page.getByRole('region', { name: 'Upload' });
+    await expect(panel).toContainText('1 file not found in the folder you selected');
+    await expect(panel).toContainText('old_notes.txt');
+    await shot(page, 'stale');
+    await panel.getByRole('button', { name: 'Remove them from the upload' }).click();
+    // niente DELETE senza conferma
+    await expect(panel).toContainText('Delete 1 file from the upload?');
+    expect(removed).toBe(false);
+    await panel.getByRole('button', { name: 'Delete 1 file', exact: true }).click();
+    await expect(panel).not.toContainText('old_notes.txt');
+    await expect(panel.getByRole('button', { name: 'Finish upload' })).toBeEnabled();
+    expect(removed).toBe(true);
 });

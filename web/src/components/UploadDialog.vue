@@ -134,17 +134,17 @@ function submit() {
             <div v-if="staging" class="ng-field">
                 <label class="ng-check">
                     <input v-model="resume" type="checkbox">
-                    Continue the unpublished upload started on {{ day(staging.bidsImport.created) }}
+                    Continue the unfinished upload started on {{ day(staging.bidsImport.created) }}
                 </label>
                 <span class="ng-secondary">
                     Files already uploaded are skipped: same path, same size, and saved after your file was last
-                    changed (sidecars, .tsv, .bval and .bvec are always sent again). A changed file replaces the old copy. Files you removed from your folder stay in the
-                    upload: untick to start a new upload.
+                    changed (sidecars, .tsv, .bval and .bvec are always sent again). A changed file replaces the old copy. Files you removed from your folder are
+                    listed before you finish, so you can remove them from the upload.
                 </span>
             </div>
         </template>
         <v-alert v-if="error" type="error" class="mb-2" role="alert">{{ error }}</v-alert>
-        <p class="ng-secondary">Files stay private until you publish the dataset.</p>
+        <p class="ng-secondary">Files stay private until you finish the upload.</p>
         <div class="ng-buttons">
             <v-btn color="primary" :disabled="!canStart" @click="submit">Upload</v-btn>
             <v-btn variant="text" @click="dialog.close()">Cancel</v-btn>

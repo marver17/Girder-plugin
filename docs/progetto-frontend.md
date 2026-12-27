@@ -778,3 +778,91 @@ segnalati); per lavorare mancano ancora il download e la lettura degli avvisi. R
 
 Non provati nel browser: upload vero con pausa, ripresa e pubblicazione (il selettore di cartelle non si pilota dagli strumenti;
 simulato in Node), export TSV, sidecar ereditati e `IntendedFor`, report MRIQC in riquadro.
+
+### Correzioni dopo la prova (2026-12-27)
+
+Provate con `node --test` e Playwright su un Girder finto, non sullo stack vero.
+
+1. Fatto: "N errors, M warnings" (elenco e pagina) apre i problemi di bids-validator per codice, con gravità, conteggio
+   e messaggio (`results.codes` di `GET bids_import/dataset/:id/validation`, lo stesso campo della UI classica).
+2. Fatto: sotto il nome "collezione / cartella", o "collezione / derivative of <dataset>". Si leggono una volta sola le
+   cartelle madri, le collezioni e gli utenti, al massimo 6 richieste insieme.
+3. Fatto: riga di errore del log senza codici ANSI nel pannello e nel suggerimento della cella fallita. Nella matrice si
+   legge solo al passaggio del puntatore o col fuoco, per non fare richieste per ogni cella.
+4. Fatto nel pannello (`<tool>_version` dei risultati, o `tool_version` del run). Nella matrice no: servirebbe
+   `version` per cella nella risposta di `GET bids_hive/dataset/:id/matrix` (READ sulla radice, da
+   `folder.diadema.<tool>.results.<tool>_version`).
+5. Fatto: il soggetto si accetta con e senza `sub-`.
+6. Fatto: dopo una ripresa, prima di "Publish" si elencano i file dello staging assenti dalla selezione; "Remove them
+   from the upload" cancella quegli item e le cartelle rimaste vuote, solo sotto lo staging. Pubblicare resta possibile.
+7. Fatto: la pagina di un derivato in `<raw>/derivatives/` ha il link al dataset grezzo; ogni derivato ha l'elenco dei
+   file (sottocartelle lette all'apertura, al massimo 500 voci per cartella).
+8. Fatto il percorso `derivatives/...` nei risultati; il download in blocco resta in sviluppo.
+9. Fatto: un run cancellato avvisa che i file non sono risultati validati (parziali o di un run precedente).
+10. Non riprodotto: un `?q=` diverso aggiorna campo e righe (matrice ed elenco); aggiunto il test.
+
+## 15. Viewer (tappa 3, avviata il 2026-12-27)
+
+La pagina è `#/nifti/compare`, con gli stessi link della UI di oggi (`items`, `view`, `at`, `layers`, `surfaces`,
+`panels`). Si apre con "Open in viewer" dal pannello di sessione, sia sulle immagini sia sui file dei risultati.
+
+**Si riusa per import** da `nifti_viewer/.../web_client`: `utils/layers.js`, `labels.js`, `orientation.js`,
+`drawing.js` (#77), `render.js`, `surfaces.js`, `panels.js`, `notice.js`, `models/layerSources.js` e `volumeCache.js`.
+I volumi si scaricano con il cookie di Girder (§4): mai il token nell'URL. In `web/src`: `views/ViewerView.vue`,
+`viewerPane.js` (un NiiVue con strati e superfici), `components/Viewer{Histogram,Labels,OpenDialog,Subjects}.vue` e i
+moduli puri `viewer.js`, `histogram.js`, `labelList.js`, `bidsName.js`, `surfaces.js`.
+
+### Scelte di design (da far vedere al ricercatore)
+
+- **Palco nero a tutta larghezza**, barra di strumenti di una riga con icone (suggerimento e tasto nel tooltip),
+  colonna richiudibile con sezioni richiudibili.
+- **Istogramma** dell'immagine scelta: scala logaritmica (disattivabile), due maniglie min/max trascinabili o da
+  tastiera, fascia centrale per il livello, numeri di Min, Max, Window e Level modificabili; preset "Robust (2–98%)"
+  (voxel non nulli), "Min–max", "FreeSurfer" sui volumi noti; asse tagliato al 99,9 percentile se la coda è lunga.
+  Resta Shift+trascina sull'immagine.
+- **Label**: elenco con colore, nome e numero, ricerca, mostra/nascondi, "Only" (porta il mirino sulla label), All,
+  None, Only matches, export TSV; la label sotto il mirino è detta in testa ed evidenziata.
+- **Open image**: elenco raggruppato (Raw data, un gruppo per pipeline), nome BIDS a pezzi (suffisso, datatype, entità) con
+  il nome del file intero sotto, tipo, matrice, peso; "Replace current image", "Add as overlay", "Open side by side".
+- **Terminologia**: i nomi visibili stanno in `web/src/viewerText.js`, da rivedere con il ricercatore.
+- **Dopo la prova del ricercatore su dati veri** (2026-12-27): ogni vista e ogni strato dicono soggetto e sessione;
+  "Open image" con i volumi utili di FreeSurfer in cima, superfici a parte e intermedi in "Other files" chiuso; colonna
+  di 360 px ridimensionabile (larghezza ricordata), sezioni Layers, Surfaces, Window and level, Labels; superfici per
+  coppia lh/rh con il preset "Show white + pial"; contrasto iniziale 2–98% per tutte le immagini non a etichette
+  (la brainmask in sovrapposizione tiene la sua soglia).
+- **Rimandato**: overlay sulle superfici (`aparc.annot`, `thickness`, `curv`).
+
+| Passo | Contenuto | Stato |
+|---|---|---|
+| 1 | Un pannello, strati, LUT, orientamento, stato nell'URL | fatto |
+| 2 | Etichette (legenda), istogramma e W/L, zoom, "Go to", scelta di un'immagine della sessione | fatto |
+| 3 | Superfici FreeSurfer con colore e opacità; inflated solo in 3D | fatto |
+| 4 | 1-4 pannelli con cursore e zoom collegabili, P/N fra sessioni e soggetti | fatto |
+| 5 | Scelta di una LUT da un item, contatore delle fette, preset FreeSurfer da menu, voce "Viewer" nel menu, metadati, pagina dell'item, rassegna QC (`utils/review.js`), tempi su GPU vera | da fare |
+
+**Limiti noti**: colori e opacità delle superfici non stanno nel link; lh e rh inflated si sovrappongono in 3D;
+`MAX_LAYERS` resta 8 per pannello.
+
+**Si lascia**: `NiftiWidgetRegistry` (deciso), il markup pug/stylus, il viewer a fette finché non è provato il caso
+senza GPU.
+
+## Glossario dell'interfaccia
+
+Una parola per concetto, ovunque nei testi visibili (rinomine del ricercatore approvate il 2026-12-27).
+
+| Concetto | Si scrive | Non si scrive |
+|---|---|---|
+| Persona e visita | subject, session | unit, row, target |
+| Modalità BIDS | datatype | |
+| Elaborazioni | pipeline, col nome vero: MRIQC, FreeSurfer (recon-all), LST-AI (senza il prefisso d'istanza del titolo) | titolo del manifest |
+| Stati | Not run, Queued, Waiting, Running, Completed, Failed, Cancelled (più Cancelling, in transito) | done, error |
+| Prodotti | derivatives, output files | |
+| Strato sopra la base | overlay | on top |
+| Maschere e parcellazioni | segmentation; "labels" solo per i loro valori | |
+| Viewer | view (un riquadro), "4 planes" (la disposizione), sidebar (la colonna) | panel, "4 views" |
+| Validatore | BIDS Validator | validation, validate |
+| Fine di un caricamento | finish | publish |
+
+Nel codice le funzioni uniche sono `toolName` / `failureText` (`src/matrix.js`) e `src/viewerText.js` per il viewer.
+Rotella sul canvas: zoom sul punto sotto il puntatore (pinch compreso); Shift+rotella, frecce e PageUp/PageDown
+scorrono le fette.

@@ -3,9 +3,10 @@ import { mdiDatabaseOutline, mdiEarth, mdiLockOutline, mdiMagnify } from '@mdi/j
 import { computed, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { fetchDatasets, nestedIds, validationText } from '../api/datasets.js';
+import { fetchDatasets, places, validationText } from '../api/datasets.js';
 import { errorText } from '../api/errors.js';
 import UploadDialog from '../components/UploadDialog.vue';
+import ValidationDetails from '../components/ValidationDetails.vue';
 import { day, plural, size } from '../format.js';
 import { natural } from '../matrix.js';
 
@@ -14,6 +15,7 @@ const router = useRouter();
 
 const rows = ref([]);
 const nested = shallowRef(new Set());
+const where = shallowRef(new Map());
 const loading = ref(true);
 const upload = ref(null);
 const error = ref('');
@@ -40,7 +42,7 @@ async function load() {
     error.value = '';
     try {
         const found = await fetchDatasets();
-        nested.value = await nestedIds(found);
+        ({ nested: nested.value, where: where.value } = await places(found));
         rows.value = found.sort((a, b) => natural(title(a), title(b)));
     } catch (e) {
         error.value = errorText(e);
@@ -56,6 +58,7 @@ const info = ({ summary = {} }) => ({
     size: size(summary.sizeBytes) || '—',
     validation: validationText(summary.validation),
     errors: summary.validation?.errors > 0,
+    completed: summary.validation?.status === 'completed',
 });
 
 onMounted(load);
@@ -73,7 +76,7 @@ onMounted(load);
         <label class="ng-select">
             Type
             <select v-model="type">
-                <option value="">Raw and derivative</option>
+                <option value="">All types</option>
                 <option value="raw">Raw</option>
                 <option value="derivative">Derivative</option>
             </select>
@@ -109,7 +112,7 @@ onMounted(load);
                         <th scope="col" class="text-right">Size</th>
                         <th scope="col">Access</th>
                         <th scope="col">Updated</th>
-                        <th scope="col">Validation</th>
+                        <th scope="col">BIDS Validator</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -118,6 +121,9 @@ onMounted(load);
                             <router-link class="ng-name" :to="`/folder/${d._id}`" :title="title(d)">
                                 <v-icon :icon="mdiDatabaseOutline" size="20" /><span>{{ title(d) }}</span>
                             </router-link>
+                            <div v-if="where.get(d._id)" class="ng-where" :title="where.get(d._id)">
+                                {{ where.get(d._id) }}
+                            </div>
                         </td>
                         <td class="text-right">{{ info(d).subjects }}</td>
                         <td class="text-right">{{ info(d).sessions }}</td>
@@ -131,7 +137,11 @@ onMounted(load);
                             </span>
                         </td>
                         <td class="ng-secondary">{{ day(d.updated) }}</td>
-                        <td :class="{ 'ng-bad': info(d).errors }">{{ info(d).validation }}</td>
+                        <td :class="{ 'ng-bad': info(d).errors }">
+                            <ValidationDetails v-if="info(d).completed" :dataset-id="d._id" :label="info(d).validation"
+                                               :name="title(d)" />
+                            <template v-else>{{ info(d).validation }}</template>
+                        </td>
                     </tr>
                 </tbody>
             </v-table>

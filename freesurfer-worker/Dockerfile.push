@@ -14,6 +14,16 @@ RUN /opt/conda/bin/pip install --no-cache-dir /opt/hive-worker
 # i comandi offerti dall'immagine: un manifest per comando in questa cartella (WORKER_MANIFEST_DIR); un comando
 # nuovo della suite e' un file in piu', copiato qui
 COPY hive-worker/hive_worker/manifests/freesurfer.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-easyreg.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-hypothalamus.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-nu-correct.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-recon-clinical.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-robust-register.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-samseg.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-sclimbic.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-synthseg.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-synthsr.yaml /opt/freesurfer-manifests/
+COPY freesurfer-worker/manifests/fs-synthstrip.yaml /opt/freesurfer-manifests/
 
 # mris_volmask 8.1.0: con --parallel (recon-all lo passa sempre) i due thread leggono la licenza insieme,
 # la dichiarano invalida e poi va in segfault (fix upstream ad53c019, non in 8.1.0). Il wrapper, prima nel

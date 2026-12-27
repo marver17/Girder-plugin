@@ -1,0 +1,29 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/mri_nu_correct.mni.txt).
+tool: fs-nu-correct
+version: 1
+runner: generic
+cli: mri_nu_correct.mni
+name: Bias field correction
+title: FreeSurfer N3/N4 bias correction
+description: "Intensity non-uniformity correction of a T1w."
+suite: {id: freesurfer, title: FreeSurfer, group: bias-correction}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    t1w: {modalities: [T1w], min: 1, max: 1, flag: "--i"}
+params:
+  iterations: {type: integer, default: 4, min: 1, max: 10, flag: "--n", label: Number of N3 iterations}
+  ants_n4: {type: boolean, default: false, flag: "--ants-n4", label: Use ANTs N4 instead of N3}
+  cm: {type: boolean, default: false, flag: "--cm", label: Resolution higher than 1 mm, advanced: true}
+  timeout: {type: integer, default: 3600, min: 300, max: 21600, label: Timeout (seconds), advanced: true}
+command: ["mri_nu_correct.mni", "--o", "{work_dir}/{subject}/nu.nii.gz"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 8, gpu: false}
+results:
+  files:
+    outputs:
+      - {path: nu.nii.gz, name: "{entities}_desc-nucorrect_{suffix}.nii.gz", required: true, description: "Bias field corrected image."}
+display:
+  - {widget: files, label: Images, suffix: .nii.gz}

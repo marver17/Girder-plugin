@@ -109,7 +109,10 @@ test('file di un ruolo obbligatorio: niente "none" se la modalita\' c\'e\', mai 
     assert.ok(!found.includes('value=""') && /value="b" selected/.test(found));
     const missing = h.roleOptionsHtml(files.slice(0, 1), 'FLAIR', true);
     assert.ok(missing.startsWith('<option value="">') && !missing.includes('selected'));
-    assert.ok(h.roleOptionsHtml(files, 'T2w', false).startsWith('<option value="">'));
+    assert.ok(h.roleOptionsHtml(files, 'T2w', false).startsWith('<option value="none">'));
+    const two = h.roleOptionsHtml([...files, { file_id: 'c', name: 'sub-1_run-2_FLAIR.nii.gz', modality: 'FLAIR' }],
+        'FLAIR', true);
+    assert.ok(two.startsWith('<option value="">') && !two.includes('selected'));
 });
 
 test('anteprima participant label: valore diverso dalla cartella sub- non valido', () => {

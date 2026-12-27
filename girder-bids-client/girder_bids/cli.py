@@ -421,7 +421,10 @@ def _tool_params(tool, argv, typed=()):
         raise ParameterError(f"{tool.id} has parameter(s) {clash} with the same name as girder-bids options: "
                              "launch it from Python")
     parser = _ToolParser(prog=f"girder-bids run {tool.id}", add_help=False, argument_default=argparse.SUPPRESS)
-    for name, spec in {**tool.params(), **{r: {"type": "role"} for r in tool._roles}}.items():
+    extra = {r: {"type": "role"} for r in tool._roles}
+    if tool._roles:
+        extra["selection"] = {"type": "string"}
+    for name, spec in {**tool.params(), **extra}.items():
         if name in _RESERVED:
             continue
         options = list(dict.fromkeys((f"--{name}", f"--{name.replace('_', '-')}")))

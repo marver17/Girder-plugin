@@ -6,6 +6,7 @@ import { VDataTableVirtual } from 'vuetify/components';
 
 import { collectLogs } from '../../../bids_hive/girder_bids_hive/web_client/views/logsHtml.js';
 import { resourceZip } from '../api/download.js';
+import { columnChoice, saveColumnChoice, usedColumns } from '../catalog.js';
 import { restRequest } from '../api/rest.js';
 import { errorLineOf } from '../api/session.js';
 import {
@@ -59,12 +60,20 @@ const selection = computed(() => {
 });
 
 const datatypes = computed(() => Object.keys(props.matrix.dataset.datatypes).sort());
+// colonne: solo i tool con uno stato nel dataset, corretti dalla scelta dell'utente (ricordata)
+const choice = shallowRef(columnChoice());
+const columns = computed(() => usedColumns(props.matrix.tools, props.matrix.units, choice.value,
+    [...Object.keys(filters.value.status), sortedBy.value]));
+const showColumn = (id, on) => {
+    choice.value = { ...choice.value, [id]: on };
+    saveColumnChoice(choice.value);
+};
 const headers = computed(() => [
     { key: 'select', width: 44 },
     { key: 'subject', width: 128 },
     { key: 'session', width: 96 },
     ...datatypes.value.map((dt) => ({ key: `dt-${dt}`, title: dt, minWidth: 110 })),
-    ...props.matrix.tools.map((t) => ({ key: `tool-${t.id}`, width: 190 })),
+    ...columns.value.map((t) => ({ key: `tool-${t.id}`, width: 190 })),
 ].map((h) => ({ ...h, sortable: false })));
 
 const total = computed(() => props.matrix.units.length);
@@ -78,6 +87,10 @@ restRequest({ url: 'bids_hive/widget_settings', error: null }).then((s) => {
 }, () => {});
 const batch = shallowRef(null); // cartelle del lancio in preparazione
 const batchIds = computed(() => (selected.value.size ? [...selected.value] : ids.value));
+const batchUnits = computed(() => {
+    const wanted = new Set(batchIds.value);
+    return props.matrix.units.filter((u) => wanted.has(u.id));
+});
 function launched(id) {
     emit('changed');
     emit('launched', id);
@@ -174,13 +187,27 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
             </v-btn>
             <DownloadLink v-if="selected.size" :href="selection.href" :size="selection.size"
                           label="Download selected" />
-            <v-btn size="small" variant="outlined" color="primary" class="ml-auto"
+            <v-menu v-if="matrix.tools.length" :close-on-content-click="false">
+                <template #activator="{ props: menu }">
+                    <v-btn v-bind="menu" size="small" variant="text" class="ml-auto">
+                        Tool columns ({{ columns.length }} of {{ matrix.tools.length }})
+                    </v-btn>
+                </template>
+                <div class="ng-surface ng-columns">
+                    <label v-for="t in matrix.tools" :key="t.id" class="ng-check">
+                        <input type="checkbox" :checked="columns.some((c) => c.id === t.id)"
+                               @change="showColumn(t.id, $event.target.checked)">
+                        {{ toolName(t) }}
+                    </label>
+                </div>
+            </v-menu>
+            <v-btn size="small" variant="outlined" color="primary"
                    :disabled="!selected.size && !rows.length" @click="exportTsv">
                 Export {{ selected.size ? `${selected.size} selected` : 'session table' }} (TSV)
             </v-btn>
         </div>
 
-        <BatchLaunch v-if="batch" :root-id="matrix.dataset.id" :folder-ids="batchIds" @launched="launched"
+        <BatchLaunch v-if="batch" :root-id="matrix.dataset.id" :folder-ids="batchIds" :units="batchUnits" @launched="launched"
                      @close="batch = null" />
 
         <div class="ng-surface">
@@ -197,7 +224,7 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
                     </button>
                 </template>
                 <template #[`header.session`]>Session</template>
-                <template v-for="t in matrix.tools" :key="t.id" #[`header.tool-${t.id}`]>
+                <template v-for="t in columns" :key="t.id" #[`header.tool-${t.id}`]>
                     <v-menu>
                         <template #activator="{ props: menu }">
                             <button v-bind="menu" type="button" class="ng-head ng-head-tool" :title="toolName(t)">
@@ -243,7 +270,7 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
                         {{ suffixText(item.datatypes[dt]) || '—' }}
                     </span>
                 </template>
-                <template v-for="t in matrix.tools" :key="t.id" #[`item.tool-${t.id}`]="{ item }">
+                <template v-for="t in columns" :key="t.id" #[`item.tool-${t.id}`]="{ item }">
                     <StatusBadge :state="item.status[t.id]" :tool="t" :detail="lines[lineKey(item, t.id)]"
                                  @pointerenter="explain(item, t.id)" @focus="explain(item, t.id)" />
                 </template>

@@ -309,10 +309,14 @@ class Tool:
             if text:
                 lines.append(f"      {text}")
         if self._roles:
+            option = "--selection" if cli else "selection"
+            lines += ["", f"{option}: all, highest-run, acq:<label>, modality:<suffix> (comma-separated), "
+                          "when several images fit one input"]
             lines += ["", "input files (optional; default: the server picks them by modality):"]
             for role, spec in self._roles.items():
                 many = f"one id or a list of up to {spec['max']}" if spec.get("max", 1) > 1 else "one id"
                 role = f"--{role}" if cli else role
+                many += "" if spec.get("min") else ", or none"
                 lines.append(f"  {role:<14} {spec['flag']:<12} {'/'.join(spec['modalities'])} file or item: {many}")
         return "\n".join(lines)
 
@@ -399,8 +403,11 @@ class Tool:
             resume = self.manifest["inputs"].get("resume") or {}
             resuming = bool(set(args) & set(resume.get("flags") or ()))
             # come il server: scelta a mano la T2 (o la FLAIR), l'altra non si usa per la superficie piale
-            pial_chosen = any(spec.get("after") and files.get(role) for role, spec in self._roles.items())
+            pial_chosen = any(spec.get("after") and files.get(role, ["none"]) != ["none"]
+                              for role, spec in self._roles.items())
             for role, spec in self._roles.items():
+                if files.get(role) == ["none"]:
+                    continue
                 if pial_chosen and spec.get("after") and not files.get(role):
                     continue
                 if resuming and role in (resume.get("skip_roles") or ()):
@@ -418,6 +425,9 @@ class Tool:
         for role, spec in self._roles.items():
             value = params.pop(role, None)
             if value is None:
+                continue
+            if value == "none" and not spec.get("min"):  # ruolo facoltativo lasciato vuoto di proposito
+                files[role] = [value]
                 continue
             refs = list(value) if isinstance(value, (list, tuple)) else [value]
             if not 1 <= len(refs) <= spec.get("max", 1):
@@ -463,11 +473,15 @@ class Tool:
             # la route del dataset accetta solo timeout (unico parametro ammesso in un manifest dataset)
             return launch_dataset(self.hive, self.id, target, params.get("timeout"), force, self.command(params),
                                   variant)
+        # regola per piu' immagini dello stesso ruolo (la controlla il server)
+        selection = params.pop("selection", None) if self._roles else None
         files = self._role_files(params)
         if files and not isinstance(target, Session):
             raise ParameterError(f"Input files ({', '.join(files)}) can be chosen only when launching one session")
         params = self.check_params(params)
         command = self.command(params, files)
+        if selection:
+            params["selection"] = selection
         if isinstance(target, Session):
             # override della route di sessione (t1wFileId...), piu' file di un ruolo separati da virgole
             chosen = {f"{role}FileId": ",".join(ids) for role, ids in files.items()}

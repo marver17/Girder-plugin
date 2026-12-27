@@ -22,6 +22,15 @@ scala e cursore collegati, P/N e selettore di soggetto e sessione, "Open image".
 Portati anche: LUT scelta da un item, voce "Viewer" con scelta di un file, pagina dell'item (`#/item/:id`), rassegna di
 un caso QC (`#/nifti/review`), overlay sulle superfici (nuovo, non c'è nella UI di oggi).
 
+Lancio guidato solo dal manifest (un tool o una suite in più non chiede codice nell'app): selettori dei file dai
+`roles` (modalità, min/max, auto, `after`, flag), scelta esplicita fra più immagini (`selection`), catalogo dei comandi
+a pagina intera al posto del select del batch e della riga per tool nel pannello, parametri `advanced` chiusi, colonne
+della matrice per i soli tool usati; in Workers: tool offerti e non assegnati, dettagli del manifest e approvazione in
+blocco. Provato con una suite finta di 30 comandi (`web/e2e/suite.spec.js`).
+
+Ancora legato ai tool storici: caselle "Panels and results" di Compute nodes, viste dei risultati di FreeSurfer e LST-AI
+senza widget `metrics`, report HTML di MRIQC nel pannello, colonne della coorte.
+
 Non ancora portato: elenco, creazione e gestione degli insiemi QC, "Parse NIfTI", ricerca nei metadati NIfTI, viewer a
 fette sulla pagina dell'item, contatore dei frame 4D a parte, avviso del viewer di altri plugin.
 

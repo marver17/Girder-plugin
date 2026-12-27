@@ -1,6 +1,7 @@
 """Client ad alto livello per i plugin BIDS di Girder: il calcolo gira sui worker, mai in locale."""
 from .client import Dataset, Hive, Session, Subject, Tool, connect
 from .errors import (
+    AmbiguousInputs,
     BatchFailed,
     Conflict,
     GirderBidsError,
@@ -20,6 +21,6 @@ from .jobs import Batch, DatasetRun, Run, Validation
 __all__ = [
     "connect", "Hive", "Dataset", "Subject", "Session", "Tool", "Run", "Batch", "Validation", "DatasetRun",
     "GirderBidsError", "PermissionDenied", "NotFound", "Conflict", "JobAlreadyActive", "ToolNotAvailable",
-    "ParameterError", "JobFailed", "BatchFailed", "WaitTimeout", "ResultsExist", "ResultsNotAvailable",
+    "ParameterError", "AmbiguousInputs", "JobFailed", "BatchFailed", "WaitTimeout", "ResultsExist", "ResultsNotAvailable",
     "GirderUnavailable",
 ]

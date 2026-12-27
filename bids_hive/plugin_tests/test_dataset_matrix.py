@@ -170,3 +170,13 @@ def test_matrix_500_units(server, owner):
     print(f"\nmatrix, 500 units: {elapsed:.3f} s")
     assert len(out["units"]) == 500 and out["totals"]["mriqc"]["completed"] == 500
     assert elapsed < 3  # obiettivo 1 s; margine per macchine cariche
+
+
+def test_matrix_counts_contrast_images_by_suffix(server, owner):
+    root = _root(owner)
+    ses = _unit(_folder(root, "sub-01", owner), "sub-01", "ses-01", owner, [("anat", "T1w")])
+    _item(_folder(ses, "anat", owner), "sub-01_ses-01_ce-gad_T1w.nii.gz", owner)
+    _unit(_folder(root, "sub-02", owner), "sub-02", "ses-01", owner, [("anat", "FLAIR")])
+    units = _get(server, root, owner)["units"]
+    assert units[0]["datatypes"] == {"anat": {"T1w": 2}} and units[0]["ce"] == {"T1w": 1}
+    assert units[1]["ce"] == {}

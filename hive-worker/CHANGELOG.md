@@ -4,6 +4,9 @@
 
 ### Added
 
+- FreeSurfer suite: ten more commands (`fs-*`) in the FreeSurfer image.
+- Sidecar of an output named `_space-<modality>_` points to the input of that modality; transforms (`_from-`) have no
+  `SpatialReference`. `.stats` and `.csv` at the root of an output folder are listed with the statistics.
 - **Requires Test + Approve:** the FreeSurfer manifest declares `suite: freesurfer`, so its digest changed.
 - **Fixed (data loss):** tools on the same session shared one working folder, removed at start and end: another
   command could delete a kept recon-all subject. The folder now carries the tool name, and only tools that declare

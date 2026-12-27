@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { defaults, launchTools, nothingPicked, requestParams, resultsHtml, roleDefault } from '../src/launch.js';
+import { defaults, launchTools, nothingPicked, requestParams, resultsHtml } from '../src/launch.js';
 
 test('lancio: senza manifest solo MRIQC; i tool a manifest si aggiungono', () => {
     const none = launchTools({});
@@ -19,8 +19,6 @@ test('parametri della richiesta: file scelti solo col modulo aperto', () => {
     assert.deepEqual(requestParams(mriqc, { timeout: 1800 }, null), { timeout: 1800 });
     assert.deepEqual(requestParams(mriqc, {}, { selected: ['a', 'b'] }), { selectedFileIds: 'a,b' });
     assert.deepEqual(requestParams(mriqc, {}, { t1wFileId: 't', t2wFileId: '' }), { t1wFileId: 't' });
-    assert.equal(roleDefault([{ file_id: 'c', name: 'x_ce-gad_T1w', modality: 'T1w' },
-        { file_id: 'p', name: 'x_T1w', modality: 'T1w' }], 'T1w'), 'p');
 });
 
 test('risultati: campi scelti dall\'admin, tool spento, valori con escape', () => {

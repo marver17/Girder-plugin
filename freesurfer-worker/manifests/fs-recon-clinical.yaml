@@ -1,0 +1,28 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/recon-all-clinical.sh.txt).
+# DA VERIFICARE: nomi di stats/ (riassunto freesurfer_stats), log, durata e memoria.
+tool: fs-recon-clinical
+version: 1
+runner: generic
+cli: recon-all-clinical.sh
+name: recon-all-clinical
+title: FreeSurfer recon-all-clinical
+description: "Cortical surfaces and segmentation from a clinical scan of any contrast and resolution."
+suite: {id: freesurfer, title: FreeSurfer, group: surface}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    image: {modalities: [T1w, T2w, FLAIR], min: 1, max: 1, flag: "-i"}
+params:
+  ct: {type: boolean, default: false, flag: "-ct", label: CT scan in Hounsfield units}
+  threads: {type: integer, default: 4, min: 1, max: 32, flag: "-threads", label: CPU threads, limit: cpus, variant: false}
+  timeout: {type: integer, default: 36000, min: 600, max: 82800, label: Timeout (seconds), advanced: true}
+command: ["recon-all-clinical.sh", "-subjid", "{subject}", "-sdir", "{work_dir}"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 28, gpu: false}
+results:
+  tree: {exclude: ["tmp/*", "trash/*", "touch/*", "*/tmp.*", "*.lock", "scripts/IsRunning*", "scripts/*.env"], max_mb: 2048, summary: freesurfer_stats}
+display:
+  - {widget: files, label: Statistics files, suffix: .stats}
+  - {widget: files, label: recon-all log, suffix: .log}

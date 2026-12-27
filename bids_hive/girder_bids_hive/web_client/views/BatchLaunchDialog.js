@@ -331,7 +331,8 @@ const BatchLaunchDialog = View.extend({
             url: `bids_hive/batch/run/${this.tool.id}`,
             contentType: 'application/json',
             data: JSON.stringify({
-                rootFolderId: this.rootFolderId, params: { variant }, dryRun: true,
+                rootFolderId: this.rootFolderId, dryRun: true,
+                params: { variant, selection: this.$('[data-param="selection"]').val() || '' },
                 targets: [...this.selected].map(folderId => ({ folderId })),
             }),
             error: null,

@@ -286,6 +286,13 @@ const DiademaPanel = {
                 method: 'POST', url: `bids_hive/session/${id}/run/${tool.id}`,
                 data: { variant, dryRun: true }, error: null,
             }).done((plan) => {
+                if (plan.code === 'ambiguous') {
+                    events.trigger('g:alert', {
+                        icon: 'attention', type: 'warning', timeout: 12000,
+                        text: `The variant parameters were not filled in. ${plan.message}`,
+                    });
+                    return;
+                }
                 if (!plan.variantExists || $input.val() !== variant) return;
                 applyParamValues($panel.find('.g-diadema-advanced-panel'), variantFormValues(tool, plan.parameters));
                 $input.data('prefilled', variant);
@@ -819,6 +826,10 @@ const DiademaPanel = {
 
         // prima il dry-run: dice dove vanno i risultati e cosa verrebbe sovrascritto
         restRequest({ method: 'POST', url, data: { ...params, dryRun: true }, error: null }).done(plan => {
+            if (plan.code === 'ambiguous') {
+                failed({ responseJSON: plan });
+                return;
+            }
             // eslint-disable-next-line no-alert
             if (!window.confirm(confirmText(plan, [plan], params.variant))) {
                 idle();

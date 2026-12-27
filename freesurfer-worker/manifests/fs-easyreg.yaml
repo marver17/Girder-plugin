@@ -1,0 +1,34 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/mri_easyreg.txt).
+# DA VERIFICARE: con --affine_only i campi potrebbero mancare (facoltativi).
+tool: fs-easyreg
+version: 1
+runner: generic
+cli: mri_easyreg
+name: EasyReg
+title: FreeSurfer EasyReg registration
+description: "Deep learning registration of a T2w or FLAIR to the T1w of the session."
+suite: {id: freesurfer, title: FreeSurfer, group: registration}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    moving: {modalities: [T2w, FLAIR], min: 1, max: 1, flag: "--flo"}
+    fixed: {modalities: [T1w], min: 1, max: 1, flag: "--ref"}
+params:
+  affine_only: {type: boolean, default: false, flag: "--affine_only", label: Affine registration only}
+  autocrop: {type: boolean, default: false, flag: "--autocrop", label: Ignore the background of the field of view, advanced: true}
+  threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "--threads", label: CPU threads, limit: cpus, variant: false, advanced: true}
+  timeout: {type: integer, default: 7200, min: 300, max: 43200, label: Timeout (seconds), advanced: true}
+command: ["mri_easyreg", "--flo_reg", "{work_dir}/{subject}/registered.nii.gz", "--flo_seg", "{work_dir}/{subject}/flo_seg.nii.gz", "--ref_seg", "{work_dir}/{subject}/ref_seg.nii.gz", "--fwd_field", "{work_dir}/{subject}/fwd.nii.gz", "--bak_field", "{work_dir}/{subject}/bak.nii.gz"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 28, gpu: false}
+results:
+  files:
+    outputs:
+      - {path: registered.nii.gz, name: "{entities}_space-T1w_desc-registered_{suffix}.nii.gz", required: true, description: "Image registered to the T1w."}
+      - {path: flo_seg.nii.gz, name: "{entities}_desc-synthseg{suffix}_dseg.nii.gz", description: "SynthSeg of the moving image."}
+      - {path: fwd.nii.gz, name: "{entities}_from-{suffix}_to-T1w_mode-image_xfm.nii.gz", description: "Forward field."}
+      - {path: bak.nii.gz, name: "{entities}_from-T1w_to-{suffix}_mode-image_xfm.nii.gz", description: "Inverse field."}
+display:
+  - {widget: files, label: Images and fields, suffix: .nii.gz}

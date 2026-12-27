@@ -1,0 +1,35 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/mri_synthseg.txt).
+tool: fs-synthseg
+version: 1
+runner: generic
+cli: mri_synthseg
+name: SynthSeg
+title: FreeSurfer SynthSeg
+description: "Brain segmentation of a scan of any contrast and resolution."
+suite: {id: freesurfer, title: FreeSurfer, group: segmentation}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    image: {modalities: [T1w, T2w, FLAIR], min: 1, max: 1, flag: "--i"}
+params:
+  parc: {type: boolean, default: false, flag: "--parc", label: Cortex parcellation}
+  robust: {type: boolean, default: false, flag: "--robust", label: Robust mode (slower)}
+  fast: {type: boolean, default: false, flag: "--fast", label: Fast mode}
+  keepgeom: {type: boolean, default: true, flag: "--keepgeom", label: Keep the input geometry, advanced: true}
+  v1: {type: boolean, default: false, flag: "--v1", label: Use SynthSeg 1.0, advanced: true}
+  threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "--threads", label: CPU threads, limit: cpus, variant: false, advanced: true}
+  timeout: {type: integer, default: 7200, min: 300, max: 43200, label: Timeout (seconds), advanced: true}
+command: ["mri_synthseg", "--o", "{work_dir}/{subject}/dseg.nii.gz", "--vol", "{work_dir}/{subject}/volumes.csv", "--qc", "{work_dir}/{subject}/qc.csv"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 28, gpu: false}
+results:
+  files:
+    outputs:
+      - {path: dseg.nii.gz, name: "{entities}_desc-synthseg{suffix}_dseg.nii.gz", required: true, description: "SynthSeg segmentation."}
+      - {path: volumes.csv, name: "{entities}_desc-synthseg{suffix}_volumes.tsv", required: true}
+      - {path: qc.csv, name: "{entities}_desc-synthseg{suffix}_qc.tsv"}
+display:
+  - {widget: files, label: Segmentation, suffix: .nii.gz}
+  - {widget: files, label: Volumes, suffix: .tsv}

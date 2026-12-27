@@ -4,7 +4,8 @@ import process from 'node:process';
 import { expect, signedIn, test } from './girder.js';
 
 const DIR = process.env.SHOTS || 'node_modules/.e2e-shots';
-const MANIFEST = { tool: 'freesurfer', name: 'FreeSurfer', level: 'session', inputs: { mode: 'session' },
+const MANIFEST = { tool: 'freesurfer', name: 'FreeSurfer', level: 'session', inputs: { mode: 'roles',
+    roles: { t1w: { modalities: ['T1w'], min: 1, max: 1, flag: '-i' } } },
     params: { openmpThreads: { type: 'integer', label: 'OpenMP threads', default: 4, min: 1, max: 32 } } };
 const unit = (n) => ({ id: `u${n}`, subject: `sub-0${n}`, session: 'ses-1', datatypes: { anat: { T1w: 1 } },
     sizeBytes: 1e6, status: {} });
@@ -64,7 +65,7 @@ test('batch from the session table: dry-run, confirm, outcome, monitor, cancel',
     await page.goto('#/folder/d1');
     await page.getByRole('button', { name: 'Run a pipeline on all 3…' }).click();
     const panel = page.getByRole('region', { name: 'Run a pipeline on several sessions' });
-    await panel.getByRole('combobox', { name: /^Pipeline/ }).selectOption('freesurfer');
+    await page.getByRole('dialog', { name: 'Choose a tool' }).getByRole('button', { name: 'FreeSurfer' }).click();
     await expect(panel).toContainText('2 sessions to launch (limit 200 per batch). 1 already queued or running');
     await panel.getByLabel('OpenMP threads').fill('8');
     await panel.getByRole('button', { name: 'Review and run' }).click();
@@ -119,11 +120,14 @@ test('a confirmation never outlives the pipeline or the parameters it was comput
     await page.goto('#/bids_hive/cohort');
     await page.getByRole('button', { name: 'Review launch…' }).click();
     const panel = page.getByRole('region', { name: 'Run a pipeline on several sessions' });
-    const pipeline = panel.getByRole('combobox', { name: /^Pipeline/ });
+    const change = async (name) => {
+        await panel.getByRole('button', { name: 'Change tool…' }).click();
+        await page.getByRole('dialog', { name: 'Choose a tool' }).getByRole('button', { name }).click();
+    };
     const confirm = panel.getByRole('alertdialog');
     await panel.getByRole('button', { name: 'Review and run' }).click();
     await expect.poll(() => asked).toBe(1);
-    await pipeline.selectOption('freesurfer');
+    await change('FreeSurfer');
     release();
     await expect(panel.getByRole('button', { name: 'Review and run' })).toBeEnabled();
     await expect(confirm).toHaveCount(0);
@@ -133,7 +137,7 @@ test('a confirmation never outlives the pipeline or the parameters it was comput
     await expect(confirm).toHaveCount(0);
     await panel.getByRole('button', { name: 'Review and run' }).click();
     await expect(confirm).toBeVisible();
-    await pipeline.selectOption('mriqc');
+    await change('MRIQC');
     await expect(confirm).toHaveCount(0);
     expect(posts.every((p) => p.dryRun)).toBe(true);
 });

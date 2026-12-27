@@ -1,0 +1,30 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/mri_synthstrip.txt).
+tool: fs-synthstrip
+version: 1
+runner: generic
+cli: mri_synthstrip
+name: SynthStrip
+title: FreeSurfer SynthStrip
+description: "Skull stripping of a brain image of any contrast."
+suite: {id: freesurfer, title: FreeSurfer, group: brain-extraction}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    image: {modalities: [T1w, T2w, FLAIR], min: 1, max: 1, flag: "-i"}
+params:
+  no_csf: {type: boolean, default: false, flag: "--no-csf", label: Exclude CSF from the brain border}
+  border: {type: integer, default: 1, min: 0, max: 10, flag: "-b", label: "Mask border (mm)"}
+  threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "-t", label: CPU threads, limit: cpus, variant: false, advanced: true}
+  timeout: {type: integer, default: 1800, min: 60, max: 14400, label: Timeout (seconds), advanced: true}
+command: ["mri_synthstrip", "-o", "{work_dir}/{subject}/brain.nii.gz", "-m", "{work_dir}/{subject}/mask.nii.gz"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 8, gpu: false}
+results:
+  files:
+    outputs:
+      - {path: brain.nii.gz, name: "{entities}_desc-brain_{suffix}.nii.gz", required: true, description: "Skull-stripped image."}
+      - {path: mask.nii.gz, name: "{entities}_desc-brain{suffix}_mask.nii.gz", required: true, description: "Brain mask."}
+display:
+  - {widget: files, label: Images, suffix: .nii.gz}

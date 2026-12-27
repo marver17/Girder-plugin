@@ -3,32 +3,36 @@
  * Lancio di una pipeline su piu' sessioni di UN dataset (matrice o coorte): parametri comuni dal manifest, dry-run,
  * conferma nella pagina, esito. Una sola POST batch/run con tutte le sessioni; permessi e validazione sono del server.
  */
-import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 
 import { variantFormValues } from '../../../bids_hive/girder_bids_hive/web_client/views/manifest.js';
 import { errorText } from '../api/errors.js';
 import { restRequest } from '../api/rest.js';
 import { batchParams, pickTargets, runCount, toPayload } from '../batch.js';
 import { defaults, launchTools, planText, requestParams } from '../launch.js';
-import { toolName } from '../matrix.js';
+import { commandName, suffixCounts } from '../catalog.js';
 import { plural } from '../format.js';
 import ParamFields from './ParamFields.vue';
+import SelectionChoice from './SelectionChoice.vue';
+import ToolCatalog from './ToolCatalog.vue';
 
 const props = defineProps({
     rootId: { type: String, required: true },
     folderIds: { type: Array, required: true }, // cartelle delle sessioni scelte
     preset: { type: String, default: '' }, // id del tool gia' scelto (coorte)
+    units: { type: Array, default: null }, // le unita' scelte (matrice), per dire cosa e' applicabile
 });
 const emit = defineEmits(['launched', 'close']);
 
 const get = (url, data) => restRequest({ url, data, error: null });
 const post = (id, body) => restRequest({ url: `bids_hive/batch/run/${id}`, method: 'POST', error: null,
     contentType: 'application/json', data: JSON.stringify(body) });
-const asName = (t) => toolName({ id: t.id, title: t.label });
 
 const tools = shallowRef(null); // null finche' non si conoscono
 const toolId = ref('');
 const tool = computed(() => tools.value?.find((t) => t.id === toolId.value));
+const choosing = ref(false);
+const counts = computed(() => props.units?.map((u) => suffixCounts(u.datatypes)) ?? null);
 const found = shallowRef(null); // risposta di batch/targets
 const picked = computed(() => found.value && pickTargets(found.value.targets, props.folderIds));
 const tooMany = computed(() => picked.value && picked.value.free.length > found.value.max_targets);
@@ -43,6 +47,7 @@ const force = ref(false);
 const error = ref('');
 const asking = ref(null); // { text, count, toolId, body }: la POST usa solo questi, quelli del dry-run
 const report = ref(null);
+const ambiguous = shallowRef([]); // sessioni con piu' immagini per lo stesso ingresso
 const launched = ref(''); // il riepilogo confermato, resta sotto l'esito
 const busy = ref(false);
 let prefilled;
@@ -63,8 +68,9 @@ async function attempt(action) {
 
 onMounted(() => attempt(async () => {
     const manifests = await get('bids_hive/tools');
-    tools.value = launchTools(manifests).filter((t) => !t.unavailable);
-    toolId.value = tools.value.find((t) => t.id === props.preset)?.id ?? tools.value[0]?.id ?? '';
+    tools.value = launchTools(manifests);
+    toolId.value = tools.value.find((t) => t.id === props.preset && !t.unavailable)?.id ?? '';
+    choosing.value = !toolId.value;
 }));
 
 watch(toolId, async (id) => {
@@ -74,6 +80,7 @@ watch(toolId, async (id) => {
     prefilled = undefined;
     found.value = null;
     report.value = null;
+    ambiguous.value = [];
     launched.value = '';
     error.value = '';
     if (!id) return;
@@ -89,6 +96,18 @@ watch([toolId, () => props.folderIds.join(), () => JSON.stringify(form), force, 
     asking.value = null;
 });
 
+const formElement = ref(null);
+async function choose(id) {
+    toolId.value = id;
+    choosing.value = false;
+    await nextTick();
+    formElement.value?.focus();
+}
+// altre sessioni: la regola scelta per quelle di prima non vale piu'
+watch(() => props.folderIds.join(), () => {
+    form.selection = '';
+    ambiguous.value = [];
+});
 const body = (params) => ({ rootFolderId: props.rootId, params, targets: picked.value.free.map(toPayload),
     force: force.value, skipCompleted: skipCompleted.value });
 
@@ -122,8 +141,15 @@ const review = () => attempt(async () => {
     if (mine !== changes) return;
     if (plan.targets.some((t) => t.code === 'results_exist')) request.replace = true;
     const count = runCount(plan);
+    const several = plan.targets.filter((t) => t.code === 'ambiguous')
+        .flatMap((t) => t.ambiguous.map((a) => ({ ...a, session: t.path || t.folderId })));
+    // risolte tutte con una regola: il riquadro resta, per poterla togliere
+    if (several.length || !params.selection) ambiguous.value = several;
+    // un motivo uguale per tutte: i nomi dei file stanno nel riquadro della scelta
+    const targets = plan.targets.map((t) => (t.code === 'ambiguous'
+        ? { ...t, message: 'several images fit one input' } : t));
     asking.value = { text: `${plural(count, 'session')} to launch.\n${
-        planText(tool.value, plan, plan.targets, params.variant)}`, count, toolId: id, body: request };
+        planText(tool.value, plan, targets, params.variant, params.selection)}`, count, toolId: id, body: request };
 });
 const confirm = () => {
     const { toolId: id, body: request, text } = asking.value;
@@ -164,15 +190,17 @@ const outcomes = computed(() => report.value?.targets.filter((t) => t.dispatch !
             </v-table>
         </template>
 
-        <form v-else class="ng-form" @submit.prevent="review">
-            <label class="ng-field">
-                Pipeline
-                <select v-model="toolId">
-                    <option v-for="t in tools ?? []" :key="t.id" :value="t.id">{{ asName(t) }}</option>
-                </select>
-            </label>
-            <p v-if="tools && !tools.length" role="status">No pipeline available.</p>
-            <p v-else-if="!found && !error" role="status">Looking for sessions…</p>
+        <form v-else ref="formElement" class="ng-form" tabindex="-1" aria-label="Batch parameters"
+              @submit.prevent="review">
+            <div class="ng-line">
+                <span v-if="tool">Tool: <b class="ng-id">{{ commandName(tool) }}</b></span>
+                <v-btn size="small" variant="outlined" color="primary" :disabled="!tools" @click="choosing = true">
+                    {{ tool ? 'Change tool…' : 'Choose a tool…' }}
+                </v-btn>
+            </div>
+            <ToolCatalog v-if="choosing && tools" :tools="tools" :units="counts" scope="these sessions"
+                         only-applicable @pick="choose" @close="choosing = false" />
+            <p v-if="toolId && !found && !error" role="status">Looking for sessions…</p>
             <template v-else-if="found">
                 <v-alert v-if="found.warnings.length" type="warning" class="mb-1">
                     <div v-for="w in found.warnings" :key="w">{{ w }}</div>
@@ -182,6 +210,10 @@ const outcomes = computed(() => report.value?.targets.filter((t) => t.dispatch !
                     At most {{ found.max_targets }} sessions per batch. Narrow the selection or the filters.
                 </p>
                 <ParamFields v-if="tool" :params="batchParams(tool)" :form="form" @variant="variantChanged" />
+                <SelectionChoice v-if="ambiguous.length || form.selection" v-model="form.selection"
+                                 :ambiguous="ambiguous" :note="form.selection
+                                     ? 'This rule applies to the launch. Review again after changing it.'
+                                     : 'These sessions are left out until you choose a rule and review again.'" />
                 <label class="ng-check"><input v-model="skipCompleted" type="checkbox">
                     Skip sessions already completed</label>
                 <label class="ng-check"><input v-model="force" type="checkbox">

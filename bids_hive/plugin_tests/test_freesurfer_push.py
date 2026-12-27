@@ -212,8 +212,7 @@ def _picked():
 def test_default_is_one_t1w_without_contrast(approved, server, owner, mri_session):
     ses, files = mri_session
     _anat(ses, owner, "sub-001_ses-01_ce-gad_T1w.nii.gz")  # primo per nome, ma col contrasto
-    _anat(ses, owner, "sub-001_ses-01_run-2_T1w.nii.gz")
-    assert _fs(server, owner, ses).status == "200 OK"
+    assert _fs(server, owner, ses).status == "200 OK"  # un solo candidato: nessuna scelta da fare
     assert [f for r, f in _picked() if r == "t1w"] == [str(files["T1w"][1]["_id"])]
 
 

@@ -108,7 +108,7 @@ _SPECIAL_PARAMS = ("modality", "timeout")
 _PARAM_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 # nomi gia' presi dalle route di lancio e dai segnaposto del worker (le route camelCase sono escluse dalla regex)
 _RESERVED_PARAMS = {"force", "directive", "hemi", "mprage", "wsatlas", "deface", "threshold", "params", "token",
-                    "participant", "session", "input_dir", "output_dir", "work_dir", "variant", "replace"}
+                    "participant", "session", "input_dir", "output_dir", "work_dir", "variant", "replace", "selection"}
 # niente spazi ne' trattino iniziale: un valore enum non puo' diventare un'opzione del comando
 _ENUM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -549,6 +549,20 @@ def _per_input(name, results):
         if used - {"modality", "stem"}:
             _fail(name, f"results: only {{modality}} and {{stem}} are allowed in {g!r}")
     return per
+
+
+def public_outputs(m):
+    """Riassunto di `results` per il catalogo: [{name, description?, optional?}] (nomi o pattern dei file
+    prodotti, senza percorsi del worker); per un albero il nome e' `*`."""
+    results = m["results"]
+    if "files" in results:
+        return [{"name": o["name"], **({"description": o["description"]} if o.get("description") else {}),
+                 **({} if o.get("required") else {"optional": True})} for o in results["files"]["outputs"]]
+    if "tree" in results:
+        return [{"name": "*", "description": "The whole output folder of the subject, with the names of the tool."}]
+    if "dataset" in results:
+        return [{"name": results["dataset"]["report"], "description": "Report of the whole dataset."}]
+    return [{"name": g} for g in results["per_input"]["derivatives"]]
 
 
 def public_view(m):

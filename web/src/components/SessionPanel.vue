@@ -14,10 +14,12 @@ import {
 } from '../session.js';
 import { failureText, GENERIC_ERROR, shortName, toolName } from '../matrix.js';
 import { launchTools, resultsHtml } from '../launch.js';
+import { nameCounts, suffixCounts } from '../catalog.js';
 import { isVolume, viewerLink } from '../viewer.js';
 import DownloadLink from './DownloadLink.vue';
 import LaunchForm from './LaunchForm.vue';
 import StatusBadge from './StatusBadge.vue';
+import ToolCatalog from './ToolCatalog.vue';
 
 const props = defineProps({
     unit: { type: Object, required: true },
@@ -28,6 +30,9 @@ const emit = defineEmits(['changed']);
 const session = inject('session');
 
 const groups = shallowRef(null);
+// per l'applicabilita': i conteggi della tabella, e dai nomi dei file quali sono `ce-`
+const counts = computed(() => ({ ...suffixCounts(props.unit.datatypes),
+    ce: nameCounts((groups.value ?? []).flatMap((g) => g.images).map((i) => i.file.name)).ce }));
 const filesError = ref('');
 async function loadFiles() {
     filesError.value = '';
@@ -87,17 +92,21 @@ const level = computed(() => (props.unit.session ? 'session' : 'subject'));
 const hidden = computed(() => launch.value.settings['diadema.panel_modes']?.[level.value] === 'hidden');
 const canLaunch = computed(() => launch.value.settings.can_launch !== false && !hidden.value);
 const launchOf = (id) => launch.value.tools.find((t) => t.id === id);
-// i tool con uno stato, piu' quelli che si possono lanciare
+// i tool gia' eseguiti, piu' quello appena scelto dal catalogo
+const choosing = ref(false);
+const chosen = ref('');
+const picks = ref(0); // ogni scelta dal catalogo apre il modulo, anche se il tool e' lo stesso
 const listedTools = computed(() => {
-    const out = props.tools.filter((t) => props.unit.status[t.id]
-        || (canLaunch.value && launchOf(t.id) && !launchOf(t.id).unavailable));
-    for (const t of launch.value.tools) {
-        if (canLaunch.value && !t.unavailable && !props.tools.some((x) => x.id === t.id)) {
-            out.push({ id: t.id, title: t.label });
-        }
-    }
+    const out = props.tools.filter((t) => props.unit.status[t.id] || t.id === chosen.value);
+    const extra = launchOf(chosen.value);
+    if (extra && !props.tools.some((t) => t.id === extra.id)) out.push({ id: extra.id, title: extra.label });
     return out;
 });
+function choose(id) {
+    chosen.value = id;
+    picks.value++;
+    choosing.value = false;
+}
 const html = (tool, results) => resultsHtml(launchOf(tool) ?? { id: tool, label: tool, params: [] }, results,
     launch.value.settings);
 const imageResults = (image) => Object.entries(image.file.results ?? {})
@@ -290,6 +299,11 @@ onMounted(() => {
         <h3>Processing (pipelines)</h3>
         <v-alert v-if="derivativesError" type="error" class="mb-2" role="alert">{{ derivativesError }}</v-alert>
         <p v-if="!ran.length">No pipeline has run on this session.</p>
+        <p v-if="canLaunch">
+            <v-btn size="small" variant="outlined" color="primary" @click="choosing = true">Run a tool</v-btn>
+        </p>
+        <ToolCatalog v-if="choosing" :tools="launch.tools" :units="[counts]" only-applicable
+                     @pick="choose" @close="choosing = false" />
         <p v-if="launch.settings.can_launch === false" class="ng-secondary">
             Running tools is restricted to users enabled by the administrator.
         </p>
@@ -302,6 +316,7 @@ onMounted(() => {
             <p v-if="progress[t.id]" role="status">{{ progress[t.id] }}</p>
             <LaunchForm v-if="canLaunch && launchOf(t.id)" :unit-id="unit.id" :tool="launchOf(t.id)"
                         :name="toolName(t)" :status="unit.status[t.id]?.status ?? ''" :job-id="results[t.id]?.job_id ?? ''"
+                        :open-request="t.id === chosen ? picks : 0"
                         @changed="emit('changed')" @stale="loadDerivatives" />
             <p v-if="unit.status[t.id]?.status === 'error'" class="ng-bad ng-errline">
                 {{ failureText(t, unit.status[t.id].message, lines[t.id]) }}</p>

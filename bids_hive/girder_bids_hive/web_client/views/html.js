@@ -66,9 +66,12 @@ export function fileOptionHtml(f, selected) {
  * server. La voce vuota manca solo se il ruolo e' obbligatorio e c'e' un file adatto: senza, resta, cosi'
  * non parte per errore il primo file della lista. */
 export function roleOptionsHtml(files, label, required) {
-    const match = files.find(f => f.modality && f.modality.toLowerCase() === label.toLowerCase()
+    const matches = files.filter(f => f.modality && f.modality.toLowerCase() === label.toLowerCase()
         && !/(^|_)ce-/i.test(f.name));
-    const empty = required && match ? '' : '<option value="">— none —</option>';
+    // con piu' candidati niente preselezione: decide chi lancia (file o regola)
+    const match = matches.length === 1 ? matches[0] : undefined;
+    const choose = matches.length > 1 || (required && !match) ? '<option value="">— choose —</option>' : '';
+    const empty = choose + (required ? '' : '<option value="none">— none —</option>');
     return empty + files.map(f => fileOptionHtml(f, !!match && f.file_id === match.file_id)).join('');
 }
 

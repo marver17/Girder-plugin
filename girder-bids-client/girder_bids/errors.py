@@ -49,6 +49,11 @@ class ParameterError(GirderBidsError, ValueError):
     pass
 
 
+class AmbiguousInputs(ParameterError):
+    """Piu' immagini per lo stesso ingresso: rilancia con `selection=` ("all", "highest-run", "acq:<label>",
+    "modality:<suffisso>", anche in lista "modality:T1w,highest-run") o scegliendo i file (`t1w=`, ...). `extra["ambiguous"]`: [{role, files (nomi), max}]."""
+
+
 class ResultsNotAvailable(GirderBidsError):
     pass
 
@@ -118,6 +123,8 @@ def translate(conflict=Conflict):
                 e.status, GirderBidsError)
         if e.status == 409 and (extra or {}).get("code") == "results_exist":
             cls = ResultsExist
+        if e.status == 400 and (extra or {}).get("code") == "ambiguous":
+            cls = AmbiguousInputs
         if e.status in TRANSIENT_STATUS:
             cls = GirderUnavailable
         error = cls(f"Girder returned {e.status}: {message}", status=e.status)

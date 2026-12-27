@@ -6,6 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Changed:** several images for one input are never picked by name order. Where more images fit than the server
+  would take by itself, a session launch is refused (400, `code: ambiguous`, file names) and a batch skips the session
+  with the same code, until a rule is given with `selection` (`all`, `highest-run`, `acq:<label>`) or the files are
+  chosen. Sessions with one candidate are unchanged. Only images the user can read are candidates; a later stage of
+  `recon-all` reuses the images of the previous job. The session file lists no longer preselect among several images.
+- **Added:** the dataset matrix gives, for each unit, `ce`: the number of `ce-` images by suffix.
+- **Added:** `<role>FileId=none` leaves an optional input empty; `<role>FileId` of any manifest role is checked against
+  the session.
+- **Added:** `GET /bids_hive/tools` returns `outputs` (names of the produced files) and `min_version`.
+- **Added:** ten FreeSurfer commands as manifests only (`freesurfer-worker/manifests/`); Test + Approve each.
+  The derivative `.bidsignore` of a suite command also lists `*.lta`, `*.stats`, `*_volumes.tsv`, `*_qc.tsv`. `selection` is a reserved
+  manifest parameter name.
 - **Requires Test + Approve:** the FreeSurfer manifest declares `suite: freesurfer`, so its digest changed.
 - **Added:** a new tool or suite needs only manifests and an image. Manifest fields `suite: {id, title, group}` and
   `advanced: true`; `cli` accepts upper case, digits, `.`, `_`, `-` and a leading `@`; `results.files` names accept

@@ -1,0 +1,32 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/samseg.txt).
+# Uscita: l'albero di `samseg --o` con i nomi FreeSurfer (decisione 2026-12-27).
+# DA VERIFICARE: che samseg crei la cartella di --o e i nomi dei file.
+tool: fs-samseg
+version: 1
+runner: generic
+cli: samseg
+name: SAMSEG
+title: FreeSurfer SAMSEG
+description: "Whole brain segmentation from T1w, optionally with T2w and FLAIR; optional lesion segmentation."
+suite: {id: freesurfer, title: FreeSurfer, group: segmentation}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    t1w: {modalities: [T1w], min: 1, max: 1, flag: "--t1w"}
+    t2w: {modalities: [T2w], max: 1, flag: "--t2w"}
+    flair: {modalities: [FLAIR], max: 1, flag: "--flair"}
+params:
+  lesion: {type: boolean, default: false, flag: "--lesion", label: Segment lesions}
+  pallidum_separate: {type: boolean, default: false, flag: "--pallidum-separate", label: Separate pallidum class (with T2w or FLAIR)}
+  save_posteriors: {type: boolean, default: false, flag: "--save-posteriors", label: Save the posterior probabilities, advanced: true}
+  threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "--threads", label: CPU threads, limit: cpus, variant: false, advanced: true}
+  timeout: {type: integer, default: 14400, min: 600, max: 82800, label: Timeout (seconds), advanced: true}
+command: ["samseg", "--o", "{work_dir}/{subject}", "--refmode", "t1w"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 16, gpu: false}
+results:
+  tree: {max_mb: 2048}
+display:
+  - {widget: files, label: Statistics, suffix: .stats}

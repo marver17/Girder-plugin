@@ -2,10 +2,10 @@
 import {
     ACTIVE_STATUSES, STATUS_LABELS,
 } from '../../bids_hive/girder_bids_hive/web_client/views/status.js';
-import { formParams } from './launch.js';
+import { fieldParams } from './launch.js';
 
 /** Il server rifiuta `participantLabel` in batch: ogni sessione prende l'etichetta del suo soggetto. */
-export const batchParams = (tool) => formParams(tool).filter((p) => p.name !== 'participantLabel');
+export const batchParams = (tool) => fieldParams(tool).filter((p) => p.name !== 'participantLabel');
 
 /** Le sessioni scelte fra quelle di GET batch/targets: le attive restano fuori dal lancio e dal tetto. */
 export function pickTargets(targets, folderIds) {

@@ -1,0 +1,31 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/mri_synthsr.txt).
+tool: fs-synthsr
+version: 1
+runner: generic
+cli: mri_synthsr
+name: SynthSR
+title: FreeSurfer SynthSR
+description: "Synthetic 1 mm MP-RAGE from a scan of any contrast. Synthetic image, not an acquisition."
+suite: {id: freesurfer, title: FreeSurfer, group: other}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    image: {modalities: [T1w, T2w, FLAIR], min: 1, max: 1, flag: "--i"}
+params:
+  lowfield: {type: boolean, default: false, flag: "--lowfield", label: Low-field scan}
+  disable_sharpening: {type: boolean, default: false, flag: "--disable_sharpening", label: Disable unsharp masking, advanced: true}
+  disable_flipping: {type: boolean, default: false, flag: "--disable_flipping", label: Disable flipping augmentation, advanced: true}
+  v1: {type: boolean, default: false, flag: "--v1", label: Use the version 1 model, advanced: true}
+  threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "--threads", label: CPU threads, limit: cpus, variant: false, advanced: true}
+  timeout: {type: integer, default: 7200, min: 300, max: 43200, label: Timeout (seconds), advanced: true}
+command: ["mri_synthsr", "--o", "{work_dir}/{subject}/synthsr.nii.gz"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 16, gpu: false}
+results:
+  files:
+    outputs:
+      - {path: synthsr.nii.gz, name: "{entities}_desc-synthsr{suffix}_T1w.nii.gz", required: true, description: "Synthetic MP-RAGE."}
+display:
+  - {widget: files, label: Images, suffix: .nii.gz}

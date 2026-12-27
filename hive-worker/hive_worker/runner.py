@@ -529,8 +529,10 @@ def _tree_files(root, exclude):
 
 
 def _is_report(rel):
-    """I file di stats e il log principale: caricati sempre, e gli unici elencati nei risultati."""
-    return rel.parts[0] == "stats" or rel.as_posix() == "scripts/recon-all.log"
+    """I file di stats (stats/, o .stats e .csv nella radice come SAMSEG) e il log principale: caricati sempre,
+    e gli unici elencati nei risultati."""
+    return rel.parts[0] == "stats" or rel.as_posix() == "scripts/recon-all.log" \
+        or (len(rel.parts) == 1 and rel.suffix in (".stats", ".csv"))
 
 
 def _run_tree(ctx, params, manifest, timeout):
@@ -711,8 +713,8 @@ def _upload_files(ctx, params, manifest, out_dir):
     # input con il percorso BIDS mandato da Girder -> URI nei sidecar
     sources = {it["role"]: f"bids:raw:{it['source']}" for it in params.get("inputs") or []
                if _SOURCE.fullmatch(str(it.get("source", "")))}
-    space = {"SpatialReference": sources.get("flair", "orig"),
-             **({"Sources": list(sources.values())} if sources else {})}
+    # uscita in un altro spazio (`space-T1w`): il riferimento e' l'input di quella modalita'
+    by_modality = {it.get("modality"): sources.get(it["role"]) for it in params.get("inputs") or []}
     staged = []
     for (output, path), filename in zip(found, names):
         target = dest / filename
@@ -722,6 +724,11 @@ def _upload_files(ctx, params, manifest, out_dir):
         else:
             shutil.copyfile(path, target)
         staged.append(target)
+        sidecar = dest / f"{target.stem}.json"
+        if sources and target.suffix == ".lta" and sidecar.name not in names:  # da quali immagini viene
+            sidecar.write_text(json.dumps({"Description": f"{output.get('description', '')} {DISCLAIMER}".strip(),
+                                           "Sources": list(sources.values())}, indent=2) + "\n")
+            staged.append(sidecar)
         if target.name.endswith(".nii.gz"):  # sidecar: la maschera e' nello spazio della FLAIR di origine
             stem = target.name[: -len(".nii.gz")]
             sidecar = dest / f"{stem}.json"
@@ -730,6 +737,11 @@ def _upload_files(ctx, params, manifest, out_dir):
             label = re.search(r"_label-([a-zA-Z0-9]+)_mask$", stem)
             kind = {"brain": "Brain", "lesion": "Lesion", "face": "Face", "roi": "ROI"}.get(
                 label.group(1).lower()) if label else None
+            other = re.search(r"_space-([A-Za-z0-9]+)_", stem)
+            reference = (other and by_modality.get(other.group(1))) or (
+                None if "_desc-registered_" in stem else sources.get("flair", "orig"))  # registrata: mai `orig`
+            space = {**({} if "_from-" in stem or not reference else {"SpatialReference": reference}),
+                     **({"Sources": list(sources.values())} if sources else {})}
             if sidecar.name not in names:
                 sidecar.write_text(json.dumps({"Description": f"{output.get('description', '')} {DISCLAIMER}".strip(),
                                                **({"Type": kind} if kind else {}), **space}, indent=2) + "\n")

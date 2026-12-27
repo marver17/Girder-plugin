@@ -145,3 +145,45 @@ export function oauthPayload(id, values, secret, before = {}) {
     return [...list.map((s) => ({ ...s, value: settingValue(s.value) })),
         { key: 'oauth.providers_enabled', value: enabled }];
 }
+
+/** Cio' che l'admin legge prima di approvare un manifest: [[voce, [righe]]], dalla forma validata dal server. */
+export function manifestFacts(offer) {
+    const inputs = offer.inputs ?? {};
+    const roles = Object.entries(inputs.roles ?? {}).map(([role, r]) => `${role}: ${r.modalities.join(', ')}, ${
+        r.min} to ${r.max} file(s), ${r.auto} chosen automatically, flag ${r.flag}${r.after ? `, then ${r.after}` : ''}`);
+    if (inputs.modalities) roles.push(`every ${inputs.modalities.join(', ')} image of the session`);
+    if (inputs.mode === 'dataset') roles.push('the whole dataset folder');
+    if (inputs.resume) {
+        roles.push(`resume with ${inputs.resume.flags.join(' ')}: ${
+            inputs.resume.skip_roles.join(', ') || 'no role'} skipped`);
+    }
+    const params = Object.entries(offer.params ?? {}).map(([name, p]) => {
+        const flag = p.flag ?? (p.as_flag ? 'the value is the flag' : p.type === 'flags' ? 'flags' : 'in the command');
+        const values = p.values ?? p.allowed ?? (p.min === undefined ? null : [`${p.min} to ${p.max}`]);
+        const fallback = [p.default ?? 'none'].flat().join(' ') || 'none';
+        return `${name} (${flag}): ${p.type}${values ? `, allowed ${values.join(' ')}` : ''}, default ${fallback}`;
+    });
+    const results = offer.results ?? {};
+    const outputs = [
+        ...(results.files?.outputs ?? []).map((o) => `${o.path} saved as ${o.name}`),
+        ...(results.tree ? [`the subject folder, up to ${results.tree.max_mb} MB${
+            results.tree.exclude.length ? `, without ${results.tree.exclude.join(' ')}` : ''}`] : []),
+        ...(results.per_input?.derivatives ?? []),
+        ...(results.per_input?.metrics ? [`metrics: ${results.per_input.metrics}`] : []),
+        ...(results.dataset ? [`report: ${results.dataset.report}`] : []),
+    ];
+    const res = offer.resources ?? {};
+    return [
+        ['Command', [(offer.command ?? []).join(' ')]],
+        ['Version command', [(offer.version_command ?? []).join(' ')]],
+        ['Inputs', roles],
+        ['Parameters and flags', params],
+        ['Outputs', outputs],
+        ['Resources', [res.cpu && `${res.cpu} CPU`, res.memory_gb && `${res.memory_gb} GB memory`, res.gpu && 'GPU']
+            .filter(Boolean)],
+        ['Digest', [String(offer.digest ?? '').slice(0, 12)]],
+    ].filter(([, lines]) => lines.some(Boolean));
+}
+
+/** I manifest offerti che aspettano l'approvazione (nuovi o cambiati) e che il server accetterebbe. */
+export const toApprove = (manifests) => Object.entries(manifests ?? {}).filter(([, m]) => !m.current && !m.error);

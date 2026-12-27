@@ -23,7 +23,7 @@ from girder_jobs.models.job import Job
 
 from .bids import DATATYPES, _in_skipped_dir
 from .cohort import _children, _session_tools
-from .rest import _SESSION_FOLDER_NAME_RE, _SKIP_DIRS, _SUBJECT_FOLDER_NAME_RE, _TOOL_CONFIG, _is_dataset_root
+from .rest import _CONTRAST_RE, _SESSION_FOLDER_NAME_RE, _SKIP_DIRS, _SUBJECT_FOLDER_NAME_RE, _TOOL_CONFIG, _is_dataset_root
 
 _MAX_DEPTH = 8
 _NIFTI_RE = re.compile(r"\.nii(\.gz)?$", re.IGNORECASE)
@@ -125,6 +125,7 @@ def matrix(root, user):
     jobs = _jobs(units, ids)
 
     sizes, data, datatypes, total = [0] * len(units), [{} for _ in units], {}, 0
+    contrast = [{} for _ in units]  # immagini `ce-` per suffisso (gia' nei conteggi): i ruoli non le scelgono
     for item in Item().find({"folderId": {"$in": list(places)}}, fields=["folderId", "name", "size", "nifti.files"]):
         unit, datatype = places[item["folderId"]]
         total += item.get("size") or 0
@@ -136,6 +137,8 @@ def matrix(root, user):
                 suffix = item["name"].split(".")[0].rsplit("_", 1)[-1]
                 counts = data[unit].setdefault(datatype, {})
                 counts[suffix] = counts.get(suffix, 0) + 1
+                if _CONTRAST_RE.search(item["name"]):
+                    contrast[unit][suffix] = contrast[unit].get(suffix, 0) + 1
 
     totals = {t: dict.fromkeys(("completed", "failed", "running", "queued", "none"), 0) for t in ids}
     rows = []
@@ -145,7 +148,7 @@ def matrix(root, user):
         for t in ids:
             totals[t][_TOTAL.get(status.get(t, {}).get("status"), "none")] += 1
         rows.append({"id": str(folder["_id"]), "subject": subject, "session": session,
-                     "datatypes": data[i], "sizeBytes": sizes[i], "status": status})
+                     "datatypes": data[i], "ce": contrast[i], "sizeBytes": sizes[i], "status": status})
 
     return {
         "dataset": {"id": str(root["_id"]), "name": root["name"], "subjects": subjects,

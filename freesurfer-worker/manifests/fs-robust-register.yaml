@@ -1,0 +1,34 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/mri_robust_register.txt).
+# --satit sempre: ROB e ROBENT lo richiedono (o --sat).
+# DA VERIFICARE: che NMI e MI ignorino --satit; --mapmov in .nii.gz; --cost NMI consigliato dall'help fra contrasti diversi.
+tool: fs-robust-register
+version: 1
+runner: generic
+cli: mri_robust_register
+name: Robust registration
+title: FreeSurfer robust registration
+description: "Rigid or affine registration of a T2w or FLAIR to the T1w; writes the transform (.lta)."
+suite: {id: freesurfer, title: FreeSurfer, group: registration}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    moving: {modalities: [T2w, FLAIR], min: 1, max: 1, flag: "--mov"}
+    fixed: {modalities: [T1w], min: 1, max: 1, flag: "--dst"}
+params:
+  cost: {type: enum, values: [NMI, MI, ROBENT, ROB], default: NMI, flag: "--cost", label: Cost function}
+  iscale: {type: boolean, default: false, flag: "--iscale", label: Estimate the intensity scale}
+  affine: {type: boolean, default: false, flag: "--affine", label: Affine instead of rigid}
+  timeout: {type: integer, default: 3600, min: 300, max: 21600, label: Timeout (seconds), advanced: true}
+command: ["mri_robust_register", "--lta", "{work_dir}/{subject}/reg.lta", "--mapmov", "{work_dir}/{subject}/registered.nii.gz", "--satit"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 8, gpu: false}
+results:
+  files:
+    outputs:
+      - {path: reg.lta, name: "{entities}_from-{suffix}_to-T1w_mode-image_xfm.lta", required: true, description: "Transform, moving to T1w."}
+      - {path: registered.nii.gz, name: "{entities}_space-T1w_desc-registered_{suffix}.nii.gz", required: true, description: "Image resampled on the T1w."}
+display:
+  - {widget: files, label: Transform, suffix: .lta}
+  - {widget: files, label: Images, suffix: .nii.gz}

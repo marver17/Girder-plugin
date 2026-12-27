@@ -4,6 +4,8 @@
 
 ### Added
 
+- `selection=` (`--selection`) for tools with one image per input, `<role>="none"` to leave an optional input empty,
+  and the `AmbiguousInputs` error.
 - Suites of commands: `h.<suite>` lists them, `h.<suite>.<Command>.run(...)` launches one; `girder-bids tools` groups
   by suite. `h.<tool>` is unchanged.
 - `girder-bids cancel ID` (job or batch). `girder-bids job ID` and `h.job(ID)` accept a batch id; new `h.batch(ID)` (#72).

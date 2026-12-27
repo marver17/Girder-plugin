@@ -39,6 +39,14 @@ function _param(name, spec, baseParam) {
     };
 }
 
+/** Regola quando piu' immagini vanno bene per lo stesso ingresso: il server non sceglie in silenzio. */
+const SELECTION_PARAM = {
+    name: 'selection', label: 'Several images per input', type: 'text', default: '',
+    placeholder: 'e.g. modality:T1w,highest-run',
+    hint: 'all, highest-run, acq:<label>, modality:<suffix>, comma-separated. Needed only when more images '
+        + 'fit one input; empty: the launch is refused and lists them.',
+};
+
 /** Definizione del tool per paramForm.js: quella statica `base`, con i parametri del manifest. */
 export function toolFromManifest(m, base = {}) {
     const specs = m.params || {};
@@ -54,7 +62,7 @@ export function toolFromManifest(m, base = {}) {
         id: m.tool,
         label: base.label || m.name || m.tool,
         description: m.description || base.description || '',
-        params: [...baseParams, ...added],
+        params: [...baseParams, ...added, ...((m.inputs || {}).mode === 'roles' ? [SELECTION_PARAM] : [])],
         manifest: m,
     };
 }

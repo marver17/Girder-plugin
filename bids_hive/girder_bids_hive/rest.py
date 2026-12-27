@@ -544,6 +544,21 @@ def _validate_run_params(user, tool_id, p):
         for value in _modalities(p["modality"]):
             _validate_choice(value, spec["values"] if spec else (), "modality")
     _generic_param_values(tool_id, p)
+    selection = p.get("selection") or ""
+    if selection:
+        rules = _csv(selection) if isinstance(selection, str) else []
+        if not rules or not all(_RULE_RE.fullmatch(r) for r in rules):
+            raise RestException("selection must be a comma-separated list of all, highest-run, acq:<label>, "
+                                "modality:<suffix>", 400)
+        manifest = _manifest(tool_id)
+        roles = manifest["inputs"].get("roles") if manifest else None
+        known = {m.lower() for r in (roles or {}).values() for m in r["modalities"]}
+        unknown = [r for r in rules if r.startswith("modality:") and r[9:].lower() not in known]
+        if roles and unknown:
+            raise RestException(f"selection: no input of this tool takes {', '.join(unknown)}", 400)
+        if rules != ["all"] and not roles:
+            raise RestException("selection applies only to tools that take one image per input: "
+                                "this tool runs on every image (use modality or selectedFileIds)", 400)
     push = tool_id == "freesurfer"  # sempre col manifest (_require_tool)
     if push and str(p.get("extraFlags") or "").strip():
         raise RestException("extraFlags is not supported by the FreeSurfer worker: use the parameter 'flags' "
@@ -565,12 +580,17 @@ def _csv(value):
     return list(dict.fromkeys(v.strip() for v in str(value or "").split(",") if v.strip()))
 
 
-_OVERRIDE_KEYS = ("t1wFileId", "t2wFileId", "flairFileId", "selectedFileIds")
+_NO_FILE = "none"  # `<ruolo>FileId=none`: ruolo facoltativo lasciato vuoto di proposito
+
+
+def _is_override_key(name):
+    """`<ruolo>FileId` di un ruolo qualunque dei manifest, o `selectedFileIds`."""
+    return name == "selectedFileIds" or name.endswith("FileId")
 
 
 def _override_file_ids(p):
-    """Id file di override presenti in `p` (CSV per selectedFileIds)."""
-    return [i for name in _OVERRIDE_KEYS for i in _csv(p.get(name))]
+    """Id file di override presenti in `p` (CSV)."""
+    return [i for name, value in p.items() if _is_override_key(name) and value != _NO_FILE for i in _csv(value)]
 
 
 def _validate_override_file_format(p):
@@ -630,14 +650,88 @@ def _session_candidates(folder):
 _CONTRAST_RE = re.compile(r"(^|_)ce-", re.IGNORECASE)  # acquisizioni con mezzo di contrasto
 
 
-def _role_inputs(folder, manifest, p, selected):
+# regole chiuse per scegliere fra piu' immagini dello stesso ruolo (mai in silenzio): una lista separata da
+# virgole, applicata in ordine
+_RULE_RE = re.compile(r"all|highest-run|(acq|modality):[A-Za-z0-9]+")
+
+
+class AmbiguousInputs(RestException):
+    """Piu' candidati di quanti il server ne sceglierebbe: serve `selection` o i file. Nomi, mai id."""
+
+    def __init__(self, roles):
+        listed = "; ".join(f"{r['role']}: {', '.join(r['files'])}" for r in roles)
+        super().__init__(
+            f"Several images fit the same input ({listed}). Choose with selection= all, highest-run, "
+            "acq:<label> or modality:<suffix> (comma-separated, applied in order), or pick the files.", 400,
+            extra={"code": "ambiguous", "ambiguous": roles})
+        self.roles = roles
+
+
+def _apply_selection(selection, candidates, spec):
+    """(candidati scelti, regole applicate), o (None, ...) se le regole non bastano. `modality:` vale solo per
+    i ruoli che accettano quel suffisso; `highest-run` solo se i candidati differiscono unicamente per `run-`."""
+    rules, chosen, applied = _csv(selection), candidates, []
+    accepted = {m.lower() for m in spec["modalities"]}
+    for rule in rules:
+        kind, _, value = rule.partition(":")
+        stems = [c[1].get("name", "").split(".")[0] for c in chosen]
+        if kind == "modality":
+            if value.lower() not in accepted:
+                continue
+            chosen = [c for c in chosen if (c[2] or "").lower() == value.lower()]
+        elif kind == "acq":
+            chosen = [c for c, s in zip(chosen, stems) if _entities(s).get("acq") == value]
+        elif kind == "highest-run" and len(chosen) > 1:
+            runs = [re.search(r"_run-([0-9]+)(?=_)", s) for s in stems]
+            if not all(runs) or len({s.replace(r.group(0), "") for s, r in zip(stems, runs)}) != 1:
+                return None, applied
+            top = max(int(r.group(1)) for r in runs)
+            chosen = [c for c, r in zip(chosen, runs) if int(r.group(1)) == top]
+        applied.append(rule)
+    limit = spec["max"] if "all" in rules else spec["auto"]
+    return (chosen if 0 < len(chosen) <= limit else None), applied
+
+
+def _readable_candidates(candidates, user):
+    """Solo i candidati in cartelle che l'utente puo' leggere: gli altri per lui non ci sono (nemmeno il nome)."""
+    folders = {str(i["_id"]): i["folderId"] for i in Item().find(
+        {"_id": {"$in": [ObjectId(c[0]) for c in candidates]}}, fields=["folderId"])}
+    readable = {fid: Folder().hasAccess(Folder().load(fid, force=True), user=user, level=AccessType.READ)
+                for fid in set(folders.values())}
+    return [c for c in candidates if readable.get(folders.get(c[0]))]
+
+
+def _previous_inputs(folder, tool_id, variant):
+    """{ruolo: [file_id]} dell'ultimo job della sessione con la stessa variante, o None."""
+    for job in Job().find({"sessionFolderId": str(folder["_id"]), "tool": tool_id}, sort=[("created", -1)],
+                          limit=20):
+        kwargs = job.get("kwargs") or {}
+        if isinstance(kwargs, str):
+            kwargs = json.loads(kwargs)
+        if kwargs.get("variant") == variant and kwargs.get("inputs"):
+            out = {}
+            for i in kwargs["inputs"]:
+                out.setdefault(i.get("role"), []).append(i["file_id"])
+            return out
+    return None
+
+
+def _role_inputs(folder, manifest, p, selected, user, skipped=(), previous=None):
     """inputs.mode roles. Per ruolo: i file di `<ruolo>FileId`; altrimenti quelli di `selectedFileIds` con
     le sue modalita'; altrimenti, fino a `auto`, i primi per nome (mai acquisizioni `ce-`). Due ruoli con
-    `after` (superficie piale da T2 o da FLAIR) si escludono. Un file indicato e non usato e' un 400."""
+    `after` (superficie piale da T2 o da FLAIR) si escludono. Un file indicato e non usato e' un 400.
+    Se i candidati sono piu' di `auto` decide `selection`, altrimenti il ruolo e' ambiguo (lo rifiuta chi
+    chiama); non per i ruoli in `skipped` (una ripresa non li rilegge). `previous`: in una ripresa, i file del job
+    precedente al posto della scelta automatica. Ritorna (input, ruoli ambigui, ruoli decisi dalle regole).
+    Contano solo i file che `user` puo' leggere."""
     roles = manifest["inputs"]["roles"]
-    candidates = sorted(_session_candidates(folder), key=lambda c: (c[1].get("name", ""), c[0]))
+    candidates = sorted(_readable_candidates(_session_candidates(folder), user),
+                        key=lambda c: (c[1].get("name", ""), c[0]))
     by_file = {str(c[1]["_id"]): c for c in candidates}
     overrides = {role: _csv(p.get(f"{role}FileId")) for role in roles}
+    emptied = {role for role, ids in overrides.items() if ids == [_NO_FILE]}
+    for role in emptied:
+        overrides[role] = []
 
     def _fits(c, spec):
         return (c[2] or "").lower() in {m.lower() for m in spec["modalities"]}
@@ -647,10 +741,13 @@ def _role_inputs(folder, manifest, p, selected):
     if len(explicit) > 1:
         raise RestException(f"Only one of the {' and '.join(r.upper() for r in explicit)} files can be used "
                             "to refine the pial surface", 400)
-    picked, used = {}, set()
+    picked, used, ambiguous, decided = {}, set(), [], []
+    selection = p.get("selection") or ""
     # prima gli override: la scelta automatica di un altro ruolo non deve prendersi quei file
     for role, spec in sorted(roles.items(), key=lambda kv: not overrides[kv[0]]):
-        if overrides[role]:
+        if role in emptied:
+            picks = []
+        elif overrides[role]:
             picks = [by_file[f] for f in overrides[role] if f in by_file and by_file[f][0] not in used]
             if len(picks) != len(overrides[role]):
                 raise RestException(f"The {role} files must be NIfTI files of the session, used by one role only",
@@ -665,11 +762,26 @@ def _role_inputs(folder, manifest, p, selected):
         elif spec.get("after") and explicit:
             picks = []
         else:
-            picks = [c for c in candidates if c[0] not in used and _fits(c, spec)
-                     and not _CONTRAST_RE.search(c[1].get("name", ""))][:spec["auto"]]
+            eligible = [c for c in candidates if c[0] not in used and _fits(c, spec)
+                        and not _CONTRAST_RE.search(c[1].get("name", ""))]
+            picks = eligible[:spec["auto"]]
+            before = [c for c in candidates if c[0] not in used and str(c[1]["_id"]) in (previous or {}).get(role, ())]
+            if previous is not None and (before or not spec["min"]):
+                picks = before
+            elif spec["auto"] and len(eligible) > spec["auto"] and role not in skipped:
+                chosen, applied = _apply_selection(selection, eligible, spec)
+                if chosen is None:  # i primi restano solo per il piano: chi chiama non accoda un run ambiguo
+                    ambiguous.append({"role": role, "files": [c[1]["name"] for c in eligible],
+                                      "max": spec["max"]})
+                else:
+                    picks = chosen
+                    decided.append({"role": role, "rule": ",".join(applied),
+                                    "files": [c[1]["name"] for c in chosen]})
         if len(picks) > spec["max"]:
             raise RestException(f"{manifest['name']} takes at most {spec['max']} {role} file(s)", 400)
         if len(picks) < spec["min"]:
+            if role in emptied:
+                raise RestException(f"The {role} input is required: it cannot be left empty", 400)
             raise RestException(f"No {'/'.join(spec['modalities'])} NIfTI file usable by {manifest['name']} "
                                 "in the session", 400)
         used.update(c[0] for c in picks)
@@ -688,7 +800,7 @@ def _role_inputs(folder, manifest, p, selected):
                     "modality": canonical.get((modality or "").lower(), spec["modalities"][0]),
                     "datatype": datatype or "anat", "_real_datatype": bool(datatype)}
                    for item_id, nifti, modality, datatype in picked[role]]
-    return inputs
+    return inputs, ambiguous, decided
 
 
 def _build_session_task_kwargs(folder, tool_id, p, user=None):
@@ -721,7 +833,13 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
     selected = {f.strip() for f in (p.get("selectedFileIds") or "").split(",") if f.strip()}
     roles = bool(manifest) and manifest["inputs"]["mode"] == "roles"
     if roles:
-        inputs = _role_inputs(folder, manifest, p, selected)
+        resume = manifest["inputs"].get("resume") or {}
+        flags = {v for x in _generic_param_values(tool_id, p).values()
+                 for v in (x if isinstance(x, list) else [x]) if isinstance(v, str)}
+        resuming = bool(flags & set(resume.get("flags") or []))
+        inputs, ambiguous, decided = _role_inputs(
+            folder, manifest, p, selected, user or getCurrentUser(), resume.get("skip_roles", ()) if resuming else (),
+            _previous_inputs(folder, tool_id, variant) if resuming else None)
     else:
         canonical = _MRIQC_MODALITIES if tool_id == "mriqc" else {m.lower(): m for m in handled}
         inputs = []
@@ -801,6 +919,10 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
     generic = _generic_param_values(tool_id, p)
     if generic:
         kwargs["params"] = generic
+    if roles and ambiguous:  # chiavi con `_`: le toglie chi chiama, mai nel job
+        kwargs["_ambiguous"] = ambiguous
+    if roles and decided:
+        kwargs["_selected"] = decided
     if roles:  # la cartella del soggetto si carica come albero; il worker la tiene per sessione
         chosen = {v for x in generic.values() for v in (x if isinstance(x, list) else [x]) if isinstance(v, str)}
         resume = bool(chosen & set(manifest["inputs"].get("resume", {}).get("flags") or []))
@@ -982,7 +1104,9 @@ def _plan_run(folder, tool_id, kwargs, root_id, named):
     _, root, root_type = _derivatives_root({"diademaDerivativesRootId": root_id}, folder)
     pipeline = variants.pipeline_name(tool_id, kwargs)
     top = variants.find_path(root, root_type, ("derivatives", pipeline))
+    selected = kwargs.pop("_selected", None)
     return {
+        **({"selected": selected} if selected else {}),
         "variant": kwargs["variant"],
         "variantExists": bool(top and top.get("diademaVariant")),
         "folder": f"derivatives/{pipeline}",
@@ -1285,6 +1409,8 @@ _DERIVATIVE_DATATYPES = ("anat", "func", "dwi", "perf", "fmap", "pet", "report",
 # config del run di MRIQC: tiene il suo nome (unico per run) in logs/
 _RUN_CONFIG_RE = re.compile(r"config-[0-9]{8}-[0-9]{6}_[0-9a-f-]{36}\.toml")
 _BIDSIGNORE = "logs/\n*.html\nfigures\n*+iqms.json\n*+iqms.parquet\ngroup_*.tsv\n*_stats.tsv\n"  # come MRIQC 26, + LST-AI
+# in piu' per i comandi di una suite: estensioni e tabelle che il validatore non conosce
+_SUITE_BIDSIGNORE = "*.lta\n*.stats\n*_volumes.tsv\n*_qc.tsv\n"
 # albero di un tool (es. subjects dir di FreeSurfer): nomi non BIDS, ignorati per intero
 _TREE_BIDSIGNORE = "logs/\nsub-*/\n"
 _TREE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}")  # aparc+aseg.mgz
@@ -2011,8 +2137,10 @@ class DiademaResource(Resource):
             logger.warning("[diadema] derivative files not written (job=%s): %s", job["_id"], type(e).__name__)
         else:
             try:
+                suite = (_manifest(job["tool"]) or {}).get("suite")
                 _ensure_derivative_dataset(job, folder, tool, results,
-                                           _TREE_BIDSIGNORE if kwargs.get("tree") else _BIDSIGNORE)
+                                           _TREE_BIDSIGNORE if kwargs.get("tree")
+                                           else _BIDSIGNORE + (_SUITE_BIDSIGNORE if suite else ""))
             except Exception as e:  # i risultati sono gia' scritti: un errore qui non li annulla
                 logger.warning("[diadema] dataset_description not written (job=%s): %s", job["_id"],
                                type(e).__name__)
@@ -2095,7 +2223,10 @@ class DiademaResource(Resource):
         .param("t2wFileId", "T2w file ID (override auto-detect, FreeSurfer)", required=False, default="")
         .param("flairFileId", "FLAIR file ID (override auto-detect, LST-AI)", required=False, default="")
         .param("selectedFileIds", "Selected file IDs (CSV, override auto-detect, MRIQC)", required=False, default="")
-        .errorResponse("Unsupported tool", 400)
+        .param("selection", "Rules when several images fit one input, comma-separated and applied in order: "
+               "all, highest-run, acq:<label>, modality:<suffix>",
+               required=False, default="")
+        .errorResponse("Unsupported tool, or several images for one input (code `ambiguous`)", 400)
         .errorResponse("The folder is not a BIDS session or a subject without sessions", 400)
         .errorResponse("Job already running for this session/tool, or results to replace", 409)
         .errorResponse("Folder not found", 404)
@@ -2126,6 +2257,7 @@ class DiademaResource(Resource):
         t2wFileId,
         flairFileId,
         selectedFileIds,
+        selection,
         params,
     ):
         _require_tool(toolId)
@@ -2149,6 +2281,7 @@ class DiademaResource(Resource):
             t2wFileId=t2wFileId,
             flairFileId=flairFileId,
             selectedFileIds=selectedFileIds,
+            selection=selection,
             variant=variant,
         )
 
@@ -2166,6 +2299,11 @@ class DiademaResource(Resource):
 
         # kwargs PRIMA del claim: se la costruzione fallisce la sessione resta invariata
         task_kwargs = _build_session_task_kwargs(folder, toolId, run_params, current_user)
+        if ambiguous := task_kwargs.pop("_ambiguous", None):
+            error = AmbiguousInputs(ambiguous)
+            if not dryRun:
+                raise error
+            return {"dryRun": True, "code": "ambiguous", "ambiguous": ambiguous, "message": error.message}
         _check_pull_root(current_user, folder, run_params,
                          variants.pipeline_name(toolId, task_kwargs), force)
         plan = _plan_run(folder, toolId, task_kwargs, derivativesRootId or None, variant)
@@ -2607,6 +2745,9 @@ class DiademaResource(Resource):
                 entry["message"] = str(exc)
                 continue
 
+            ambiguous = task_kwargs.pop("_ambiguous", None)
+            if "selected" in plan and not ambiguous:
+                entry["selected"] = plan["selected"]
             variant = entry["variant"] = plan["variant"]
             parameters, exists = plan["parameters"], exists or plan["variantExists"]
             effective = plan["effective"]
@@ -2631,6 +2772,10 @@ class DiademaResource(Resource):
             if dry_run and not force and state.get("status") in _ACTIVE_STATUSES:
                 entry["activeJobId"] = state.get("job_id")
                 entry["message"] = f"job already running (status: {state['status']}, job {state.get('job_id')})"
+                continue
+            if ambiguous:  # dopo "gia' completata": quella non chiede di scegliere niente
+                entry.pop("existing", None)
+                entry.update(code="ambiguous", ambiguous=ambiguous, message=AmbiguousInputs(ambiguous).message)
                 continue
             if plan["existing"] and not replace:
                 entry["code"] = "results_exist"
@@ -2772,7 +2917,7 @@ class DiademaResource(Resource):
                 "dispatch": target.get("dispatch"),
                 "status": status,
                 "message": target.get("message"),
-                **({"code": target["code"]} if target.get("code") else {}),
+                **({k: target[k] for k in ("code", "ambiguous") if target.get(k)}),
                 "progress": (job or {}).get("progress"),
             })
 
@@ -2784,7 +2929,7 @@ class DiademaResource(Resource):
         )
         params_out = batch.get("params") or {}
         if hidden:  # gli id dei file di override possono stare in una sessione non piu' leggibile
-            params_out = {k: v for k, v in params_out.items() if k not in _OVERRIDE_KEYS}
+            params_out = {k: v for k, v in params_out.items() if not _is_override_key(k)}
 
         return {
             "batch_id": str(batch["_id"]),
@@ -2894,10 +3039,12 @@ class DiademaResource(Resource):
         Description("Approved tool manifests, without command: launch form and results widgets (F1.h).")
     )
     def getTools(self, params):
-        from .manifest import public_view
+        from .manifest import public_outputs, public_view
         from .settings import PluginSettings
 
-        return {t: {**public_view(m), "level": "session" if m["inputs"]["mode"] in SESSION_MODES else "dataset"}
+        return {t: {**public_view(m), "outputs": public_outputs(m),
+                    **({"min_version": m["min_version"]} if m.get("min_version") else {}),
+                    "level": "session" if m["inputs"]["mode"] in SESSION_MODES else "dataset"}
                 for t, m in (Setting().get(PluginSettings.TOOL_MANIFESTS) or {}).items()}
 
     @access.public(scope=TokenScope.DATA_READ)

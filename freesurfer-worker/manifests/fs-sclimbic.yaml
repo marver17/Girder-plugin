@@ -1,0 +1,33 @@
+# Alfa-3, lotto 1. Flag dall'help di FreeSurfer 8.1.0 (freesurfer-worker/inventory/help/mri_sclimbic_seg.txt).
+# DA VERIFICARE: il nome del file di --write_volumes (l'help non lo dice): facoltativo.
+tool: fs-sclimbic
+version: 1
+runner: generic
+cli: mri_sclimbic_seg
+name: ScLimbic
+title: FreeSurfer subcortical limbic segmentation
+description: "Segmentation of subcortical limbic structures on a T1w."
+suite: {id: freesurfer, title: FreeSurfer, group: segmentation}
+inputs:
+  mode: roles
+  layout: bids
+  roles:
+    t1w: {modalities: [T1w], min: 1, max: 1, flag: "--i"}
+params:
+  conform: {type: boolean, default: false, flag: "--conform", label: Resample to 1 mm (results in native resolution)}
+  keep_ac: {type: boolean, default: false, flag: "--keep_ac", label: Keep the anterior commissure in the statistics, advanced: true}
+  seven_t: {type: boolean, default: false, flag: "--7T", label: 7T image, advanced: true}
+  threads: {type: integer, min: 1, max: 32, default: null, optional: true, flag: "--threads", label: CPU threads, limit: cpus, variant: false, advanced: true}
+  timeout: {type: integer, default: 3600, min: 300, max: 21600, label: Timeout (seconds), advanced: true}
+command: ["mri_sclimbic_seg", "--o", "{work_dir}/{subject}/sclimbic.nii.gz", "--write_volumes"]
+version_command: ["recon-all", "--version"]
+min_version: "8.1.0"
+resources: {cpu: 4, memory_gb: 12, gpu: false}
+results:
+  files:
+    outputs:
+      - {path: sclimbic.nii.gz, name: "{entities}_desc-sclimbic_dseg.nii.gz", required: true, description: "Subcortical limbic structures."}
+      - {path: sclimbic.stats, name: "{entities}_desc-sclimbic_volumes.stats"}
+display:
+  - {widget: files, label: Segmentation, suffix: .nii.gz}
+  - {widget: files, label: Volumes, suffix: .stats}

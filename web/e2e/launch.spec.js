@@ -4,7 +4,8 @@ import process from 'node:process';
 import { expect, signedIn, test } from './girder.js';
 
 const DIR = process.env.SHOTS || 'node_modules/.e2e-shots';
-const MANIFEST = { tool: 'freesurfer', name: 'FreeSurfer', level: 'session', inputs: { mode: 'session' },
+const MANIFEST = { tool: 'freesurfer', name: 'FreeSurfer', level: 'session', inputs: { mode: 'roles',
+    roles: { t1w: { modalities: ['T1w'], min: 1, max: 1, flag: '-i' } } },
     params: { openmpThreads: { type: 'integer', label: 'OpenMP threads', default: 4, min: 1, max: 32 },
         mprage: { type: 'boolean', label: 'MPRAGE protocol' } },
     display: [{ widget: 'metrics', title: 'Synthetic volumes', fields: [{ key: 'etiv', label: 'eTIV', unit: 'mm3' }] }] };
@@ -51,7 +52,8 @@ test('run with dry-run and confirm, follow, cancel; server message on refusal', 
     await page.goto('#/folder/d1?unit=u0');
     const panel = page.getByRole('complementary', { name: 'Session details' });
     await expect(panel.getByRole('button', { name: 'Download session (3.0 GB)' })).toBeVisible();
-    await panel.getByRole('button', { name: 'Parameters of FreeSurfer (recon-all)' }).click();
+    await panel.getByRole('button', { name: 'Run a tool' }).click();
+    await page.getByRole('dialog', { name: 'Choose a tool' }).getByRole('button', { name: 'FreeSurfer' }).click();
     await expect(panel.getByLabel('T1w image (required)')).toHaveValue('t1');
     await panel.getByLabel('OpenMP threads').fill('8');
     await panel.getByRole('button', { name: 'Review and run' }).click();
@@ -127,7 +129,7 @@ test('no image selected: MRIQC cannot run', async ({ page, girder }) => {
         folder: [],
         item: [],
         'bids_hive/dataset/d1/matrix': { dataset: { id: 'd1', subjects: 1, sessions: 1, datatypes: {}, sizeBytes: 1 },
-            tools: [], units: [{ id: 'u0', subject: 'sub-01', session: 'ses-1', datatypes: {}, sizeBytes: 1, status: {} }],
+            tools: [], units: [{ id: 'u0', subject: 'sub-01', session: 'ses-1', datatypes: { anat: { T1w: 1 } }, sizeBytes: 1, status: {} }],
             mixedSubjects: [], totals: {} },
         'folder/u0': { _id: 'u0', parentId: 's1' },
         'folder/u0/rootpath': [],
@@ -141,7 +143,8 @@ test('no image selected: MRIQC cannot run', async ({ page, girder }) => {
         'bids_hive/session/u0/participant_label': { label: '01' },
     });
     await page.goto('#/folder/d1?unit=u0');
-    await page.getByRole('button', { name: 'Parameters of MRIQC' }).click();
+    await page.getByRole('button', { name: 'Run a tool' }).click();
+    await page.getByRole('dialog', { name: 'Choose a tool' }).getByRole('button', { name: 'MRIQC' }).click();
     const flair = page.getByRole('checkbox', { name: /FLAIR\.nii/ });
     await expect(flair).toBeDisabled();
     await expect(flair).not.toBeChecked();

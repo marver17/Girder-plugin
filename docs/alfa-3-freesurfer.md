@@ -252,3 +252,25 @@ Lotto 1b (bozze da completare allo stesso modo, dettagli nel rapporto dell'archi
 3. Lotto 2 (output di recon-all): **si valuta strada facendo**.
 4. **Una cartella per comando** (`derivatives/fs-synthseg/`), sempre conforme a BIDS-Derivatives (nomi, sidecar,
    `dataset_description.json`, `GeneratedBy`, `Sources`).
+
+## 7. Lotto 1: manifest scritti, da verificare con un run vero (2026-12-27)
+
+Dieci file in `freesurfer-worker/manifests/`, copiati nell'immagine dal `Dockerfile.push`. Nessuna immagine costruita,
+nessun comando eseguito. Flag presenti nell'help di ciascun comando. Per tutti: memoria, tempo, richiesta della
+licenza e Test + Approve sullo stack.
+
+| Tool | Da verificare |
+|---|---|
+| `fs-synthstrip` | che la maschera sia binaria nella griglia dell'input |
+| `fs-synthseg` | memoria senza `--parc`/`--robust`; colonne di `--vol`/`--qc` (la prima è il nome del file, `image_0`) |
+| `fs-synthsr` | memoria; geometria a 1 mm |
+| `fs-hypothalamus` | colonne del CSV dei volumi |
+| `fs-sclimbic` | **nome del file di `--write_volumes`** (ipotesi `sclimbic.stats`, facoltativo); `--write_qa_stats` non esposto: nome ignoto |
+| `fs-nu-correct` | che `mri_nu_correct.mni` scriva `.nii.gz` e che i programmi MNI siano nell'immagine |
+| `fs-easyreg` | campi (`--fwd_field`/`--bak_field`) in `.nii.gz`, assenti con `--affine_only`?; che `--ref_seg`/`--flo_seg` vengano creati. Segmentazione della T1w e matrici affini non raccolte |
+| `fs-samseg` | **che `samseg --o` crei la cartella**; nomi dei file (`samseg.stats` nella radice); memoria con `--lesion` |
+| `fs-recon-clinical` | nomi in `stats/` (riassunto `freesurfer_stats`), durata, memoria, dimensione dell'albero |
+| `fs-robust-register` | **`--mapmov` in `.nii.gz`**; `--satit` è sempre passato (richiesto da ROB/ROBENT): che NMI/MI lo ignorino; non registra due immagini dello stesso tipo (ruoli T2w/FLAIR -> T1w) |
+
+Scelta su più immagini: `selection` (§6.1, regole `all`, `highest-run`, `acq:`, `modality:` in ordine) si applica dove i candidati superano `auto` (non solo `max`: recon-all
+accetta 10 T1w ma ne prendeva una). Coorte, QC e matrice non includono ancora i tool `fs-*`.

@@ -38,7 +38,8 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
    are the ones of the command line ([Tools](../tools/mriqc.md)). The **Variant name** field is optional
    ([Variants](variants.md)).
 4. Check the **Files to process** box. For MRI QC, uncheck any file you do not want. For FreeSurfer and LST-AI,
-   choose one file in each list.
+   choose one file in each list. When several images fit a list, nothing is preselected: see
+   [Several images for one input](#several-images-for-one-input).
 5. Click **Run**. Read the confirmation window: tool, session, parameters, variant. Confirm to start the job, or cancel.
 6. The job appears under **My jobs** (user menu, top right). The button reads **Queued…** until a worker takes the
    job, then **Running…**. See [Follow a job](jobs-errors.md).
@@ -79,6 +80,47 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
     The refusals above come from the server code and were not triggered on the stack, because a launch on a real session
     starts a job. Check them on the development stack with a synthetic session outside a dataset, before the dataset
     is used for a launch. The confirmation window text was not captured.
+
+## Several images for one input
+
+Some tools take one image per input (one T1w, one FLAIR). MRI QC processes every image, so this does not apply to it.
+When a session has more images of a type than the tool would take, BIDS Hive **never picks one for you**: a single
+launch is refused (HTTP 400) with the list of file names, and a batch skips that session with the code `ambiguous`,
+shown with its reason in the confirmation window and in the batch monitor. Sessions with one candidate run as usual.
+Images with contrast (`ce-` in the name) are never counted: choose them by hand.
+
+Some inputs accept several image types (for example SynthStrip takes T1w, T2w or FLAIR): a session with one T1w and
+one FLAIR is then ambiguous too.
+
+Say how to choose with the field **Several images per input** (parameter `selection`):
+
+| Rule | Meaning |
+|---|---|
+| `modality:<suffix>` | Only the images of that type (`modality:T1w`). It is ignored by inputs that do not take that type |
+| `highest-run` | The highest `run-` number. Only when the candidates differ in nothing but `run-` |
+| `acq:<label>` | Only the images whose name has `acq-<label>` |
+| `all` | Every remaining candidate, when the input takes more than one (FreeSurfer T1w, up to 10) |
+
+You can give several rules separated by commas; they are applied in order, for example `modality:T1w,highest-run`.
+The rules apply to every ambiguous input of the session. If they do not leave a valid choice, the session stays
+ambiguous: pick the files (single session only).
+
+In a batch with **Skip sessions already completed**, a completed session is reported as already completed, not as
+ambiguous. When you run a later stage of `recon-all` (for example `-autorecon3`), the images of the previous job are
+used again.
+An optional input (for example the T2w of FreeSurfer) can be left empty on purpose: choose **none**.
+
+```python
+run = h.freesurfer.recon_all(ses, selection="highest-run")   # starts a real job
+run = h.freesurfer.recon_all(ses, t2w="none")                # without the T2w
+```
+
+```bash
+girder-bids run freesurfer /collection/<your-collection>/synthetic-bids --selection highest-run
+```
+
+!!! warning "To verify"
+    These messages and the web field were not seen on a running stack.
 
 ## Steps (Python)
 

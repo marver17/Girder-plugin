@@ -894,6 +894,21 @@ senza GPU.
   cancellarlo; `PUT assetstore` che conservi il secret omesso.
 - Elenco di ciò che manca per spegnere la UI classica: `docs/frontend-da-portare.md`, "Core di Girder".
 
+## 17. Comandi guidati dal manifest (suite, 2026-12-27)
+
+Obiettivo dell'utente (`docs/proposta-suite-comandi.md`): aggiungere un tool o una suite = solo manifest.
+
+- `web/src/catalog.js` (puro): applicabilità dalle modalità presenti, ricerca (nome del comando anche parziale, poi
+  titolo e suite, poi descrizione), recenti e colonne (in `localStorage` solo id di tool).
+- Catalogo (`components/ToolCatalog.vue`): `<dialog>` a pagina intera, così selezione e pannello restano; dal pannello
+  di sessione e dal batch si apre con "Applicable" attivo.
+- File in ingresso: un campo per ruolo. Se le immagini adatte sono più di `auto` non se ne preseleziona nessuna: il
+  dry-run risponde `code: ambiguous` e l'app offre la regola `selection` (`components/SelectionChoice.vue`) o la scelta
+  dei file.
+- `advanced` in `<details>` con il conteggio dei cambiati; default scritto sotto ogni campo.
+- Il catalogo usa `outputs` e `min_version` di `GET bids_hive/tools`. Un ruolo facoltativo offre "None"
+  (`<ruolo>FileId=none`) accanto ad "Automatic"; `selection` si manda solo per i tool a ruoli.
+
 ## Glossario dell'interfaccia
 
 Una parola per concetto, ovunque nei testi visibili (rinomine del ricercatore approvate il 2026-12-27).
@@ -902,6 +917,7 @@ Una parola per concetto, ovunque nei testi visibili (rinomine del ricercatore ap
 |---|---|---|
 | Persona e visita | subject, session | unit, row, target |
 | Modalità BIDS | datatype | |
+| Voce del catalogo | tool ("Run a tool", "Choose a tool"), col nome del comando (`cli`) | |
 | Elaborazioni | pipeline, col nome vero: MRIQC, FreeSurfer (recon-all), LST-AI (senza il prefisso d'istanza del titolo) | titolo del manifest |
 | Stati | Not run, Queued, Waiting, Running, Completed, Failed, Cancelled (più Cancelling, in transito) | done, error |
 | Prodotti | derivatives, output files | |

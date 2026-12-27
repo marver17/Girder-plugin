@@ -1,7 +1,8 @@
 <script setup>
 import {
     mdiAccountGroupOutline, mdiAccountOutline, mdiCheckDecagramOutline, mdiChevronDoubleLeft, mdiChevronDoubleRight,
-    mdiChevronDown, mdiCogPlayOutline, mdiDatabaseOutline, mdiEyeOutline, mdiFolderMultipleOutline, mdiMenu, mdiServerOutline, mdiTableLarge, mdiTuneVariant,
+    mdiChevronDown, mdiCogOutline, mdiCogPlayOutline, mdiDatabaseOutline, mdiEyeOutline, mdiFolderMultipleOutline,
+    mdiHarddisk, mdiKeyOutline, mdiMenu, mdiPlaylistPlay, mdiServerOutline, mdiTableLarge, mdiTuneVariant,
 } from '@mdi/js';
 import { inject, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -39,6 +40,10 @@ const groups = () => [
         items: [
             { label: 'Compute nodes', to: '/plugins/bids_hive/config', icon: mdiServerOutline },
             { label: 'Appearance', to: '/admin/customize', icon: mdiTuneVariant },
+            { label: 'Settings', to: '/admin/settings', icon: mdiCogOutline },
+            { label: 'Sign-in providers', to: '/plugins/oauth/config', icon: mdiKeyOutline },
+            { label: 'Assetstores', to: '/admin/assetstores', icon: mdiHarddisk },
+            { label: 'All jobs', to: '/admin/jobs', icon: mdiPlaylistPlay },
         ],
     }] : []),
 ];

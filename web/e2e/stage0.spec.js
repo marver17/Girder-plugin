@@ -23,6 +23,7 @@ test('token from an OAuth round trip is stripped and the saved route reopens', a
         body: `<meta http-equiv="refresh" content="0;url=/app/?girderToken=${TOKEN}">`,
     });
 
+    girder.routes.user = [];
     await page.goto('#/users');
     await page.getByRole('button', { name: 'Sign in with Keycloak' }).click();
 

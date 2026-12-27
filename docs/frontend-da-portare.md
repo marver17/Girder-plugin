@@ -195,7 +195,7 @@ fette sulla pagina dell'item, contatore dei frame 4D a parte, avviso del viewer 
 | Widget dei risultati: tool mostrati e campi MRIQC/FreeSurfer | fatto | `diadema.widget_enabled`, `widget_fields_*`; con un manifest approvato i campi li decide il manifest |
 | Modo dei pannelli per livello | fatto | |
 | Utenti abilitati al lancio (ricerca per login, aggiungi, togli) | fatto | Lista vuota = chiunque abbia READ sulla sessione e WRITE sui derivati; admin sempre |
-| Worker: nome, modo push/pull, URL, tool, abilitato, secret | fatto | `GET|PUT bids_hive/settings`; secret generato al salvataggio e mostrato per la copia; rigenerare + salvare per revocare; `http` solo per host interni |
+| Worker: nome, modo push/pull, URL, tool, abilitato, secret | fatto | `GET|PUT bids_hive/settings`; secret generato al salvataggio, mostrato una volta (la GET dà solo `hasSecret`); rigenerare + salvare per revocare; `http` solo per host interni |
 | Test del worker: stato o ultimo contatto (pull, automatico), versione, tool | fatto | `POST bids_hive/workers/test` |
 | Manifest offerti: versione, comando, digest; Approve se nuovo o cambiato | fatto | `POST bids_hive/workers/manifest/approve` (name, tool, digest); senza approvazione FreeSurfer/LST-AI non si lanciano, MRIQC usa il task interno |
 
@@ -263,6 +263,14 @@ soggetto); batch riagganciato dall'URL; "Your batches" elenca anche i batch di t
 più dataset (#26), coorte condivisa (#38), colonna QC (#42). La versione dei risultati per variante è fra "Show all
 columns".
 
+Nell'app nuova (`web/`, tappa 6, 2026-12-27, Girder finto): portata tutta la configurazione di bids_hive
+(`/plugins/bids_hive/config`). **Differenza:** il secret di un worker non si rilegge, si mostra solo alla creazione o
+alla rigenerazione. Portati anche: account (profilo, password, chiavi API), utenti, gruppi, cartelle personali,
+recupero password e verifica email, registrazione, impostazioni di Girder, provider OAuth
+(`/plugins/oauth/config`, client secret solo in scrittura), assetstore (sola lettura), job di tutti. **Restano:** OTP,
+creazione e modifica degli assetstore, politica di creazione delle collezioni, tabella delle route, elenco delle altre
+sessioni (Girder non lo espone), impostazione "Add to group" per singolo gruppo, quota e plugin di terzi.
+
 # oauth2
 
 | Funzione | Stato | Note per il porting |
@@ -275,5 +283,5 @@ columns".
 |---|---|---|
 | Nome, contatto, privacy, colore, testi di homepage, banner, collezione di atterraggio | portata in `web/` | `/admin/customize`; §13 del progetto |
 | Logo di homepage | portata in `web/` | carica, sostituisce, toglie; PNG o JPEG fino a 200 KB |
-| Registrazione e recupero password | da portare | l'app non rimanda più alla UI classica |
+| Registrazione e recupero password | portata in `web/` | tappa 6 |
 

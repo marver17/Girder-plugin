@@ -14,6 +14,8 @@ import { usePoll } from '../poll.js';
 const route = useRoute();
 const session = inject('session');
 const userId = route.params.id;
+// job/all e' di ogni utente autenticato, filtrato dal server per permessi; il menu lo mostra agli amministratori
+const everyone = route.name === 'allJobs';
 const PAGE = 50;
 const limit = ref(PAGE);
 const jobs = shallowRef(null);
@@ -21,10 +23,17 @@ const error = ref('');
 
 let failures = 0;
 const stopped = ref(false);
+// i nomi di chi ha lanciato, una volta sola; senza, resta il link
+const logins = shallowRef({});
+if (everyone) {
+    restRequest({ url: 'user', data: { limit: 0 }, error: null }).then((users) => {
+        logins.value = Object.fromEntries(users.map((u) => [u._id, u.login]));
+    }, () => {});
+}
 const refresh = usePoll(async () => {
     try {
-        jobs.value = await restRequest({ url: 'job', error: null,
-            data: { userId, limit: limit.value, sort: 'created', sortdir: -1 } });
+        jobs.value = await restRequest({ url: everyone ? 'job/all' : 'job', error: null,
+            data: { ...(!everyone && { userId }), limit: limit.value, sort: 'created', sortdir: -1 } });
         error.value = '';
         failures = 0;
         stopped.value = false;
@@ -46,7 +55,7 @@ const more = () => {
 </script>
 
 <template>
-    <h1 class="mb-3">{{ userId === session.user._id ? 'Your jobs' : 'Jobs' }}</h1>
+    <h1 class="mb-3">{{ everyone ? 'All jobs' : userId === session.user._id ? 'Your jobs' : 'Jobs' }}</h1>
     <v-alert v-if="error" type="error" class="mb-3" role="alert">{{ error }}</v-alert>
     <v-btn v-if="stopped" size="small" class="mb-3" @click="retry">Try again</v-btn>
     <p v-if="!jobs && !error" role="status">Loading jobs…</p>
@@ -58,6 +67,7 @@ const more = () => {
             <thead>
                 <tr>
                     <th scope="col">Job</th>
+                    <th v-if="everyone" scope="col">Launched by</th>
                     <th scope="col">Pipeline</th>
                     <th scope="col">Status</th>
                     <th scope="col">Created</th>
@@ -72,6 +82,9 @@ const more = () => {
                         <router-link v-if="sessionLink(j)" class="ml-2 ng-secondary" :to="sessionLink(j)">
                             session folder
                         </router-link>
+                    </td>
+                    <td v-if="everyone">
+                        <router-link v-if="j.userId" :to="`/user/${j.userId}`">{{ logins[j.userId] ?? 'User' }}</router-link>
                     </td>
                     <td>{{ toolName(toolOfType(j.type)) }}</td>
                     <td>

@@ -978,3 +978,46 @@ h1 {
     min-width: 0;
     max-width: 100%;
 }
+
+/* account e amministrazione */
+.ng-narrowform {
+    max-width: 480px;
+}
+
+.ng-field input.ng-input {
+    min-height: 36px;
+}
+
+.ng-secretbox {
+    width: 100%;
+    font-family: var(--ng-mono);
+}
+
+.ng-block {
+    display: flex;
+}
+
+.ng-setting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 4px 12px;
+    margin-bottom: 8px;
+}
+
+.ng-setting > :first-child {
+    flex: 0 1 480px;
+    margin-bottom: 0;
+}
+
+fieldset.ng-surface {
+    min-width: 0;
+}
+
+.ng-worker {
+    min-width: 0;
+    margin-bottom: 12px;
+    padding: 8px 0;
+    border: 0;
+    border-bottom: 1px solid var(--ng-line);
+}

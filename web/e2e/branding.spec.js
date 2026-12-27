@@ -252,13 +252,14 @@ test('sign-in page: decorative section on a wide screen, none on a phone', async
     await page.screenshot({ path: 'node_modules/.e2e-shots/login-390.png', animations: 'disabled' });
 });
 
-test('account links open our placeholder pages with the instance contact', async ({ page, girder }) => {
+test('account links open our pages with the instance contact', async ({ page, girder }) => {
     brandIt(girder);
     await page.goto('');
-    for (const name of ['Create an account', 'Forgot your password?']) {
+    for (const [name, button] of [['Create an account', 'Create account'],
+        ['Forgot your password?', 'Send reset link']]) {
         await page.getByRole('link', { name }).click();
         await expect(page.getByRole('heading', { name })).toBeVisible();
-        await expect(page.getByText('Contact your administrator')).toBeVisible();
+        await expect(page.getByRole('button', { name: button })).toBeVisible();
         await expect(page.getByRole('link', { name: 'help@example.org' })).toHaveAttribute('href', 'mailto:help@example.org');
         await page.getByRole('link', { name: 'Back to sign in' }).click();
     }
@@ -272,7 +273,7 @@ test('account links follow the registration and password settings', async ({ pag
     await expect(page.getByRole('link', { name: 'Forgot your password?' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Create an account' })).toHaveCount(0);
     await page.goto('#/reset-password');
-    await expect(page.getByText('Contact your administrator.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
     await expect(page.getByText(/kitware@/)).toHaveCount(0);
 
     girder.routes['system/public_settings'] = { 'core.enable_password_login': false };

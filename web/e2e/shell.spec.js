@@ -13,7 +13,7 @@ test('sidebar: admin group, expanded state remembered', async ({ page, girder })
     await signedIn(page);
     await page.goto('');
     const nav = page.getByRole('navigation', { name: 'Sections' });
-    await expect(nav.getByRole('link')).toHaveCount(10);
+    await expect(nav.getByRole('link')).toHaveCount(14);
     await expect(nav.getByText('Admin')).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Datasets' })).toHaveCSS('font-size', '13px');
     await nav.getByRole('button', { name: 'Expand' }).click();
@@ -67,7 +67,7 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         await expect.poll(() => overflow(page)).toBeLessThanOrEqual(0);
         await shot(page, `customize-${size}`);
 
-        await page.goto('#/users');
+        await page.goto('#/bids_hive/qc');
         await expect(page.getByText('Coming soon.')).toBeVisible();
         await shot(page, `coming-soon-${size}`);
     });

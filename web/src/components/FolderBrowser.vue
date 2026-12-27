@@ -12,7 +12,7 @@ import DownloadLink from './DownloadLink.vue';
 import FileUpload from './FileUpload.vue';
 
 const props = defineProps({
-    type: { type: String, required: true }, // folder | collection
+    type: { type: String, required: true }, // folder | collection | user (cartelle personali: niente download)
     doc: { type: Object, required: true },
 });
 
@@ -51,7 +51,7 @@ onMounted(load);
             <v-icon :icon="isPublic ? mdiEarth : mdiLockOutline" size="14" />{{ isPublic ? 'Public' : 'Private' }}
         </span>
         <div class="ng-actions">
-            <DownloadLink :href="type === 'folder' ? folderZip(doc._id) : resourceZip({ collection: [doc._id] })"
+            <DownloadLink v-if="type !== 'user'" :href="type === 'folder' ? folderZip(doc._id) : resourceZip({ collection: [doc._id] })"
                           v-bind="total" label="Download all" />
             <AccessDialog v-if="doc._accessLevel >= 2" :type="type" :doc="doc" @saved="isPublic = $event" />
         </div>

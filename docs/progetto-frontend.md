@@ -324,6 +324,19 @@ passi, le sessioni si scelgono nella tabella del dataset (filtri, Shift, "Select
 chiede solo pipeline e parametri; i batch stanno nella scheda "Batches" del dataset e sotto la coorte; il batch seguito
 sta nell'URL (`?batch=`) invece che in `localStorage`, e l'elenco viene dal server. Nessuna route nuova.
 
+Tappa 6 (account e amministrazione, 2026-12-27) scritta in `web/`, provata solo con il Girder finto. Scelte: assetstore
+in sola lettura; le impostazioni segrete (client secret, password SMTP) si scrivono e non si leggono; secret dei worker
+e chiavi API si mostrano una volta, anche se il server oggi li restituisce in chiaro (l'app li scarta prima di metterli
+nella vista, ma arrivano comunque al browser). **Da correggere sul server** prima di spegnere la UI vecchia:
+
+| Route | Oggi | Serve |
+|---|---|---|
+| `GET\|PUT bids_hive/settings` (admin) | fatto (#94): prima restituiva `secret` di ogni worker | `GET` con `hasSecret`; `PUT` conserva il secret se manca; `regenerate: true` e il nuovo secret solo in quella risposta |
+| `GET system/setting` (core, admin) | restituisce `oauth.*_client_secret` e `core.smtp.password` | route del core: non modificabile dai nostri plugin senza avvolgerla; da valutare |
+| `GET api_key` (core) | restituisce `key` in chiaro | route del core; da valutare |
+| `GET assetstore` (core, admin) | per S3 restituisce `secret` | route del core; da valutare |
+| `GET user/password/temporary/:id` (core) | token di recupero nella query | route del core; non inserire la query nei log del proxy |
+
 ## 7. Vue o React
 
 **Vue.** Porta prima a un'app completa: Vuetify ha tabelle, moduli e dialoghi già pronti, e l'eventuale libreria di

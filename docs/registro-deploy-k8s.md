@@ -331,3 +331,44 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
 - Non verificato: rifiuto da un indirizzo non ammesso, registrazione dei worker, job.
 - Da fare (utente): `overlays/<rke2>/setup-keycloak.sh`, utenti, `smoke-test.py --register-only`, poi MRIQC (README,
   "MRIQC with KEDA", passi 5-8).
+
+### H8. Aggiornamento ad alfa-2 (`dda3fd0`, 2026-12-27)
+- Prima: nessun job di Girder QUEUED o RUNNING; cancellato il Job `girder-bootstrap`. `freesurfer-pull` risultava gia'
+  in pausa sul cluster, benche' l'overlay lo attivasse.
+- Build con `components/build/job.sh` (al massimo 2 in parallelo, stesse immagini base):
+
+| Immagine | Durata | Digest (`sha256:`) |
+|---|---|---|
+| `girder-base:dda3fd0` | con girder | `c35bbafb26f59b36db45cc71c3410610868fa38b6e4408893872ce1a41363a48` |
+| `girder:dda3fd0` | 28 min 37 s | `c272e428f3c387ea8cc234cc886838ac3002c36c5b64cbf34b6c129aa496b0f3` |
+| `bids-validator-worker:dda3fd0` | 3 min 53 s | `64b1dfefa0f576d5bccf4fb14837e22369f5877aed9a24de63d0d8b33c85daac` |
+| `dnsmasq:dda3fd0` | 1 min 26 s | `77852a086a0ff4667c7c277b81ea36dc8aa05ea55f4c3980a1137b09fb4dbacd` |
+| `mriqc-worker:26.1.1` | 4 min 19 s | `008c418045e37368db0f61a73e1ddf93bcee1be693f3ae158914d8642aacbd52` |
+| `freesurfer-worker:8.1.0` | 29 min 17 s | `698ca9ebed6463eee5683ee1a9ad3bdfc7faa9012fab0a9e4d8c0ca7b9516228` |
+| `lstai-worker:1.2.0` | 20 min 56 s | `ae26e8dce1c9dbafe1e600edf5f5e6fc8aa358d3e7aaf75624121e09f9a0ac61` |
+
+- Problema: `buildctl-daemonless.sh` si arrende dopo 10 tentativi se `buildkitd` e' lento ad avviarsi (pod falliti fra
+  girder e validator, riusciti al ritentativo). In `job.sh` ora `BUILDCTL_CONNECT_RETRIES_MAX=60`.
+- Problema: quota Cinder a 492G su 500G, i volumi effimeri da 60-80Gi non si creano. Riusare il volume di cache di
+  `buildkitd` e' stato scartato (chown ricorsivo di centinaia di migliaia di file per `fsGroup`, e 17 GB liberi).
+  Soluzione: nuova opzione `BUILD_NODE` di `job.sh`, `emptyDir` su un nodo FreeSurfer libero (48 GB, tolleranza del
+  taint, nodo non modificato), un tool alla volta. Con FreeSurfer restano circa 6 GB liberi: quasi al limite.
+  `buildkitd` spento per la prova e poi riacceso; la cache non e' stata cancellata (il kubelet ha cambiato il gruppo
+  di una parte dei file).
+- Problema (difetto in `dda3fd0`): i `kustomizeconfig.yaml` di `mriqc-keda`, `freesurfer-keda` e `lstai-keda` non
+  riscrivevano `volumes/secret/secretName`: i pod avrebbero cercato il Secret `neurogirder` senza suffisso, che non
+  esiste. Aggiunto il riferimento prima dell'apply.
+- Overlay: tag `dda3fd0`, digest di MRIQC e FreeSurfer, `WORKER_IMAGE` sui due ScaledJob; tolta la patch di memoria di
+  `freesurfer-pull` (richiesta da 20Gi a 24Gi, limite 45Gi); entrambi gli ScaledJob in pausa (manifest cambiati).
+- Apply: Girder, worker e bootstrap pronti in meno di 5 minuti, `kubectl diff -k` vuoto dopo l'apply.
+  `system/version` risponde (letta dal pod), `girder-bids-hive` 1.0.0b2, `girder-bids-import` 1.0.0b1,
+  `girder-nifti-viewer` 1.1.0b2, `girder-oauth` 1.0.0; nessun errore nei log (due avvisi "Event binding already
+  exists" per `bids_hive` sulla copia di item e cartelle).
+- Primo pod MRIQC a mano (coda vuota): partito, uscito dopo 120 s senza lavoro, Job cancellato. FreeSurfer non avviato.
+- Errore transitorio dell'API del cluster (TLS handshake timeout) durante le build, senza conseguenze.
+- Non verificato: pagina Workers (serve l'accesso admin), job, pull della nuova immagine FreeSurfer (sul nodo dei pod
+  restano circa 5 GB liberi per le immagini), accesso dall'esterno attraverso l'Ingress.
+- Da fare (utente): Test e Approve di `mriqc` e `mriqc-group` (v7), poi riattivare `mriqc-pull`; rigenerare il secret
+  del worker FreeSurfer, aggiornarlo nel file dei segreti dell'overlay, cancellare il Job di bootstrap e applicare,
+  primo pod a mano, Test e Approve v5, riattivare `freesurfer-pull`. Restano nel namespace Secret generati da versioni
+  precedenti.

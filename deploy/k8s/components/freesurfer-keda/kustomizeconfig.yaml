@@ -5,6 +5,7 @@ nameReference:
     fieldSpecs:
       - {kind: ScaledJob, path: spec/jobTargetRef/template/spec/imagePullSecrets/name}
       - {kind: ScaledJob, path: spec/jobTargetRef/template/spec/containers/env/valueFrom/secretKeyRef/name}
+      - {kind: ScaledJob, path: spec/jobTargetRef/template/spec/volumes/secret/secretName}
       - {kind: TriggerAuthentication, path: spec/secretTargetRef/name}
   - kind: ConfigMap
     version: v1

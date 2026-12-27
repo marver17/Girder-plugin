@@ -4,11 +4,14 @@
 #   nomi: girder (base + girder) bids-validator-worker dnsmasq mriqc-worker freesurfer-worker lstai-worker
 #         mongo redis rabbitmq postgres keycloak
 # COMMIT=<commit> (predefinito HEAD): il contesto e' "git archive", le modifiche non committate non entrano.
+# BUILD_NODE=<nodo>: costruisce su quel nodo (tollerandone i taint) con emptyDir sul suo disco invece del volume
+#     effimero Cinder, per la quota piena. Un Job alla volta, e controllare prima il disco libero del nodo.
 # NOPUSH=1: costruisce senza caricare (prova senza segreto).
 # BUILD_CPU (predefinito 14, nodi da 16 vCPU) e BUILD_CPU_REQUEST (4): CPU del pod di build, limite e garantita.
 set -euo pipefail
 : "${KUBECONFIG:?indicare il kubeconfig del cluster}"
-[ $# -ge 2 ] || { sed -n '3,8p' "$0" >&2; exit 2; }
+[ $# -ge 2 ] || { sed -n '3,10p' "$0" >&2; exit 2; }
+[ -z "${BUILD_NODE:-}" ] || [ $# -eq 2 ] || { echo "con BUILD_NODE un nome alla volta (disco del nodo)" >&2; exit 2; }
 cd "$(dirname "$0")/../../../.."
 overlay=$1; shift
 NS=neurogirder-build
@@ -53,7 +56,7 @@ b ${t##*/} /tmp/from /tmp/from/Dockerfile" ;;
             { echo "$job e' in corso: kubectl -n $NS logs -f job/$job" >&2; continue; }
         k delete job "$job"
     fi
-    if [ -n "$disco" ]; then
+    if [ -n "$disco" ] && [ -z "${BUILD_NODE:-}" ]; then
         stato="ephemeral: {volumeClaimTemplate: {spec: {accessModes: [ReadWriteOnce], storageClassName: csi-cinder-sc-delete, resources: {requests: {storage: $disco}}}}}"
         disco_req=1Gi
     else
@@ -74,6 +77,8 @@ spec:
       labels: {app: buildkitd}  # richiesta dalle NetworkPolicy (builder ed harbor-build)
     spec:
       restartPolicy: Never
+      nodeSelector: {${BUILD_NODE:+kubernetes.io/hostname: $BUILD_NODE}}
+      tolerations: [${BUILD_NODE:+{operator: Exists, effect: NoSchedule\}}]
       automountServiceAccountToken: false
       enableServiceLinks: false
       hostAliases:
@@ -97,6 +102,7 @@ $(sed 's/^/              /' <<<"$cmd")
           env:
             - {name: BUILDKITD_FLAGS, value: "--oci-worker-no-process-sandbox --config=/tmp/buildkitd.toml"}
             - {name: DOCKER_CONFIG, value: /secret}
+            - {name: BUILDCTL_CONNECT_RETRIES_MAX, value: "60"}  # 10 s non bastano all'avvio di buildkitd
           securityContext:
             seccompProfile: {type: Unconfined}  # richiesti da BuildKit rootless (user namespace)
             appArmorProfile: {type: Unconfined}

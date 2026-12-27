@@ -133,6 +133,11 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
         await shot(page, `panel-${size}`);
 
         const tool = panel.getByRole('article', { name: 'MRIQC' });
+        if (viewport.width >= 1000) {
+            // il pannello non copre le colonne: la tabella finisce dove comincia il pannello
+            const table = await page.locator('.ng-units').boundingBox();
+            expect(table.x + table.width).toBeLessThanOrEqual((await panel.boundingBox()).x);
+        }
         await tool.getByRole('button', { name: 'Show log' }).click();
         await expect(tool.locator('pre')).toHaveText('synthetic log line\n');
         await tool.getByRole('button', { name: 'Show output files (2)' }).click();

@@ -5,11 +5,11 @@
  */
 import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 
-import { confirmText, variantFormValues } from '../../../bids_hive/girder_bids_hive/web_client/views/manifest.js';
+import { variantFormValues } from '../../../bids_hive/girder_bids_hive/web_client/views/manifest.js';
 import { errorText } from '../api/errors.js';
 import { restRequest } from '../api/rest.js';
 import { batchParams, pickTargets, runCount, toPayload } from '../batch.js';
-import { defaults, launchTools, requestParams } from '../launch.js';
+import { defaults, launchTools, planText, requestParams } from '../launch.js';
 import { toolName } from '../matrix.js';
 import { plural } from '../format.js';
 import ParamFields from './ParamFields.vue';
@@ -43,6 +43,7 @@ const force = ref(false);
 const error = ref('');
 const asking = ref(null); // { text, count, toolId, body }: la POST usa solo questi, quelli del dry-run
 const report = ref(null);
+const launched = ref(''); // il riepilogo confermato, resta sotto l'esito
 const busy = ref(false);
 let prefilled;
 let seq = 0;
@@ -73,6 +74,7 @@ watch(toolId, async (id) => {
     prefilled = undefined;
     found.value = null;
     report.value = null;
+    launched.value = '';
     error.value = '';
     if (!id) return;
     try {
@@ -119,11 +121,13 @@ const review = () => attempt(async () => {
     }
     if (mine !== changes) return;
     if (plan.targets.some((t) => t.code === 'results_exist')) request.replace = true;
-    asking.value = { text: confirmText(plan, plan.targets, params.variant), count: runCount(plan), toolId: id,
-        body: request };
+    const count = runCount(plan);
+    asking.value = { text: `${plural(count, 'session')} to launch.\n${
+        planText(tool.value, plan, plan.targets, params.variant)}`, count, toolId: id, body: request };
 });
 const confirm = () => {
-    const { toolId: id, body: request } = asking.value;
+    const { toolId: id, body: request, text } = asking.value;
+    launched.value = text.replace(/\n\n(Run\?|Run anyway\?|Overwrite them\?)$/, '');
     asking.value = null;
     attempt(async () => {
         report.value = await post(id, request);
@@ -147,6 +151,7 @@ const outcomes = computed(() => report.value?.targets.filter((t) => t.dispatch !
                     v-if="report.skipped">, {{ report.skipped }} skipped</template><template
                     v-if="report.failed">, {{ report.failed }} failed to start</template>.
             </p>
+            <pre class="ng-plan" aria-label="What was launched">{{ launched }}</pre>
             <v-table v-if="outcomes.length" class="ng-table" density="compact">
                 <thead><tr><th scope="col">Session</th><th scope="col">Outcome</th><th scope="col">Reason</th></tr></thead>
                 <tbody>

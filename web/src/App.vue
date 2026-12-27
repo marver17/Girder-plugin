@@ -1,6 +1,6 @@
 <script setup>
 import {
-    mdiAccountGroupOutline, mdiAccountOutline, mdiCheckDecagramOutline, mdiChevronDoubleLeft, mdiChevronDoubleRight,
+    mdiAccountGroupOutline, mdiAccountOutline, mdiApi, mdiCheckDecagramOutline, mdiChevronDoubleLeft, mdiChevronDoubleRight,
     mdiChevronDown, mdiCogOutline, mdiCogPlayOutline, mdiDatabaseOutline, mdiEyeOutline, mdiFolderMultipleOutline,
     mdiHarddisk, mdiKeyOutline, mdiMenu, mdiPlaylistPlay, mdiServerOutline, mdiTableLarge, mdiTuneVariant,
 } from '@mdi/js';
@@ -44,6 +44,8 @@ const groups = () => [
             { label: 'Sign-in providers', to: '/plugins/oauth/config', icon: mdiKeyOutline },
             { label: 'Assetstores', to: '/admin/assetstores', icon: mdiHarddisk },
             { label: 'All jobs', to: '/admin/jobs', icon: mdiPlaylistPlay },
+            // la pagina Swagger di Girder, fuori dall'app
+            { label: 'REST API', href: '/api/v1', icon: mdiApi },
         ],
     }] : []),
 ];
@@ -82,7 +84,7 @@ const reload = () => window.location.reload();
                 <v-list density="compact">
                     <template v-for="g in groups()" :key="g.title ?? ''">
                         <v-list-item v-if="g.title" :subtitle="g.title" />
-                        <v-list-item v-for="s in g.items" :key="s.label" :to="s.to" :title="s.label" />
+                        <v-list-item v-for="s in g.items" :key="s.label" :to="s.to" :href="s.href" :title="s.label" />
                     </template>
                 </v-list>
             </v-menu>
@@ -110,7 +112,9 @@ const reload = () => window.location.reload();
                 <p v-if="g.title" class="ng-group">{{ g.title }}</p>
                 <ul>
                     <li v-for="s in g.items" :key="s.label">
-                        <router-link :to="s.to"><v-icon :icon="s.icon" size="20" />{{ s.label }}</router-link>
+                        <a v-if="s.href" :href="s.href" target="_blank" rel="noopener">
+                            <v-icon :icon="s.icon" size="20" />{{ s.label }}</a>
+                        <router-link v-else :to="s.to"><v-icon :icon="s.icon" size="20" />{{ s.label }}</router-link>
                     </li>
                 </ul>
             </template>

@@ -20,6 +20,24 @@ export const toolOfType = (type = '') => {
     return { id, title: id.replaceAll('_', ' ') };
 };
 
+/** Job di sistema di Girder (cancellazioni, copie, import su `celery`/`local`): non sono pipeline. */
+export const isSystem = (job) => !/^(diadema_|bids_hive\.)/.test(job.type ?? '');
+
+/** Soggetto e sessione dal titolo del job ("... – sub-01 / ses-1"): senza permesso il server li toglie. */
+export const titleLabel = (job) => / – (sub-[A-Za-z0-9]+(?: \/ ses-[A-Za-z0-9]+)?)$/.exec(job.title ?? '')?.[1] ?? '';
+export const MASK_KEY = 'ng.maskLabels';
+export const titleWithoutLabel = (job) => (job.title ?? '').split(' – ')[0];
+
+/**
+ * Dataset e unita' di un job dalla catena di cartelle della sua sessione (dalla radice alla cartella compresa):
+ * il dataset e' cio' che sta sopra la `sub-*`.
+ */
+export function placeOf(chain) {
+    const at = chain.findIndex((f) => /^sub-/i.test(f.name));
+    if (at < 1) return null;
+    return { dataset: chain[at - 1], unit: chain.slice(at).map((f) => f.name).join(' / ') };
+}
+
 /** Da quando ha cominciato a girare alla fine (o a `now`); '' se non e' mai partito. */
 export function duration(job, now = Date.now()) {
     const times = job.timestamps ?? [];

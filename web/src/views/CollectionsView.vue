@@ -1,9 +1,11 @@
 <script setup>
 import { mdiEarth, mdiFolderOutline, mdiLockOutline } from '@mdi/js';
-import { onMounted, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { fetchCollections } from '../api/collections.js';
 import { errorText } from '../api/errors.js';
+import { createCollection } from '../api/manage.js';
 import { day, size } from '../format.js';
 
 const rows = ref([]);
@@ -25,11 +27,37 @@ async function load() {
     }
 }
 
+// chi puo' creare lo dice la policy di Girder, che un utente non amministratore non legge: il rifiuto e' del server
+const router = useRouter();
+const draft = reactive({ open: false, name: '', description: '', public: false, error: '' });
+async function create() {
+    draft.error = '';
+    try {
+        const out = await createCollection({ name: draft.name.trim(), description: draft.description,
+            public: draft.public });
+        router.push(`/collection/${out._id}`);
+    } catch (e) {
+        draft.error = errorText(e);
+    }
+}
 onMounted(load);
 </script>
 
 <template>
-    <h1>Collections</h1>
+    <div class="ng-line">
+        <h1>Collections</h1>
+        <v-btn size="small" color="primary" class="ml-auto" :aria-expanded="draft.open"
+               @click="draft.open = !draft.open">New collection</v-btn>
+    </div>
+    <form v-if="draft.open" class="ng-surface pa-4 mb-3 ng-form ng-narrowform" @submit.prevent="create">
+        <label class="ng-field">Name <input v-model="draft.name" class="ng-input" required></label>
+        <label class="ng-field">Description <input v-model="draft.description" class="ng-input"></label>
+        <label class="ng-check"><input v-model="draft.public" type="checkbox"> Visible to everyone</label>
+        <v-alert v-if="draft.error" type="error" role="alert">{{ draft.error }}</v-alert>
+        <div class="ng-buttons">
+            <v-btn size="small" color="primary" type="submit" :disabled="!draft.name.trim()">Create collection</v-btn>
+        </div>
+    </form>
     <p v-if="rows.length" class="ng-secondary mb-4">
         {{ rows.length }}{{ more ? '+' : '' }} {{ rows.length === 1 && !more ? 'collection' : 'collections' }}
     </p>

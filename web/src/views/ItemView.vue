@@ -5,7 +5,7 @@
  */
 import { mdiDownload } from '@mdi/js';
 import { onMounted, ref, shallowRef } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { itemContext } from '../../../nifti_viewer/girder_nifti_viewer/web_client/models/layerSources.js';
 import {
@@ -14,6 +14,7 @@ import {
 import { errorText } from '../api/errors.js';
 import { getApiRoot, restRequest } from '../api/rest.js';
 import { loadImage } from '../api/session.js';
+import ManageActions from '../components/ManageActions.vue';
 import { size } from '../format.js';
 import { imageMetadata, isImage } from '../session.js';
 import { isVolume, viewerLink } from '../viewer.js';
@@ -64,7 +65,32 @@ async function load() {
         note.value = `Could not read all the details of this item. ${errorText(e)}`;
     }
 }
-onMounted(load);
+const router = useRouter();
+const leave = () => router.replace(`/folder/${item.value.folderId}`);
+const renamed = (name) => {
+    item.value = { ...item.value, name };
+};
+// l'accesso di un item e' quello della sua cartella
+const level = shallowRef(0);
+const parsing = ref('');
+async function parseNifti() {
+    parsing.value = 'Reading the NIfTI header…';
+    try {
+        await restRequest({ url: `item/${item.value._id}/parseNifti`, method: 'POST', error: null });
+        parsing.value = '';
+        await load();
+    } catch (e) {
+        parsing.value = errorText(e);
+    }
+}
+onMounted(async () => {
+    await load();
+    if (item.value) {
+        get(`folder/${item.value.folderId}`).then((f) => {
+            level.value = f._accessLevel ?? 0;
+        }, () => {});
+    }
+});
 </script>
 
 <template>
@@ -82,6 +108,9 @@ onMounted(load);
                     Open in viewer</v-btn>
                 <v-btn size="small" variant="outlined" :href="`${getApiRoot()}/item/${item._id}/download`" download
                        :prepend-icon="mdiDownload">Download ({{ size(item.size ?? 0) }})</v-btn>
+                <v-btn v-if="level >= 1 && isImage(item.name)" size="small" variant="text" @click="parseNifti">
+                    Read NIfTI header again</v-btn>
+                <ManageActions type="item" :doc="item" :level="level" @renamed="renamed" @deleted="leave" />
             </div>
         </header>
         <p v-if="where?.folder" class="mb-3">
@@ -95,6 +124,7 @@ onMounted(load);
             </template>
             <span v-if="where.derived" class="ng-secondary"> · derived file</span>
         </p>
+        <p v-if="parsing" role="status" class="mb-2">{{ parsing }}</p>
         <p v-if="note" role="status" class="mb-2">{{ note }}</p>
         <section v-if="image" class="ng-surface pa-4 mb-3" aria-label="Image metadata">
             <template v-for="[title, rows] in imageMetadata(image, image.content.sidecar)" :key="title">

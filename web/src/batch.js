@@ -37,6 +37,23 @@ export function progressOf(summary = {}) {
     return { finished, total, text: Object.entries(words).map(([w, n]) => `${n} ${w}`).join(' · ') };
 }
 
+/** Esito di batch/cancel a parole: "2 jobs cancelled; 1 skipped: not part of this batch". */
+export function cancelText({ cancelled, skipped, details }) {
+    const reasons = new Map();
+    for (const { reason } of details?.skipped ?? []) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+    const left = reasons.size ? [...reasons].map(([why, n]) => `${n} skipped: ${why}`)
+        : skipped ? [`${skipped} skipped: not active or not part of this batch`] : [];
+    return [`${cancelled} ${cancelled === 1 ? 'job' : 'jobs'} cancelled`, ...left].join('; ');
+}
+
+// l'ultimo avanzamento resta sul job anche dopo la fine: si mostra solo finche' la sessione lavora
+const WORKING = ['queued', 'running', 'processing', 'uploading'];
+export function progressText(target) {
+    const p = target.progress;
+    if (!WORKING.includes(target.status) || !p?.message) return target.message ?? '';
+    return `${p.message}${p.total ? ` · ${Math.round((p.current / p.total) * 100)}%` : ''}`;
+}
+
 export const hasFailed = (t) => t.status === 'error' || t.status === 'failed';
 
 // --- coorte ---

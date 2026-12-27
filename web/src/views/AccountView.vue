@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router';
 
 import { apiKeyRow } from '../admin.js';
 import { forgetTemporary, temporaryLogin, temporaryToken } from '../api/emailLink.js';
+import { restRequest } from '../api/rest.js';
 import { call, useTask } from '../api/task.js';
 import ConfirmButton from '../components/ConfirmButton.vue';
 import TaskStatus from '../components/TaskStatus.vue';
@@ -13,7 +14,7 @@ import { day } from '../format.js';
 const route = useRoute();
 const session = inject('session');
 const { id } = route.params;
-const tab = computed(() => (['password', 'keys'].includes(route.params.tab) ? route.params.tab : 'info'));
+const tab = computed(() => (['password', 'keys', 'otp'].includes(route.params.tab) ? route.params.tab : 'info'));
 const own = id === session.user._id;
 const task = useTask();
 
@@ -51,6 +52,26 @@ const savePassword = () => task.run(async () => {
     temporary.value = '';
     forgetTemporary();
 }, 'Password changed.');
+
+// --- codici monouso (OTP del core): il segreto sta solo nella risposta che lo genera, e in memoria ---
+const otp = reactive({ enabled: null, uri: '', code: '' });
+const otpSecret = computed(() => new URLSearchParams(otp.uri.split('?')[1] ?? '').get('secret') ?? '');
+const loadOtp = async () => {
+    otp.enabled = !!(await call(`user/${encodeURIComponent(id)}`)).otp;
+};
+if (tab.value === 'otp') task.run(loadOtp);
+const startOtp = () => task.run(async () => {
+    otp.uri = (await call(`user/${id}/otp`, undefined, 'POST')).totpUri;
+});
+const finishOtp = () => task.run(async () => {
+    await restRequest({ url: `user/${id}/otp`, method: 'PUT', error: null,
+        headers: { 'Girder-OTP': otp.code.replace(/\s/g, '') } });
+    Object.assign(otp, { enabled: true, uri: '', code: '' });
+}, 'Two-factor sign-in is on.');
+const removeOtp = () => task.run(async () => {
+    await call(`user/${id}/otp`, undefined, 'DELETE');
+    Object.assign(otp, { enabled: false, uri: '', code: '' });
+}, 'Two-factor sign-in is off.');
 
 // --- chiavi API: il server le restituisce in chiaro nell'elenco, qui si tolgono subito ---
 const keys = shallowRef(null);
@@ -93,6 +114,7 @@ const removeKey = (key) => task.run(async () => {
         <v-tab :to="`/useraccount/${id}/info`">Profile</v-tab>
         <v-tab :to="`/useraccount/${id}/password`">Password</v-tab>
         <v-tab :to="`/useraccount/${id}/keys`">API keys</v-tab>
+        <v-tab :to="`/useraccount/${id}/otp`">Two-factor</v-tab>
     </v-tabs>
     <TaskStatus :task="task" />
 
@@ -129,6 +151,36 @@ const removeKey = (key) => task.run(async () => {
         </div>
         <p class="ng-secondary">If you sign in through your institution, change the password there.</p>
     </form>
+
+    <div v-else-if="tab === 'otp' && otp.enabled !== null" class="ng-surface pa-4 ng-form ng-narrowform">
+        <template v-if="otp.enabled">
+            <p>Two-factor sign-in is on: a password sign-in also asks for a one-time code.</p>
+            <ConfirmButton label="Turn off…" confirm="Turn off" :disabled="task.busy"
+                           question="Sign-in will need only the password." @confirmed="removeOtp" />
+        </template>
+        <p v-else-if="!own">Two-factor sign-in is off. Only the owner of the account can turn it on.</p>
+        <template v-else-if="!otp.uri">
+            <p>Add a one-time code from an authenticator app to your password sign-in.</p>
+            <div class="ng-buttons">
+                <v-btn size="small" color="primary" :disabled="task.busy" @click="startOtp">Set up</v-btn>
+            </div>
+        </template>
+        <form v-else class="ng-form" @submit.prevent="finishOtp">
+            <p>Add this account to your authenticator app: open the link on the device that has it, or type the key.
+                The key is not shown again.</p>
+            <label class="ng-field">Key
+                <input class="ng-input ng-secretbox" readonly :value="otpSecret" @focus="$event.target.select()">
+            </label>
+            <a :href="otp.uri">Open in the authenticator app</a>
+            <label class="ng-field">Code shown by the app
+                <input v-model="otp.code" class="ng-input" required inputmode="numeric" autocomplete="one-time-code">
+            </label>
+            <div class="ng-buttons">
+                <v-btn size="small" color="primary" type="submit" :disabled="task.busy">Turn on</v-btn>
+                <v-btn size="small" variant="text" @click="otp.uri = ''">Cancel</v-btn>
+            </div>
+        </form>
+    </div>
 
     <template v-else-if="tab === 'keys'">
         <p class="ng-secondary mb-2">

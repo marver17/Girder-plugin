@@ -7,9 +7,10 @@ import { computed, ref, shallowRef } from 'vue';
 
 import { errorText } from '../api/errors.js';
 import { restRequest } from '../api/rest.js';
-import { hasFailed, progressOf } from '../batch.js';
+import { cancelText, hasFailed, progressOf, progressText } from '../batch.js';
 import { day, plural } from '../format.js';
 import { giveUp } from '../jobs.js';
+import { launchTools, paramList } from '../launch.js';
 import { toolName } from '../matrix.js';
 import { usePoll } from '../poll.js';
 import StatusBadge from './StatusBadge.vue';
@@ -45,14 +46,16 @@ const refresh = usePoll(async () => {
 
 const pipeline = computed(() => toolName({ id: data.value.tool, title: data.value.tool }));
 const progress = computed(() => progressOf(data.value?.summary));
+// i parametri chiesti al lancio, con le etichette del manifest di oggi
+const manifests = shallowRef({});
+restRequest({ url: 'bids_hive/tools', error: null }).then((m) => {
+    manifests.value = m;
+}, () => {});
+const chosen = computed(() => paramList(launchTools(manifests.value).find((t) => t.id === data.value.tool),
+    data.value.params).map(([name, value]) => `${name}: ${value}`).join(' · '));
 const failed = computed(() => data.value?.targets.filter(hasFailed) ?? []);
 const link = (t) => `/folder/${data.value.root_folder_id}?unit=${t.folderId}`;
 const label = (t) => t.path || t.folderId;
-const said = (t) => {
-    const p = t.progress;
-    const pct = p?.total ? ` · ${Math.round((p.current / p.total) * 100)}%` : '';
-    return p?.message ? `${p.message}${pct}` : (t.message ?? '');
-};
 const state = (t) => ({ status: t.status === 'failed' ? 'error' : t.status,
     message: t.status === 'queued' && t.progress?.message?.startsWith('Waiting') ? t.progress.message : null });
 
@@ -61,7 +64,7 @@ async function cancel() {
     note.value = '';
     try {
         const out = await restRequest({ url: `${url()}/cancel`, method: 'POST', error: null });
-        note.value = `${plural(out.cancelled, 'job')} cancelled (${out.skipped} not active or not part of this batch).`;
+        note.value = `${cancelText(out)}.`;
         refresh();
     } catch (e) {
         error.value = errorText(e);
@@ -92,6 +95,8 @@ async function cancel() {
             <progress class="ng-progress" :value="progress.finished" :max="progress.total || 1"
                       :aria-label="`${progress.finished} of ${progress.total} finished`" />
             <p role="status">{{ progress.finished }} of {{ progress.total }} finished. {{ progress.text }}</p>
+            <p class="ng-secondary">{{ plural(data.summary.total ?? 0, 'session') }}. Parameters set at launch:
+                {{ chosen || 'none (tool defaults)' }}</p>
             <p v-if="note" role="status">{{ note }}</p>
             <p v-if="data.notAccessible" class="ng-secondary">
                 {{ plural(data.notAccessible, 'session') }} not shown: not accessible.
@@ -117,7 +122,7 @@ async function cancel() {
                             <span v-if="t.status === 'skipped'">Skipped</span>
                             <StatusBadge v-else :state="state(t)" />
                         </td>
-                        <td class="ng-secondary">{{ said(t) || '—' }}</td>
+                        <td class="ng-secondary">{{ progressText(t) || '—' }}</td>
                     </tr>
                 </tbody>
             </v-table>

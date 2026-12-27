@@ -882,6 +882,18 @@ moduli puri `viewer.js`, `histogram.js`, `labelList.js`, `bidsName.js`, `surface
 **Si lascia**: `NiftiWidgetRegistry` (deciso), il markup pug/stylus, il viewer a fette finché non è provato il caso
 senza GPU.
 
+## 16. Correzioni #95 e chiusura delle parti core (2026-12-27)
+
+- Nessun elemento visivo nuovo: si riusano tabelle, superfici e moduli esistenti.
+- Le conferme di rinomina e cancellazione stanno in un `<dialog>` nella pagina (`components/ManageActions.vue`).
+- Il riepilogo di un lancio usa `confirmText` dei web client con le etichette del manifest e il flag CLI al posto delle
+  chiavi (`launch.js` `planText`). La destinazione è quella del server (`plan.folder`): con i soli default
+  `derivatives/<tool>` (#96), l'app non la calcola.
+- La pagina QC riusa `qcApi.js` e `qcHtml.js` di bids_hive.
+- Route che servirebbero (non aggiunte): dire a un non admin se può creare collezioni; contare un sottoalbero prima di
+  cancellarlo; `PUT assetstore` che conservi il secret omesso.
+- Elenco di ciò che manca per spegnere la UI classica: `docs/frontend-da-portare.md`, "Core di Girder".
+
 ## Glossario dell'interfaccia
 
 Una parola per concetto, ovunque nei testi visibili (rinomine del ricercatore approvate il 2026-12-27).

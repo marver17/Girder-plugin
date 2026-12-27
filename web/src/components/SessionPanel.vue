@@ -109,7 +109,8 @@ async function followJobs() {
     for (const t of props.tools) {
         const state = props.unit.status[t.id];
         const jobId = results.value[t.id]?.job_id;
-        if (!ACTIVE_STATUSES.includes(state?.status) || !jobId) {
+        // in annullamento l'ultimo "running · 20%" del job non vale piu'
+        if (!ACTIVE_STATUSES.includes(state?.status) || state.status === 'cancelling' || !jobId) {
             delete progress[t.id];
             continue;
         }
@@ -193,7 +194,9 @@ async function toggleLog(tool) {
     const entry = logOf(tool);
     try {
         const text = cleanLog(await logText(entry));
-        log[tool] = { text: text || 'No log was saved for this run, or you can’t read it.' };
+        const running = ACTIVE_STATUSES.includes(props.unit.status[tool]?.status);
+        log[tool] = { text: text || (running ? 'Nothing logged yet.'
+            : 'No log was saved for this run, or you can’t read it.') };
     } catch (e) {
         log[tool] = { error: errorText(e) };
     }

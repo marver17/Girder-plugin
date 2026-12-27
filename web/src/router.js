@@ -22,6 +22,7 @@ const ViewerView = () => import('./views/ViewerView.vue');
 const ItemView = () => import('./views/ItemView.vue');
 // pagina a parte: si scarica aprendola
 const CohortView = () => import('./views/CohortView.vue');
+const QcView = () => import('./views/QcView.vue');
 // account e amministrazione: a richiesta
 const AccountView = () => import('./views/AccountView.vue');
 const UsersView = () => import('./views/UsersView.vue');
@@ -32,7 +33,7 @@ const SettingsView = () => import('./views/SettingsView.vue');
 const AssetstoresView = () => import('./views/AssetstoresView.vue');
 const OAuthView = () => import('./views/OAuthView.vue');
 const ComputeView = () => import('./views/ComputeView.vue');
-const views = { account: AccountView, users: UsersView, user: UserView, userFolder: DatasetView, groups: GroupsView,
+const views = { qc: QcView, account: AccountView, users: UsersView, user: UserView, userFolder: DatasetView, groups: GroupsView,
     group: GroupView, settings: SettingsView, assetstores: AssetstoresView, allJobs: JobsView, oauth: OAuthView,
     compute: ComputeView, recovery: AccountHelpView, verification: AccountHelpView, cohort: CohortView, viewer: ViewerView, review: ViewerView, item: ItemView, datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, collection: CollectionView, jobs: JobsView, job: JobView, customize: CustomizeView,
     register: AccountHelpView, resetPassword: AccountHelpView };

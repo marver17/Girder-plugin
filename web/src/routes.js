@@ -27,7 +27,7 @@ export const ROUTES = [
     { path: '/nifti/compare', name: 'viewer' },
     { path: '/nifti/review', name: 'review' },
     { path: '/bids_hive/cohort/:rootId?', name: 'cohort' },
-    { path: '/bids_hive/qc', title: 'Visual QC (alpha)' },
+    { path: '/bids_hive/qc', name: 'qc' },
     // link nelle email di Girder: chi li apre non ha ancora una sessione
     { path: '/useraccount/:id/token/:token', name: 'recovery', title: 'Account recovery', public: true },
     { path: '/useraccount/:id/verification/:token', name: 'verification', title: 'Email verification', public: true },

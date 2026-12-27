@@ -42,7 +42,8 @@ function batchRoutes(girder, posts) {
                 { folderId: 'u2', path: 'sub-02/ses-1', status: 'error', jobId: 'j2', message: null }] } }),
         'bids_hive/batch/b1/cancel': () => {
             cancelled = true;
-            return { json: { cancelled: 1, skipped: 1 } };
+            return { json: { cancelled: 1, skipped: 1,
+                details: { skipped: [{ folderId: 'u2', reason: 'not part of this batch' }] } } };
         },
     });
 }
@@ -68,7 +69,9 @@ test('batch from the session table: dry-run, confirm, outcome, monitor, cancel',
     await panel.getByLabel('OpenMP threads').fill('8');
     await panel.getByRole('button', { name: 'Review and run' }).click();
     const confirm = panel.getByRole('alertdialog');
+    await expect(confirm).toContainText('2 sessions to launch.');
     await expect(confirm).toContainText('Sessions to run: 2, skipped: 0');
+    await expect(confirm).toContainText('Parameters: tool defaults');
     await page.screenshot({ path: `${DIR}/t4-confirm.png` });
     expect(posts).toHaveLength(1);
     await confirm.getByRole('button', { name: 'Confirm run' }).click();
@@ -87,8 +90,9 @@ test('batch from the session table: dry-run, confirm, outcome, monitor, cancel',
     await page.screenshot({ path: `${DIR}/t4-monitor.png`, fullPage: true });
     await monitor.getByRole('button', { name: 'Cancel batch…' }).click();
     await monitor.getByRole('button', { name: 'Cancel the jobs' }).click();
-    await expect(monitor).toContainText('1 job cancelled (1 not active or not part of this batch).');
+    await expect(monitor).toContainText('1 job cancelled; 1 skipped: not part of this batch.');
     await expect(monitor).toContainText('2 of 2 finished');
+    await expect(monitor).not.toContainText('recon-all · 25%');
 });
 
 test('a confirmation never outlives the pipeline or the parameters it was computed for', async ({ page, girder }) => {

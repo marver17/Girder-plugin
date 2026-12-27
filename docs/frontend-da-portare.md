@@ -271,6 +271,32 @@ recupero password e verifica email, registrazione, impostazioni di Girder, provi
 creazione e modifica degli assetstore, politica di creazione delle collezioni, tabella delle route, elenco delle altre
 sessioni (Girder non lo espone), impostazione "Add to group" per singolo gruppo, quota e plugin di terzi.
 
+# Core di Girder e chiusura della UI classica
+
+Stato nell'app `web/` al 2026-12-27 (Girder finto). Questa tabella sostituisce i "Restano" scritti sopra per le voci
+che elenca.
+
+| Funzione | Stato | Note |
+|---|---|---|
+| Insiemi QC: elenco, Start review, Export CSV, creazione da regola o batch, valutatori, chiusura, `derivatives/qc` | fatto | `/bids_hive/qc` |
+| Cartelle e collezioni: creare, rinominare, cancellare (conferma con i conteggi, attesa del job); item: rinominare, cancellare | fatto | oltre 200 cartelle il conteggio dice "at least" |
+| "Parse NIfTI" | fatto | pagina dell'item, "Read NIfTI header again" |
+| Lista job: job di sistema nascosti, dataset e sessione, filtri, maschera delle etichette | fatto | filtri sui job caricati (200 per volta) |
+| OTP dell'account | fatto | senza codice QR (nessuna libreria): chiave e link `otpauth:` |
+| Assetstore: creare (filesystem, S3), modificare, rendere corrente | fatto | il secret S3 non compare; se non se ne scrive uno nuovo si rimanda quello salvato |
+| Policy di creazione delle collezioni | fatto | in Settings. "New collection" è visibile a tutti: la policy non è leggibile da un non admin |
+| Swagger (`/api/v1`) dal menu admin | fatto | |
+| Configurazione di bids_hive, oauth2, homepage | fatto | Compute nodes, Sign-in providers, Appearance |
+| Configurazione di bids_import e nifti_viewer | niente da portare | non hanno impostazioni |
+| Spostare e copiare cartelle e item; rinominare o cancellare i singoli file di un item | da fare | |
+| Metadati (chiave/valore) e descrizione di cartelle, item e collezioni | da fare | |
+| Ricerca globale e "NIfTI metadata search" | da fare | |
+| Cancellazione degli assetstore, import da assetstore | da fare | oggi dall'API |
+| Elenco dei plugin, tabella delle route, quota e plugin di terzi | da fare | |
+| Impostazione "Add to group" per singolo gruppo | da fare | |
+| Download di elenchi oltre ~250 cartelle (POST di `resource/download`); oltre 500 elementi per cartella | da fare | |
+| Viewer a fette sulla pagina dell'item | sostituito | "Open in viewer" |
+
 # oauth2
 
 | Funzione | Stato | Note per il porting |

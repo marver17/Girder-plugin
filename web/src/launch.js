@@ -1,6 +1,6 @@
 /** Lancio e risultati: le definizioni dei tool e le regole del web client di bids_hive, senza jQuery. */
 import {
-    launchParams, metricsWidgetHtml, staticTool, toolFromManifest, VARIANT_PARAM,
+    confirmText, launchParams, metricsWidgetHtml, staticTool, toolFromManifest, VARIANT_PARAM,
 } from '../../bids_hive/girder_bids_hive/web_client/views/manifest.js';
 import { freesurferSectionHtml, lstaiSectionHtml } from '../../bids_hive/girder_bids_hive/web_client/views/html.js';
 import FreesurferTool from '../../bids_hive/girder_bids_hive/web_client/views/tools/freesurfer.js';
@@ -9,12 +9,52 @@ import MriqcTool from '../../bids_hive/girder_bids_hive/web_client/views/tools/m
 
 const STATIC = [MriqcTool, FreesurferTool, LstaiTool];
 
+// il flag della riga di comando accanto all'etichetta: viene dal manifest, i moduli condivisi non lo portano
+const withFlags = (tool) => ({ ...tool, params: tool.params.map((p) => {
+    const flag = tool.manifest?.params?.[p.name]?.flag;
+    return flag ? { ...p, flag } : p;
+}) });
+
 /** Come views/tools/index.js: dal manifest approvato; senza, si lancia solo MRIQC; poi i tool solo a manifest. */
 export const launchTools = (manifests = {}) => [
     ...STATIC.map((tool) => staticTool(tool, manifests[tool.id])),
     ...Object.values(manifests).filter((m) => m.level === 'session' && !STATIC.some((t) => t.id === m.tool))
         .map((m) => toolFromManifest(m)),
-];
+].map(withFlags);
+
+export const paramLabel = (tool, name) => {
+    const p = tool?.params.find((x) => x.name === name);
+    if (!p) return name.replaceAll('_', ' ');
+    return p.flag ? `${p.label} (${p.flag})` : p.label;
+};
+
+const shownValue = (value) => (Array.isArray(value) ? value.join(' ') : value === true ? 'yes'
+    : value === false ? 'no' : value);
+
+/** Parametri effettivi a parole, senza chiavi interne: [[etichetta (flag), valore]]; vuoti omessi. */
+export const paramList = (tool, params = {}) => Object.entries(params ?? {})
+    .filter(([, v]) => v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length))
+    .map(([name, v]) => [paramLabel(tool, name), shownValue(v)]);
+
+/** Il testo di conferma dei web client (`confirmText`) con le etichette al posto delle chiavi interne. */
+export function planText(tool, plan, sessions, named) {
+    const effective = Object.fromEntries(paramList(tool, plan.effective));
+    return confirmText({ ...plan, effective }, sessions, named)
+        .replace(/^Parameters:\n(?! {2})/m, 'Parameters: tool defaults\n');
+}
+
+/**
+ * Le immagini che il tool non accetta, con il motivo: le modalita' vengono dal manifest, senza manifest (MRIQC)
+ * dalle opzioni del filtro di modalita'. '' = accettata.
+ */
+export function refusal(tool, file) {
+    const accepted = tool.manifest?.inputs?.modalities
+        ?? tool.params.find((p) => p.name === 'modality')?.options?.map((o) => o.value).filter(Boolean);
+    if (!accepted?.length) return '';
+    if (accepted.some((m) => m.toLowerCase() === file.modality?.toLowerCase())) return '';
+    return `${file.modality ? `${file.modality} is not accepted` : 'Modality not recognised'}. ${
+        tool.manifest?.name ?? tool.label} accepts ${accepted.join(', ')}.`;
+}
 
 export const formParams = (tool) => [...tool.params, VARIANT_PARAM];
 export const defaults = (tool) => Object.fromEntries(formParams(tool).map((p) => [p.name, p.default]));

@@ -105,7 +105,10 @@ test('compute nodes: worker secrets never shown, kept on save, a new one shown o
     expect(await html(page)).not.toContain('FAKESECRET');
 });
 
+const POLICY = { 'system/collection_creation_policy/access': { users: [], groups: [] }, group: [] };
+
 test('settings and sign-in providers: secrets are written, never read', async ({ page, girder }) => {
+    Object.assign(girder.routes, POLICY);
     const asked = [];
     const puts = [];
     girder.routes['system/setting'] = (request) => {
@@ -248,6 +251,7 @@ test('a password reset link leaves no token in the URL and asks only for the new
 test('settings: turning password sign-in off asks first; restoring one default keeps the other edits', async ({
     page, girder }) => {
     const puts = [];
+    Object.assign(girder.routes, POLICY);
     girder.routes['system/setting'] = (request) => {
         if (request.method() !== 'GET') {
             puts.push(request.method());

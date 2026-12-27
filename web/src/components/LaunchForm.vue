@@ -5,11 +5,13 @@
  */
 import { computed, reactive, ref } from 'vue';
 
-import { confirmText, variantFormValues } from '../../../bids_hive/girder_bids_hive/web_client/views/manifest.js';
+import { variantFormValues } from '../../../bids_hive/girder_bids_hive/web_client/views/manifest.js';
 import { ACTIVE_STATUSES } from '../../../bids_hive/girder_bids_hive/web_client/views/status.js';
 import { errorText } from '../api/errors.js';
 import { restRequest } from '../api/rest.js';
-import { defaults, FILE_ROLES, formParams, nothingPicked, requestParams, roleDefault } from '../launch.js';
+import {
+    defaults, FILE_ROLES, formParams, nothingPicked, planText, refusal, requestParams, roleDefault,
+} from '../launch.js';
 import ParamFields from './ParamFields.vue';
 
 const props = defineProps({
@@ -50,7 +52,7 @@ async function toggle() {
         const found = await get(`${base()}/files`);
         files.value = found.files ?? [];
         Object.assign(picked, props.tool.id === 'mriqc'
-            ? { selected: files.value.map((f) => f.file_id) }
+            ? { selected: files.value.filter((f) => !refusal(props.tool, f)).map((f) => f.file_id) }
             : Object.fromEntries(roles.value.map((r) => [r.key, roleDefault(files.value, r.label)])));
         if (hasLabel.value) label.value = (await get(`${base()}/participant_label`)).label ?? '';
     } catch (e) {
@@ -92,7 +94,7 @@ const review = () => !empty.value && attempt(async () => {
     const params = requestParams(props.tool, values, open.value ? picked : null, prefilled);
     const plan = await post(`${base()}/run/${props.tool.id}`, { ...params, dryRun: true });
     if (plan.existing || plan.legacy) params.replace = true;
-    asking.value = { text: confirmText(plan, [plan], params.variant), action: 'Confirm run', run: async () => {
+    asking.value = { text: planText(props.tool, plan, [plan], params.variant), action: 'Confirm run', run: async () => {
         const out = await post(`${base()}/run/${props.tool.id}`, params);
         note.value = { done: `${props.name} was queued. Results will go to ${out.folder}.` };
         open.value = false;
@@ -142,8 +144,9 @@ function confirm() {
             <fieldset v-if="tool.id === 'mriqc'">
                 <legend>Images to process</legend>
                 <label v-for="f in files" :key="f.file_id" class="ng-check">
-                    <input v-model="picked.selected" type="checkbox" :value="f.file_id">
+                    <input v-model="picked.selected" type="checkbox" :value="f.file_id" :disabled="!!refusal(tool, f)">
                     <span class="ng-id">{{ f.name }}</span> <span class="ng-secondary">{{ f.modality || '?' }}</span>
+                    <small v-if="refusal(tool, f)" class="ng-secondary">{{ refusal(tool, f) }}</small>
                 </label>
             </fieldset>
             <label v-for="r in roles" :key="r.key" class="ng-field">

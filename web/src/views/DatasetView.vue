@@ -16,6 +16,7 @@ import DatasetInfo from '../components/DatasetInfo.vue';
 import DownloadMenu from '../components/DownloadMenu.vue';
 import FolderBrowser from '../components/FolderBrowser.vue';
 import FolderFiles from '../components/FolderFiles.vue';
+import ManageActions from '../components/ManageActions.vue';
 import UploadDialog from '../components/UploadDialog.vue';
 import UnitMatrix from '../components/UnitMatrix.vue';
 import ValidationDetails from '../components/ValidationDetails.vue';
@@ -155,6 +156,9 @@ onMounted(load);
                     <AccessDialog v-if="folder._accessLevel >= 2" type="folder" :doc="folder"
                                   @saved="folder = { ...folder, public: $event }" />
                     <CiteMenu :description="description" />
+                    <ManageActions type="folder" :doc="folder" :level="folder._accessLevel"
+                                   @renamed="folder = { ...folder, name: $event }"
+                                   @deleted="router.replace('/datasets')" />
                 </div>
             </div>
             <UploadDialog ref="upload" :derivatives-of="folder._id" />

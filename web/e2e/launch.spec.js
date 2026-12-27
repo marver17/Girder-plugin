@@ -133,11 +133,21 @@ test('no image selected: MRIQC cannot run', async ({ page, girder }) => {
         'folder/u0/rootpath': [],
         'bids_hive/folder/u0/jobs': [],
         'bids_hive/session/u0/results': { diadema: {} },
-        'bids_hive/session/u0/files': { files: [{ file_id: 't1', name: 'sub-01_ses-1_T1w.nii.gz', modality: 'T1w' }] },
+        'bids_hive/session/u0/files': { files: [{ file_id: 't1', name: 'sub-01_ses-1_T1w.nii.gz', modality: 'T1w' },
+            { file_id: 'f1', name: 'sub-01_ses-1_FLAIR.nii.gz', modality: 'FLAIR' }] },
+        'bids_hive/tools': { mriqc: { tool: 'mriqc', name: 'MRIQC', level: 'session',
+            inputs: { mode: 'all_matching', modalities: ['T1w', 'T2w', 'bold', 'dwi'] },
+            params: { fd_thres: { type: 'float', label: 'FD threshold (mm)', flag: '--fd_thres', optional: true } } } },
         'bids_hive/session/u0/participant_label': { label: '01' },
     });
     await page.goto('#/folder/d1?unit=u0');
     await page.getByRole('button', { name: 'Parameters of MRIQC' }).click();
+    const flair = page.getByRole('checkbox', { name: /FLAIR\.nii/ });
+    await expect(flair).toBeDisabled();
+    await expect(flair).not.toBeChecked();
+    await expect(page.getByText('FLAIR is not accepted. MRIQC accepts T1w, T2w, bold, dwi.')).toBeVisible();
+    await expect(page.getByLabel('FD threshold (mm) --fd_thres')).toBeVisible();
+    await page.screenshot({ path: `${DIR}/t7-mriqc.png` });
     await page.getByRole('checkbox', { name: /T1w\.nii/ }).uncheck();
     await expect(page.getByRole('button', { name: 'Run MRIQC' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Review and run' })).toBeDisabled();

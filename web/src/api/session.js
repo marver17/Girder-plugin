@@ -178,7 +178,15 @@ export async function logText(entry, jobFirst = false) {
     const job = async () => (entry.canOpenJob ? ((await fetchJob(entry.job_id)).log ?? []).join('') : '');
     const file = async () => (entry.files?.length ? itemText(entry.files[0]._id) : '');
     const [first, second] = jobFirst ? [job, file] : [file, job];
-    return (await first()) || second();
+    // un file di log che non si legge non deve nascondere quello del job
+    let failed;
+    const found = await first().catch((e) => {
+        failed = e;
+        return '';
+    });
+    const out = found || await second();
+    if (!out && failed) throw failed;
+    return out;
 }
 
 /** La riga di errore dell'ultimo run, se e' fallito. Il log del job ha anche l'eccezione finale del worker. */

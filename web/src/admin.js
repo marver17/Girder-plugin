@@ -16,6 +16,31 @@ export const assetstoreRow = (a) => ({
     free: a.capacity?.free ?? null, total: a.capacity?.total ?? null,
 });
 
+/** Modulo di un assetstore: mai il secret. `a` = risposta di Girder, assente per uno nuovo. */
+export const assetstoreForm = (a) => ({
+    type: a?.type ?? 0, name: a?.name ?? '', root: a?.root ?? '', perms: a?.perms ? a.perms.toString(8) : '',
+    bucket: a?.bucket ?? '', prefix: a?.prefix ?? '', accessKeyId: a?.accessKeyId ?? '', secret: '',
+    service: a?.service ?? '', region: a?.region ?? '', readOnly: !!a?.readOnly,
+    inferCredentials: !!a?.inferCredentials, serverSideEncryption: !!a?.serverSideEncryption,
+    allowS3AcceleratedTransfer: !!a?.allowS3AcceleratedTransfer,
+});
+
+/**
+ * Parametri di POST/PUT assetstore. Il PUT di Girder riscrive tutti i campi S3, secret compreso: se non ne e' stato
+ * scritto uno nuovo si rimanda `stored` (letto un attimo prima, mai tenuto nello stato ne' mostrato).
+ */
+export function assetstorePayload(form, current, stored = '') {
+    const update = current !== undefined;
+    const base = { name: form.name.trim(), ...(update ? { current } : { type: form.type }) };
+    if (form.type === 0) {
+        const perms = String(form.perms ?? '').trim();
+        return { ...base, root: form.root.trim(), ...(perms && { perms }) };
+    }
+    const s3 = ['bucket', 'prefix', 'accessKeyId', 'service', 'region', 'readOnly', 'inferCredentials',
+        'serverSideEncryption', 'allowS3AcceleratedTransfer'];
+    return { ...base, ...Object.fromEntries(s3.map((k) => [k, form[k]])), secret: form.secret || stored };
+}
+
 // --- worker ---
 let nextRow = 0;
 /** Righe del modulo: un secret appena generato (nella risposta di PUT) non entra nello stato delle righe. */

@@ -12,7 +12,7 @@ export function useTask() {
         Object.assign(task, { busy: true, error: '', done: '' });
         try {
             await action();
-            task.done = done;
+            task.done ||= done; // un esito scritto dall'azione resta
             return true;
         } catch (e) {
             task.error = errorText(e);

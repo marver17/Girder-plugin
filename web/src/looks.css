@@ -1021,3 +1021,53 @@ fieldset.ng-surface {
     border: 0;
     border-bottom: 1px solid var(--ng-line);
 }
+
+/* flag della riga di comando accanto all'etichetta di un parametro */
+.ng-flag {
+    font-family: var(--ng-mono);
+    font-size: 11px;
+    color: rgb(22 33 43 / 70%);
+}
+
+/* il pannello di sessione sta accanto alla matrice, non sopra le sue colonne */
+@media (min-width: 1000px) {
+    .ng-panel {
+        width: min(520px, 42vw);
+    }
+
+    .ng-matrix:has(> .ng-panel) {
+        padding-right: min(520px, 42vw);
+    }
+}
+
+.ng-dialog {
+    width: min(440px, 100% - 32px);
+    margin: auto;
+    padding: 20px;
+    border: 1px solid var(--ng-line);
+    border-radius: var(--ng-radius);
+    color: inherit;
+}
+
+.ng-dialog::backdrop {
+    background: rgb(22 33 43 / 45%);
+}
+
+.ng-manage {
+    white-space: nowrap;
+}
+
+textarea.ng-area {
+    height: auto;
+    padding: 8px;
+}
+
+/* il dialogo puo' stare in una cella allineata a destra e senza a capo */
+.ng-manage + .ng-dialog {
+    text-align: left;
+    white-space: normal;
+}
+
+.ng-launch .ng-check {
+    flex-wrap: wrap;
+}

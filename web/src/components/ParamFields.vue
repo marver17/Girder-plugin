@@ -21,10 +21,11 @@ function pickFlags(name, select) {
     <template v-for="p in params" :key="p.name">
         <label v-if="p.type === 'checkbox'" class="ng-check">
             <input v-model="form[p.name]" type="checkbox"> {{ p.label }}
+            <code v-if="p.flag" class="ng-flag">{{ p.flag }}</code>
             <small v-if="p.hint" class="ng-secondary">{{ p.hint }}</small>
         </label>
         <label v-else class="ng-field">
-            {{ p.label }}
+            <span>{{ p.label }} <code v-if="p.flag" class="ng-flag">{{ p.flag }}</code></span>
             <select v-if="p.type === 'select'" v-model="form[p.name]">
                 <option v-for="o in p.options" :key="o.value" :value="o.value">{{ o.label }}</option>
             </select>

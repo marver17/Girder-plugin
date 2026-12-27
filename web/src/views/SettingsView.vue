@@ -6,6 +6,7 @@ import { CORE_SETTINGS, readableKeys } from '../admin.js';
 import { errorText } from '../api/errors.js';
 import { restoreDefaults, saveSettings } from '../api/settings.js';
 import { call, useTask } from '../api/task.js';
+import CollectionPolicy from '../components/CollectionPolicy.vue';
 import ConfirmButton from '../components/ConfirmButton.vue';
 import TaskStatus from '../components/TaskStatus.vue';
 
@@ -54,6 +55,7 @@ const restore = (key) => task.run(async () => {
     <p class="ng-secondary mb-3">
         Name, homepage and banner are in <router-link to="/admin/customize">Appearance</router-link>.
     </p>
+    <CollectionPolicy />
     <form v-if="loaded" @submit.prevent="submit">
         <fieldset v-for="[title, fields] in CORE_SETTINGS" :key="title" class="ng-surface pa-3 mb-3">
             <legend class="ng-h2">{{ title }}</legend>

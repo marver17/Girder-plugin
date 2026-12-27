@@ -27,6 +27,8 @@ export const test = base.extend({
                 'bids_hive/instance': { banner: { text: '', enabled: false, until: null }, landingCollection: null },
                 collection: COLLECTIONS,
                 'bids_import/datasets': [],
+                'bids_hive/tools': {},
+                'bids_hive/widget_settings': { can_launch: true },
             },
             sentTokens: [],
             consoleErrors: [],

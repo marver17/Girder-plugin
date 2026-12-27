@@ -94,28 +94,7 @@ export async function run(job, signedIn, chunk = CHUNK_BYTES) {
                 listed.get(folderId).delete(name);
             }
         }
-        let offset = 0;
-        if (entry.uploadId) {
-            try {
-                ({ offset } = await call({ url: 'file/offset', data: { uploadId: entry.uploadId } }));
-            } catch (e) {
-                if (e?.status !== 400 && e?.status !== 404) throw e;
-                entry.uploadId = null; // l'upload non esiste piu': si ricomincia il file
-            }
-        }
-        if (!entry.uploadId) {
-            const upload = await call({ url: 'file', method: 'POST', data: { parentType: 'folder',
-                parentId: folderId, name, size: entry.size, mimeType: entry.file.type || 'application/octet-stream' } });
-            if (entry.size) entry.uploadId = upload._id; // un file vuoto e' gia' completo
-        }
-        for (entry.sent = offset; entry.sent < entry.size;) {
-            const end = Math.min(entry.sent + chunk, entry.size);
-            await call({ url: `file/chunk?offset=${entry.sent}&uploadId=${entry.uploadId}`, method: 'POST',
-                data: entry.file.slice(entry.sent, end), contentType: 'application/octet-stream' });
-            entry.sent = end;
-        }
-        entry.status = 'done';
-        entry.uploadId = null;
+        await sendBlocks(call, entry, folderId, name, chunk);
     }
 
     try {
@@ -152,6 +131,35 @@ export async function run(job, signedIn, chunk = CHUNK_BYTES) {
         else if (e?.status === 401) job.reason = 'Your session expired. Resume to go on.';
         else job.reason = errorText(e);
     }
+}
+
+/**
+ * Un file in una cartella, a blocchi; riprende da `entry.uploadId`. `entry` = {file, size, sent, uploadId, status};
+ * `call` = restRequest (con i controlli di chi chiama, per pausa e sessione).
+ */
+export async function sendBlocks(call, entry, folderId, name, chunk = CHUNK_BYTES) {
+    let offset = 0;
+    if (entry.uploadId) {
+        try {
+            ({ offset } = await call({ url: 'file/offset', data: { uploadId: entry.uploadId } }));
+        } catch (e) {
+            if (e?.status !== 400 && e?.status !== 404) throw e;
+            entry.uploadId = null; // l'upload non esiste piu': si ricomincia il file
+        }
+    }
+    if (!entry.uploadId) {
+        const upload = await call({ url: 'file', method: 'POST', data: { parentType: 'folder',
+            parentId: folderId, name, size: entry.size, mimeType: entry.file.type || 'application/octet-stream' } });
+        if (entry.size) entry.uploadId = upload._id; // un file vuoto e' gia' completo
+    }
+    for (entry.sent = offset; entry.sent < entry.size;) {
+        const end = Math.min(entry.sent + chunk, entry.size);
+        await call({ url: `file/chunk?offset=${entry.sent}&uploadId=${entry.uploadId}`, method: 'POST',
+            data: entry.file.slice(entry.sent, end), contentType: 'application/octet-stream' });
+        entry.sent = end;
+    }
+    entry.status = 'done';
+    entry.uploadId = null;
 }
 
 export function retryFailed(job) {

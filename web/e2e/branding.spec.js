@@ -93,6 +93,7 @@ test('a server without the instance route still works', async ({ page, girder })
 });
 
 test('after sign-in the landing collection opens', async ({ page, girder }) => {
+    Object.assign(girder.routes, { [`collection/${LANDING}`]: { _id: LANDING, name: 'Synthetic landing' }, folder: [] });
     girder.routes['bids_hive/instance'] = { landingCollection: LANDING };
     await page.goto('');
     await signInWithPassword(page, girder);
@@ -100,6 +101,7 @@ test('after sign-in the landing collection opens', async ({ page, girder }) => {
 });
 
 test('OAuth return also lands on the landing collection', async ({ page, girder }) => {
+    Object.assign(girder.routes, { [`collection/${LANDING}`]: { _id: LANDING, name: 'Synthetic landing' }, folder: [] });
     girder.routes['bids_hive/instance'] = { landingCollection: LANDING };
     girder.routes['oauth/provider'] = [{ id: 'keycloak', name: 'Keycloak', url: '/api/v1/fake-idp' }];
     girder.routes['fake-idp'] = () => ({

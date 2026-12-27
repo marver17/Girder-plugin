@@ -315,6 +315,10 @@ etichette. Nel frattempo resta il link al viewer vecchio.
 3. Scrivere qui l'esito e decidere.
 4. Creare lo scheletro di `web/`, l'adattatore, il login e il deploy in `/app/`.
 
+Stato al 2026-12-27: tappe 1, 2 e 3a scritte in `web/`, provate solo con il Girder finto (mancano prova del
+ricercatore, revisione, guida e prova sul server vero). Le parti rimaste fuori sono in
+`docs/frontend-da-portare.md`.
+
 ## 7. Vue o React
 
 **Vue.** Porta prima a un'app completa: Vuetify ha tabelle, moduli e dialoghi già pronti, e l'eventuale libreria di
@@ -800,6 +804,9 @@ Provate con `node --test` e Playwright su un Girder finto, non sullo stack vero.
 8. Fatto il percorso `derivatives/...` nei risultati; il download in blocco resta in sviluppo.
 9. Fatto: un run cancellato avvisa che i file non sono risultati validati (parziali o di un run precedente).
 10. Non riprodotto: un `?q=` diverso aggiorna campo e righe (matrice ed elenco); aggiunto il test.
+
+Aggiunte del 2026-12-27 (tappa 2): "Run", "Parameters", "Cancel run", "Force reset", "Jobs"; lo stato di un job usa
+gli stessi nomi di quello di una sessione.
 
 ## 15. Viewer (tappa 3, avviata il 2026-12-27)
 

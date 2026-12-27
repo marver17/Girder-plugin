@@ -1,19 +1,25 @@
 <script setup>
 import { mdiEarth, mdiLockOutline } from '@mdi/js';
-import { computed, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useRoute } from 'vue-router';
+
+import { ACTIVE_STATUSES } from '../../../bids_hive/girder_bids_hive/web_client/views/status.js';
 
 import {
     fetchDerivatives, fetchFolder, fetchIndex, fetchMatrix, fetchValidation, validationText,
 } from '../api/datasets.js';
 import { errorText } from '../api/errors.js';
+import AccessDialog from '../components/AccessDialog.vue';
 import CiteMenu from '../components/CiteMenu.vue';
 import DatasetInfo from '../components/DatasetInfo.vue';
+import DownloadMenu from '../components/DownloadMenu.vue';
+import FolderBrowser from '../components/FolderBrowser.vue';
 import FolderFiles from '../components/FolderFiles.vue';
 import UploadDialog from '../components/UploadDialog.vue';
 import UnitMatrix from '../components/UnitMatrix.vue';
 import ValidationDetails from '../components/ValidationDetails.vue';
 import { day, plural, size } from '../format.js';
+import { poller } from '../poll.js';
 
 const route = useRoute();
 const id = route.params.folderId ?? route.params.id;
@@ -40,10 +46,24 @@ async function loadMatrix() {
     matrixError.value = '';
     try {
         matrix.value = await fetchMatrix(id);
+        if (active()) poll.later();
     } catch (e) {
         matrixError.value = errorText(e);
     }
 }
+
+// finche' qualcosa e' in coda o gira la tabella si rilegge; un errore lascia quella di prima e si riprova
+const active = () => !!matrix.value?.units.some((u) => Object.values(u.status)
+    .some((s) => ACTIVE_STATUSES.includes(s.status)));
+const poll = poller(async () => {
+    try {
+        matrix.value = await fetchMatrix(id);
+    } catch {
+        // si riprova al prossimo giro
+    }
+    return active();
+});
+onBeforeUnmount(poll.stop);
 
 // un antenato non leggibile: niente link
 async function loadSource() {
@@ -111,8 +131,7 @@ onMounted(load);
         <v-btn @click="load">Try again</v-btn>
     </template>
     <template v-else-if="!index.present">
-        <h1>{{ folder.name }}</h1>
-        <p class="ng-surface pa-4">Coming soon. Browsing folders is not available yet.</p>
+        <FolderBrowser type="folder" :doc="folder" />
     </template>
     <template v-else>
         <header class="ng-dataset">
@@ -128,7 +147,9 @@ onMounted(load);
                     <!-- dentro un dataset si carica solo un derivato (uploadAllowed del client di oggi) -->
                     <v-btn v-if="!derivative && folder._accessLevel >= 1" size="small" variant="outlined"
                            color="primary" @click="upload.open()">Upload derivative</v-btn>
-                    <v-btn size="small" variant="outlined" disabled>Download (in development)</v-btn>
+                    <DownloadMenu :folder-id="folder._id" :size="matrix?.dataset.sizeBytes ?? null" />
+                    <AccessDialog v-if="folder._accessLevel >= 2" type="folder" :doc="folder"
+                                  @saved="folder = { ...folder, public: $event }" />
                     <CiteMenu :description="description" />
                 </div>
             </div>
@@ -198,7 +219,7 @@ onMounted(load);
                     and {{ matrix.mixedSubjects.length - 5 }} more subjects</template>.
                 Move it into a session folder.
             </v-alert>
-            <UnitMatrix :matrix="matrix" />
+            <UnitMatrix :matrix="matrix" @changed="poll.run" />
         </template>
         </div>
         </template>

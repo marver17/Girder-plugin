@@ -119,7 +119,7 @@ test('dataset page: header, totals, cite, panel', async ({ page, girder }) => {
     await expect(page.locator('.ng-facts')).toContainText('license: not specified');
     await expect(page.getByText('Your access: edit')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Upload derivative' })).toBeEnabled();
-    await expect(page.getByRole('button', { name: 'Download (in development)' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Download', exact: true })).toBeEnabled();
     await expect(page.getByRole('alert')).toContainText('sub-09 (anat)');
     await page.getByText('Derivatives (1)').click();
     await expect(page.getByRole('row', { name: /bids-validator/ })).toContainText('bids-validator 2.0');

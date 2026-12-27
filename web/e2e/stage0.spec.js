@@ -64,8 +64,9 @@ test('collections are listed', async ({ page, girder }) => {
     for (const { name } of COLLECTIONS) {
         await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
     }
+    Object.assign(girder.routes, { 'collection/c1': COLLECTIONS[0], folder: [] });
     await page.getByRole('link', { name: COLLECTIONS[0].name }).click();
-    await expect(page.getByText('Coming soon.')).toBeVisible();
+    await expect(page.getByText('Empty collection.')).toBeVisible();
     await expect(page.getByText(/classic/i)).toHaveCount(0);
     expect(girder.consoleErrors).toEqual([]);
 });

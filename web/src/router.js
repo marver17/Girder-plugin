@@ -5,8 +5,11 @@ import { rememberRoute, takeRoute } from './returnTo.js';
 import { ROUTES } from './routes.js';
 import AccountHelpView from './views/AccountHelpView.vue';
 import CollectionsView from './views/CollectionsView.vue';
+import CollectionView from './views/CollectionView.vue';
 import CustomizeView from './views/CustomizeView.vue';
 import DatasetsView from './views/DatasetsView.vue';
+import JobsView from './views/JobsView.vue';
+import JobView from './views/JobView.vue';
 import LoginView from './views/LoginView.vue';
 import PlaceholderView from './views/PlaceholderView.vue';
 
@@ -14,7 +17,7 @@ import PlaceholderView from './views/PlaceholderView.vue';
 const DatasetView = () => import('./views/DatasetView.vue');
 // NiiVue pesa: si scarica solo aprendo il viewer
 const ViewerView = () => import('./views/ViewerView.vue');
-const views = { viewer: ViewerView, datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, customize: CustomizeView,
+const views = { viewer: ViewerView, datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, collection: CollectionView, jobs: JobsView, job: JobView, customize: CustomizeView,
     register: AccountHelpView, resetPassword: AccountHelpView };
 
 // una funzione, non un modulo gia' pronto: la history legge l'URL, che prima va ripulito dal token

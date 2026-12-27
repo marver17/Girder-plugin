@@ -5,15 +5,18 @@ import { useRoute, useRouter } from 'vue-router';
 import { VDataTableVirtual } from 'vuetify/components';
 
 import { collectLogs } from '../../../bids_hive/girder_bids_hive/web_client/views/logsHtml.js';
+import { resourceZip } from '../api/download.js';
 import { restRequest } from '../api/rest.js';
 import { errorLineOf } from '../api/session.js';
 import {
     GROUPS, filterUnits, readFilters, sortUnits, suffixText, toTsv, toggle, toolName,
 } from '../matrix.js';
+import DownloadLink from './DownloadLink.vue';
 import SessionPanel from './SessionPanel.vue';
 import StatusBadge from './StatusBadge.vue';
 
 const props = defineProps({ matrix: { type: Object, required: true } });
+const emit = defineEmits(['changed']);
 const route = useRoute();
 const router = useRouter();
 
@@ -48,6 +51,12 @@ const selectAll = () => {
     selected.value = new Set([...selected.value, ...ids.value]);
 };
 
+const selection = computed(() => {
+    const units = props.matrix.units.filter((u) => selected.value.has(u.id));
+    return { href: resourceZip({ folder: units.map((u) => u.id) }),
+        size: units.reduce((n, u) => n + (u.sizeBytes ?? 0), 0) };
+});
+
 const datatypes = computed(() => Object.keys(props.matrix.dataset.datatypes).sort());
 const headers = computed(() => [
     { key: 'select', width: 44 },
@@ -76,22 +85,23 @@ function exportTsv() {
 const session = inject('session');
 const lines = reactive({});
 const unitLogs = new Map();
-const lineKey = (unit, tool) => `${unit.id} ${tool} ${unit.status[tool]?.updated}`;
+// la chiave cambia con lo stato del job: un log letto prima non vale per il run di dopo
+const lineKey = (unit, tool) => `${unit.id} ${tool} ${unit.status[tool]?.status} ${unit.status[tool]?.updated}`;
 async function explain(unit, tool) {
     const key = lineKey(unit, tool);
     if (unit.status[tool]?.status !== 'error' || key in lines) return;
     lines[key] = '';
     try {
-        if (!unitLogs.has(unit.id)) {
+        if (!unitLogs.has(key)) {
             const user = session.user && { id: session.user._id, admin: session.user.admin };
             const get = (url, data) => restRequest({ url, data, error: null });
-            unitLogs.set(unit.id, collectLogs(get, 'folder', unit.id, user));
+            unitLogs.set(key, collectLogs(get, 'folder', unit.id, user));
         }
-        lines[key] = await errorLineOf((await unitLogs.get(unit.id)).find((e) => e.tool === tool));
+        lines[key] = await errorLineOf((await unitLogs.get(key)).find((e) => e.tool === tool));
     } catch {
         // resta il messaggio del server; al prossimo passaggio si riprova
         delete lines[key];
-        unitLogs.delete(unit.id);
+        unitLogs.delete(key);
     }
 }
 
@@ -143,6 +153,10 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
             <v-btn v-if="selected.size" size="small" variant="text" @click="selected = new Set()">
                 Clear selection
             </v-btn>
+            <v-btn v-if="selected.size === 1" size="small" variant="text" color="primary"
+                   :to="unitLink([...selected][0])" replace>Run a pipeline…</v-btn>
+            <DownloadLink v-if="selected.size" :href="selection.href" :size="selection.size"
+                          label="Download selected" />
             <v-btn size="small" variant="outlined" color="primary" class="ml-auto"
                    :disabled="!selected.size && !rows.length" @click="exportTsv">
                 Export {{ selected.size ? `${selected.size} selected` : 'session table' }} (TSV)
@@ -230,7 +244,7 @@ const rowProps = ({ item }) => ({ class: { 'ng-open': item.id === open.value } }
                        @click="close" />
             </div>
             <SessionPanel v-if="openUnit" :key="openUnit.id" :unit="openUnit" :root-id="matrix.dataset.id"
-                          :tools="matrix.tools" />
+                          :tools="matrix.tools" @changed="emit('changed')" />
             <p v-else>This session is not in this dataset, or you can't read it.</p>
         </aside>
     </div>

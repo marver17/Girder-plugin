@@ -1,8 +1,10 @@
 <script setup>
 import { mdiAlertOutline, mdiDownload } from '@mdi/js';
-import { computed, inject, onMounted, reactive, ref, shallowRef } from 'vue';
+import { computed, inject, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 
+import { ACTIVE_STATUSES } from '../../../bids_hive/girder_bids_hive/web_client/views/status.js';
 import { collectLogs } from '../../../bids_hive/girder_bids_hive/web_client/views/logsHtml.js';
+import { folderZip } from '../api/download.js';
 import { errorText } from '../api/errors.js';
 import { restRequest, getApiRoot } from '../api/rest.js';
 import { errorLineOf, fetchItems, fetchResults, itemText, loadSession, logText } from '../api/session.js';
@@ -11,7 +13,10 @@ import {
     cleanLog, imageMetadata, isImage, kindOf, parameters, problems, safeReport, shortVersion, volumesOf,
 } from '../session.js';
 import { failureText, GENERIC_ERROR, shortName, toolName } from '../matrix.js';
+import { launchTools, resultsHtml } from '../launch.js';
 import { isVolume, viewerLink } from '../viewer.js';
+import DownloadLink from './DownloadLink.vue';
+import LaunchForm from './LaunchForm.vue';
 import StatusBadge from './StatusBadge.vue';
 
 const props = defineProps({
@@ -19,6 +24,7 @@ const props = defineProps({
     rootId: { type: String, required: true },
     tools: { type: Array, required: true },
 });
+const emit = defineEmits(['changed']);
 const session = inject('session');
 
 const groups = shallowRef(null);
@@ -68,6 +74,69 @@ const versionText = (tool) => {
 };
 
 const ran = computed(() => props.tools.filter((t) => props.unit.status[t.id]));
+
+// --- lancio: regole dei pannelli della UI classica ---
+const launch = shallowRef({ tools: [], settings: {} });
+async function loadLaunch() {
+    const get = (url) => restRequest({ url, error: null });
+    const [manifests, settings] = await Promise.all([
+        get('bids_hive/tools').catch(() => ({})), get('bids_hive/widget_settings').catch(() => ({}))]);
+    launch.value = { tools: launchTools(manifests), settings };
+}
+const level = computed(() => (props.unit.session ? 'session' : 'subject'));
+const hidden = computed(() => launch.value.settings['diadema.panel_modes']?.[level.value] === 'hidden');
+const canLaunch = computed(() => launch.value.settings.can_launch !== false && !hidden.value);
+const launchOf = (id) => launch.value.tools.find((t) => t.id === id);
+// i tool con uno stato, piu' quelli che si possono lanciare
+const listedTools = computed(() => {
+    const out = props.tools.filter((t) => props.unit.status[t.id]
+        || (canLaunch.value && launchOf(t.id) && !launchOf(t.id).unavailable));
+    for (const t of launch.value.tools) {
+        if (canLaunch.value && !t.unavailable && !props.tools.some((x) => x.id === t.id)) {
+            out.push({ id: t.id, title: t.label });
+        }
+    }
+    return out;
+});
+const html = (tool, results) => resultsHtml(launchOf(tool) ?? { id: tool, label: tool, params: [] }, results,
+    launch.value.settings);
+const imageResults = (image) => Object.entries(image.file.results ?? {})
+    .map(([tool, state]) => [tool, html(tool, state.results)]).filter(([, text]) => text);
+
+// --- job in corso: avanzamento, motivo dell'attesa e log si rileggono a ogni aggiornamento della tabella ---
+const progress = reactive({});
+async function followJobs() {
+    for (const t of props.tools) {
+        const state = props.unit.status[t.id];
+        const jobId = results.value[t.id]?.job_id;
+        if (!ACTIVE_STATUSES.includes(state?.status) || !jobId) {
+            delete progress[t.id];
+            continue;
+        }
+        // il job lo legge solo chi l'ha lanciato o un admin
+        const job = await restRequest({ url: `job/${jobId}`, error: null }).catch(() => null);
+        const p = job?.progress;
+        progress[t.id] = p ? [p.message, p.total ? `${Math.round((100 * p.current) / p.total)}%` : '']
+            .filter(Boolean).join(' · ') : '';
+        if (log[t.id] && job) log[t.id] = { text: cleanLog((job.log ?? []).join('')) || 'Nothing logged yet.' };
+    }
+}
+const statuses = computed(() => JSON.stringify(Object.entries(props.unit.status).map(([k, v]) => [k, v.status])));
+async function refresh(changed) {
+    if (changed) {
+        // gli elenchi aperti sono del run di prima
+        Object.keys(listed).forEach((tool) => delete listed[tool]);
+        await loadDerivatives();
+        loadFiles().then(loadReports);
+    }
+    followJobs();
+}
+let seen = null;
+watch(() => props.unit, () => {
+    const changed = statuses.value !== seen;
+    seen = statuses.value;
+    refresh(changed);
+});
 const derivativeIds = (tool) => results.value[tool]?.results?.derivative_item_ids ?? [];
 const logOf = (tool) => logs.value.find((e) => e.tool === tool);
 
@@ -131,13 +200,19 @@ async function toggleLog(tool) {
 }
 
 onMounted(() => {
+    seen = statuses.value;
+    loadLaunch();
     loadFiles().then(loadReports);
-    loadDerivatives();
+    loadDerivatives().then(followJobs);
 });
 </script>
 
 <template>
-    <p class="ng-secondary">{{ size(unit.sizeBytes) }}</p>
+    <p class="ng-buttons">
+        <span class="ng-secondary">{{ size(unit.sizeBytes) }}</span>
+        <DownloadLink :href="folderZip(unit.id)" :size="unit.sizeBytes ?? null"
+                      :label="unit.session ? 'Download session' : 'Download subject'" />
+    </p>
 
     <template v-if="filesError">
         <v-alert type="error" class="mb-2" role="alert">{{ filesError }}</v-alert>
@@ -175,6 +250,9 @@ onMounted(() => {
                     <v-icon :icon="mdiAlertOutline" size="16" />{{ text }}
                 </li>
             </ul>
+            <!-- markup della UI classica: ogni valore dei risultati passa da esc() -->
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <div v-for="[tool, text] in imageResults(image)" :key="tool" class="ng-results" v-html="text" />
             <div class="ng-buttons">
                 <v-btn size="small" variant="outlined" :to="viewerLink(image.file.itemId)"
                        :aria-label="`Open ${image.file.name} in viewer`">Open in viewer</v-btn>
@@ -209,15 +287,24 @@ onMounted(() => {
         <h3>Processing (pipelines)</h3>
         <v-alert v-if="derivativesError" type="error" class="mb-2" role="alert">{{ derivativesError }}</v-alert>
         <p v-if="!ran.length">No pipeline has run on this session.</p>
-        <article v-for="t in ran" :key="t.id" class="ng-image" :aria-label="toolName(t)">
+        <p v-if="launch.settings.can_launch === false" class="ng-secondary">
+            Running tools is restricted to users enabled by the administrator.
+        </p>
+        <article v-for="t in listedTools" :key="t.id" class="ng-image" :aria-label="toolName(t)">
             <p class="ng-tool"><b>{{ toolName(t) }}</b><StatusBadge :state="unit.status[t.id]" />
-                <span class="ng-secondary">{{ day(unit.status[t.id].updated) }}</span>
-                <span v-if="versionOf(t.id)" class="ng-secondary">{{ versionText(t) }}</span></p>
-            <p v-if="unit.status[t.id].status === 'error'" class="ng-bad ng-errline">
+                <template v-if="unit.status[t.id]">
+                    <span class="ng-secondary">{{ day(unit.status[t.id].updated) }}</span>
+                    <span v-if="versionOf(t.id)" class="ng-secondary">{{ versionText(t) }}</span>
+                </template></p>
+            <p v-if="progress[t.id]" role="status">{{ progress[t.id] }}</p>
+            <LaunchForm v-if="canLaunch && launchOf(t.id)" :unit-id="unit.id" :tool="launchOf(t.id)"
+                        :name="toolName(t)" :status="unit.status[t.id]?.status ?? ''" :job-id="results[t.id]?.job_id ?? ''"
+                        @changed="emit('changed')" @stale="loadDerivatives" />
+            <p v-if="unit.status[t.id]?.status === 'error'" class="ng-bad ng-errline">
                 {{ failureText(t, unit.status[t.id].message, lines[t.id]) }}</p>
-            <p v-else-if="unit.status[t.id].message && unit.status[t.id].message !== GENERIC_ERROR" class="ng-bad">
+            <p v-else-if="unit.status[t.id]?.message && unit.status[t.id].message !== GENERIC_ERROR" class="ng-bad">
                 {{ unit.status[t.id].message }}</p>
-            <p v-if="unit.status[t.id].status === 'cancelled' && (derivativeIds(t.id).length || logOf(t.id))"
+            <p v-if="unit.status[t.id]?.status === 'cancelled' && (derivativeIds(t.id).length || logOf(t.id))"
                class="ng-note">
                 This run was cancelled. Any output files of this pipeline are not validated results of this run: they may be
                 partial, or left from an earlier run.

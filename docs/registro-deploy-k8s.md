@@ -390,3 +390,30 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
   togliere la pausa a `freesurfer-pull` nell'overlay (stessa patch di `mriqc-pull`).
 - Non verificato: un job vero MRIQC o FreeSurfer dopo il riavvio, login Keycloak dal browser, accesso dall'Ingress.
 - FreeSurfer v5: Test e Approve dell'utente; tolta la pausa a `freesurfer-pull` nell'overlay, `kubectl diff -k` con la sola annotazione, `apply -k` senza riavvii degli StatefulSet. `mriqc-group` v3 resta da approvare.
+
+## 2026-12-27: girder da ea408a7 (correzione #89)
+
+- Build nel cluster con `components/build/job.sh` (`COMMIT=ea408a7`, base + girder, emptyDir sul nodo): circa 40 minuti,
+  quasi tutti apt e npm. L'immagine porta anche le modifiche server di e2ec6b2 (plugin `girder-homepage` 5.0.27,
+  `GET bids_hive/instance`); la nuova app web non e' nell'immagine.
+- Overlay: `girder` con tag ea408a7 e digest. Cancellato `girder-bootstrap`, `diff -k` (solo le immagini), `apply -k`;
+  rollout di girder e celery-worker riuscito, bootstrap completato in 3 min 23 s, MongoDB e RabbitMQ non riavviati.
+- Nessun job QUEUED o RUNNING durante il riavvio.
+
+
+## 2026-12-27: girder da 589987e (#93, #94), #91, MRIQC max 20
+
+- Build nel cluster con `components/build/job.sh` (`COMMIT` = HEAD 589987e, base + girder, `BUILD_NODE` = worker-5 per
+  non disturbare le prove C5 sui worker 1-3): 37 min. Digest `girder:589987e`
+  `sha256:15c8de1978008892aa968c591ebfce53d6c615a2db8be89c3b3de6f261ac31c5` (base
+  `sha256:edb9eb57f82f950bd3041984d50f06215bfac334cb36986138ef015b78cb32f2`).
+- Problema: il contesto di build (1,17 MB) non stava piu' in una ConfigMap (1 MiB). `job.sh` esclude ora anche `web/`
+  (nessun Dockerfile la copia).
+- #91: `mongod --slowOpSampleRate 0` in `base/mongodb.yaml` e nei tre stack Compose (non riavviati).
+- `mriqc-pull`: `maxReplicaCount` da 21 a 20, richieste e limiti gia' in config C.
+- Un solo riavvio, senza job attivi: cancellato `girder-bootstrap`, `kubectl diff` (immagine di girder e celery-worker,
+  argomenti di MongoDB, `maxReplicaCount`), `apply` del render dell'overlay **senza** gli oggetti `lstai-*` (LST-AI non
+  e' ancora da applicare). Girder pronto e bootstrap completato in circa 7 min (pull dell'immagine); RabbitMQ, Keycloak
+  e Redis non riavviati.
+- #94: `smoke-test.py` e `jobs/s-common/sec.py` non leggono i secret (il server conserva quelli salvati).
+  `jobs/s5-logs/s5.py` li leggeva da `GET system/setting`, che ora li nasconde: tolta la ricerca dei secret veri.

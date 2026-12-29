@@ -64,6 +64,12 @@ Ultimo aggiornamento: 2026-12-27.
   mentre gira, le notifiche di stato (con il titolo), di log e di avanzamento senza ricontrollare il READ, e non offre
   un punto d'aggancio per filtrarle senza sostituire il suo modello. Servono un job ancora in corso e una revoca nel
   frattempo; `GET job` è già filtrato.
+- [ ] **#97 Cartella di variante vuota dopo l'annullamento** (C9 sul cluster, 2026-12-27): annullato un batch prima di
+  ogni risultato, resta `derivatives/<tool>-<variante>` senza file e senza `dataset_description.json` (la cartella è
+  prenotata al lancio). Cosmetico, ma non è un derivato BIDS.
+- [ ] **#98 Batch "done" prima che i job siano chiusi** (C5, C6 sul cluster, 2026-12-27): lo stato del batch viene dalla
+  cartella, che passa a `completed` all'arrivo dei risultati; il job letto subito dopo può essere ancora RUNNING (i
+  tempi calcolati dal client in quel momento sono parziali).
 
 ## Corretti
 

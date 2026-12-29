@@ -1,40 +1,42 @@
-# Client scripts run in the cluster (tests C1, C5, C2, C3)
+# Script del client nel cluster (prove C1, C2, C3, C5)
 
-`run.sh` runs a `girder_bids` script in a Job inside the cluster, as the researcher whose API key is in the
-Secret `openneuro-uploader` (key `api-key`, the same as [`openneuro-import`](../openneuro-import/README.md)). The
-key is read by the pod and sent in the request body; it never passes through the operator's shell. The pod reaches
-Girder through Traefik with the image, CA and `hostAliases` of the `girder` Deployment, and its NetworkPolicy allows
-egress to Traefik only. The `girder_bids` package comes from the working tree (`girder-bids-client/girder_bids`), as
-a ConfigMap.
+`run.sh` esegue uno script `girder_bids` in un Job del cluster, come il ricercatore la cui API key è nel Secret
+`openneuro-uploader` (chiave `api-key`, lo stesso di [`openneuro-import`](../openneuro-import/README.md)). La chiave
+la legge il pod e la manda nel corpo della richiesta: non passa dalla shell dell'operatore. Il pod raggiunge
+Girder dall'Ingress con immagine, CA e `hostAliases` del Deployment `girder`; la NetworkPolicy gli lascia solo
+quell'uscita. Il pacchetto `girder_bids` viene dalla copia di lavoro, come ConfigMap.
+
+**Prerequisito**: D1 sulla seconda copia, `DATASET_NAME=ds004199-a2 deploy/k8s/jobs/openneuro-import/run.sh <ctx>`:
+tutti gli script usano `OpenNeuro/ds004199-a2`.
 
 ```bash
-export KUBECONFIG=~/.kube/<cluster>.yml
-deploy/k8s/jobs/client-run/run.sh <ctx> c2_mriqc_batch.py --dry-run   # server-side check, nothing created
-DEADLINE=14400 deploy/k8s/jobs/client-run/run.sh <ctx> c2_mriqc_batch.py
+J=deploy/k8s/jobs
+$J/client-run/run.sh <ctx> $J/client-run/c2_mriqc_batch.py --dry-run    # controllo lato server, non crea nulla
+DEADLINE=14400 $J/client-run/run.sh <ctx> $J/client-run/c2_mriqc_batch.py
+ARGS="n=20 variant=x" $J/client-run/run.sh <ctx> $J/batch/batch_run.py
 kubectl --context <ctx> -n neurogirder logs -f job/client-c2-mriqc-batch
+kubectl --context <ctx> -n neurogirder delete job/<nome> configmap/<nome>    # prima di rilanciare lo stesso script
 ```
 
-The Job is named after the script (`c2_mriqc_batch.py` -> `client-c2-mriqc-batch`). `DEADLINE` (seconds, default
-7200) is the Job's `activeDeadlineSeconds`: give a batch the time it needs, or the client is killed while the batch
-goes on in Girder. A Job template cannot be changed: before running the same script again, delete the old Job
-(`kubectl -n neurogirder delete job/<name> configmap/<name>`).
+| Variabile | Valore |
+|---|---|
+| `ARGS` | `chiave=valore ...`, passati allo script in `SCRIPT_ARGS` (per [`batch_run.py`](../batch/README.md)) |
+| `DEADLINE` | secondi di vita del Job, default 7200: un batch più lungo va avanti in Girder ma il client viene ucciso |
 
-| Script | Test | What |
+| Script | Prova | Cosa fa |
 |---|---|---|
-| `c1_mriqc.py` | C1 | MRIQC on one T1w, `nprocs=1`, waits for the end |
-| `c1b_mriqc.py` | C1b | same subject with 4 CPUs and `force`: refused (409), the derivatives exist |
-| `c2_mriqc_batch.py` | C5-A | MRIQC batch on the first 20 subjects (label order), variant `c2` |
-| `c5b_mriqc_batch.py` | C5-B | same 20 subjects, variant `c5b` (pods sized differently, see the study) |
-| `c2all_mriqc_batch.py` | C2 | every subject, variant `c2all` |
-| `c3_freesurfer_batch.py` | C3 | recon-all `-all` on the first 4 subjects, variant `c3` |
-| `batch_status.py` | | counts per state of one batch (`BATCH` at the top) |
-| `batch_wait.py` | | follows a batch already launched until it ends, retrying on Girder errors |
+| `c1_mriqc.py` | C1 | MRIQC su una T1w, `nprocs=1`, aspetta la fine |
+| `c1b_mriqc.py` | C1b | stesso soggetto con 4 CPU e `force`: rifiutato (409), i derivati esistono |
+| `c2_mriqc_batch.py` | C5-A | batch MRIQC sui primi 20 soggetti, variante `c2` |
+| `c5b_mriqc_batch.py` | C5-B | gli stessi 20, variante `c5b` (pod dimensionati diversamente) |
+| `c2all_mriqc_batch.py` | C2 | tutti i soggetti, variante `c2all` |
+| `c3_freesurfer_batch.py` | C3 | recon-all `-all` sui primi 4 soggetti, variante `c3` |
+| `batch_status.py` | | conteggi per stato di un batch (`BATCH` in testa) |
+| `batch_wait.py` | | segue un batch già lanciato fino alla fine, ritentando sugli errori di Girder |
 
-The batch scripts differ only in the constants at the top (`TOOL`, `PARAMS`, `VARIANT`, `SUBJECTS`). Each test
-writes its own variant, so it never touches another test's derivatives. The pod sizes are not in the scripts: they
-are in the ScaledJob (overlay), and each test records them in `docs/registro-test-alfa.md`; the design and the
-results are in `docs/studio-ottimizzazione-worker.md`.
+**Esito**: log del Job; i criteri delle prove sono in `docs/suite-test-alfa.md`. Ogni prova scrive la sua variante
+e lascia su Girder job e derivati. `Batch.wait()` del client si ferma al primo 5xx: riprendere con
+`batch_wait.py`. L'output stampa etichette `sub-`: solo dati pubblici o sintetici.
 
-`Batch.wait()` of the client stops at the first 5xx from Girder (for example while MongoDB restarts), while the
-batch goes on: follow it again with `batch_wait.py`. The verbose output of the client prints `sub-` labels: use
-these scripts on public or synthetic data only.
+Scrivere nel registro delle prove (`docs/registro-test-alfa.md`) i digest delle immagini usate e la dimensione dei
+pod (ScaledJob dell'overlay).

@@ -11,6 +11,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 k=(kubectl --context "$context" -n neurogirder)
 DEADLINE=${DEADLINE:-7200}
+ARGS=${ARGS:-}  # "chiave=valore ...", passati allo script in SCRIPT_ARGS
+[[ $ARGS =~ ^[A-Za-z0-9=_\ .,-]*$ ]] || { echo "invalid ARGS" >&2; exit 1; }
 base=$(basename "$script" .py)
 name=client-${base//_/-}
 [[ -f $script && $name =~ ^[a-z0-9-]{1,50}$ && $DEADLINE =~ ^[0-9]+$ ]] || { echo "invalid parameter" >&2; exit 1; }
@@ -29,6 +31,6 @@ hosts=$(girder '{.spec.template.spec.hostAliases}')
   "${k[@]}" apply "${dry[@]}" -f -
 kubectl kustomize "$here" |
   sed -e "s|__IMAGE__|$image|g" -e "s|__PULL_SECRET__|$pull|" -e "s|__CA__|$ca|" \
-      -e "s|__HOST_ALIASES__|${hosts:-[]}|" -e "s|__NAME__|$name|g" -e "s|__DEADLINE__|$DEADLINE|" |
+      -e "s|__HOST_ALIASES__|${hosts:-[]}|" -e "s|__NAME__|$name|g" -e "s|__DEADLINE__|$DEADLINE|" -e "s|__ARGS__|$ARGS|" |
   "${k[@]}" apply "${dry[@]}" -f -
 echo "job/$name"

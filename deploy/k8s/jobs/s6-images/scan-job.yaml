@@ -1,0 +1,29 @@
+# S6: un Job per immagine, senza rete ne' credenziali; non root (PodSecurity restricted), quindi i file leggibili
+# solo da root non sono esaminati.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: __NAME__, namespace: neurogirder}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels: {app: sectest-s6-scan}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: scan
+          image: __TARGET__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [sh, /opt/script/scan.sh]
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+      volumes:
+        - name: script
+          configMap: {name: sectest-s6}

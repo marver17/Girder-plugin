@@ -1,0 +1,68 @@
+# Modello di S1-S4: i valori __X__ li mette run.sh. L'etichetta app=client-run riusa la NetworkPolicy del client
+# (uscita solo verso l'Ingress di Girder). Le chiavi sono facoltative: senza, i casi che le richiedono sono "skipped" e il Job fallisce.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NAME__
+  namespace: neurogirder
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels: {app: client-run, sectest: __NAME__}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      hostAliases: __HOST_ALIASES__
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: ca-bundle
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+      containers:
+        - name: test
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [python3, -B, /opt/script/script.py]
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
+            - {name: PYTHONPATH, value: "/opt/lib:/opt/script"}
+            - {name: HOME, value: /tmp}
+            - name: ADMIN_API_KEY
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: admin-api-key, optional: true}}
+            - name: OWNER_API_KEY
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: owner-api-key, optional: true}}
+            - name: READER_API_KEY
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: reader-api-key, optional: true}}
+            - name: STRANGER_API_KEY
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: stranger-api-key, optional: true}}
+            - name: PROBE_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: probe-secret, optional: true}}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: girder-bids, mountPath: /opt/lib/girder_bids}
+            - {name: bundle, mountPath: /bundle}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: script
+          configMap: {name: __NAME__}
+        - name: girder-bids
+          configMap: {name: client-run-girder-bids}
+        - name: ca
+          configMap: {name: __CA__}
+        - {name: bundle, emptyDir: {}}
+        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}

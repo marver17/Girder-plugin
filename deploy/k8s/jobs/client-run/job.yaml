@@ -38,6 +38,7 @@ spec:
             - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
             - {name: PYTHONPATH, value: /opt/lib}
             - {name: HOME, value: /tmp}
+            - {name: SCRIPT_ARGS, value: "__ARGS__"}
             - name: GIRDER_API_KEY
               valueFrom: {secretKeyRef: {name: openneuro-uploader, key: api-key}}
           resources:

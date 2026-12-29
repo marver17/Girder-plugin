@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-DATASET = "/collection/OpenNeuro/ds004199"
+DATASET = "/collection/OpenNeuro/ds004199-a2"
 MAX_BYTES = 14_000_000_000  # sotto il sizeLimit dell'emptyDir (16Gi)
 
 

@@ -11,7 +11,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-DATASET = "/collection/OpenNeuro/ds004199"
+DATASET = "/collection/OpenNeuro/ds004199-a2"
 VARIANT = "mriqc-c2all"
 N = 10
 

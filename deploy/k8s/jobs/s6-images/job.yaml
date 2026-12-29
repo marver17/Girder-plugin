@@ -1,0 +1,51 @@
+# S6: interroga Harbor (dall'Ingress, stessa NetworkPolicy del client). I valori __X__ li mette run.sh.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: sectest-s6, namespace: neurogirder}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {app: client-run, sectest: s6}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      hostAliases: __HOST_ALIASES__
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: ca-bundle
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+      containers:
+        - name: test
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [python3, -B, /opt/script/s6.py]
+          env:
+            - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
+            - {name: HARBOR_HOST, value: "__HARBOR__"}
+            - {name: IMAGES, value: "__IMAGES__"}
+            - name: HARBOR_USER
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: harbor-user, optional: true}}
+            - name: HARBOR_TOKEN
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: harbor-token, optional: true}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: bundle, mountPath: /bundle}
+      volumes:
+        - name: script
+          configMap: {name: sectest-s6}
+        - name: ca
+          configMap: {name: __CA__}
+        - {name: bundle, emptyDir: {}}

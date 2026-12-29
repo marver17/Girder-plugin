@@ -1,0 +1,93 @@
+# S5: il pod legge i log del namespace con un ServiceAccount di sola lettura, da togliere dopo (run.sh --cleanup).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: sectest-s5, namespace: neurogirder}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sectest-s5, namespace: neurogirder}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sectest-s5, namespace: neurogirder}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sectest-s5}
+subjects: [{kind: ServiceAccount, name: sectest-s5, namespace: neurogirder}]
+---
+# Uscita per sole porte, senza `to`: con Cilium un ipBlock non copre l'API server. 8443/443: Ingress di Girder.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: sectest-s5, namespace: neurogirder}
+spec:
+  podSelector: {matchLabels: {app: sectest-s5}}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports: [{port: 443}, {port: 6443}, {port: 8443}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: sectest-s5, namespace: neurogirder}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels: {app: sectest-s5}
+    spec:
+      imagePullSecrets: [{name: __PULL_SECRET__}]
+      serviceAccountName: sectest-s5
+      enableServiceLinks: false
+      restartPolicy: Never
+      hostAliases: __HOST_ALIASES__
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000,
+                        seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: ca-bundle
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: [sh, -c, "cat /etc/ssl/certs/ca-certificates.crt /ca/ca.crt > /bundle/bundle.crt"]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          volumeMounts:
+            - {name: ca, mountPath: /ca}
+            - {name: bundle, mountPath: /bundle}
+      containers:
+        - name: test
+          image: __IMAGE__
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          command: [python3, -B, /opt/script/s5.py]
+          env:
+            - {name: GIRDER_API_URL, value: "https://girder.neurogirder.internal/api/v1"}
+            - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
+            - name: ADMIN_API_KEY
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: admin-api-key, optional: true}}
+            - name: OWNER_API_KEY
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: owner-api-key, optional: true}}
+            - name: READER_API_KEY
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: reader-api-key, optional: true}}
+            - name: STRANGER_API_KEY
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: stranger-api-key, optional: true}}
+            - name: PROBE_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder-sectest, key: probe-secret, optional: true}}
+            - name: BIDS_VALIDATOR_WORKER_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder, key: BIDS_VALIDATOR_WORKER_SECRET, optional: true}}
+            - name: DIADEMA_WORKER_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder, key: DIADEMA_WORKER_SECRET, optional: true}}
+            - name: FREESURFER_WORKER_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder, key: FREESURFER_WORKER_SECRET, optional: true}}
+            - name: LSTAI_WORKER_SECRET
+              valueFrom: {secretKeyRef: {name: neurogirder, key: LSTAI_WORKER_SECRET, optional: true}}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/script}
+            - {name: bundle, mountPath: /bundle}
+      volumes:
+        - name: script
+          configMap: {name: sectest-s5}
+        - name: ca
+          configMap: {name: __CA__}
+        - {name: bundle, emptyDir: {}}

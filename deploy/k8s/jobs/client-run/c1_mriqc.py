@@ -6,7 +6,7 @@ import time
 import girder_bids
 import girder_client
 
-SESSION = "/collection/OpenNeuro/ds004199/sub-00001"  # soggetto senza sessioni: e' l'unita'
+SESSION = "/collection/OpenNeuro/ds004199-a2/sub-00001"  # soggetto senza sessioni: e' l'unita'
 
 
 def connect():

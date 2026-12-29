@@ -8,7 +8,7 @@ import girder_bids
 import girder_client
 from girder_bids.jobs import Batch
 
-DATASET = "/collection/OpenNeuro/ds004199"
+DATASET = "/collection/OpenNeuro/ds004199-a2"
 TOOL = "freesurfer"
 PARAMS = {"openmp": 4, "timeout": 36000}
 VARIANT = "c3"

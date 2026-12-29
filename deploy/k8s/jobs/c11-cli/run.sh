@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Uso: run.sh <contesto kubectl> [--dry-run]. Lancia le 20 corse CLI di C11 (vedi README.md).
+# Uso: run.sh <contesto kubectl> [--dry-run]. Lancia le corse CLI di C11 (vedi README.md).
+# RUNS: corse per soggetto (default 3, per compare_n.py).
+# NODES (obbligatorio): nodi su cui lanciare, separati da virgole (etichetta kubernetes.io/hostname).
 # MRIQC_IMAGE: immagine per digest; per default repository dello ScaledJob e digest di un suo pod rimasto.
 set -euo pipefail
 context=${1:?usage: run.sh <context> [--dry-run]}
 dry=()
 case ${2:-} in "") ;; --dry-run) dry=(--dry-run=server) ;; *) echo "unknown option: $2" >&2; exit 2 ;; esac
+completions=$((10 * ${RUNS:-3}))
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 k=(kubectl --context "$context" -n neurogirder)
-NODES=${NODES:-my-k8s-worker-1,my-k8s-worker-2,my-k8s-worker-3}
+NODES=${NODES:?set NODES to a comma-separated list of node names (kubernetes.io/hostname)}
 
 deploy() { "${k[@]}" get deployment girder -o jsonpath="$1"; }
 girder=$(deploy '{.spec.template.spec.containers[0].image}')
@@ -24,4 +27,4 @@ echo "mriqc image: $mriqc"
 "${k[@]}" create configmap c11-cli --from-file="$here/c11_girder.py" --from-file="$here/c11_run.py" \
   --dry-run=client -o yaml | "${k[@]}" apply "${dry[@]}" -f -
 sed -e "s|__GIRDER__|$girder|g" -e "s|__MRIQC__|$mriqc|" -e "s|__PULL_SECRET__|$pull|" -e "s|__CA__|$ca|" \
-    -e "s|__HOST_ALIASES__|${hosts:-[]}|" -e "s|__NODES__|$NODES|" "$here/job.yaml" | "${k[@]}" apply "${dry[@]}" -f -
+    -e "s|__HOST_ALIASES__|${hosts:-[]}|" -e "s|__NODES__|$NODES|" -e "s|__COMPLETIONS__|$completions|" "$here/job.yaml" | "${k[@]}" apply "${dry[@]}" -f -

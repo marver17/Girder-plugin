@@ -8,7 +8,7 @@ import girder_bids
 import girder_client
 from girder_bids.jobs import Batch
 
-DATASET = "/collection/OpenNeuro/ds004199"
+DATASET = "/collection/OpenNeuro/ds004199-a2"
 TOOL = "mriqc"
 PARAMS = {"modality": "T1w", "nprocs": 4, "omp_nthreads": 4, "mem_gb": 12, "timeout": 5400}
 VARIANT = "c5c"

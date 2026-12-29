@@ -446,3 +446,13 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
 - Dopo la revisione del componente web: access log spento anche sull'Ingress nginx, CSP con `'wasm-unsafe-eval'`
   (nell'immagine solo dalla prossima build di `web`). Traefik sul cluster: nessun `--accesslog` fra gli argomenti
   (access log spento, predefinito); nei log dei tre pod 0 righe di richieste, 0 `girderToken`, 0 `token=`.
+
+## 2026-12-29: web ricostruita da d44bf2e
+
+- Build nel cluster con `job.sh <overlay> web` dal commit d44bf2e (riproducibile, 9 min): digest
+  `sha256:b8697cf70144e6b8f08e0772f5a8ca78d1410b39f2d221dd9383c138559a3710`. Overlay aggiornato e applicato (cambia
+  solo l'immagine del Deployment `web`).
+- L'annotazione `enable-access-log` dell'Ingress e' solo per ingress-nginx: con `components/traefik`, che sostituisce le
+  annotazioni, non compare; li' l'access log e' gia' spento.
+- Dal pod di Girder via Traefik: `/app/` e `/app/jobs` 200, `/api/v1/system/version` 200 dalla stessa origine,
+  CSP Report-Only con `'wasm-unsafe-eval'`. Subito dopo il rollout un 502 transitorio; passato dopo circa un minuto.

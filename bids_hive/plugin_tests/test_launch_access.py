@@ -205,6 +205,8 @@ def test_batch_status_with_a_hidden_target(server, owner, reader, mri_session):
     # job del batch chiuso, cartella nascosta di nuovo attiva (rilancio altrui): non deve trasparire
     hidden_job = next(t["jobId"] for t in DiademaBatch().load(launched["batch_id"], force=True)["targets"]
                       if t["folderId"] == str(other["_id"]))
+    seen_job = _status()["targets"][0]["jobId"]  # anche il job visibile si chiude, non solo la cartella (#98)
+    Job().update({"_id": ObjectId(seen_job)}, {"$set": {"status": JobStatus.SUCCESS}}, multi=False)
     Job().update({"_id": ObjectId(hidden_job)}, {"$set": {"status": JobStatus.SUCCESS}}, multi=False)
     Folder().update({"_id": other["_id"]}, {"$set": {"diadema.mriqc.status": "running"}}, multi=False)
     assert _status()["done"] is True

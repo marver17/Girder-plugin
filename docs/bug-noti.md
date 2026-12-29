@@ -64,15 +64,13 @@ Ultimo aggiornamento: 2026-12-27.
   mentre gira, le notifiche di stato (con il titolo), di log e di avanzamento senza ricontrollare il READ, e non offre
   un punto d'aggancio per filtrarle senza sostituire il suo modello. Servono un job ancora in corso e una revoca nel
   frattempo; `GET job` è già filtrato.
-- [ ] **#97 Cartella di variante vuota dopo l'annullamento** (C9 sul cluster, 2026-12-27): annullato un batch prima di
-  ogni risultato, resta `derivatives/<tool>-<variante>` senza file e senza `dataset_description.json` (la cartella è
-  prenotata al lancio). Cosmetico, ma non è un derivato BIDS.
-- [ ] **#98 Batch "done" prima che i job siano chiusi** (C5, C6 sul cluster, 2026-12-27): lo stato del batch viene dalla
-  cartella, che passa a `completed` all'arrivo dei risultati; il job letto subito dopo può essere ancora RUNNING (i
-  tempi calcolati dal client in quel momento sono parziali).
-
 ## Corretti
 
+- [x] **#98 Batch "done" prima che i job siano chiusi** (C5, C6 sul cluster, 2026-12-27): la cartella passa a
+  `completed` all'arrivo dei risultati, prima della fine del job. `GET batch/:id/status` ora dà `running` finché il job
+  del batch è attivo. Corretto il 2026-12-29, commit da fare; da verificare sul cluster.
+- [x] **#97 Cartella di variante vuota dopo l'annullamento** (C9 sul cluster, 2026-12-27): già corretto in a9d1621, il
+  cluster girava 589987e. Corretto, da verificare sul cluster.
 - [x] **#96 Nome della variante con i soli default** (deciso dall'utente): senza nome e con i parametri di default il
   run scrive in `derivatives/<tool>`, come la CLI; il suffisso solo per le varianti vere. Se `derivatives/<tool>` non è
   di BIDS Hive (es. caricata da CLI) o ha altri parametri, o esiste già solo la cartella con l'impronta dei default, si

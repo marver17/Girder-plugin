@@ -79,7 +79,7 @@ async function cancel() {
         <template v-if="data">
             <div class="ng-line">
                 <h2 class="ng-h2">{{ pipeline }} batch</h2>
-                <span class="ng-secondary">{{ data.root_folder_name }} · {{ day(data.created) }}</span>
+                <span class="ng-secondary">{{ data.root_folder_name || 'Deleted or unreadable dataset' }} · {{ day(data.created) }}</span>
                 <span class="ng-buttons ml-auto">
                     <v-btn size="small" variant="text" @click="refresh">Refresh</v-btn>
                     <v-btn v-if="!data.done && !asking" size="small" variant="outlined" @click="asking = true">

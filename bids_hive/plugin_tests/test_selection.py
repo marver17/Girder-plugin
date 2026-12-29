@@ -102,6 +102,13 @@ def test_chosen_files_and_single_candidates(approved, server, owner):
     assert _picked() == [files[TWO[0]]]
 
 
+def test_dry_run_lists_the_inputs_of_every_role(approved, server, owner):
+    ses, _ = _session(owner, "T1w", "T2w")
+    assert _fs(server, owner, ses, dryRun=True).json["selected"] == [
+        {"role": "t1w", "files": ["sub-001_ses-01_T1w.nii.gz"]},
+        {"role": "t2w", "files": ["sub-001_ses-01_T2w.nii.gz"]}, {"role": "flair", "files": []}]
+
+
 def test_invalid_selection_is_400(approved, server, owner):
     ses, _ = _session(owner, *TWO)
     assert _fs(server, owner, ses, selection="first").status == "400 Bad Request"
@@ -262,3 +269,27 @@ def test_resume_reuses_the_inputs_of_the_previous_job(approved, server, owner):
     later = Job().findOne({"_id": {"$ne": first["_id"]}})
     kwargs = json.loads(later["kwargs"]) if isinstance(later["kwargs"], str) else later["kwargs"]
     assert [i["file_id"] for i in kwargs["inputs"]] == [chosen["t1wFileId"], chosen["t2wFileId"]]
+
+
+def test_mriqc_leaves_out_files_of_unreadable_folders(server, owner):
+    ses, files = _session(owner, "T1w")
+    hidden = Folder().createFolder(ses, "hidden", parentType="folder", creator=owner)
+    secret = str(_add_item(hidden, owner, "sub-001_ses-01_acq-secret_T1w.nii.gz")[1]["_id"])
+    other = User().createUser("other", "password", "O", "T", "other@example.com")
+    root = Folder().load(Folder().load(ses["parentId"], force=True)["parentId"], force=True)
+    anat = Folder().findOne({"parentId": ses["_id"], "name": "anat"})
+    for folder in (root, Folder().load(ses["parentId"], force=True), ses, anat):
+        Folder().setUserAccess(folder, other, AccessType.WRITE, save=True)
+    Folder().setAccessList(hidden, {"users": [{"id": owner["_id"], "level": AccessType.ADMIN}], "groups": []},
+                           save=True)
+    dry = _run(server, other, ses, dryRun=True)
+    assert dry.status == "200 OK", dry.json
+    batch = server.request(
+        path="/bids_hive/batch/run/mriqc", method="POST", user=other, type="application/json",
+        body=json.dumps({"rootFolderId": str(root["_id"]), "targets": [{"folderId": str(ses["_id"])}],
+                         "params": {}, "dryRun": True})).json
+    assert batch["wouldQueue"] == 1 and "secret" not in json.dumps([dry.json, batch]), (dry.json, batch)
+    resp = _run(server, other, ses)
+    assert resp.status == "200 OK", resp.json
+    kwargs = json.dumps(_only_job()["kwargs"])
+    assert files["T1w"] in kwargs and secret not in kwargs and "secret" not in kwargs

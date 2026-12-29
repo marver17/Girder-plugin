@@ -37,19 +37,10 @@ export function suffixCounts(datatypes) {
     return out;
 }
 
-/** Come `suffixCounts`, dai nomi dei file; in `ce` le immagini con mezzo di contrasto. */
-export function nameCounts(names) {
-    const out = { ce: {} };
-    for (const name of names) {
-        const suffix = name.split('.')[0].split('_').pop().toLowerCase();
-        out[suffix] = (out[suffix] ?? 0) + 1;
-        if (/(^|_)ce-/i.test(name)) out.ce[suffix] = (out.ce[suffix] ?? 0) + 1;
-    }
-    return out;
-}
+/** Conteggi di un'unita' della matrice, con in `ce` le immagini con mezzo di contrasto (`unit.ce`). */
+export const unitCounts = (unit) => ({ ...suffixCounts(unit.datatypes), ce: suffixCounts({ ce: unit.ce ?? {} }) });
 
 // per un ruolo le `ce-` non contano (il server non le sceglie); chi elabora tutte le immagini le prende
-// shortcut: la tabella delle sessioni non ha i nomi dei file, quindi nel batch le `ce-` contano ancora
 const missingIn = (inputs, counts) => inputs.filter((i) => i.need && i.modalities.reduce((n, m) => {
     const key = m.toLowerCase();
     return n + (counts[key] ?? 0) - (i.any ? 0 : counts.ce?.[key] ?? 0);

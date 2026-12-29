@@ -100,7 +100,8 @@ def test_mriqc_manifest_is_valid_and_public_view_hides_the_command():
     pub = public_view(m)
     assert "command" not in pub and "results" not in pub and "runner" not in pub
     assert pub["params"]["timeout"] == {"type": "integer", "default": 1800, "min": 300, "max": 82800,
-                                        "label": "Timeout (seconds)", "hint": MANIFEST["params"]["timeout"]["hint"]}
+                                        "label": "Timeout (seconds)", "hint": MANIFEST["params"]["timeout"]["hint"],
+                                        "advanced": True}
 
 
 def _broken(path, value):
@@ -169,6 +170,25 @@ def test_test_button_reports_offered_and_approved_versions(server, owner, worker
     # stesso numero di versione, comando cambiato: non e' piu' quello approvato
     worker_offers.manifests["mriqc"]["command"].append("--no-datalad-get")
     assert test()["mriqc"]["current"] is False
+
+
+def test_advanced_only_change_is_offered_as_an_update(server, owner, worker_offers):
+    """`advanced` non cambia l'impronta: il Test lo segnala (`refresh`) e la stessa rotta aggiorna il setting."""
+    def offer():
+        return server.request(path="/bids_hive/workers/test", method="POST", user=owner,
+                              params={"name": "w1"}, exception=True).json["manifests"]["mriqc"]
+
+    params = worker_offers.manifests["mriqc"]["params"]
+    params["timeout"].pop("advanced", None)
+    seen = digest(worker_offers.manifests["mriqc"])
+    assert _approve(server, owner, seen=seen).status == "200 OK"
+    assert "refresh" not in offer()
+    params["timeout"]["advanced"] = True
+    out = offer()
+    assert (out["current"], out["refresh"], out["digest"]) == (True, True, seen)
+    assert _approve(server, owner, seen=seen).status == "200 OK"
+    assert Setting().get(PluginSettings.TOOL_MANIFESTS)["mriqc"]["params"]["timeout"]["advanced"] is True
+    assert "refresh" not in offer()
 
 
 def test_approve_refuses_a_manifest_changed_after_the_test(server, owner, worker_offers):
@@ -267,3 +287,20 @@ def test_dispatch_only_to_workers_with_the_approved_manifest(server, owner, mri_
         assert job["status"] == JobStatus.RUNNING
     else:
         assert sent == [] and job["status"] == JobStatus.QUEUED
+
+
+def test_advanced_does_not_change_the_digest(server):
+    marked = {**MANIFEST, "params": {n: {**p, "advanced": True} for n, p in MANIFEST["params"].items()}}
+    assert digest(marked) == digest(MANIFEST)
+
+
+def test_only_site_admins_see_who_launched_a_job(server, owner):
+    from girder_jobs.models.job import Job as Jobs
+
+    owner = dict(owner, admin=False)
+    User().update({"_id": owner["_id"]}, {"$set": {"admin": False}})
+    boss = User().createUser("boss", "password", "B", "S", "boss@example.com", admin=True)
+    job = Jobs().createJob(title="t", type="x", user=owner, public=True)
+    plain = server.request(path=f"/job/{job['_id']}", user=owner)
+    assert plain.status == "200 OK" and "userId" not in plain.json
+    assert server.request(path=f"/job/{job['_id']}", user=boss).json["userId"] == str(owner["_id"])

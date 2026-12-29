@@ -25,6 +25,7 @@ class DiademaPlugin(GirderPlugin):
 
     def load(self, info):
         from girder.plugin import getPlugin
+        from girder_jobs.models.job import Job
 
         from . import log_redact
 
@@ -43,6 +44,8 @@ class DiademaPlugin(GirderPlugin):
         Item().exposeFields(level=AccessType.READ, fields={"diadema", "diademaProvenance"})
         # parametri e autore della variante: il client sceglie le varianti da qui, non dal nome della cartella
         Folder().exposeFields(level=AccessType.READ, fields={"diademaVariant"})
+        # chi ha lanciato il job: solo per l'admin del sito (mai nella provenienza ne' negli export)
+        Job().exposeFields(level=AccessType.SITE_ADMIN, fields={"userId"})
 
         # Istanzia il modello batch al load: è qui che initialize() crea gli
         # indici e registra exposeFields, non alla prima richiesta REST.

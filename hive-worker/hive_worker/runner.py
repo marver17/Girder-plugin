@@ -261,6 +261,11 @@ def load_manifests(directory=MANIFEST_DIR):
 
 def digest(manifest):
     """Impronta del contenuto (stesso calcolo in Girder): l'approvazione vale per questo contenuto."""
+    params = manifest.get("params")
+    if isinstance(params, dict):  # `advanced` e' solo dell'interfaccia: non cambia argv ne' l'impronta
+        manifest = {**manifest, "params": {
+            name: {k: v for k, v in p.items() if k != "advanced"} if isinstance(p, dict) else p
+            for name, p in params.items()}}
     raw = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 

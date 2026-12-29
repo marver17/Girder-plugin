@@ -35,7 +35,7 @@ const OAuthView = () => import('./views/OAuthView.vue');
 const ComputeView = () => import('./views/ComputeView.vue');
 const views = { qc: QcView, account: AccountView, users: UsersView, user: UserView, userFolder: DatasetView, groups: GroupsView,
     group: GroupView, settings: SettingsView, assetstores: AssetstoresView, allJobs: JobsView, oauth: OAuthView,
-    compute: ComputeView, recovery: AccountHelpView, verification: AccountHelpView, cohort: CohortView, viewer: ViewerView, review: ViewerView, item: ItemView, datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, collection: CollectionView, jobs: JobsView, job: JobView, customize: CustomizeView,
+    compute: ComputeView, recovery: AccountHelpView, verification: AccountHelpView, cohort: CohortView, viewer: ViewerView, review: ViewerView, item: ItemView, datasets: DatasetsView, folder: DatasetView, collectionFolder: DatasetView, login: LoginView, collections: CollectionsView, collection: CollectionView, jobs: JobsView, myJobs: JobsView, job: JobView, customize: CustomizeView,
     register: AccountHelpView, resetPassword: AccountHelpView };
 
 // una funzione, non un modulo gia' pronto: la history legge l'URL, che prima va ripulito dal token

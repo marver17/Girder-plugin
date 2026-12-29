@@ -3,8 +3,7 @@ import { test } from 'node:test';
 
 import {
     OAUTH_KEYS, apiKeyRow, assetstoreRow, freshSecrets, newWorker, oauthPayload, readableKeys, workerRows,
-    workersPayload,
-} from '../src/admin.js';
+    workersPayload, toApprove } from '../src/admin.js';
 
 test('segreti: non arrivano nello stato e non si chiedono', () => {
     assert.equal('key' in apiKeyRow({ _id: '1', key: 'synthetic-key' }), false);
@@ -44,4 +43,10 @@ test('oauth: il client secret parte solo se scritto; senza client ID si cancella
     // gli altri provider contano per la copia salvata, non per il modulo
     const draft = { ...values, 'oauth.google_client_id': 'not-saved' };
     assert.deepEqual(oauthPayload('keycloak', draft, '', values).at(-1).value, ['keycloak']);
+});
+
+test('manifest da approvare: nuovi, cambiati e da aggiornare; mai quelli rifiutati', () => {
+    const names = toApprove({ a: { current: false }, b: { current: true }, c: { current: true, refresh: true },
+        d: { current: false, error: 'no' } }).map(([t]) => t);
+    assert.deepEqual(names, ['a', 'c']);
 });

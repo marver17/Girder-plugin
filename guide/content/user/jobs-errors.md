@@ -5,6 +5,8 @@
 ## Follow a job
 
 1. In the web client, click your name (user menu, top right), then **My jobs**.
+    In the new app (not released yet) admins also have the list of all jobs, with a **Launched by** column that only
+    admins see.
 2. Use the **Type** and **Status** filters to narrow the list. Status has *Success*, *Error* and *Canceled*. **Type**
    shows internal job names: `diadema_mriqc` (and `diadema_freesurfer`, `diadema_lstai`) for the BIDS Hive tools,
    `bids_hive.<tool>` for tools added later, `celery` for Girder's own jobs.

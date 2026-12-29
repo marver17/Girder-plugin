@@ -58,6 +58,7 @@ const approveAll = () => task.run(async () => {
 });
 const state = (tool, m) => {
     if (m.error) return `manifest v${m.version} rejected: ${m.error}`;
+    if (m.refresh) return `manifest v${m.version} approved, an updated description is offered`;
     if (m.current) return `manifest v${m.version} approved`;
     if (m.approved) {
         return `manifest v${m.version} changed since the approved v${m.approved}: ${tool} jobs are not sent to this `
@@ -131,9 +132,10 @@ onMounted(() => props.autotest && props.worker.saved && (props.worker.mode === '
             <ul class="ng-saved">
                 <li v-for="{ tool, m, mine } in listed" :key="tool">
                     {{ tool }}: {{ mine ? state(tool, m) : `offered, not assigned (manifest v${m.version})` }}
-                    <v-btn v-if="mine && !m.current && !m.error" size="small" color="primary"
-                           :aria-label="`Approve ${tool}`" :disabled="task.busy" @click="approve(tool, m.digest)">
-                        Approve</v-btn>
+                    <v-btn v-if="mine && (!m.current || m.refresh) && !m.error" size="small" color="primary"
+                           :aria-label="`${m.refresh ? 'Update' : 'Approve'} ${tool}`" :disabled="task.busy"
+                           @click="approve(tool, m.digest)">
+                        {{ m.refresh ? 'Update' : 'Approve' }}</v-btn>
                     <v-btn v-if="!mine" size="small" variant="text" :aria-label="`Assign ${tool}`"
                            @click="assign([tool])">Assign</v-btn>
                     <details>

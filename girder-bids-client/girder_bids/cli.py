@@ -452,7 +452,12 @@ def _target(h, ref):
     folder = h.dataset(ref)
     for prefix, cls in (("ses", Session), ("sub", Subject)):
         if re.match(rf"{prefix}-", folder.doc["name"], re.IGNORECASE):
-            return cls(h, folder.doc)
+            target = cls(h, folder.doc)
+            if cls is Subject:  # senza sessioni l'unita' e' il soggetto: come Session, accetta i ruoli
+                units = target.units()
+                if [u.id for u in units] == [target.id]:
+                    return units[0]
+            return target
     return Dataset(h, folder.doc)
 
 

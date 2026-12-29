@@ -16,10 +16,12 @@ import pytest
 import yaml
 
 pytestmark = pytest.mark.plugin("bids_hive")
+from bson import ObjectId
 from girder.models.file import File
 from girder.models.folder import Folder
 from girder.models.item import Item
 from girder.models.setting import Setting
+from girder_jobs.constants import JobStatus
 from girder_jobs.models.job import Job
 
 from girder_bids_hive.manifest import digest
@@ -429,6 +431,9 @@ def test_batch_status_aggregates(server, fsAssetstore, admin_user):
     assert body["done"] is False
 
     _set_status(Folder().load(listing[0]["folder_id"], force=True)["_id"], "mriqc", "completed")
+    job = next(t["jobId"] for t in launched["targets"] if t["folderId"] == listing[0]["folder_id"])
+    assert _status()["summary"] == {"total": 2, "queued": 2}  # job rimesso in coda dopo i risultati (#98)
+    Job().collection.update_one({"_id": ObjectId(job)}, {"$set": {"status": JobStatus.SUCCESS}})
     body = _status()
     assert body["summary"]["completed"] == 1
     assert body["done"] is False

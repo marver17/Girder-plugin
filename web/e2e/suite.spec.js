@@ -119,9 +119,11 @@ test('admin: offered tools assigned, manifests reviewed, all approved after one 
         resources: { cpu: 2, memory_gb: 4 } });
     Object.assign(girder.routes, {
         'bids_hive/settings': { 'diadema.workers': [{ name: 'afni-1', mode: 'push', url: 'http://afni:8000',
-            tools: ['a', 'b'], enabled: false, hasSecret: true }] },
+            tools: ['a', 'b', 'd'], enabled: false, hasSecret: true }] },
         'bids_hive/workers/test': () => ({ json: { ok: true, status: 'ok', tools: ['a', 'b', 'c'],
-            manifests: { a: offer('a'), b: offer('b') }, available: { c: offer('c') } } }),
+            manifests: { a: offer('a'), b: offer('b'),
+                d: { ...offer('d'), current: true, refresh: !approved.includes('d') } },
+            available: { c: offer('c') } } }),
         'bids_hive/workers/manifest/approve': (request) => {
             approved.push(new URLSearchParams(request.postData()).get('tool'));
             return { json: {} };
@@ -137,12 +139,14 @@ test('admin: offered tools assigned, manifests reviewed, all approved after one 
     await expect(review).toContainText('p0 (-s0): integer, allowed 0 to 100, default 0');
     await expect(review).toContainText('out.nii.gz saved as desc-brain_mask.nii.gz');
     await page.screenshot({ path: `${DIR}/s-admin.png`, fullPage: true });
+    await expect(panel.getByRole('button', { name: 'Update d' })).toBeVisible();
     await panel.getByRole('button', { name: 'Approve all new or changed…' }).click();
     await expect(panel.getByRole('alertdialog')).toContainText('a v2 (3dSkullStrip -prefix out); b v2');
     expect(approved).toEqual([]);
     await panel.getByRole('button', { name: 'Approve all', exact: true }).click();
-    await expect(panel.getByText('2 manifests approved.')).toBeVisible();
-    expect(approved).toEqual(['a', 'b']);
+    await expect(panel.getByText('3 manifests approved.')).toBeVisible();
+    expect(approved).toEqual(['a', 'b', 'd']);
+    await expect(panel.getByRole('button', { name: 'Update d' })).toHaveCount(0);
     await panel.getByRole('button', { name: 'Assign c' }).click();
-    await expect(panel.getByLabel('Tools (comma separated)')).toHaveValue('a, b, c');
+    await expect(panel.getByLabel('Tools (comma separated)')).toHaveValue('a, b, d, c');
 });

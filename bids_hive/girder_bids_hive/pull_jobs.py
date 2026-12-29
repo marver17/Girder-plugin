@@ -434,6 +434,9 @@ def _offer(tool, m, approved):
     else:
         out.update({k: norm[k] for k in ("title", "description", "suite", "cli", "inputs", "params", "resources",
                                          "results", "version_command", "exit_codes") if k in norm})
+        # stessa impronta ma contenuto diverso (`advanced`): il setting si aggiorna solo riapprovando
+        if out["current"] and {**norm, "digest": None} != {**approved[tool], "digest": None}:
+            out["refresh"] = True
     return out
 
 

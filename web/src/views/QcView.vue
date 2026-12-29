@@ -136,7 +136,7 @@ const submit = () => run(create, async () => {
     <TaskStatus :task="listing" />
     <p v-if="!rows && !listing.error" role="status">Loading review sets…</p>
     <p v-else-if="rows && !rows.length" class="ng-surface pa-4 mb-3">
-        No review sets yet. Create one from a dataset or from a batch with "New review set".
+        No review sets yet. Use "New review set" above, then choose a BIDS dataset or one of your batches.
     </p>
     <div v-else-if="rows" class="ng-surface mb-3">
         <v-table class="ng-table" density="compact">

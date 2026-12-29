@@ -26,7 +26,8 @@ function batchRoutes(girder, posts) {
             if (body.dryRun) {
                 return { json: { dryRun: true, wouldQueue: 2, wouldSkip: 0, variant: 'ab', effective: {},
                     targets: body.targets.map((t) => ({ ...t, dispatch: 'would_queue',
-                        folder: 'derivatives/freesurfer-ab' })) } };
+                        folder: 'derivatives/freesurfer-ab',
+                        selected: [{ role: 't1w', files: ['synthetic_T1w.nii.gz'] }] })) } };
             }
             return { json: { batch_id: 'b1', queued: 1, skipped: 1, failed: 0, targets: [
                 { folderId: 'u1', path: 'sub-01/ses-1', dispatch: 'queued' },
@@ -66,13 +67,16 @@ test('batch from the session table: dry-run, confirm, outcome, monitor, cancel',
     await page.getByRole('button', { name: 'Run a pipeline on all 3…' }).click();
     const panel = page.getByRole('region', { name: 'Run a pipeline on several sessions' });
     await page.getByRole('dialog', { name: 'Choose a tool' }).getByRole('button', { name: 'FreeSurfer' }).click();
-    await expect(panel).toContainText('2 sessions to launch (limit 200 per batch). 1 already queued or running');
+    await expect(panel).toContainText('2 sessions selected (limit 200 per batch). 1 already queued or running');
     await panel.getByLabel('OpenMP threads').fill('8');
     await panel.getByRole('button', { name: 'Review and run' }).click();
     const confirm = panel.getByRole('alertdialog');
     await expect(confirm).toContainText('2 sessions to launch.');
     await expect(confirm).toContainText('Sessions to run: 2, skipped: 0');
     await expect(confirm).toContainText('Parameters: tool defaults');
+    await expect(confirm).toContainText('sub-02/ses-1: T1w: synthetic_T1w.nii.gz');
+    await expect(confirm).toContainText('will run: sub-01/ses-1, sub-02/ses-1');
+    await expect(confirm.getByLabel('Command')).toContainText('girder-bids run freesurfer u1 --openmpThreads 8');
     await page.screenshot({ path: `${DIR}/t4-confirm.png` });
     expect(posts).toHaveLength(1);
     await confirm.getByRole('button', { name: 'Confirm run' }).click();
@@ -188,7 +192,7 @@ test('cross-dataset table: filters in the URL, sorting, export links, saved coho
     await expect(page.getByLabel('Sex', { exact: true })).toHaveValue('F');
     await page.getByRole('button', { name: 'Review launch…' }).click();
     const panel = page.getByRole('region', { name: 'Run a pipeline on several sessions' });
-    await expect(panel).toContainText('2 sessions to launch');
+    await expect(panel).toContainText('2 sessions selected');
     await page.screenshot({ path: `${DIR}/t4-cohort.png`, fullPage: true });
 
     await page.getByText('Saved cohorts (0)').click();

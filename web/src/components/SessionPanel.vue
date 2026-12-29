@@ -14,7 +14,7 @@ import {
 } from '../session.js';
 import { failureText, GENERIC_ERROR, shortName, toolName } from '../matrix.js';
 import { launchTools, resultsHtml } from '../launch.js';
-import { nameCounts, suffixCounts } from '../catalog.js';
+import { unitCounts } from '../catalog.js';
 import { isVolume, viewerLink } from '../viewer.js';
 import DownloadLink from './DownloadLink.vue';
 import LaunchForm from './LaunchForm.vue';
@@ -30,9 +30,6 @@ const emit = defineEmits(['changed']);
 const session = inject('session');
 
 const groups = shallowRef(null);
-// per l'applicabilita': i conteggi della tabella, e dai nomi dei file quali sono `ce-`
-const counts = computed(() => ({ ...suffixCounts(props.unit.datatypes),
-    ce: nameCounts((groups.value ?? []).flatMap((g) => g.images).map((i) => i.file.name)).ce }));
 const filesError = ref('');
 async function loadFiles() {
     filesError.value = '';
@@ -302,7 +299,7 @@ onMounted(() => {
         <p v-if="canLaunch">
             <v-btn size="small" variant="outlined" color="primary" @click="choosing = true">Run a tool</v-btn>
         </p>
-        <ToolCatalog v-if="choosing" :tools="launch.tools" :units="[counts]" only-applicable
+        <ToolCatalog v-if="choosing" :tools="launch.tools" :units="[unitCounts(unit)]" only-applicable
                      @pick="choose" @close="choosing = false" />
         <p v-if="launch.settings.can_launch === false" class="ng-secondary">
             Running tools is restricted to users enabled by the administrator.

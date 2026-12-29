@@ -909,6 +909,15 @@ Obiettivo dell'utente (`docs/proposta-suite-comandi.md`): aggiungere un tool o u
 - Il catalogo usa `outputs` e `min_version` di `GET bids_hive/tools`. Un ruolo facoltativo offre "None"
   (`<ruolo>FileId=none`) accanto ad "Automatic"; `selection` si manda solo per i tool a ruoli.
 
+## 18. Prova sul Girder vero (2026-12-29)
+
+- Conferma del lancio: immagini per ruolo (`selected` del dry-run), elenco delle
+  sessioni che partono, motivo della destinazione quello del server (`destinationReason`), stesso lancio come
+  `girder-bids run` (id e parametri cambiati, nessuna credenziale).
+- "Launched by": `userId` del job, che il server ora espone agli amministratori del sito.
+- MRIQC e recon-all dichiarano `advanced`. Un manifest con la stessa impronta ma contenuto diverso (`refresh` del
+  Test) si aggiorna con "Update" o con "Approve all new or changed".
+
 ## Glossario dell'interfaccia
 
 Una parola per concetto, ovunque nei testi visibili (rinomine del ricercatore approvate il 2026-12-27).

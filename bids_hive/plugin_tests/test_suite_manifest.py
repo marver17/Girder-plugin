@@ -52,7 +52,8 @@ def test_new_fields_are_kept_only_when_present():
     assert norm["suite"] == {"id": "toybox", "title": "Toybox", "group": "bias-correction"}
     assert norm["cli"] == "ToyCopy" and norm["params"]["level"]["advanced"] is True
     assert validate_manifest(norm) == norm  # il setting si rivalida per intero
-    old = validate_manifest(MRIQC)
+    old = validate_manifest({**MRIQC, "params": {n: {k: v for k, v in p.items() if k != "advanced"}
+                                                for n, p in MRIQC["params"].items()}})
     assert "suite" not in old and not any("advanced" in p for p in old["params"].values())
 
 

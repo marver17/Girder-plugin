@@ -22,6 +22,7 @@ export const ROUTES = [
     { path: '/user/:id/folder/:folderId', name: 'userFolder' },
     { path: '/groups', name: 'groups' },
     { path: '/group/:id/:tab?', name: 'group' },
+    { path: '/jobs', name: 'myJobs' },
     { path: '/jobs/user/:id', name: 'jobs' },
     { path: '/job/:id', name: 'job' },
     { path: '/nifti/compare', name: 'viewer' },

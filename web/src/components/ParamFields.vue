@@ -39,6 +39,11 @@ function pickFlags(name, select) {
                 <code v-if="p.flag" class="ng-flag">{{ p.flag }}</code>
                 <small class="ng-secondary">{{ shownDefault(p) }} {{ p.hint }}</small>
             </label>
+            <label v-else-if="p.name === 'participantLabel' && label" class="ng-field">
+                <span>{{ p.label }}</span>
+                <input :value="label" type="text" class="ng-input" readonly>
+                <small class="ng-secondary">Taken from the session.</small>
+            </label>
             <label v-else class="ng-field">
                 <span>{{ p.label }} <code v-if="p.flag" class="ng-flag">{{ p.flag }}</code></span>
                 <select v-if="p.type === 'select'" v-model="form[p.name]">
@@ -50,7 +55,7 @@ function pickFlags(name, select) {
                     </option>
                 </select>
                 <input v-else v-model="form[p.name]" :type="p.type" class="ng-input" :min="p.min" :max="p.max"
-                       :step="p.step" :placeholder="p.name === 'participantLabel' && label ? label : p.placeholder"
+                       :step="p.step" :placeholder="p.placeholder"
                        @change="p.name === 'variant' && emit('variant')">
                 <small v-if="shownDefault(p) || p.hint" class="ng-secondary">{{ shownDefault(p) }} {{ p.hint }}</small>
             </label>

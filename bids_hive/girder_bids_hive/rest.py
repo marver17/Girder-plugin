@@ -280,13 +280,23 @@ def _discard_empty_derivative(job):
     _, root, root_type = _derivatives_root(job, folder)
     # shortcut: un lancio concorrente fra `reserve` e la creazione del job non si vede qui (la cartella verrebbe
     # ricreata al caricamento, senza `diademaVariant`); prenotazione con contatore se succede
-    for other in Job().find({"handler": HANDLER, "tool": job["tool"], "_id": {"$ne": job["_id"]},
+    if not _variant_awaited(root, job["tool"], variant, job["_id"]):
+        variants.discard_if_empty(root, root_type, variants.pipeline_name(job["tool"], variants.job_kwargs(job)))
+    # le cartelle `<tool>-<impronta>` vuote lasciate dalle versioni precedenti, nello stesso derivatives/
+    for old, doc in variants.empty_leftovers(root, root_type):
+        if not _variant_awaited(root, doc["tool"], doc["name"], job["_id"]):
+            Folder().remove(old)
+
+
+def _variant_awaited(root, tool, variant, but_job):
+    """Un altro job attivo scrivera' in quella variante sotto `root`?"""
+    for other in Job().find({"handler": HANDLER, "tool": tool, "_id": {"$ne": but_job},
                              "status": {"$in": [JobStatus.INACTIVE, JobStatus.QUEUED, JobStatus.RUNNING]}}):
         if variants.job_kwargs(other).get("variant") == variant and other.get("sessionFolderId"):
             session = Folder().load(other["sessionFolderId"], force=True, exc=False)
             if session and _derivatives_root(other, session)[1]["_id"] == root["_id"]:
-                return
-    variants.discard_if_empty(root, root_type, variants.pipeline_name(job["tool"], variants.job_kwargs(job)))
+                return True
+    return False
 
 
 def sync_diadema_from_job(event):
@@ -722,7 +732,8 @@ def _role_inputs(folder, manifest, p, selected, user, skipped=(), previous=None)
     `after` (superficie piale da T2 o da FLAIR) si escludono. Un file indicato e non usato e' un 400.
     Se i candidati sono piu' di `auto` decide `selection`, altrimenti il ruolo e' ambiguo (lo rifiuta chi
     chiama); non per i ruoli in `skipped` (una ripresa non li rilegge). `previous`: in una ripresa, i file del job
-    precedente al posto della scelta automatica. Ritorna (input, ruoli ambigui, ruoli decisi dalle regole).
+    precedente al posto della scelta automatica. Ritorna (input, ruoli ambigui, scelti: nomi per ruolo, con la
+    regola se ha deciso una regola).
     Contano solo i file che `user` puo' leggere."""
     roles = manifest["inputs"]["roles"]
     candidates = sorted(_readable_candidates(_session_candidates(folder), user),
@@ -741,7 +752,7 @@ def _role_inputs(folder, manifest, p, selected, user, skipped=(), previous=None)
     if len(explicit) > 1:
         raise RestException(f"Only one of the {' and '.join(r.upper() for r in explicit)} files can be used "
                             "to refine the pial surface", 400)
-    picked, used, ambiguous, decided = {}, set(), [], []
+    picked, used, ambiguous, rules = {}, set(), [], {}
     selection = p.get("selection") or ""
     # prima gli override: la scelta automatica di un altro ruolo non deve prendersi quei file
     for role, spec in sorted(roles.items(), key=lambda kv: not overrides[kv[0]]):
@@ -775,8 +786,7 @@ def _role_inputs(folder, manifest, p, selected, user, skipped=(), previous=None)
                                       "max": spec["max"]})
                 else:
                     picks = chosen
-                    decided.append({"role": role, "rule": ",".join(applied),
-                                    "files": [c[1]["name"] for c in chosen]})
+                    rules[role] = ",".join(applied)
         if len(picks) > spec["max"]:
             raise RestException(f"{manifest['name']} takes at most {spec['max']} {role} file(s)", 400)
         if len(picks) < spec["min"]:
@@ -800,7 +810,10 @@ def _role_inputs(folder, manifest, p, selected, user, skipped=(), previous=None)
                     "modality": canonical.get((modality or "").lower(), spec["modalities"][0]),
                     "datatype": datatype or "anat", "_real_datatype": bool(datatype)}
                    for item_id, nifti, modality, datatype in picked[role]]
-    return inputs, ambiguous, decided
+    unclear = {a["role"] for a in ambiguous}
+    shown = [{"role": role, "files": [] if role in skipped else [c[1]["name"] for c in picked[role]],
+              **({"rule": rules[role]} if role in rules else {})} for role in roles if role not in unclear]
+    return inputs, ambiguous, shown
 
 
 def _build_session_task_kwargs(folder, tool_id, p, user=None):
@@ -837,13 +850,14 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
         flags = {v for x in _generic_param_values(tool_id, p).values()
                  for v in (x if isinstance(x, list) else [x]) if isinstance(v, str)}
         resuming = bool(flags & set(resume.get("flags") or []))
-        inputs, ambiguous, decided = _role_inputs(
+        inputs, ambiguous, chosen = _role_inputs(
             folder, manifest, p, selected, user or getCurrentUser(), resume.get("skip_roles", ()) if resuming else (),
             _previous_inputs(folder, tool_id, variant) if resuming else None)
     else:
         canonical = _MRIQC_MODALITIES if tool_id == "mriqc" else {m.lower(): m for m in handled}
         inputs = []
-        for item_id, nifti, modality, datatype in _session_candidates(folder):
+        readable = _readable_candidates(_session_candidates(folder), user or getCurrentUser())
+        for item_id, nifti, modality, datatype in readable:
             modality = canonical.get((modality or "").lower())
             if not modality or (wanted and modality not in wanted):
                 continue
@@ -856,6 +870,8 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
         if not inputs:
             raise RestException(f"No NIfTI file usable by {name} in the session", 400)
         inputs.sort(key=lambda i: i["item_id"])
+        chosen = [{"role": m, "files": sorted(i["_name"] for i in inputs if i["modality"] == m)}
+                  for m in sorted({i["modality"] for i in inputs})]
 
     label = (p.get("participantLabel") or "").strip()
     # la sub-* piu' vicina (l'unita' stessa senza sessioni): l'etichetta non puo' indicare un altro soggetto
@@ -921,8 +937,7 @@ def _build_session_task_kwargs(folder, tool_id, p, user=None):
         kwargs["params"] = generic
     if roles and ambiguous:  # chiavi con `_`: le toglie chi chiama, mai nel job
         kwargs["_ambiguous"] = ambiguous
-    if roles and decided:
-        kwargs["_selected"] = decided
+    kwargs["_selected"] = chosen
     if roles:  # la cartella del soggetto si carica come albero; il worker la tiene per sessione
         chosen = {v for x in generic.values() for v in (x if isinstance(x, list) else [x]) if isinstance(v, str)}
         resume = bool(chosen & set(manifest["inputs"].get("resume", {}).get("flags") or []))
@@ -1099,14 +1114,36 @@ def _legacy_results(folder, root, root_type, tool_id, named):
     return {"jobId": job_id, "finished": updated.isoformat() if updated else None, "folder": f"derivatives/{tool_id}"}
 
 
+def _destination_reason(root, root_type, tool_id, variant, named):
+    """Perche' il run non va in `derivatives/<tool>`; None se ci va."""
+    if not variant:
+        return None
+    if named:
+        return f"variant name '{variant}' chosen"
+    specs = (_manifest(tool_id) or {}).get("params") or {}
+    if variant != variants.default_name(specs, lambda values: _generic_param_values(tool_id, values)):
+        return "parameters differ from the defaults"
+    top = variants.find_path(root, root_type, ("derivatives", tool_id))
+    if not top:
+        return f"default results are already in derivatives/{tool_id}-{variant}"
+    if not Folder().hasAccess(top, user=getCurrentUser(), level=AccessType.READ):
+        return f"derivatives/{tool_id} cannot be used"
+    if top.get("diademaVariant"):
+        return f"derivatives/{tool_id} is registered with different parameters"
+    return (f"derivatives/{tool_id} was not registered by BIDS Hive (results from before variants, "
+            "or added by hand)")
+
+
 def _plan_run(folder, tool_id, kwargs, root_id, named):
     """Dove va il run e cosa sostituisce (lancio, dry-run, batch): nessuna scrittura."""
     _, root, root_type = _derivatives_root({"diademaDerivativesRootId": root_id}, folder)
     pipeline = variants.pipeline_name(tool_id, kwargs)
     top = variants.find_path(root, root_type, ("derivatives", pipeline))
-    selected = kwargs.pop("_selected", None)
+    selected = kwargs.pop("_selected")
+    reason = _destination_reason(root, root_type, tool_id, kwargs["variant"], named)
     return {
-        **({"selected": selected} if selected else {}),
+        "selected": selected,
+        **({"destinationReason": reason} if reason else {}),
         "variant": kwargs["variant"],
         "variantExists": bool(top and top.get("diademaVariant")),
         "folder": f"derivatives/{pipeline}",
@@ -2687,7 +2724,7 @@ class DiademaResource(Resource):
         skip_completed = bool(body.get("skipCompleted", True))
         replace, dry_run = body.get("replace") is True, body.get("dryRun") is True
 
-        results, variant, parameters, exists, effective = [], None, None, False, None
+        results, variant, parameters, exists, effective, reason = [], None, None, False, None, None
         for raw in raw_targets:
             folder_id = raw.get("folderId") if isinstance(raw, dict) else raw
             entry = {
@@ -2746,8 +2783,14 @@ class DiademaResource(Resource):
                 continue
 
             ambiguous = task_kwargs.pop("_ambiguous", None)
-            if "selected" in plan and not ambiguous:
-                entry["selected"] = plan["selected"]
+            if dry_run:  # non nel documento del batch
+                sl = task_kwargs.get("session_label")
+                entry["path"] = entry["path"] or "/".join(filter(None, (
+                    f"sub-{task_kwargs['participant_label']}", sl and f"ses-{sl}")))
+                if not ambiguous:
+                    entry["selected"] = plan["selected"]
+                if "destinationReason" in plan:
+                    reason = entry["destinationReason"] = plan["destinationReason"]
             variant = entry["variant"] = plan["variant"]
             parameters, exists = plan["parameters"], exists or plan["variantExists"]
             effective = plan["effective"]
@@ -2817,6 +2860,7 @@ class DiademaResource(Resource):
             return {
                 "dryRun": True, "tool": toolId, "variant": variant, "targets": results,
                 "parameters": parameters, "effective": effective, "variantExists": exists,
+                **({"destinationReason": reason} if reason else {}),
                 "wouldQueue": sum(e["dispatch"] == "would_queue" for e in results),
                 "wouldSkip": sum(e["dispatch"] == DISPATCH_SKIPPED for e in results),
                 "replaces": sum(e["dispatch"] == "would_queue" and bool(e.get("existing")) for e in results),
@@ -2903,6 +2947,9 @@ class DiademaResource(Resource):
                     status = "queued" if status == "inactive" else status
                 elif status in _ACTIVE_STATUSES:
                     status = None
+            elif status == "completed" and (job or {}).get("status") in (JobStatus.QUEUED, JobStatus.RUNNING, 824):
+                # la cartella e' chiusa all'arrivo dei risultati, il job non ancora (o rimesso in coda, #98)
+                status = "queued" if job["status"] == JobStatus.QUEUED else "running"
             if not status:
                 # Target mai lanciato (skipped/failed): l'esito del dispatch è
                 # l'unico stato che abbia senso mostrare.

@@ -185,5 +185,9 @@ export function manifestFacts(offer) {
     ].filter(([, lines]) => lines.some(Boolean));
 }
 
-/** I manifest offerti che aspettano l'approvazione (nuovi o cambiati) e che il server accetterebbe. */
-export const toApprove = (manifests) => Object.entries(manifests ?? {}).filter(([, m]) => !m.current && !m.error);
+/**
+ * I manifest offerti che aspettano l'approvazione (nuovi, cambiati, o da aggiornare: `refresh` = stessa impronta,
+ * contenuto diverso) e che il server accetterebbe.
+ */
+export const toApprove = (manifests) => Object.entries(manifests ?? {})
+    .filter(([, m]) => (!m.current || m.refresh) && !m.error);

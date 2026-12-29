@@ -10,9 +10,10 @@ import { ACTIVE_STATUSES } from '../../../bids_hive/girder_bids_hive/web_client/
 import { errorText } from '../api/errors.js';
 import { restRequest } from '../api/rest.js';
 import {
-    canLeaveEmpty, defaults, fieldParams, fileRefusal, NO_FILE, nothingPicked, picksImages, planText, refusal, requestParams, rolePicks,
+    canLeaveEmpty, cliCommand, defaults, inputLines, fieldParams, fileRefusal, NO_FILE, nothingPicked, picksImages, planText, refusal, requestParams, rolePicks,
     rolesOf, setPick, severalFit, unfilled,
 } from '../launch.js';
+import CliCommand from './CliCommand.vue';
 import ParamFields from './ParamFields.vue';
 import SelectionChoice from './SelectionChoice.vue';
 
@@ -118,7 +119,15 @@ const review = () => !empty.value && attempt(async () => {
     }
     if (!params.selection) ambiguous.value = []; // con una regola il riquadro resta, per poterla togliere
     if (plan.existing || plan.legacy) params.replace = true;
-    asking.value = { text: planText(props.tool, plan, [plan], params.variant, params.selection), action: 'Confirm run', run: async () => {
+    // le immagini spuntate a modulo aperto: se non sono tutte, il comando non sa dirlo
+    const shown = open.value ? picked : null;
+    const inputs = inputLines(props.tool, plan);
+    const subset = picksImages(props.tool) && shown?.selected
+        && shown.selected.length < files.value.filter((f) => !refusal(props.tool, f)).length;
+    asking.value = { text: planText(props.tool, plan, [plan], params.variant, params.selection, inputs),
+        command: cliCommand(props.tool, [props.unitId], params),
+        note: subset ? 'The command line cannot restrict images: it runs on every accepted image.' : '',
+        action: 'Confirm run', run: async () => {
         let out;
         try {
             out = await post(`${base()}/run/${props.tool.id}`, params);
@@ -243,6 +252,7 @@ function confirm() {
 
         <div v-if="asking" class="ng-surface pa-3 my-2" role="alertdialog" aria-label="Confirm">
             <pre class="ng-plan">{{ asking.text }}</pre>
+            <CliCommand v-if="asking.command" :command="asking.command" :note="asking.note" />
             <div class="ng-buttons">
                 <v-btn size="small" color="primary" @click="confirm">{{ asking.action }}</v-btn>
                 <v-btn size="small" variant="text" @click="asking = null">Back</v-btn>

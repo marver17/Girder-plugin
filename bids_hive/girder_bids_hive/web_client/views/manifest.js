@@ -122,6 +122,8 @@ export function variantFormValues(tool, parameters) {
         }));
 }
 
+const shortList = names => names.slice(0, 10).join(', ') + (names.length > 10 ? `, +${names.length - 10} more` : '');
+
 /** Testo (per window.confirm) mostrato prima di ogni lancio, dal dry-run. `sessions`: il piano stesso (lancio di
  *  sessione) o i `targets` del batch; `named`: il nome di variante scritto dall'utente. */
 export function confirmText(plan, sessions, named) {
@@ -131,7 +133,8 @@ export function confirmText(plan, sessions, named) {
         : plan.variant ? `automatic (from parameters): ${plan.variant}` : 'none (default parameters)';
     const list = Object.entries(plan.effective || {})
         .map(([name, value]) => `  ${name}: ${Array.isArray(value) ? value.join(' ') : value}`);
-    const out = [`Destination: ${folders.join(', ') || '-'}`, `Variant: ${variant}`, 'Parameters:', ...list];
+    const why = plan.destinationReason ? [`  (${plan.destinationReason})`] : [];
+    const out = [`Destination: ${folders.join(', ') || '-'}`, ...why, `Variant: ${variant}`, 'Parameters:', ...list];
 
     const replaced = sessions.filter(t => t.existing);
     const legacy = sessions.filter(t => t.legacy && t.code !== 'legacy_results');
@@ -139,14 +142,16 @@ export function confirmText(plan, sessions, named) {
         // i target con results_exist partono dopo la conferma (replace=true)
         const overwritten = sessions.filter(t => t.code === 'results_exist').length;
         out.push('', `Sessions to run: ${plan.wouldQueue + overwritten}, skipped: ${plan.wouldSkip - overwritten}`);
+        const running = sessions.filter(t => t.dispatch === 'would_queue' || t.code === 'results_exist')
+            .map(t => t.path || t.sessionLabel || t.folderId);
+        if (running.length) out.push(`  will run: ${shortList(running)}`);
         const reasons = new Map();
         sessions.filter(t => t.dispatch !== 'would_queue' && t.code !== 'results_exist').forEach((t) => {
             const reason = (t.code === 'legacy_results' && 'completed before variants (set a variant name to run)')
                 || (t.activeJobId && 'job already running') || t.message;
             reasons.set(reason, [...(reasons.get(reason) || []), t.path || t.sessionLabel || t.folderId]);
         });
-        reasons.forEach((names, reason) => out.push(`  ${reason} (${names.length}): ${names.slice(0, 10).join(', ')}`
-            + (names.length > 10 ? `, +${names.length - 10} more` : '')));
+        reasons.forEach((names, reason) => out.push(`  ${reason} (${names.length}): ${shortList(names)}`));
     }
     if (legacy.length) {
         const { folder, jobId, finished } = legacy[0].legacy;

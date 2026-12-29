@@ -113,3 +113,9 @@ def test_impronte_dei_manifest_di_serie():
         "mriqc": "9e1878b861b2f66b96af04c524254cedceb09b9c31489e308bfbb561ed5f4ef5",
         "mriqc-group": "49729d956c94a2c74a187b942108edd8a38ffcde60c4a7782d19723027444ac5",
     }
+
+
+def test_advanced_non_cambia_l_impronta():
+    manifest = runner.MANIFESTS["lstai"]
+    marked = {**manifest, "params": {n: {**p, "advanced": True} for n, p in manifest["params"].items()}}
+    assert runner.digest(marked) == runner.digest(manifest) and "advanced" in marked["params"]["threshold"]

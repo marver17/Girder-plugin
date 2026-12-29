@@ -6,6 +6,7 @@ from fake import MANIFESTS, FakeGC, http_error
 from girder_client import HttpError
 
 import girder_bids
+from girder_bids import cli
 from girder_bids import GirderBidsError, ResultsExist, jobs
 from girder_bids.client import Dataset, Session
 from girder_bids.download import download_pipeline
@@ -490,6 +491,14 @@ def test_run_unit_and_subject_without_sessions(h, gc):
         {"folderId": "s2", "jobId": "j2", "dispatch": "queued", "message": None}]}
     assert isinstance(h.mriqc.run(subject), jobs.Batch)
     assert gc.calls[-1][2]["targets"][0]["sessionLabel"] is None
+
+
+def test_cli_target_of_a_subject_without_sessions_is_the_unit(h, gc, monkeypatch):
+    sessionless(gc)
+    monkeypatch.setattr(h, "dataset", lambda ref: Dataset(h, gc.folders[ref]))  # id finti, non ObjectId
+    target = cli._target(h, "s2")
+    assert isinstance(target, girder_bids.client.Session) and target.id == "s2"
+    assert isinstance(cli._target(h, "s1"), girder_bids.client.Subject)  # con sessioni resta il soggetto
 
 
 @pytest.mark.parametrize("folder,message", [("s4", "Nothing to run.*data folders"), ("s2", "NIfTI files")])

@@ -264,14 +264,15 @@ export function workerManifestsHtml(r) {
     };
     const assigned = Object.entries(r.manifests || {}).map(([tool, m]) => {
         // `current`: il contenuto coincide con quello approvato (impronta), non solo la versione
-        const state = m.current ? `manifest v${m.version} approved`
+        const state = m.refresh ? `manifest v${m.version} approved, the worker offers new display options`
+            : m.current ? `manifest v${m.version} approved`
             : m.approved ? `manifest v${m.version} changed since the approved v${m.approved}: `
                 + `${tool} jobs are not sent to this worker until it is approved`
                 : `manifest v${m.version} not approved (`
                     + `${tool === 'mriqc' ? 'the worker runs its built-in task' : 'the tool cannot be launched'})`;
-        const approve = m.current || m.error ? '' : ` <button class="btn btn-warning btn-xs g-diadema-manifest-approve" `
-            + `data-tool="${esc(tool)}" data-digest="${esc(m.digest || '')}">Approve</button>`;
-        return line(tool, m, state, approve, !m.current);
+        const approve = (m.current && !m.refresh) || m.error ? '' : ` <button class="btn btn-warning btn-xs g-diadema-manifest-approve" `
+            + `data-tool="${esc(tool)}" data-digest="${esc(m.digest || '')}">${m.refresh ? 'Update' : 'Approve'}</button>`;
+        return line(tool, m, state, approve, !m.current || m.refresh);
     });
     const offered = Object.entries(r.available || {}).map(([tool, m]) => line(tool, m,
         `manifest v${m.version} offered, not assigned`,

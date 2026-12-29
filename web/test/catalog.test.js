@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { catalogRows, nameCounts, searchRows, suffixCounts, usedColumns, whyNot } from '../src/catalog.js';
+import { catalogRows, unitCounts, searchRows, suffixCounts, usedColumns, whyNot } from '../src/catalog.js';
 import {
     canLeaveEmpty, changed, defaults, fieldParams, fileRefusal, formParams, launchTools, requestParams, rolePicks, rolesOf,
-    joinRules, ruleParts, ruleText, selectionRules, severalFit, setPick, unfilled,
+    cliCommand, inputLines, joinRules, planText, ruleParts, ruleText, selectionRules, severalFit, setPick, unfilled,
 } from '../src/launch.js';
 import { SUITE } from './suite.js';
 
@@ -98,7 +98,7 @@ test('regole di scelta fra piu\' immagini, secondo i nomi segnalati dal server',
 });
 
 test('le immagini ce- non bastano a un ruolo, ma a chi elabora tutte le immagini si\'', () => {
-    const counts = [nameCounts(['x_ce-gad_T1w.nii.gz'])];
+    const counts = [unitCounts({ datatypes: { anat: { T1w: 1 } }, ce: { T1w: 1 } })];
     assert.match(whyNot(synth, counts), /^Needs T1w/);
     assert.equal(whyNot(tools.find((t) => t.id === 'mriqc'), counts), '');
 });
@@ -109,4 +109,29 @@ test('None su un ruolo facoltativo: si manda "none", non esclude l\'altra superf
     assert.equal(requestParams(synth, { selection: 'all' }, { boldFileId: ['none'] }).boldFileId, 'none');
     assert.equal(requestParams(synth, { selection: 'all' }, null).selection, 'all');
     assert.equal(requestParams(launchTools()[0], { selection: 'highest-run' }, null).selection, undefined);
+});
+
+test('conferma: immagini per ruolo dal dry-run (vuoto = none) e motivo della destinazione se c\'e\'', () => {
+    const plan = { folder: 'derivatives/afni-00-ab', effective: {}, selected: [
+        { role: 't1w', rule: 'highest-run', files: ['x_run-2_T1w'] }, { role: 'bold', files: [] }] };
+    const inputs = inputLines(synth, plan);
+    assert.deepEqual(inputs, ['T1w: x_run-2_T1w (rule: the highest run number)', 'bold: none']);
+    assert.deepEqual(inputLines(launchTools()[0], { selected: [{ role: 'T1w', files: ['x_T1w'] }] }), ['T1w: x_T1w']);
+    const text = planText(synth, plan, [plan], '', '', inputs);
+    assert.match(text, /^Destination: derivatives\/afni-00-ab\nInputs:\n  T1w: x_run-2_T1w/);
+    assert.match(planText(synth, { ...plan, destinationReason: 'parameters differ' }, [plan], '', '', inputs),
+        /^Destination: .*\n {2}\(parameters differ\)\nInputs:/);
+});
+
+test('riga di comando: solo cio\' che cambia, ruoli per id, valori col trattino, niente etichette', () => {
+    const tool = launchTools({ fs: { tool: 'fs', name: 'Fs', level: 'session', inputs: { mode: 'roles', roles: {} },
+        params: { parallel: { type: 'boolean', label: 'P', flag: '-parallel', default: false },
+            flags: { type: 'flags', label: 'F', allowed: ['-parallel', '-qcache'], default: [] } } } })
+        .find((t) => t.id === 'fs');
+    assert.deepEqual(tool.params.find((p) => p.name === 'flags').options, ['-qcache']);
+    assert.equal(cliCommand(tool, ['s1', 's2'], { parallel: true, flags: '["-qcache"]', participantLabel: '01',
+        t1wFileId: 'a,b', variant: 'x', replace: true }),
+    ['s1', 's2'].map((s) => `girder-bids run fs ${s} --parallel --flags=-qcache --t1w a --t1w b --variant x --replace`)
+        .join('\n'));
+    assert.equal(cliCommand(launchTools()[0], ['s1'], {}), '');
 });

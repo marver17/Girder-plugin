@@ -192,6 +192,9 @@ def reserve(root, root_type, tool, kwargs, user):
            "ownFolder": new}
     Folder().update({"_id": parent["_id"], "diademaVariant": {"$exists": False}},
                     {"$set": {"diademaVariant": doc}}, multi=False)
+    # documento precedente senza `ownFolder`: riusato ora, non e' piu' un avanzo da spazzare (empty_leftovers)
+    Folder().update({"_id": parent["_id"], "diademaVariant.ownFolder": None},
+                    {"$set": {"diademaVariant.ownFolder": False}}, multi=False)
     _check_same(pipeline, name, Folder().load(parent["_id"], force=True)["diademaVariant"],
                 kwargs["variant_params"])
 
@@ -214,6 +217,21 @@ def discard_if_empty(root, root_type, pipeline):
             and not Folder().findOne({"parentId": derivatives["_id"], "parentCollection": "folder"}) \
             and not Item().findOne({"folderId": derivatives["_id"]}):
         Folder().remove(derivatives)
+
+
+def empty_leftovers(root, root_type):
+    """(cartella, diademaVariant) delle `derivatives/<tool>-<impronta>` del tutto vuote prenotate dalle versioni
+    senza `ownFolder` (le nuove le toglie `discard_if_empty`). Con una sottocartella o un item non si toccano."""
+    top = find_path(root, root_type, ("derivatives",))
+    if not top:
+        return
+    for folder in list(Folder().find({"parentId": top["_id"], "parentCollection": "folder",
+                                      "diademaVariant": {"$exists": True}, "diademaVariant.ownFolder": None})):
+        doc = folder["diademaVariant"]
+        if re.fullmatch(r"[0-9a-f]{8}", str(doc.get("name"))) and folder["name"] == f"{doc.get('tool')}-{doc['name']}" \
+                and not Folder().findOne({"parentId": folder["_id"], "parentCollection": "folder"}) \
+                and not Item().findOne({"folderId": folder["_id"]}):
+            yield folder, doc
 
 
 def check_version(folder, raw):

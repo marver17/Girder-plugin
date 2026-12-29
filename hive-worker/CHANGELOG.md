@@ -4,6 +4,9 @@
 
 ### Added
 
+- `advanced` is not part of the manifest digest (update Girder together with the workers); technical parameters of the
+  MRIQC and FreeSurfer manifests are marked `advanced` (press **Update** after Test on the admin page).
+- **Requires Test + Approve:** the digest of the `fs-*` commands changed: **Test + Approve dei comandi fs-\***.
 - FreeSurfer suite: ten more commands (`fs-*`) in the FreeSurfer image.
 - Sidecar of an output named `_space-<modality>_` points to the input of that modality; transforms (`_from-`) have no
   `SpatialReference`. `.stats` and `.csv` at the root of an output folder are listed with the statistics.

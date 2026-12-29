@@ -10,10 +10,15 @@ import MriqcTool from '../../bids_hive/girder_bids_hive/web_client/views/tools/m
 const STATIC = [MriqcTool, FreesurferTool, LstaiTool];
 
 // flag della riga di comando e `advanced` vengono dal manifest: i moduli condivisi non li portano
-const withManifest = (tool) => ({ ...tool, params: tool.params.map((p) => {
-    const { flag, advanced } = tool.manifest?.params?.[p.name] ?? {};
-    return flag || advanced ? { ...p, ...(flag && { flag }), ...(advanced && { advanced }) } : p;
-}) });
+// Un flag che ha gia' il suo parametro si toglie dalla lista `flags`: comparirebbe due volte
+const withManifest = (tool) => {
+    const owned = new Set(Object.values(tool.manifest?.params ?? {}).map((p) => p.flag).filter(Boolean));
+    return { ...tool, params: tool.params.map((p) => {
+        const { flag, advanced } = tool.manifest?.params?.[p.name] ?? {};
+        const options = p.type === 'flags' && { options: p.options.filter((o) => !owned.has(o)) };
+        return { ...p, ...options, ...(flag && { flag }), ...(advanced && { advanced }) };
+    }) };
+};
 
 /** Come views/tools/index.js: dal manifest approvato; senza, si lancia solo MRIQC; poi i tool solo a manifest. */
 export const launchTools = (manifests = {}) => [
@@ -36,12 +41,51 @@ export const paramList = (tool, params = {}) => Object.entries(params ?? {})
     .filter(([, v]) => v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length))
     .map(([name, v]) => [paramLabel(tool, name), shownValue(v)]);
 
+/** Le immagini in ingresso per la conferma, come le dichiara il dry-run (`selected`; MRIQC: per modalita'). */
+export const inputLines = (tool, plan) => (plan.selected ?? []).map((s) => {
+    const label = rolesOf(tool).find((r) => r.role === s.role)?.label ?? s.role;
+    const rule = s.rule ? ` (rule: ${ruleText(s.rule)})` : '';
+    return `${label}: ${s.files.join(', ') || 'none'}${rule}`;
+});
+
+/**
+ * Il lancio come riga di comando del client Python (`girder-bids run`): solo id e parametri diversi dal default.
+ * '' senza manifest (il client non lo lancerebbe). Nessuna credenziale: il client la legge dall'ambiente.
+ */
+export function cliCommand(tool, targets, params, { force = false, skipCompleted = true } = {}) {
+    const specs = tool.manifest?.params;
+    if (!specs) return '';
+    const option = (name, value) => (String(value).startsWith('-') ? `--${name}=${value}` : `--${name} ${value}`);
+    const out = [];
+    for (const [name, value] of Object.entries(params)) {
+        if (name === 'variant' || name === 'selection') {
+            if (value) out.push(option(name, value));
+        } else if (name.endsWith('FileId')) {
+            out.push(...String(value).split(',').map((id) => option(name.slice(0, -6), id)));
+        } else if (name in specs && value !== '' && String(value) !== String(tool.params
+            .find((p) => p.name === name)?.default ?? '')) {
+            if (typeof value === 'boolean') out.push(value ? `--${name}` : `--no-${name}`);
+            else {
+                const list = String(value).startsWith('[') ? JSON.parse(value) : [value];
+                out.push(...list.map((v) => option(name, v)));
+            }
+        }
+    }
+    if (params.replace) out.push('--replace');
+    if (force) out.push('--force');
+    if (!skipCompleted) out.push('--no-skip-completed');
+    return targets.map((t) => ['girder-bids run', tool.id, t, ...out].join(' ')).join('\n');
+}
+
 /** Il testo di conferma dei web client (`confirmText`) con le etichette al posto delle chiavi interne. */
-export function planText(tool, plan, sessions, named, selection = '') {
+export function planText(tool, plan, sessions, named, selection = '', inputs = []) {
     const rule = selection ? `Several images for one input: use ${ruleText(selection)}.\n` : '';
     const effective = Object.fromEntries(paramList(tool, plan.effective));
-    return rule + confirmText({ ...plan, effective }, sessions, named)
+    const text = confirmText({ ...plan, effective }, sessions, named)
         .replace(/^Parameters:\n(?! {2})/m, 'Parameters: tool defaults\n');
+    // sotto la destinazione e il suo motivo (`destinationReason`, che scrive confirmText)
+    return rule + (inputs.length ? text.replace(/^Destination: .*(\n {2}\(.*\))?$/m,
+        (head) => `${head}\nInputs:\n  ${inputs.join('\n  ')}`) : text);
 }
 
 /**

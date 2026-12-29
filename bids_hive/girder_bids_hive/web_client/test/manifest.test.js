@@ -209,3 +209,10 @@ test('metrics: il disclaimer del manifest c\'e\' anche senza metriche, escapato'
     assert.match(html, /Research only &amp; /);
     assert.doesNotMatch(metricsWidgetHtml({ ...w, disclaimer: undefined }, {}, 'completed'), /<em>/);
 });
+
+test('conferma del batch: motivo della destinazione e sessioni che partiranno', () => {
+    const sessions = [{ dispatch: 'would_queue', folder: 'derivatives/x-ab', path: 'sub-01/ses-01' },
+        { dispatch: 'skipped', code: 'legacy_results', path: 'sub-02/ses-01' }];
+    const text = confirmText({ wouldQueue: 1, wouldSkip: 1, destinationReason: 'because' }, sessions, '');
+    assert.ok(text.includes('(because)') && text.includes('will run: sub-01/ses-01\n'));
+});

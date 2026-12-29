@@ -36,7 +36,9 @@ Tools run on **sessions**. A session launch fans out over the NIfTI files of the
 2. Select the tool with its radio button (**MRI QC**, **FreeSurfer**, **LST-AI**).
 3. Click **Advanced** to show the parameters. Each parameter comes from the approved manifest, so the names and limits
    are the ones of the command line ([Tools](../tools/mriqc.md)). The **Variant name** field is optional
-   ([Variants](variants.md)).
+   ([Variants](variants.md)). In the new app (not released yet) the technical parameters are in a collapsed section,
+   **Advanced parameters (N)**, shown once an admin has approved or updated the manifest
+   ([Test and Approve](../admin/workers.md#test-and-approve)).
 4. Check the **Files to process** box. For MRI QC, uncheck any file you do not want. For FreeSurfer and LST-AI,
    choose one file in each list. When several images fit a list, nothing is preselected: see
    [Several images for one input](#several-images-for-one-input).
@@ -175,6 +177,8 @@ A batch runs one session job per session. Choose a dataset or a subject as the t
    For a batch of more than one target, two boxes are under the parameters: **Skip sessions already completed** (ticked
    by default) and **Force a re-run (ignore existing jobs)**.
 5. Click **Run (N)**, where N is the number of selected sessions or subjects. The browser shows a confirmation window with the plan.
+   It lists the sessions that will run and, with the reason, those that are skipped. The number can be lower than the
+   selection, for example when completed sessions are skipped.
    Read it. Click **OK** to start the jobs, or **Cancel** to stop.
 
 In a dataset without sessions the **Session** column shows *—* and there is one row per subject.

@@ -27,6 +27,11 @@ the same parameters. Otherwise it goes to `derivatives/<tool>-<fingerprint>/`:
 - `derivatives/<tool>/` was not created by BIDS Hive (for example you uploaded the output of the command line);
 - the dataset already has the fingerprint folder of the current defaults, and no `derivatives/<tool>/`.
 
+When the destination is not `derivatives/<tool>/`, the confirmation window says why, under **Destination**.
+
+Empty `derivatives/<tool>-<fingerprint>/` folders left by earlier versions are removed the next time a job of the
+same dataset fails or is cancelled. A folder with any item or subfolder is never touched.
+
 The launch confirmation and the launch result tell you the destination.
 
 A variant also keeps one tool version: after a tool upgrade, launch with a new variant name.

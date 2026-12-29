@@ -488,3 +488,82 @@ def test_batch_status_returns_the_resolved_variant_and_skip_code(toy, server, ow
                                           "$unset": {f"diadema.{TOOL}.variant": ""}}, multi=False)
     skipped = status({})
     assert skipped["variant"] and skipped["targets"][0]["code"] == "legacy_results"
+
+
+def test_dry_run_says_why_the_destination_is_not_the_tool_folder(toy, server, owner, mri_session):
+    ses, _ = mri_session
+    plain = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True))
+    assert "destinationReason" not in plain
+    assert _ok(_run(server, owner, ses, tool=TOOL, dryRun=True, level="high"))["destinationReason"] == \
+        "parameters differ from the defaults"
+    assert "'one'" in _ok(_run(server, owner, ses, tool=TOOL, dryRun=True, variant="one"))["destinationReason"]
+
+    _derivative_folder(owner, TOOL)  # senza diademaVariant: CLI o prima delle varianti
+    single = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True))
+    assert "was not registered by BIDS Hive" in single["destinationReason"]
+    batch = _batch(server, owner, ses, dryRun=True)
+    assert batch["destinationReason"] == batch["targets"][0]["destinationReason"] == single["destinationReason"]
+
+
+def test_dry_run_reason_after_a_default_changed(toy, server, owner, mri_session):
+    ses, _ = mri_session
+    _complete(server, owner, ses)
+    approved = Setting().get(PluginSettings.TOOL_MANIFESTS)
+    approved[TOOL]["params"]["level"]["default"] = "high"
+    Setting().set(PluginSettings.TOOL_MANIFESTS, approved)
+    plan = _ok(_run(server, owner, ses, tool=TOOL, dryRun=True))
+    assert plan["destinationReason"] == f"derivatives/{TOOL} is registered with different parameters"
+
+
+def test_dry_run_lists_inputs_and_the_sessions_that_will_run(toy, server, owner, mri_session):
+    ses, files = mri_session
+    name = files["T1w"][1]["name"]
+    assert {"role": "T1w", "files": [name]} in _ok(_run(server, owner, ses, tool=TOOL, dryRun=True))["selected"]
+    out = _batch(server, owner, ses, dryRun=True)  # il client manda solo l'id: il percorso lo mette il server
+    target = out["targets"][0]
+    assert (target["dispatch"], target["path"]) == ("would_queue", "sub-001/ses-01")
+    assert {"role": "T1w", "files": [name]} in target["selected"]
+    launched = _batch(server, owner, ses)
+    assert "selected" not in launched["targets"][0]
+
+
+def test_old_empty_fingerprint_folders_are_removed_on_cancel(toy, server, owner, mri_session):
+    """Prenotazioni delle versioni precedenti (senza `ownFolder`): via solo se del tutto vuote."""
+    ses, _ = mri_session
+
+    def leftover(suffix, **doc):
+        cur = Folder().findOne({"name": "BIDSDataset"})
+        for part in ("derivatives", f"{TOOL}-{suffix}"):
+            cur = Folder().createFolder(cur, part, creator=owner, reuseExisting=True)
+        Folder().update({"_id": cur["_id"]}, {"$set": {"diademaVariant": {
+            "tool": TOOL, "name": suffix, "params": {}, **doc}}}, multi=False)
+        return cur
+
+    empty, with_item = leftover("0000aaaa"), leftover("0000bbbb")
+    with_folder, named, new_code = leftover("0000cccc"), leftover("mine"), leftover("0000dddd", ownFolder=False)
+    Item().createItem("kept.txt", owner, with_item)
+    Folder().createFolder(with_folder, "sub-001", creator=owner)
+    job = _ok(_run(server, owner, ses, tool=TOOL))["job_id"]
+    Job().cancelJob(Job().load(job, force=True))
+    assert not Folder().load(empty["_id"], force=True)
+    assert all(Folder().load(f["_id"], force=True) for f in (with_item, with_folder, named, new_code))
+
+
+def test_batch_is_not_done_while_a_job_is_still_running(toy, server, owner, mri_session):
+    """I risultati chiudono la cartella prima che il worker chiuda il job (#98)."""
+    ses, _ = mri_session
+    out = _batch(server, owner, ses)
+    job_id = out["targets"][0]["jobId"]
+    claim = _claim(server, "w1", caps=(TOOL,)).json
+    _ok(_upload(server, claim))
+    item = claim["job"]["kwargs"]["inputs"][0]["item_id"]
+    _ok(_results(server, job_id, claim["jobToken"], {"results": {}, "items": {item: {}}}))
+
+    def status():
+        return _ok(server.request(path=f"/bids_hive/batch/{out['batch_id']}/status", user=owner))
+
+    early = status()
+    assert (early["done"], early["targets"][0]["status"]) == (False, "running")
+    Job().updateJob(Job().load(job_id, force=True), status=JobStatus.SUCCESS)
+    late = status()
+    assert (late["done"], late["targets"][0]["status"]) == (True, "completed")

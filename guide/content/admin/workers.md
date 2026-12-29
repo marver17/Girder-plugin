@@ -47,6 +47,7 @@ The page tests workers by itself, when it opens and after **Save configuration**
     | `last contact <date>, version <version>, tools: <tool>` | A pull worker called Girder at that time | Check that the time is recent |
     | Yellow line `<tool>: manifest v<N> changed since the approved v<M>: <tool> jobs are not sent to this worker until it is approved` | The worker offers a manifest that differs from the approved one | Read **details**, then click **Approve** |
     | Yellow line `<tool>: manifest v<N> not approved (...)` | Never approved. MRIQC runs its built-in task; the other tools cannot be launched | Read **details**, then click **Approve** |
+    | Yellow line `<tool>: manifest v<N> approved, the worker offers new display options` | Same command; only the grouping of the parameters in the form changed (advanced options) | Click **Update**. Jobs keep running meanwhile |
     | `Unreachable (ConnectionError)` | Girder cannot reach the URL | Start the container, check the URL and the Docker network |
 
 3. Click **Approve** on each yellow line you accept. Before you do, read **details**: command, parameters with their

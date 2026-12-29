@@ -41,16 +41,16 @@ params:
     label: recon-all directive
     hint: "Stages after -autorecon1 need the subject kept on the worker (Keep subject folder)."
   hemi: {type: enum, values: [lh, rh], optional: true, flag: "-hemi", label: Hemisphere, hint: "Empty: both."}
-  openmp: {type: integer, default: 4, min: 1, max: 32, flag: "-openmp", label: OpenMP threads, limit: cpus, variant: false,
+  openmp: {advanced: true, type: integer, default: 4, min: 1, max: 32, flag: "-openmp", label: OpenMP threads, limit: cpus, variant: false,
            hint: "Capped at the CPUs of the worker container."}
-  parallel: {type: boolean, default: false, flag: "-parallel", label: Process hemispheres in parallel, variant: false}
+  parallel: {advanced: true, type: boolean, default: false, flag: "-parallel", label: Process hemispheres in parallel, variant: false}
   three_t: {type: boolean, default: false, flag: "-3T", label: 3T data}
   mprage: {type: boolean, default: false, flag: "-mprage", label: MP-RAGE protocol}
   cw256: {type: boolean, default: false, flag: "-cw256", label: Conform to 256 mm FOV}
   hires: {type: boolean, default: false, flag: "-hires", label: Native high resolution}
   wsatlas: {type: boolean, default: false, flag: "-wsatlas", label: Skull stripping with atlas}
   deface: {type: boolean, default: false, flag: "-deface", label: Deface the volumes}
-  no_isrunning: {type: boolean, default: true, flag: "-no-isrunning", label: Skip the already-running check, variant: false}
+  no_isrunning: {advanced: true, type: boolean, default: true, flag: "-no-isrunning", label: Skip the already-running check, variant: false}
   keep_subject_dir:
     type: boolean
     default: false
@@ -58,6 +58,7 @@ params:
     label: Keep subject folder on the worker
     hint: "Not a recon-all option. Needed to run later stages."
   flags:
+    advanced: true
     type: flags
     allowed: [-parallel, -qcache, -bigventricles, -notal-check, -wsless, -wsmore, -no-wsatlas,
               -no-wsgcaatlas, -gcut, -clean-bm, -cm, -noskullstrip, -nowmparc, -noappend, -xopts-use,
@@ -66,6 +67,7 @@ params:
     default: []
     label: Advanced recon-all flags
   timeout:
+    advanced: true
     type: integer
     default: 36000
     min: 600

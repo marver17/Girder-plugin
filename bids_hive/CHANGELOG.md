@@ -11,6 +11,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
   with the same code, until a rule is given with `selection` (`all`, `highest-run`, `acq:<label>`) or the files are
   chosen. Sessions with one candidate are unchanged. Only images the user can read are candidates; a later stage of
   `recon-all` reuses the images of the previous job. The session file lists no longer preselect among several images.
+- **Added:** the dry-run says why the destination is not `derivatives/<tool>` (`destinationReason`), lists the input
+  files of every role (`selected`), and in a batch gives the path of each session; the confirmation window lists the
+  sessions that will run. Input files the user cannot read are no longer used by any tool.
+- **Added:** site admins see `userId` on jobs (who launched it); nobody else.
+- **Changed:** `advanced` is not part of the manifest digest; technical parameters of MRIQC and FreeSurfer are marked
+  `advanced`. For an already approved manifest the Test button offers **Update**, which the app needs to show them.
+  The ten `fs-*` commands already declared `advanced`, so their digest changed: **Test + Approve dei comandi fs-\***.
+- **Fixed:** a batch is no longer `done` while one of its jobs is still running (#98).
+- **Fixed:** empty `derivatives/<tool>-<fingerprint>/` folders left by earlier versions are removed when a job of the
+  dataset fails or is cancelled.
 - **Added:** the dataset matrix gives, for each unit, `ce`: the number of `ce-` images by suffix.
 - **Added:** `<role>FileId=none` leaves an optional input empty; `<role>FileId` of any manifest role is checked against
   the session.

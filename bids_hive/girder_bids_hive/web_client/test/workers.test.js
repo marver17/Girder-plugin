@@ -22,6 +22,8 @@ test('assegnato: Approve solo se cambiato e valido; testo del worker escapato', 
     const approve = (m) => workerManifestsHtml({ manifests: { t: m } }).includes('g-diadema-manifest-approve');
     assert.ok(approve(M));
     assert.ok(!approve({ ...M, current: true, approved: 1 }));
+    const update = workerManifestsHtml({ manifests: { t: { ...M, current: true, approved: 1, refresh: true } } });
+    assert.ok(update.includes('g-diadema-manifest-approve') && update.includes('>Update</button>'));
     assert.ok(!approve({ ...M, error: 'bad' }));
     const xss = '<img src=x onerror=alert(1)>';
     const html = workerManifestsHtml({ available: { t: { ...M, command: [xss], error: xss, suite: { title: xss },

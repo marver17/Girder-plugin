@@ -41,7 +41,8 @@ test('run with dry-run and confirm, follow, cancel; server message on refusal', 
             posts.push(Object.fromEntries(body));
             if (body.get('dryRun') === 'true') {
                 return { json: { dryRun: true, folder: 'derivatives/freesurfer-ab', variant: 'ab',
-                    effective: { openmpThreads: 8 }, existing: null, legacy: null } };
+                    effective: { openmpThreads: 8 }, existing: null, legacy: null,
+                    selected: [{ role: 't1w', files: ['sub-01_ses-1_T1w.nii.gz'] }] } };
             }
             status = { freesurfer: { status: 'running' } };
             return { json: { job_id: 'j1', folder: 'derivatives/freesurfer-ab' } };
@@ -59,6 +60,8 @@ test('run with dry-run and confirm, follow, cancel; server message on refusal', 
     await panel.getByRole('button', { name: 'Review and run' }).click();
     const confirm = panel.getByRole('alertdialog');
     await expect(confirm).toContainText('Destination: derivatives/freesurfer-ab');
+    await expect(confirm).toContainText('T1w: sub-01_ses-1_T1w.nii.gz');
+    await expect(confirm.getByLabel('Command')).toContainText('girder-bids run freesurfer u0 --openmpThreads 8 --t1w t1');
     await page.screenshot({ path: `${DIR}/t2-confirm.png` });
     expect(posts).toHaveLength(1);
     await confirm.getByRole('button', { name: 'Confirm run' }).click();
@@ -169,5 +172,28 @@ test('jobs: a refusal stops the polling and offers to try again', async ({ page,
     await page.clock.runFor(60000);
     expect(calls).toBe(1);
     await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+    girder.consoleErrors.length = 0;
+});
+
+test('all jobs: admins see who launched; #/jobs works; a deleted dataset is said in words', async ({ page, girder }) => {
+    const gone = 'a'.repeat(24);
+    const job = { _id: 'j1', title: 'MRIQC', type: 'diadema_mriqc', status: 3, created: '2026-12-27T10:00:00Z',
+        updated: '2026-12-27T10:00:00Z', meta: { session: `#folder/${gone}` } };
+    const admin = { _id: 'u1', login: 'ada', admin: true };
+    job.userId = 'u2';
+    Object.assign(girder.routes, {
+        'user/me': admin,
+        user: [admin, { _id: 'u2', login: 'grace' }],
+        'job/all': [job],
+        job: [], // `#/jobs`: i propri
+        [`folder/${gone}`]: () => ({ status: 400, json: { message: 'Invalid folder id.' } }),
+        [`folder/${gone}/rootpath`]: () => ({ status: 400, json: { message: 'Invalid folder id.' } }),
+    });
+    await page.goto('#/admin/jobs');
+    const row = page.getByRole('row', { name: /MRIQC/ });
+    await expect(row.getByRole('link', { name: 'grace' })).toBeVisible();
+    await expect(row).toContainText('Deleted dataset or session');
+    await page.goto('#/jobs');
+    await expect(page.getByRole('heading', { name: 'Your jobs' })).toBeVisible();
     girder.consoleErrors.length = 0;
 });

@@ -9,9 +9,10 @@ import { variantFormValues } from '../../../bids_hive/girder_bids_hive/web_clien
 import { errorText } from '../api/errors.js';
 import { restRequest } from '../api/rest.js';
 import { batchParams, pickTargets, runCount, toPayload } from '../batch.js';
-import { defaults, launchTools, planText, requestParams } from '../launch.js';
-import { commandName, suffixCounts } from '../catalog.js';
+import { cliCommand, defaults, inputLines, launchTools, planText, requestParams } from '../launch.js';
+import { commandName, unitCounts } from '../catalog.js';
 import { plural } from '../format.js';
+import CliCommand from './CliCommand.vue';
 import ParamFields from './ParamFields.vue';
 import SelectionChoice from './SelectionChoice.vue';
 import ToolCatalog from './ToolCatalog.vue';
@@ -32,12 +33,13 @@ const tools = shallowRef(null); // null finche' non si conoscono
 const toolId = ref('');
 const tool = computed(() => tools.value?.find((t) => t.id === toolId.value));
 const choosing = ref(false);
-const counts = computed(() => props.units?.map((u) => suffixCounts(u.datatypes)) ?? null);
+const counts = computed(() => props.units?.map(unitCounts) ?? null);
 const found = shallowRef(null); // risposta di batch/targets
 const picked = computed(() => found.value && pickTargets(found.value.targets, props.folderIds));
 const tooMany = computed(() => picked.value && picked.value.free.length > found.value.max_targets);
 const summary = computed(() => [
-    `${plural(picked.value.free.length, 'session')} to launch (limit ${found.value.max_targets} per batch).`,
+    // quante partono davvero lo dice il dry-run
+    `${plural(picked.value.free.length, 'session')} selected (limit ${found.value.max_targets} per batch).`,
     picked.value.active && `${picked.value.active} already queued or running, left out.`,
     picked.value.missing && `${picked.value.missing} without images you can process, left out.`,
 ].filter(Boolean).join(' '));
@@ -148,8 +150,20 @@ const review = () => attempt(async () => {
     // un motivo uguale per tutte: i nomi dei file stanno nel riquadro della scelta
     const targets = plan.targets.map((t) => (t.code === 'ambiguous'
         ? { ...t, message: 'several images fit one input' } : t));
-    asking.value = { text: `${plural(count, 'session')} to launch.\n${
-        planText(tool.value, plan, targets, params.variant, params.selection)}`, count, toolId: id, body: request };
+    const starting = plan.targets.filter((t) => t.dispatch === 'would_queue' || t.code === 'results_exist');
+    // le sessioni che partono le elenca gia' confirmText; qui le immagini di ciascuna
+    const inputs = starting.map((t) => `  ${t.path || t.folderId}: ${inputLines(tool.value, t).join('; ')}`)
+        .filter((line) => !line.endsWith(': '));
+    const rows = inputs.length > 10 ? [...inputs.slice(0, 10), `  +${inputs.length - 10} more`] : inputs;
+    // tutto il dataset in un comando solo, altrimenti uno per sessione
+    const whole = starting.length === found.value.targets.length;
+    asking.value = { text: [`${plural(count, 'session')} to launch.`,
+        rows.length ? `Inputs:\n${rows.join('\n')}` : '',
+        planText(tool.value, plan, targets, params.variant, params.selection)].filter(Boolean).join('\n'),
+    command: count ? cliCommand(tool.value, whole ? [props.rootId] : starting.map((t) => t.folderId),
+        { ...params, ...(request.replace && { replace: true }) },
+        { force: request.force, skipCompleted: whole ? request.skipCompleted : true }) : '',
+    count, toolId: id, body: request };
 });
 const confirm = () => {
     const { toolId: id, body: request, text } = asking.value;
@@ -160,7 +174,7 @@ const confirm = () => {
         emit('launched', report.value.batch_id);
     });
 };
-const outcomes = computed(() => report.value?.targets.filter((t) => t.dispatch !== 'queued') ?? []);
+const OUTCOMES = { queued: 'Queued', failed: 'Failed to start', skipped: 'Skipped' };
 </script>
 
 <template>
@@ -178,12 +192,12 @@ const outcomes = computed(() => report.value?.targets.filter((t) => t.dispatch !
                     v-if="report.failed">, {{ report.failed }} failed to start</template>.
             </p>
             <pre class="ng-plan" aria-label="What was launched">{{ launched }}</pre>
-            <v-table v-if="outcomes.length" class="ng-table" density="compact">
+            <v-table v-if="report.targets.length" class="ng-table" density="compact">
                 <thead><tr><th scope="col">Session</th><th scope="col">Outcome</th><th scope="col">Reason</th></tr></thead>
                 <tbody>
-                    <tr v-for="t in outcomes" :key="t.folderId">
+                    <tr v-for="t in report.targets" :key="t.folderId">
                         <td class="ng-id">{{ t.path || t.folderId }}</td>
-                        <td>{{ t.dispatch === 'failed' ? 'Failed to start' : 'Skipped' }}</td>
+                        <td>{{ OUTCOMES[t.dispatch] ?? 'Skipped' }}</td>
                         <td>{{ t.message }}</td>
                     </tr>
                 </tbody>
@@ -227,6 +241,7 @@ const outcomes = computed(() => report.value?.targets.filter((t) => t.dispatch !
 
         <div v-if="asking" class="ng-surface pa-3 my-2" role="alertdialog" aria-label="Confirm">
             <pre class="ng-plan">{{ asking.text }}</pre>
+            <CliCommand v-if="asking.command" :command="asking.command" />
             <div class="ng-buttons">
                 <v-btn size="small" color="primary" :disabled="!asking.count" @click="confirm">Confirm run</v-btn>
                 <v-btn size="small" variant="text" @click="asking = null">Back</v-btn>

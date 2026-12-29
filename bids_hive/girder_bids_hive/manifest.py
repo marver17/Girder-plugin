@@ -58,6 +58,11 @@ _LABEL_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 
 def digest(manifest):
     """Impronta del manifest come lo serve il worker (stesso calcolo in hive_worker.runner.digest)."""
+    params = manifest.get("params")
+    if isinstance(params, dict):  # `advanced` e' solo dell'interfaccia: non cambia argv ne' l'impronta
+        manifest = {**manifest, "params": {
+            name: {k: v for k, v in p.items() if k != "advanced"} if isinstance(p, dict) else p
+            for name, p in params.items()}}
     raw = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 

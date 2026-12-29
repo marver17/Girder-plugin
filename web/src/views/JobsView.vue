@@ -17,9 +17,10 @@ import { usePoll } from '../poll.js';
 const route = useRoute();
 const router = useRouter();
 const session = inject('session');
-const userId = route.params.id;
+const userId = route.params.id ?? session.user._id; // `#/jobs` = i propri
 // job/all e' di ogni utente autenticato, filtrato dal server per permessi; il menu lo mostra agli amministratori
 const everyone = route.name === 'allJobs';
+const byWhom = everyone && session.user.admin;
 // shortcut: i filtri agiscono sui job caricati (200 per volta); filtrare sul server se non basta
 const PAGE = 200;
 const limit = ref(PAGE);
@@ -28,12 +29,12 @@ const error = ref('');
 
 let failures = 0;
 const stopped = ref(false);
-// i nomi di chi ha lanciato, una volta sola; senza, resta il link
+// chi ha lanciato: `userId` del job (Girder lo da' agli amministratori), i login letti una volta sola
 const logins = shallowRef({});
-if (everyone) {
+if (byWhom) {
     restRequest({ url: 'user', data: { limit: 0 }, error: null }).then((users) => {
         logins.value = Object.fromEntries(users.map((u) => [u._id, u.login]));
-    }, () => {});
+    }, () => {}); // senza, resta il link
 }
 
 // dataset e sessione dalla cartella del job: una lettura per sessione, quelle non leggibili restano vuote
@@ -50,7 +51,9 @@ async function locate(list) {
             places[link] = placeOf([...path.map((p) => p.object), folder]);
         } catch (e) {
             // resta il titolo del job; se l'errore e' passeggero si ritenta al giro dopo
-            if (![400, 401, 403, 404].includes(e.status)) delete places[link];
+            // 400/404: la cartella non c'e' piu' (401/403: c'e', ma non si legge)
+            if ([400, 404].includes(e.status)) places[link] = { gone: true };
+            else if (![401, 403].includes(e.status)) delete places[link];
         }
     }, 4);
 }
@@ -95,7 +98,7 @@ const rows = computed(() => (jobs.value ?? []).map((job) => {
     const link = sessionLink(job);
     const place = link ? places[link] : null;
     return { job, link, system: isSystem(job), tool: isSystem(job) ? '' : toolOfType(job.type).id,
-        dataset: place?.dataset, unit: place?.unit ?? titleLabel(job), state: jobState(job) };
+        dataset: place?.dataset, gone: place?.gone, unit: place?.unit ?? titleLabel(job), state: jobState(job) };
 }));
 const listed = computed(() => rows.value.filter((r) => system.value || !r.system));
 const shown = computed(() => listed.value.filter((r) => (!dataset.value || r.dataset?._id === dataset.value)
@@ -154,7 +157,7 @@ const title = (job) => (masked.value ? titleWithoutLabel(job) : job.title);
                         <th scope="col">Job</th>
                         <th scope="col">Dataset</th>
                         <th scope="col">Session</th>
-                        <th v-if="everyone" scope="col">Launched by</th>
+                        <th v-if="byWhom" scope="col">Launched by</th>
                         <th scope="col">Pipeline</th>
                         <th scope="col">Status</th>
                         <th scope="col">Created</th>
@@ -168,14 +171,14 @@ const title = (job) => (masked.value ? titleWithoutLabel(job) : job.title);
                         <td>
                             <router-link v-if="r.dataset" :to="`/folder/${r.dataset._id}`">{{ r.dataset.name
                             }}</router-link>
-                            <template v-else>—</template>
+                            <template v-else>{{ r.gone ? 'Deleted dataset or session' : '—' }}</template>
                         </td>
                         <td class="ng-id">
-                            <router-link v-if="r.link" :to="r.link">{{
+                            <router-link v-if="r.link && !r.gone" :to="r.link">{{
                                 masked ? 'Session folder' : r.unit || 'Session folder' }}</router-link>
-                            <template v-else>{{ (masked ? '' : r.unit) || '—' }}</template>
+                            <template v-else>{{ (masked ? '' : r.unit) || (r.gone ? 'Deleted session' : '—') }}</template>
                         </td>
-                        <td v-if="everyone">
+                        <td v-if="byWhom">
                             <router-link v-if="j.userId" :to="`/user/${j.userId}`">{{
                                 logins[j.userId] ?? 'User' }}</router-link>
                         </td>

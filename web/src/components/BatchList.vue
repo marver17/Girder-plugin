@@ -54,7 +54,7 @@ watch(open, load, { immediate: true });
             <tbody>
                 <tr v-for="b in batches" :key="b.batch_id" :aria-current="b.batch_id === open || undefined">
                     <td>{{ toolName({ id: b.tool, title: b.tool }) }}</td>
-                    <td v-if="!rootId">{{ b.root_folder_name }}</td>
+                    <td v-if="!rootId">{{ b.root_folder_name || 'Deleted or unreadable dataset' }}</td>
                     <td>{{ day(b.created) }}</td>
                     <td class="text-right">{{ b.targets_count }}</td>
                     <td class="text-right">

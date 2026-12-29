@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      imagePullSecrets: [{name: registry}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 101, runAsGroup: 101,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web
+          image: web
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                            capabilities: {drop: [ALL]}}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /app/, port: 8080}
+          livenessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}  # pid e file temporanei di nginx
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector: {app: web}
+  ports: [{port: 8080}]
+---
+# Stesso host di Girder, solo /app (il percorso piu' lungo vince su "/"). Come base/ingress.yaml: chiuso finche'
+# l'overlay non dice chi puo' entrare; con components/traefik (da elencare DOPO questo) le annotazioni cambiano.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  annotations:
+    nginx.ingress.kubernetes.io/whitelist-source-range: 192.0.2.1/32
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # il ritorno OAuth porta il token nella query (#89)
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [girder.neurogirder.internal]
+      secretName: tls
+  rules:
+    - host: girder.neurogirder.internal
+      http: &web
+        paths:
+          - path: /app
+            pathType: Prefix
+            backend: {service: {name: web, port: {number: 8080}}}
+    - http: *web
+---
+# Ingresso solo dal controller. In uscita solo il DNS (la policy `dns` della base vale per tutti i pod).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web
+spec:
+  podSelector: {matchLabels: {app: web}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: rke2-traefik}}
+      ports: [{port: 8080}]

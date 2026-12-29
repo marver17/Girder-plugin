@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build autonome: un Job per immagine nel namespace neurogirder-build; il PC crea contesto e Job ed esce.
 # Uso: KUBECONFIG=... job.sh <overlay> <nome>...
-#   nomi: girder (base + girder) bids-validator-worker dnsmasq mriqc-worker freesurfer-worker lstai-worker
+#   nomi: girder (base + girder) web bids-validator-worker dnsmasq mriqc-worker freesurfer-worker lstai-worker
 #         mongo redis rabbitmq postgres keycloak
 # COMMIT=<commit> (predefinito HEAD): il contesto e' "git archive", le modifiche non committate non entrano.
 # BUILD_NODE=<nodo>: costruisce su quel nodo (tollerandone i taint) con emptyDir sul suo disco invece del volume
@@ -22,23 +22,32 @@ k() { kubectl -n $NS "$@"; }
     { echo "manca il segreto di push: components/build/harbor-robot-push.sh $overlay --secret" >&2; exit 1; }
 ip=$(kubectl -n harbor get svc harbor-core -o jsonpath='{.spec.clusterIP}')
 
-# contesto del commit in una ConfigMap (limite 1 MiB)
-if ! k get configmap "build-ctx-$TAG" -o name >/dev/null 2>&1; then
-    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-    git archive "$TAG" -- . ':(exclude)guide' ':(exclude)docs' ':(exclude)trame-app' | gzip -9 > "$tmp/ctx.tgz"
+# contesto del commit in una ConfigMap (limite 1 MiB): contesto <nome> <percorsi per git archive>
+contesto() {
+    local cm=$1 size; shift
+    k get configmap "$cm" -o name >/dev/null 2>&1 && return
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT  # tmp non locale: la trap la legge all'uscita
+    git archive "$TAG" -- "$@" | gzip -9 > "$tmp/ctx.tgz"
     size=$(wc -c < "$tmp/ctx.tgz")
     [ "$size" -le 1000000 ] || { echo "contesto di $size byte: non sta in una ConfigMap (1 MiB)" >&2; exit 1; }
-    k create configmap "build-ctx-$TAG" --from-file="$tmp/ctx.tgz"
-fi
+    k create configmap "$cm" --from-file="$tmp/ctx.tgz"
+    rm -rf "$tmp"
+}
 
 for n in "$@"; do
     disco=  # volume effimero Cinder per le immagini che non stanno nel disco del nodo
+    ctx=build-ctx-$TAG
+    paths=(. ':(exclude)guide' ':(exclude)docs' ':(exclude)trame-app' ':(exclude)web')
+    # l'app importa moduli dei web client dei plugin: contesto a parte, con solo quelli
+    [ "$n" != web ] || { ctx=build-ctx-web-$TAG; paths=(web deploy/k8s/components/web
+        {nifti_viewer/girder_nifti_viewer,bids_hive/girder_bids_hive,bids_import/girder_bids_import}/web_client); }
     case $n in
         girder) cmd="b girder-base:$TAG . Dockerfile
 b girder:$TAG . deploy/k8s/Dockerfile --opt build-arg:BASE=harbor-core:80/neurogirder/girder-base:$TAG"
             # la seconda build parte dalla base caricata dalla prima: senza push si ferma alla base
             [ -z "${NOPUSH:-}" ] || cmd=${cmd%%$'\n'*} ;;
         bids-validator-worker) cmd="b $n:$TAG . bids-validator-worker/Dockerfile" ;;
+        web) cmd="b web:$TAG . deploy/k8s/components/web/Dockerfile" ;;
         dnsmasq) cmd="b $n:$TAG deploy/k8s/components/dnsmasq deploy/k8s/components/dnsmasq/Dockerfile" ;;
         mriqc-worker) cmd="b $n:26.1.1 . hive-worker/mriqc.Dockerfile"; disco=60Gi ;;
         freesurfer-worker) cmd="b $n:8.1.0 . freesurfer-worker/Dockerfile.push"; disco=80Gi ;;
@@ -50,6 +59,7 @@ b girder:$TAG . deploy/k8s/Dockerfile --opt build-arg:BASE=harbor-core:80/neurog
             cmd="mkdir /tmp/from && echo 'FROM $i' > /tmp/from/Dockerfile
 b ${t##*/} /tmp/from /tmp/from/Dockerfile" ;;
     esac
+    contesto "$ctx" "${paths[@]}"
     job="build-$n-$TAG"
     if k get job "$job" -o name >/dev/null 2>&1; then
         k get job "$job" -o jsonpath='{.status.conditions[*].type}' | grep -qE 'Complete|Failed' ||
@@ -117,7 +127,7 @@ $(sed 's/^/              /' <<<"$cmd")
         - name: stato
           $stato
         - name: ctx
-          configMap: {name: build-ctx-$TAG}
+          configMap: {name: $ctx}
         - name: push
           secret: {secretName: harbor-push, defaultMode: 0440, optional: $opzionale}
 YAML

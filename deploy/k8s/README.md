@@ -5,7 +5,7 @@ real test cluster are in [`docs/deploy-test.md`](../../docs/deploy-test.md).
 
 ```
 base/                  MongoDB, Redis, RabbitMQ, Girder, bootstrap Job, celery-worker, bids-validator, Ingress, NetworkPolicy
-components/            optional: keycloak, traefik, dnsmasq, local-storage, harbor (Helm), mriqc, mriqc-keda, freesurfer, freesurfer-keda, lstai, lstai-keda
+components/            optional: keycloak, web (the new app on /app), traefik, dnsmasq, local-storage, harbor (Helm), mriqc, mriqc-keda, freesurfer, freesurfer-keda, lstai, lstai-keda
 overlays/minikube      local trial
 overlays/example       copy it for a real cluster (registry, sizes, allowed IP)
 build.sh               build (and push) the project images
@@ -163,6 +163,14 @@ The bootstrap Job cannot be updated in place: after changing the image or its va
 delete `overlays/<name>/certs/`, fix `INGRESS_IP` in `.env`, rerun `gen-secrets.sh`, apply, reinstall the Harbor
 certificate and give the new `ca.crt` to clients and nodes. **Do not delete `.env` while data exists:** MongoDB,
 RabbitMQ and PostgreSQL volumes (`Retain`) keep the passwords they were created with.
+
+## Web app (optional)
+
+`components/web` serves the new front end (`web/`) with a non-root nginx on `/app/`, on the Girder host; the
+classic UI stays on `/`. List it in the overlay **before** `traefik`, open its Ingress like the others, and build the
+`web` image (`build.sh` or `components/build/job.sh <overlay> web`). The full Content-Security-Policy is still
+Report-Only. The OAuth return carries the session token in the query: the web nginx and its ingress-nginx Ingress
+log no requests, and Traefik must keep its access log off (the RKE2 default).
 
 ## RKE2 (e.g. OpenStack)
 

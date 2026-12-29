@@ -16,11 +16,11 @@ if [ "$MODE" = --push ] || [ "$MODE" = --cluster ]; then
 fi
 [ $# -eq 0 ] || [ "$MODE" = --cluster ] || { echo "nomi di tool solo con --cluster: $*" >&2; exit 2; }
 OVERLAY=${OVERLAY:-minikube}
-# con --cluster <tool> si costruiscono solo i tool: il tag di girder, validator e dnsmasq non cambia
+# con --cluster <tool> si costruiscono solo i tool: il tag di girder, web, validator e dnsmasq non cambia
 if [ $# -eq 0 ]; then
     mkdir -p "deploy/k8s/overlays/$OVERLAY/tag"
     { printf 'apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\nimages:\n'
-      for n in girder bids-validator-worker dnsmasq; do
+      for n in girder web bids-validator-worker dnsmasq; do
           echo "  - {name: $n, newTag: \"$TAG\"}"
       done; } > "deploy/k8s/overlays/$OVERLAY/tag/kustomization.yaml"
 fi
@@ -51,12 +51,13 @@ fi
 
 "${B[@]}" -t "$BASE" -f Dockerfile .
 "${B[@]}" -t "$REGISTRY/girder:$TAG" --build-arg "BASE=$BASE" -f deploy/k8s/Dockerfile .
+"${B[@]}" -t "$REGISTRY/web:$TAG" -f deploy/k8s/components/web/Dockerfile .
 "${B[@]}" -t "$REGISTRY/bids-validator-worker:$TAG" -f bids-validator-worker/Dockerfile .
 "${B[@]}" -t "$REGISTRY/dnsmasq:$TAG" deploy/k8s/components/dnsmasq
 
 [ "$MODE" = --push ] || [ "$MODE" = --cluster ] || exit 0
 if [ "$MODE" = --push ]; then
-    for n in girder bids-validator-worker dnsmasq; do docker push "$REGISTRY/$n:$TAG"; done
+    for n in girder web bids-validator-worker dnsmasq; do docker push "$REGISTRY/$n:$TAG"; done
 fi
 # immagini infrastrutturali: stessi tag degli overlay
 # fissate per digest; il nome in Harbor resta nome:tag

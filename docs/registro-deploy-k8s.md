@@ -417,3 +417,32 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
   e Redis non riavviati.
 - #94: `smoke-test.py` e `jobs/s-common/sec.py` non leggono i secret (il server conserva quelli salvati).
   `jobs/s5-logs/s5.py` li leggeva da `GET system/setting`, che ora li nasconde: tolta la ricerca dei secret veri.
+
+## 2026-12-29: a0f4324 (alfa-3) e app nuova su /app
+
+- Build nel cluster (`components/build/job.sh`, `COMMIT=a0f4324`): girder 24 min, mriqc-worker (`BUILD_NODE` worker-5)
+  4 min, web 4 min. Digest: `girder` `sha256:adb85287ff26fa7a39a41eaf6abd3933bbb057aa537ff2f1fa4734e67a07eabb`,
+  `mriqc-worker:26.1.1` `sha256:2654b2b0e002e1b4ed3bb4cdbe1b9c51f1d88971b74785298b79b3aa1dd5462e`, `web`
+  `sha256:de1d3d8c69a87d0507aca98553c62e7892137dba09ac58571bd4c1a24e98f443`. FreeSurfer non ricostruito.
+- Nuovo `components/web/`: nginx non root con `web/dist` (build multi-stage), Deployment, Service, Ingress `/app`
+  sullo stesso host, NetworkPolicy. Niente log degli accessi (il ritorno OAuth porta il token nella query, #89). CSP
+  completa solo in Report-Only; applicata `frame-ancestors 'none'`. `job.sh` ha il nome `web`, con un contesto a
+  parte. Il contesto di questa build e' stato preso dalla copia di lavoro (`components/web/` non e' ancora committato:
+  ConfigMap `build-ctx-web-a0f4324` creata a mano).
+- Il commit a0f4324 toglie `WORKER_TOOLS` dai worker FreeSurfer: l'immagine in uso e' quella vecchia, quindi l'overlay lo rimette
+  su `freesurfer-pull` fino alla ricostruzione.
+- Senza job attivi: cancellato `girder-bootstrap`, `diff`, `apply` del render senza `lstai-*`. Girder pronto e bootstrap
+  completato in circa 4 min. Verificati dopo: `--slowOpSampleRate 0`, 0 "Slow query" nel log di MongoDB, `mriqc-pull`
+  in config C (max 20).
+- Fumo dal pod di Girder attraverso Traefik: `/app/`, `/app`, `/app/jobs` 200, asset 200 con cache immutabile, asset
+  mancante 404, `/api/v1/system/version` 200 dalla stessa origine, `/` (Backbone) 200.
+- Dal PC di sviluppo l'ingresso pubblico non risponde (timeout su 443): probabile filtro sugli IP del load balancer.
+  Il port-forward su Traefik da' 403 (allowlist: sorgente 127.0.0.1). Per provare:
+  `kubectl -n neurogirder port-forward --address 127.0.0.1 svc/girder 18080:8080` e, in `web/`,
+  `npx vite build && GIRDER_PROXY=http://127.0.0.1:18080 npx vite preview --host 127.0.0.1 --port 5180`
+  (app costruita in locale dallo stesso commit, API del cluster; login con password, non con Keycloak). Provato con
+  Chromium senza interfaccia: pagina di login, `#/jobs`, console pulita.
+- Primo pod MRIQC a mano (coda vuota) per presentare il manifest nuovo (`mriqc`, `mriqc-group`), poi cancellato.
+- Dopo la revisione del componente web: access log spento anche sull'Ingress nginx, CSP con `'wasm-unsafe-eval'`
+  (nell'immagine solo dalla prossima build di `web`). Traefik sul cluster: nessun `--accesslog` fra gli argomenti
+  (access log spento, predefinito); nei log dei tre pod 0 righe di richieste, 0 `girderToken`, 0 `token=`.

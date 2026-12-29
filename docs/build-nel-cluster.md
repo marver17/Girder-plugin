@@ -64,7 +64,7 @@ deploy/k8s/components/build/builder.sh down    # libera CPU e memoria, la cache 
 ```
 
 `build.sh --cluster` senza argomenti costruisce girder (passando da `girder-base`, caricata anch'essa in Harbor),
-il validator e dnsmasq, e copia le immagini infrastrutturali (mongo, redis, rabbitmq, postgres, keycloak): sorgente
+l'app web, il validator e dnsmasq, e copia le immagini infrastrutturali (mongo, redis, rabbitmq, postgres, keycloak): sorgente
 fissata per digest, stesso nome e tag degli overlay, solo `linux/amd64`. Il digest dell'indice in Harbor non è
 quello del registry pubblico.
 
@@ -88,7 +88,8 @@ nel terminale; il log del pod con `kubectl -n neurogirder-build logs -f buildkit
 ## Job autonomi
 
 Il PC crea due oggetti ed esce: la ConfigMap `build-ctx-<commit>` (`git archive` compresso senza `guide/`, `docs/`,
-`trame-app/`, circa 845 kB; oltre 1 MiB lo script si ferma) e un Job `build-<nome>-<commit>` che usa la stessa
+`trame-app/`, `web/`, poco meno di 1 MiB; oltre 1 MiB lo script si ferma; per `web` una ConfigMap a parte
+`build-ctx-web-<commit>` con `web/`, `components/web/` e i web client dei plugin) e un Job `build-<nome>-<commit>` che usa la stessa
 immagine rootless di `buildkitd-0` con `buildctl-daemonless.sh`. Il contesto viene dal commit (`COMMIT=`, predefinito
 `HEAD`): le modifiche non committate non entrano.
 
@@ -106,7 +107,7 @@ deploy/k8s/components/build/harbor-robot-push.sh <overlay> --secret   # password
 Build (un Job per nome, in parallelo sui nodi; `girder` fa `girder-base` e poi `girder`):
 
 ```bash
-deploy/k8s/components/build/job.sh <overlay> girder bids-validator-worker dnsmasq \
+deploy/k8s/components/build/job.sh <overlay> girder web bids-validator-worker dnsmasq \
     mongo redis rabbitmq postgres keycloak
 deploy/k8s/components/build/job.sh <overlay> freesurfer-worker      # anche mriqc-worker, lstai-worker
 kubectl -n neurogirder-build get job                                # Complete 1/1
@@ -118,8 +119,8 @@ kubectl -n neurogirder-build logs -f job/build-girder-<commit>      # interrompe
 - MRIQC, FreeSurfer e LST-AI usano un volume Cinder effimero (60, 80, 60 GiB, serve quota), cancellato col pod:
   dopo un Job concluso restano finche' non si cancella il Job. Le altre immagini usano il disco del nodo.
 - Rilanciare un nome gia' concluso sostituisce il Job; uno in corso non viene toccato.
-- `job.sh` non tocca i tag dell'overlay: quando i Job di girder, validator e dnsmasq dello stesso commit sono
-  `Complete`, `TAG=<commit> OVERLAY=<overlay> REGISTRY=<harbor>/neurogirder deploy/k8s/build.sh --tag-only`.
+- `job.sh` non tocca i tag dell'overlay: quando i Job di girder, web, validator e dnsmasq dello stesso commit sono
+  `Complete` (`--tag-only` mette lo stesso tag a tutti e quattro), `TAG=<commit> OVERLAY=<overlay> REGISTRY=<harbor>/neurogirder deploy/k8s/build.sh --tag-only`.
 - Un tentativo fallito lascia il suo pod e il suo volume effimero finche' non si cancella il Job: FreeSurfer puo'
   arrivare a 3 x 80 GiB di quota.
 - Pulizia: `kubectl -n neurogirder-build delete job --all` e `delete configmap build-ctx-<commit>`.

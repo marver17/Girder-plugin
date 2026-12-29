@@ -6,6 +6,7 @@ resources:
   - ../../base
 components:
   - ../../components/keycloak
+  # - ../../components/web  # prima di traefik
   - ../../components/dnsmasq
   - ../../components/mriqc
   # - ../../components/freesurfer
@@ -51,6 +52,7 @@ patches:
 images:
   - {name: dnsmasq, newName: harbor.neurogirder.internal/neurogirder/dnsmasq}
   - {name: girder, newName: harbor.neurogirder.internal/neurogirder/girder}
+  - {name: web, newName: harbor.neurogirder.internal/neurogirder/web}
   - {name: bids-validator-worker, newName: harbor.neurogirder.internal/neurogirder/bids-validator-worker}
   - {name: mongo, newName: harbor.neurogirder.internal/neurogirder/mongo, newTag: "7.0"}
   - {name: redis, newName: harbor.neurogirder.internal/neurogirder/redis, newTag: "7-alpine"}

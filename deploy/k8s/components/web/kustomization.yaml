@@ -1,0 +1,6 @@
+# App web su /app, stesso host di Girder (la UI Backbone resta su /). Con components/traefik va elencato PRIMA.
+# Immagine `web`: build.sh o components/build/job.sh <overlay> web.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - web.yaml

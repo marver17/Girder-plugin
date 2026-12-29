@@ -6,9 +6,13 @@
 **/__pycache__
 **/*.egg-info
 **/build
+web/dist
+web/test-results
+web/playwright-report
 # Segreti per ambiente: mai nell'immagine.
 .env
 **/.env
+**/.env.*
 freesurfer_license.txt
 **/freesurfer_license.txt
 freesurfer-worker/license.txt

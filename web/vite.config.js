@@ -8,7 +8,7 @@ const girder = process.env.GIRDER_PROXY || 'http://localhost:8080';
 
 // §4 del progetto, per ora solo in prova con `vite preview`. `frame-ancestors` manca perche' in Report-Only
 // il browser lo ignora con un errore in console: va nell'header vero del server statico.
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
     + "img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'";
 
 export default defineConfig({

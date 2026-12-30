@@ -16,7 +16,8 @@ Ultimo aggiornamento: 2026-12-30.
   upload su 502/503/504 dopo aver verificato che non nascano file doppi.
 - [ ] **#100 Maschera `*_FLAIR_roi.nii.gz` riconosciuta come FLAIR** (LST-AI in batch su ds004199, 2026-12-30): il
   riconoscimento della modalità non guarda l'ultimo suffisso, quindi 3 soggetti su 5 risultano ambigui e il batch li
-  salta. Aggirato lanciando le sessioni con `flairFileId`.
+  salta. Aggirato lanciando le sessioni con `flairFileId`. Vale per ogni tool, non solo LST-AI: anche `fs-synthseg`
+  sulla T1w risultava ambiguo (aggirato con `imageFileId`).
 
 - [ ] **#62 Worker morto per OOM: stato del job e rilanci.** Con `memory.oom.group=1` il kernel uccide tutto il
   container, compreso il worker: il job resta RUNNING fino alla scadenza della lease (300 s), il motivo è

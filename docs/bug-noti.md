@@ -4,9 +4,19 @@ Registro dei bug trovati durante sviluppo e prove (dettaglio e storia nelle righ
 misure in `docs/registro-test-alfa.md`). Si spunta solo ciò che è corretto **e** verificato; "in sviluppo" vuol
 dire corretto sul ramo ma non ancora rilasciato. Niente dati clinici né indirizzi del cluster.
 
-Ultimo aggiornamento: 2026-12-27.
+Ultimo aggiornamento: 2026-12-30.
 
 ## Aperti
+
+- [ ] **#99 Un 502 del proxy su un upload fa fallire il job intero** (recon-all sul cluster, 2026-12-30): calcolo
+  riuscito (1,9 h), poi un POST `derivative` riceve 502 da Traefik e non arriva a Girder (nessun riavvio, nessuna
+  risposta non-200 nei suoi log); il worker non ritenta e il job fallisce, senza cartella del soggetto da riusare.
+  Causa probabile, non verificata: uvicorn chiude le connessioni ferme dopo 5 s (default) mentre Traefik le riusa
+  fino a 90 s. Correzioni proposte: `--timeout-keep-alive` di uvicorn sopra l'attesa di Traefik; ritentare gli
+  upload su 502/503/504 dopo aver verificato che non nascano file doppi.
+- [ ] **#100 Maschera `*_FLAIR_roi.nii.gz` riconosciuta come FLAIR** (LST-AI in batch su ds004199, 2026-12-30): il
+  riconoscimento della modalità non guarda l'ultimo suffisso, quindi 3 soggetti su 5 risultano ambigui e il batch li
+  salta. Aggirato lanciando le sessioni con `flairFileId`.
 
 - [ ] **#62 Worker morto per OOM: stato del job e rilanci.** Con `memory.oom.group=1` il kernel uccide tutto il
   container, compreso il worker: il job resta RUNNING fino alla scadenza della lease (300 s), il motivo è

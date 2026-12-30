@@ -38,6 +38,9 @@ spec:
           envFrom:
             - configMapRef: {name: girder-env}
           env:
+            # come nel Dockerfile (#99): vale anche per le immagini costruite prima
+            - name: UVICORN_TIMEOUT_KEEP_ALIVE
+              value: "120"
             - name: GIRDER_MONGO_URI
               valueFrom: {secretKeyRef: {name: neurogirder, key: GIRDER_MONGO_URI}}
             - name: CELERY_RESULT_BACKEND

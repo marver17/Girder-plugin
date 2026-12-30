@@ -109,6 +109,8 @@ RUN if [ "$INSTALL_TEST_DEPS" = "true" ]; then \
     fi
 
 EXPOSE 8080
+# connessioni ferme tenute oltre l'attesa del proxy (nginx 60 s, Traefik 90 s): altrimenti un upload può prendere 502 (#99)
+ENV UVICORN_TIMEOUT_KEEP_ALIVE=120
 
 # tini as PID 1; default command serves Girder's ASGI app via uvicorn.
 # (deploy/* compose files override `command` to run the entrypoint script,

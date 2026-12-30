@@ -8,7 +8,7 @@ Ultimo aggiornamento: 2026-12-30.
 
 ## Aperti
 
-- [ ] **#99 Un 502 del proxy su un upload fa fallire il job intero** (recon-all sul cluster, 2026-12-30): calcolo
+- [ ] **#99 (in sviluppo: keep-alive di uvicorn 120 s) Un 502 del proxy su un upload fa fallire il job intero** (recon-all sul cluster, 2026-12-30): calcolo
   riuscito (1,9 h), poi un POST `derivative` riceve 502 da Traefik e non arriva a Girder (nessun riavvio, nessuna
   risposta non-200 nei suoi log); il worker non ritenta e il job fallisce, senza cartella del soggetto da riusare.
   Causa probabile, non verificata: uvicorn chiude le connessioni ferme dopo 5 s (default) mentre Traefik le riusa

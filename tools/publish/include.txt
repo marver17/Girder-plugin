@@ -24,8 +24,7 @@ web
 deploy
 guide
 tools/lint
-docs/aggiungere-un-worker.md
-docs/build-nel-cluster.md
-docs/deploy-test.md
-docs/lezioni-worker.md
-docs/requisiti-cluster-k8s.md
+docs/adding-a-worker.md
+docs/cluster-requirements.md
+docs/in-cluster-builds.md
+docs/worker-lessons.md

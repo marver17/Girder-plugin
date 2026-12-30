@@ -1,84 +1,85 @@
-# Deploy full
+# Full deployment
 
-Stack completo dietro nginx (TLS). Avvio: `cp .env.example .env`, compilarlo, `docker compose up -d --build`
-(vedi anche il README principale).
+Complete stack behind nginx (TLS). Start: `cp .env.example .env`, fill it in, `docker compose up -d --build`
+(see also the main README).
 
-## Worker da installare
+## Workers to install
 
-Girder, MongoDB, Redis, RabbitMQ, il worker generico e nginx partono sempre. I worker di calcolo sono profili
-Compose, scelti con `COMPOSE_PROFILES` nel `.env`:
+Girder, MongoDB, Redis, RabbitMQ, the generic worker and nginx always start. The compute workers are Compose
+profiles, chosen with `COMPOSE_PROFILES` in `.env`:
 
-| Profilo | Servizio |
+| Profile | Service |
 |---|---|
 | `mriqc` | `diadema-pull-worker` |
 | `validator` | `bids-validator-worker` |
 
-Un `.env` senza `COMPOSE_PROFILES` non avvia nessun worker (consigliato: `mriqc,validator`). Togliere un profilo
-non ferma il container gia' avviato: `docker compose --profile <nome> rm -sf <servizio>`.
+A `.env` without `COMPOSE_PROFILES` starts no worker (recommended: `mriqc,validator`). Removing a profile
+does not stop a container that is already running: `docker compose --profile <name> rm -sf <service>`.
 
-## Password dell'admin
+## Admin password
 
-`GIRDER_ADMIN_PASSWORD` non ha un valore predefinito: se l'admin va creato (primo avvio, nessun altro admin) o
-reimpostato (`GIRDER_ADMIN_RESET_PASSWORD=true`) e la variabile e' vuota o vale `changeme_admin`, il bootstrap
-fallisce e Girder non parte (`docker compose logs girder`). Un'installazione gia' creata col vecchio default
-conserva quella password: cambiarla da Girder.
+`GIRDER_ADMIN_PASSWORD` has no default: if the admin must be created (first start, no other admin) or
+reset (`GIRDER_ADMIN_RESET_PASSWORD=true`) and the variable is empty or equals `changeme_admin`, the bootstrap
+fails and Girder does not start (`docker compose logs girder`). An installation already created with the old
+default keeps that password: change it from Girder.
 
-## Porte sull'host
+## Ports on the host
 
-| Porta | Servizio | Raggiungibile da |
+| Port | Service | Reachable from |
 |---|---|---|
-| `NGINX_PORT` (80) | nginx, redirect a HTTPS | rete |
-| `NGINX_HTTPS_PORT` (443) | nginx, unico ingresso applicativo | rete |
-| 8081 | Girder diretto in HTTP, senza TLS (debug) | solo `127.0.0.1` |
-| `RABBITMQ_MGMT_PORT` (15672) | RabbitMQ Management | solo `127.0.0.1` |
+| `NGINX_PORT` (80) | nginx, redirect to HTTPS | network |
+| `NGINX_HTTPS_PORT` (443) | nginx, the only application entry point | network |
+| 8081 | Girder direct over HTTP, without TLS (debug) | `127.0.0.1` only |
+| `RABBITMQ_MGMT_PORT` (15672) | RabbitMQ Management | `127.0.0.1` only |
 
-Worker e healthcheck non usano la 8081. Da un'altra macchina: `ssh -L 8081:localhost:8081 utente@server`.
+Workers and healthchecks do not use 8081. From another machine: `ssh -L 8081:localhost:8081 user@server`.
 
-## Certificato TLS
+## TLS certificate
 
-Al primo avvio `init-certs` genera una CA interna (10 anni) e il certificato del server (825 giorni). Il SAN
-contiene `nginx`, `localhost`, `127.0.0.1`, `DIADEMA_PUBLIC_HOST` (nome con cui browser e worker raggiungono lo
-stack; default `localhost`) e i nomi DNS di `DIADEMA_EXTRA_SAN` (separati da virgola; niente indirizzi IP).
-Impostarli nel `.env` **prima del primo avvio**.
+On the first start `init-certs` generates an internal CA (10 years) and the server certificate (825 days). The SAN
+contains `nginx`, `localhost`, `127.0.0.1`, `DIADEMA_PUBLIC_HOST` (the name browsers and workers use to reach the
+stack; default `localhost`) and the DNS names in `DIADEMA_EXTRA_SAN` (comma separated; no IP addresses).
+Set them in `.env` **before the first start**.
 
-Per estrarre la CA da importare nel browser o da dare a un worker o client (`REQUESTS_CA_BUNDLE=./ca.crt`):
+To extract the CA, to import it into the browser or give it to a worker or client (`REQUESTS_CA_BUNDLE=./ca.crt`):
 
 ```bash
 docker compose cp nginx:/etc/nginx/certs/ca.crt ./ca.crt
 ```
 
-Se `server.crt` esiste non viene rigenerato: cambiare le due variabili non ha effetto e alla scadenza non c'e'
-rinnovo automatico. Per rigenerare (cambia anche la CA: ridistribuire `ca.crt` a browser, client e worker remoti):
+If `server.crt` exists it is not generated again: changing the two variables has no effect and there is no automatic
+renewal at expiry. To regenerate (the CA changes too: give the new `ca.crt` to browsers, clients and remote
+workers again):
 
 ```bash
 docker compose run --rm --no-deps init-certs rm /certs/server.crt
 docker compose up -d --force-recreate
 ```
 
-Per i worker remoti, `REQUESTS_CA_BUNDLE` e il volume di `ca.crt` sono righe commentate in
-`deploy/remote-worker/compose.pull.yml`; in questo compose sono gia' attive.
+For remote workers, `REQUESTS_CA_BUNDLE` and the `ca.crt` volume are commented lines in
+`deploy/remote-worker/compose.pull.yml`; in this compose file they are already active.
 
-## Registrazione dei worker
+## Worker registration
 
-Finche' un worker non e' registrato i suoi job restano in coda. Da admin, pagina BIDS Hive, sezione Workers:
+Until a worker is registered its jobs stay queued. As admin, BIDS Hive page, Workers section:
 
-| URL | tool | secret nel `.env` | servizio |
+| URL | tool | secret in `.env` | service |
 |---|---|---|---|
 | `http://diadema-pull-worker:8000` | `mriqc`, `mriqc-group` | `DIADEMA_WORKER_SECRET` | `diadema-pull-worker` |
 | `http://bids-validator-worker:8000` | `bids-validator` | `BIDS_VALIDATOR_WORKER_SECRET` | `bids-validator-worker` |
 
-Per ciascuno: URL e tool come sopra, **Save**, copiare il secret mostrato nel `.env`,
-`docker compose up -d <servizio>`, poi **Test** e **Approve** dei manifest (da ripetere quando un aggiornamento
-cambia il manifest). FreeSurfer, LST-AI e worker su un altro host: `deploy/remote-worker/` e
-`docs/aggiungere-un-worker.md`.
+For each one: URL and tools as above, **Save**, copy the secret shown into `.env`,
+`docker compose up -d <service>`, then **Test** and **Approve** the manifests (repeat when an update
+changes the manifest). FreeSurfer, LST-AI and workers on another host: `deploy/remote-worker/` and
+`docs/adding-a-worker.md`.
 
-## Spazio libero riservato dall'assetstore
+## Free space reserved by the assetstore
 
-Con meno di **10 GB liberi** sul disco dell'assetstore Girder rifiuta gli upload, anche quelli dei derivati
-dei worker (`Assetstore is unavailable or has insufficient free space`). La soglia e' in MiB nella variabile
-`GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES` (predefinita 10240; `0` o un valore non valido valgono il
-predefinito). Per cambiarla, aggiungerla all'`environment` del servizio `girder` in `docker-compose.yml`
-(metterla solo in `.env` non basta) e ricrearlo con `docker compose up -d girder`:
+With less than **10 GB free** on the assetstore disk Girder refuses uploads, including the workers' derivative
+uploads (`Assetstore is unavailable or has insufficient free space`). The threshold is in MiB in the variable
+`GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES` (default 10240; `0` or an invalid value mean the default).
+To change it, add it to the `environment` of the `girder` service in `docker-compose.yml`
+(putting it only in `.env` is not enough) and recreate the service with `docker compose up -d girder`:
 
 ```yaml
 GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES: "2048"

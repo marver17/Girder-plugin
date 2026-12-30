@@ -1,4 +1,4 @@
-# BuildKit rootless nel cluster per costruire le immagini e caricarle in Harbor (docs/build-nel-cluster.md).
+# BuildKit rootless nel cluster per costruire le immagini e caricarle in Harbor (docs/in-cluster-builds.md).
 # Si applica con builder.sh, che sostituisce HARBOR_CORE_IP; non fa parte della kustomization di Girder.
 apiVersion: v1
 kind: Namespace

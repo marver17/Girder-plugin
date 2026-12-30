@@ -1,12 +1,12 @@
-# Batch e guasti (C2, C3, C5-C9)
+# Batch and failures (C2, C3, C5-C9)
 
-- `batch_run.py`: batch di un tool sulle unità di `ds004199-a2`, seguito fino alla fine con i tempi dei job (C2,
-  C3, C5, e il carico di C6-C8).
-- `batch_cancel.py` (C9): batch MRIQC su 6 soggetti, annulla un job in esecuzione e poi il batch.
-- `fault.sh`: un guasto con `batch_run.py` in corso. `c6` uccide un pod MRIQC occupato, `c7` gli toglie la rete per
-  `OFFLINE` secondi (default 480, oltre la lease), `c8` riavvia Girder.
+- `batch_run.py`: batch of a tool on the units of `ds004199-a2`, followed to the end with the job times (C2,
+  C3, C5, and the load of C6-C8).
+- `batch_cancel.py` (C9): MRIQC batch on 6 subjects, cancels one running job and then the batch.
+- `fault.sh`: a failure while `batch_run.py` is running. `c6` kills a busy MRIQC pod, `c7` cuts its network for
+  `OFFLINE` seconds (default 480, longer than the lease), `c8` restarts Girder.
 
-**Prerequisiti**: D1 su `a2`, manifest approvato, Secret `openneuro-uploader`, nessun altro job; KEDA per i pod.
+**Prerequisites**: D1 on `a2`, approved manifest, `openneuro-uploader` Secret, no other job; KEDA for the pods.
 
 ```bash
 J=deploy/k8s/jobs
@@ -15,21 +15,21 @@ $J/batch/fault.sh <ctx> c6
 $J/client-run/run.sh <ctx> $J/batch/batch_cancel.py
 ```
 
-| `ARGS` di `batch_run.py` | Default |
+| `ARGS` of `batch_run.py` | Default |
 |---|---|
 | `tool` (`mriqc`, `freesurfer`, `lstai`) | `mriqc` |
-| `n` soggetti (0 = tutti) | 0 |
-| `variant` | `t<istante>` |
-| `batch` | segue soltanto un batch già lanciato |
-| `min` quota minima di bersagli completati | 0.98 (soglia di C2) |
+| `n` subjects (0 = all) | 0 |
+| `variant` | `t<timestamp>` |
+| `batch` | only follows a batch already launched |
+| `min` minimum share of completed targets | 0.98 (C2 threshold) |
 
-**Esito**: `batch_run.py` stampa una riga `CSV,` per job e un JSON; esce 1 sotto `min` (i bersagli rifiutati al
-lancio contano come falliti). `batch_cancel.py` esce 1 se un annullamento impiega 60 s o più, se un job non risulta
-annullato o se sotto `sub-*` della variante ci sono derivati. In C6-C9 guardare anche job persi o doppi. In locale:
-`--selftest`.
+**Result**: `batch_run.py` prints one `CSV,` line per job and a JSON; it exits 1 below `min` (targets refused at
+launch count as failed). `batch_cancel.py` exits 1 if a cancellation takes 60 s or more, if a job is not reported
+as cancelled or if there are derivatives under `sub-*` of the variant. In C6-C9 also look for lost or duplicate
+jobs. Locally: `--selftest`.
 
-**Crea**: job e derivati nella variante, che restano. `fault.sh c7` crea la NetworkPolicy `fault-c7` e la toglie
-all'uscita; `c8` interrompe l'interfaccia per 1-2 minuti.
+**Creates**: jobs and derivatives in the variant, which stay. `fault.sh c7` creates the `fault-c7` NetworkPolicy and
+removes it on exit; `c8` interrupts the interface for 1-2 minutes.
 
-Annotare i digest delle immagini usate
-(esiti: vedi il paper, Table 1 e materiale supplementare).
+Record the digests of the images used
+(results: see the paper, Table 1 and supplementary material).

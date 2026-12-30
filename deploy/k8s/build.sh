@@ -1,7 +1,7 @@
 #!/bin/bash
 # Costruisce le immagini del progetto col nome <REGISTRY>/<nome>:<TAG>; con --push le carica (docker login prima).
 # Uso: REGISTRY=harbor.neurogirder.internal/neurogirder [OVERLAY=minikube] deploy/k8s/build.sh [--push|--tag-only|--cluster [mriqc-worker|freesurfer-worker|lstai-worker ...]]
-# --cluster: costruisce nel pod BuildKit del cluster e carica in Harbor (components/build/, docs/build-nel-cluster.md).
+# --cluster: costruisce nel pod BuildKit del cluster e carica in Harbor (components/build/, docs/in-cluster-builds.md).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${REGISTRY:?es. harbor.neurogirder.internal/neurogirder}"

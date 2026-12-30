@@ -1,229 +1,228 @@
 # girder_bids
 
-Client Python per i plugin BIDS di Girder (`bids_hive`, `bids_import`), costruito sopra `girder_client`.
-Si lancia dal proprio PC, il calcolo gira sui worker registrati in Girder.
+Python client for Girder's BIDS plugins (`bids_hive`, `bids_import`), built on top of `girder_client`.
+You run it from your own computer; the computation runs on the workers registered in Girder.
 
 ```bash
 pip install ./girder-bids-client
 export GIRDER_API_URL=http://localhost:8080/api/v1
-export GIRDER_API_KEY=...          # API key creata in Girder, mai nel codice
+export GIRDER_API_KEY=...          # API key created in Girder, never in the code
 ```
 
 ```python
 import girder_bids
 
-h = girder_bids.connect()                      # o connect(url, api_key=...) / connect(url, token=...)
-ds = h.dataset("/collection/X/ds001")          # percorso Girder o id
-ses = ds.subject("01").session("01")           # con o senza prefisso sub-/ses-
+h = girder_bids.connect()                      # or connect(url, api_key=...) / connect(url, token=...)
+ds = h.dataset("/collection/X/ds001")          # Girder path or id
+ses = ds.subject("01").session("01")           # with or without the sub-/ses- prefix
 
-run = h.mriqc.run(ses, modality="T1w")         # un job
-run.wait()                                     # JobFailed se error/cancelled; wait(timeout=3600)
-run.results()["modalities"]["T1w"]             # metriche
-run.download("./out")                          # sub-01/ses-01/... e i report alla radice
+run = h.mriqc.run(ses, modality="T1w")         # one job
+run.wait()                                     # JobFailed if error/cancelled; wait(timeout=3600)
+run.results()["modalities"]["T1w"]             # metrics
+run.download("./out")                          # sub-01/ses-01/... and the reports in the root
 
-batch = h.mriqc.run(ds)                        # soggetto o dataset: un job per sessione (o soggetto senza sessioni)
+batch = h.mriqc.run(ds)                        # subject or dataset: one job per session (or subject without sessions)
 batch.wait(); batch.runs; batch.skipped
 
-for u in ds.units():                           # sessioni, e soggetti senza ses- (u.label is None)
-    h.mriqc.run(u)                             # un job (Run) per unita'
+for u in ds.units():                           # sessions, and subjects without ses- (u.label is None)
+    h.mriqc.run(u)                             # one job (Run) per unit
 
-h.datasets(name="study")                       # dataset indicizzati
+h.datasets(name="study")                       # indexed datasets
 v = h.validate(ds).wait()                      # bids-validator
 v.results()["valid"]
 
-h.gc                                           # il GirderClient sottostante, per tutto il resto
+h.gc                                           # the underlying GirderClient, for everything else
 ```
 
-Le attese (`wait`) e `status()` ritentano da sole sugli errori transitori di Girder (5xx, connessione, timeout):
-attese crescenti fino a 60 s, per 15 minuti (`wait(..., retry_for=SECONDI)`, `0` per non ritentare). I 4xx escono
-subito; il lancio, l'annullamento e il download non vengono ritentati. Il job intanto continua sul server.
+The waits (`wait`) and `status()` retry by themselves on transient Girder errors (5xx, connection, timeout):
+increasing delays up to 60 s, for 15 minutes (`wait(..., retry_for=SECONDS)`, `0` to not retry). 4xx errors are
+raised at once; launch, cancel and download are not retried. Meanwhile the job goes on on the server.
 
-## Riga di comando
+## Command line
 
-`pip install` mette anche il comando `girder-bids`, sopra la stessa API Python.
+`pip install` also installs the `girder-bids` command, on top of the same Python API.
 
 ```bash
-export GIRDER_API_URL=https://girder.example.org/api/v1        # o --api-url
-export GIRDER_API_KEY=...                                      # o GIRDER_TOKEN; senza, le chiede al terminale
+export GIRDER_API_URL=https://girder.example.org/api/v1        # or --api-url
+export GIRDER_API_KEY=...                                      # or GIRDER_TOKEN; without them, it asks at the terminal
 
 girder-bids upload ./ds001 /collection/X [--name ds001] [--no-validate] [--prune] [--quiet]
-girder-bids validate /collection/X/ds001 --wait                # riepilogo e dove sta il report
+girder-bids validate /collection/X/ds001 --wait                # summary and where the report is
 girder-bids datasets [--name study]
-girder-bids tools                                              # tool approvati
-girder-bids tools mriqc                                        # parametri, come un --help
+girder-bids tools                                              # approved tools
+girder-bids tools mriqc                                        # parameters, like a --help
 girder-bids run mriqc /collection/X/ds001/sub-01/ses-01 --modality T1w --modality T2w --wait
-girder-bids run mriqc /collection/X/ds001 --despike --nprocs 4           # soggetto o dataset: batch
-girder-bids run mriqc-group /collection/X/ds001 --wait                   # tool sull'intero dataset
+girder-bids run mriqc /collection/X/ds001 --despike --nprocs 4           # subject or dataset: batch
+girder-bids run mriqc-group /collection/X/ds001 --wait                   # tool on the whole dataset
 girder-bids run freesurfer SESSION_ID --directive=-all --flags=-qcache --t1w FILE_ID
-girder-bids job JOB_ID [--wait] [--log [--tail 50]]           # anche con l'id di un batch
+girder-bids job JOB_ID [--wait] [--log [--tail 50]]           # also with a batch id
 girder-bids cancel JOB_ID | BATCH_ID
 girder-bids download-derivatives /collection/X/ds001 mriqc ./out
 ```
 
-I parametri di `run` vanno **dopo** il bersaglio e seguono il manifest: `--nome valore` (vale anche con `-` al
-posto di `_`), `--flag`/`--no-flag` per i booleani, opzione ripetuta per le liste; i valori che iniziano con
-`-` si scrivono `--nome=-valore`. `--wait-timeout` e' il limite dell'attesa del client, `--timeout` quello del
-tool. `--json` scrive un solo documento JSON su stdout, `--debug` mostra la traccia.
+The `run` parameters go **after** the target and follow the manifest: `--name value` (also works with `-` instead
+of `_`), `--flag`/`--no-flag` for booleans, a repeated option for lists; values that start with
+`-` are written `--name=-value`. `--wait-timeout` is the limit of the client's wait, `--timeout` that of the
+tool. `--json` writes a single JSON document to stdout, `--debug` shows the traceback.
 
-| Codice | Significato |
+| Code | Meaning |
 |---|---|
-| 0 | tutto bene (anche: dataset pubblicato senza validatore disponibile, con "validation not run") |
-| 1 | errore: permessi, rete, job fallito o annullato, attesa scaduta, ripresa di un upload che richiede `--prune` |
-| 2 | uso sbagliato: opzione, parametro, nome o tool non valido, credenziale sulla riga di comando |
-| 3 | validazione non superata (`validate`/`run bids-validator` con `--wait`); per `upload` il dataset **e' pubblicato** ma ha errori o la validazione non si e' conclusa |
-| 130 | interrotto con Ctrl-C (i job lanciati continuano) |
+| 0 | all good (also: dataset published with no validator available, with "validation not run") |
+| 1 | error: permissions, network, job failed or cancelled, wait expired, resuming an upload that requires `--prune` |
+| 2 | wrong usage: invalid option, parameter, name or tool, credential on the command line |
+| 3 | validation not passed (`validate`/`run bids-validator` with `--wait`); for `upload` the dataset **is published** but has errors or the validation did not finish |
+| 130 | interrupted with Ctrl-C (the launched jobs go on) |
 
-Le credenziali non si passano mai come argomento (finirebbero in `ps` e nella history): le opzioni il cui nome
-contiene `key`, `token`, `pass`, `secret`, `auth` o `cred` sono rifiutate. Un parametro di un tool con uno di
-questi nomi, o con il nome di un'opzione di `girder-bids` (`force`, `wait`, `json`...), si passa solo da Python. Il certificato HTTPS e' sempre verificato; con una CA interna impostare
-`REQUESTS_CA_BUNDLE`. Nei messaggi d'errore le etichette sub-/ses- sono oscurate; `job --log`, gli avvisi di
-struttura di `upload` e l'elenco dei file in `--json` non lo sono.
+Never pass credentials as arguments (they would end up in `ps` and in the history): options whose name
+contains `key`, `token`, `pass`, `secret`, `auth` or `cred` are refused. A tool parameter with one of
+these names, or with the name of a `girder-bids` option (`force`, `wait`, `json`...), can only be passed from
+Python. The HTTPS certificate is always verified; with an internal CA set
+`REQUESTS_CA_BUNDLE`. Error messages hide the sub-/ses- labels; `job --log`, the `upload` structure
+warnings and the file list in `--json` do not.
 
-## Montare una cartella (sola lettura)
+## Mount a folder (read-only)
 
-Per aprire i dati con ITK-SNAP o altri programmi come se fossero sul disco, senza scaricare tutto.
+To open the data with ITK-SNAP or other programs as if they were on disk, without downloading everything.
 
 ```bash
-pip install './girder-bids-client[mount]'          # aggiunge mfusepy
+pip install './girder-bids-client[mount]'          # adds mfusepy
 mkdir ~/ds001
-girder-bids mount /collection/X/ds001 ~/ds001      # torna subito; --foreground per restare (Ctrl-C smonta)
+girder-bids mount /collection/X/ds001 ~/ds001      # returns at once; --foreground to stay (Ctrl-C unmounts)
 itksnap -g ~/ds001/sub-01/ses-01/anat/sub-01_ses-01_T1w.nii.gz
-girder-bids umount ~/ds001                         # oppure fusermount3 -u ~/ds001
+girder-bids umount ~/ds001                         # or fusermount3 -u ~/ds001
 ```
 
 ```python
-with h.mount("/collection/X/ds001", "./ds001") as m:    # anche h.mount(ses, ...); m.close() senza `with`
-    ...                                                 # smontato anche se Python esce o viene ucciso
+with h.mount("/collection/X/ds001", "./ds001") as m:    # also h.mount(ses, ...); m.close() without `with`
+    ...                                                 # unmounted even if Python exits or is killed
 ```
 
-Opzioni: `--cache-dir DIR`, `--cache-size 2G`, `--keep-cache` (in Python `cache_dir=`, `cache_size=`,
+Options: `--cache-dir DIR`, `--cache-size 2G`, `--keep-cache` (in Python `cache_dir=`, `cache_size=`,
 `keep_cache=`), `--debug`.
 
-**Cosa si vede.** La radice e' la cartella indicata (non si risale ai genitori, nessun link simbolico), con i
-soli contenuti che l'utente puo' leggere. Le cartelle restano cartelle; i file di ogni item stanno direttamente
-nella cartella, col nome del file (il nome dell'item non conta): NIfTI e sidecar raggruppati in un item appaiono
-affiancati, come in BIDS. Con due voci omonime la cartella vince sui file; tra file vince quello il cui item ha
-lo stesso nome, poi il piu' vecchio; gli altri diventano `nome~<id file>.estensione`. Non si mostrano i nomi non
-sicuri, con le stesse regole su ogni sistema (`..`, `/ \\ : < > " | ? *`, caratteri di controllo, punto o spazio
-finale, nomi riservati di Windows come `CON`, oltre 255 byte), i file-link di Girder e i file di
-dimensione ignota (in quei casi un avviso con l'id).
+**What you see.** The root is the folder you give (you cannot go up to its parents, no symbolic links), with only
+the contents the user can read. Folders stay folders; the files of each item are directly in the folder, with the
+file name (the item name does not matter): NIfTI and sidecars grouped in one item appear side by side, as in BIDS.
+With two entries of the same name, the folder wins over files; among files, the one whose item has the same name
+wins, then the oldest; the others become `name~<file id>.extension`. Not shown, with the same rules on every
+system: unsafe names (`..`, `/ \\ : < > " | ? *`, control characters, trailing dot or space, Windows reserved names
+such as `CON`, more than 255 bytes), Girder link files and files of unknown size (in these cases a warning with
+the id).
 
-**Letture.** Blocchi da 4 MiB con HTTP Range su `GET file/:id/download`; di base restano in memoria (al massimo
-32 MiB), con `--cache-dir` su disco fino a `--cache-size` (si scarta il meno usato; il limite vale per ogni mount,
-anche se piu' mount condividono la stessa `--keep-cache`). La cartella di cache non deve essere scrivibile da
-altri utenti (non `/tmp`). Ogni apertura richiede il
-documento del file al server: permesso ricontrollato e versione nuova se il file e' cambiato. L'elenco di una
-cartella vale 30 secondi. Ogni scrittura da' `EROFS`; token scaduto o permesso tolto danno `EACCES` (con un
-avviso), rete, server o nessuna risposta per 60 secondi `EIO`. Un file cambiato sul server mentre e' elencato da'
-`EIO` una volta: riaprirlo.
+**Reads.** 4 MiB blocks with HTTP Range on `GET file/:id/download`; by default they stay in memory (at most
+32 MiB), with `--cache-dir` on disk up to `--cache-size` (the least used are dropped; the limit is per mount,
+even if several mounts share the same `--keep-cache`). The cache folder must not be writable by other users
+(not `/tmp`). Every open asks the server for the file document: permission checked again and new version if the
+file changed. A folder listing is valid for 30 seconds. Every write gives `EROFS`; an expired token or a removed
+permission give `EACCES` (with a warning); network, server or no answer for 60 seconds give `EIO`. A file changed
+on the server while it is listed gives `EIO` once: open it again.
 
-**Smontaggio.** `girder-bids umount` su Linux smonta solo i mount `girder-bids` (lo verifica in
-`/proc/self/mountinfo`); su macOS non c'e' il controllo e smonta qualunque cosa sia in quel punto. Un mount fatto
-da Python si chiude anche se il processo muore (kernel Jupyter ucciso, `kill -9`); quello della CLI in background
-resta finche' non si smonta.
+**Unmounting.** On Linux `girder-bids umount` unmounts only `girder-bids` mounts (it checks this in
+`/proc/self/mountinfo`); on macOS there is no check and it unmounts whatever is at that point. A mount made from
+Python closes even if the process dies (Jupyter kernel killed, `kill -9`); a background mount from the CLI stays
+until you unmount it.
 
-**Requisiti.** Provato solo su Linux, e li' solo senza mount vero (vedi sotto).
+**Requirements.** Tested only on Linux, and there only without a real mount (see below).
 
-| Sistema | Serve | Smontare | Stato |
+| System | Needs | Unmount | Status |
 |---|---|---|---|
-| Linux | `/dev/fuse`, libfuse, `fusermount3` (pacchetto `fuse3`) | `girder-bids umount` | logica e letture provate |
-| macOS | macFUSE o FUSE-T | `girder-bids umount` (`umount`) | non provato |
-| Windows | WinFsp; il mountpoint **non** deve esistere | fermare il processo (`--foreground` e Ctrl-C) | non provato |
+| Linux | `/dev/fuse`, libfuse, `fusermount3` (`fuse3` package) | `girder-bids umount` | logic and reads tested |
+| macOS | macFUSE or FUSE-T | `girder-bids umount` (`umount`) | not tested |
+| Windows | WinFsp; the mountpoint must **not** exist | stop the process (`--foreground` and Ctrl-C) | not tested |
 
-Su Ubuntu recente AppArmor permette il mount solo sotto la propria home, `/tmp`, `/mnt`, `/media` e
-`/run/user`, e puo' bloccarlo se si lancia dal terminale di un'applicazione snap (es. VS Code): usare un
-terminale normale. Senza driver FUSE (PC gestito, niente diritti) il ripiego e' scaricare solo cio' che serve:
-`ds.download_derivatives(tool, dest)` o `h.gc.downloadFolderRecursive(folder_id, dest, sync=True)` (che pero' mette
-i file di un item con piu' file in una cartella col nome dell'item).
+On recent Ubuntu, AppArmor allows mounting only under your home, `/tmp`, `/mnt`, `/media` and
+`/run/user`, and may block it if you run it from the terminal of a snap application (e.g. VS Code): use a
+normal terminal. Without a FUSE driver (managed PC, no rights) the fallback is to download only what you need:
+`ds.download_derivatives(tool, dest)` or `h.gc.downloadFolderRecursive(folder_id, dest, sync=True)` (which,
+however, puts the files of an item with several files in a folder with the item name).
 
-**Limiti.** Un solo thread: una richiesta lenta blocca le altre (al massimo 60 secondi senza risposta); la
-prima apertura di una cartella costa una richiesta per item; il token e' quello del lancio (scaduto: smontare e
-rimontare). In background i messaggi vanno sul terminale da cui si e' lanciato, se lo e'; altrimenti si perdono
-(usare `--foreground`). Se e' il processo del mount a essere ucciso con `kill -9` restano il mountpoint morto
-(`girder-bids umount`) e la cache su disco, rimossa dal mount successivo con la stessa `--cache-dir` (quella di
-`--keep-cache` resta).
+**Limits.** A single thread: a slow request blocks the others (at most 60 seconds without an answer); the
+first opening of a folder costs one request per item; the token is the one used at launch (expired: unmount and
+mount again). In the background, messages go to the terminal you launched from, if it was one; otherwise they are
+lost (use `--foreground`). If the mount process itself is killed with `kill -9`, the dead mountpoint
+(`girder-bids umount`) and the cache on disk remain; the cache is removed by the next mount with the same
+`--cache-dir` (the `--keep-cache` one stays).
 
-**Dati clinici.** Cio' che si legge dal mount sono dati di pazienti: lo vede solo l'utente che ha montato
-(niente `allow_other`), ma i programmi che aprono i file possono farne copie (file recenti, miniature,
-indicizzatori). Di base il client non scrive nulla su disco; con `--cache-dir` usa una sottocartella privata
-(0700, file 0600; su Windows valgono i permessi del profilo), cancellata allo smontaggio salvo `--keep-cache`.
-Su Windows fermare un mount in background non cancella la cache (lo fa il mount successivo). Nei log del mount solo id, mai nomi, anche con
-`--debug` (che aggiunge id file e intervalli letti).
+**Clinical data.** What you read from the mount is patient data: only the user who mounted sees it
+(no `allow_other`), but the programs that open the files may make copies (recent files, thumbnails,
+indexers). By default the client writes nothing to disk; with `--cache-dir` it uses a private subfolder
+(0700, files 0600; on Windows the profile permissions apply), deleted on unmount unless `--keep-cache`.
+On Windows, stopping a background mount does not delete the cache (the next mount does). The mount logs contain
+only ids, never names, even with `--debug` (which adds file ids and the byte ranges read).
 
-`run` su un soggetto o un dataset stampa, per ogni job, `sub-XX/ses-YY`, cartella e id del job (`--mask`
-oscura le etichette, anche in `job BATCH_ID`). `download-derivatives` esce con 1 se non c'e' nessun risultato.
-`h.job(batch_id)` / `h.batch(batch_id)` riagganciano un batch. `h.datasets()` non elenca i derivati
-(`datasetType="derivative"` per averli).
+`run` on a subject or a dataset prints, for each job, `sub-XX/ses-YY`, folder and job id (`--mask`
+hides the labels, also in `job BATCH_ID`). `download-derivatives` exits with 1 if there are no results.
+`h.job(batch_id)` / `h.batch(batch_id)` reattach to a batch. `h.datasets()` does not list derivatives
+(`datasetType="derivative"` to get them).
 
-## Cambiamenti in 0.4.0
+## Changes in 0.4.0
 
-- `girder-bids mount` / `umount` e `h.mount(...)`: cartella Girder montata in sola lettura (extra `[mount]`).
+- `girder-bids mount` / `umount` and `h.mount(...)`: Girder folder mounted read-only (`[mount]` extra).
 
-## Cambiamenti in 0.3.0
+## Changes in 0.3.0
 
-- **corretto un errore che perdeva file alla ripresa di un upload** (0.2.0): un file cambiato in locale, gia'
-  nello staging, veniva cancellato invece che sostituito. Un dataset pubblicato con la 0.2.0 dopo aver ripreso
-  un upload con file modificati va controllato (file mancanti);
-- la ripresa di un upload non cancella piu' dallo staging i file assenti in locale senza `prune=True` / `--prune`;
-- comando `girder-bids` (vedi sopra);
-- `history()` usa `GET bids_hive/folder/:id/jobs`: elenca i job di **tutti** gli utenti sulle cartelle
-  leggibili, con il loro login in `user`; `params` e' disponibile anche senza essere admin; nuovi campi
-  `updated`, `superseded_by`, `batch_id`; argomento `limit` (predefinito 50, massimo 500). I job lanciati prima
-  che il server registrasse il bersaglio non compaiono;
-- `JobAlreadyActive.job_id` viene dalla risposta del server; le voci saltate di un batch hanno `activeJobId`;
-  le eccezioni hanno `.extra`;
-- tool di livello dataset: `h.mriqc_group.run(ds)` (ritorna una `DatasetRun`), `h.bids_validator.run(ds)`
-  equivale a `h.validate(ds)` (prima dava `ToolNotAvailable`). `run.download()` di mriqc-group scarica i
-  `group_*` e il log del job; tutto `derivatives/mriqc/` con `ds.download_derivatives("mriqc", dest)`;
-- `modality` accetta una lista se il manifest ha `multiple: true` (`h.mriqc.run(ses, modality=["T1w", "T2w"])`);
-  senza `multiple` se ne accetta una sola (`ParameterError`);
-- derivati MRIQC 26: il download di una sessione prende anche `sub-X/figures/` e `logs/config-*.toml` (questi
-  non dicono di che sessione sono: si scaricano tutti, anche quelli di altri soggetti, finche' il worker non li
-  nomina con sessione o job). Il `+iqms.json` non contiene piu' i valori: leggerli da
-  `run.results()["modalities"]` (o dal `.parquet`).
+- **fixed a bug that lost files when resuming an upload** (0.2.0): a file changed locally and already
+  in staging was deleted instead of replaced. A dataset published with 0.2.0 after resuming an upload with
+  modified files must be checked (missing files);
+- resuming an upload no longer deletes from staging the files that are missing locally without `prune=True` / `--prune`;
+- `girder-bids` command (see above);
+- `history()` uses `GET bids_hive/folder/:id/jobs`: it lists the jobs of **all** users on the readable
+  folders, with their login in `user`; `params` is available also without being admin; new fields
+  `updated`, `superseded_by`, `batch_id`; `limit` argument (default 50, maximum 500). Jobs launched before
+  the server recorded the target do not appear;
+- `JobAlreadyActive.job_id` comes from the server answer; the skipped entries of a batch have `activeJobId`;
+  exceptions have `.extra`;
+- dataset-level tools: `h.mriqc_group.run(ds)` (returns a `DatasetRun`), `h.bids_validator.run(ds)`
+  is the same as `h.validate(ds)` (before it gave `ToolNotAvailable`). `run.download()` of mriqc-group downloads the
+  `group_*` files and the job log; all of `derivatives/mriqc/` with `ds.download_derivatives("mriqc", dest)`;
+- `modality` accepts a list if the manifest has `multiple: true` (`h.mriqc.run(ses, modality=["T1w", "T2w"])`);
+  without `multiple` only one is accepted (`ParameterError`);
+- MRIQC 26 derivatives: the download of a session also takes `sub-X/figures/` and `logs/config-*.toml` (these
+  do not say which session they belong to: all are downloaded, also those of other subjects, until the worker
+  names them with session or job). `+iqms.json` no longer contains the values: read them from
+  `run.results()["modalities"]` (or from the `.parquet`).
 
-## Cambiamenti in 0.2.0
+## Changes in 0.2.0
 
-Rispetto a 0.1.0, da controllare negli script esistenti:
+Compared with 0.1.0, check your existing scripts:
 
-- `Tool.params` e' un metodo: `h.mriqc.params()`;
-- il bersaglio di `run` e' solo posizionale: `h.mriqc.run(ses)`, non `run(target=ses)`;
-- un batch su un dataset in sola lettura solleva `PermissionDenied` (prima `NotFound`);
-- `JobFailed` non mette piu' il log nel messaggio: `e.log_tail`;
-- i `repr` mostrano nomi ed etichette invece dei soli id.
+- `Tool.params` is a method: `h.mriqc.params()`;
+- the target of `run` is positional only: `h.mriqc.run(ses)`, not `run(target=ses)`;
+- a batch on a read-only dataset raises `PermissionDenied` (before: `NotFound`);
+- `JobFailed` no longer puts the log in the message: `e.log_tail`;
+- the `repr`s show names and labels instead of only ids.
 
-## Caricare un dataset
+## Upload a dataset
 
 ```python
-ds = h.upload("./ds001", "/collection/X")      # collection o cartella; name="..." per cambiare nome
-ds.warnings                                    # avvisi sulla struttura (stampati, non bloccano)
-ds.validation.wait().results()["valid"]        # bids-validator, lanciato dopo la pubblicazione
+ds = h.upload("./ds001", "/collection/X")      # collection or folder; name="..." to change the name
+ds.warnings                                    # structure warnings (printed, they do not block)
+ds.validation.wait().results()["valid"]        # bids-validator, launched after publication
 ```
 
-I file passano da uno staging privato e compaiono nella destinazione solo alla pubblicazione. Se si
-interrompe, lo stesso comando riprende: i file gia' arrivati si saltano (il file interrotto riparte da capo).
-Se lo staging contiene file che in locale non ci sono, ci si ferma con `Conflict` senza toccare nulla (potrebbero
-essere l'unica copia, o la cartella locale quella sbagliata): con `prune=True` (`--prune`) si cancellano dallo
-staging. Senza sha512 dal server un file si considera gia'
-arrivato se ha la stessa dimensione ed e' stato modificato almeno 5 minuti prima del caricamento. Se
-l'interruzione e' avvenuta durante la pubblicazione, a cartella gia' spostata, il comando ripete solo la
-pubblicazione: si pubblica lo staging com'era, senza le modifiche locali successive (`ds.repeated_promotion`
-vale `True` e c'e' un avviso nel log). Una pubblicazione interrotta di un altro utente con lo stesso nome dà
-`Conflict`. Cartelle nascoste e file di sistema non vengono caricati; due link alla stessa cartella sono un
-errore. `validate=False` salta la validazione, `verbose=False` non stampa nulla.
+Files go through a private staging area and appear in the destination only on publication. If it is
+interrupted, the same command resumes: files already received are skipped (the interrupted file starts over).
+If staging contains files that are not present locally, it stops with `Conflict` without touching anything (they
+could be the only copy, or the local folder could be the wrong one): with `prune=True` (`--prune`) they are deleted
+from staging. Without a sha512 from the server, a file counts as already received if it has the same size and was
+modified at least 5 minutes before the upload. If the interruption happened during publication, with the folder
+already moved, the command only repeats the publication: the staging is published as it was, without later local
+changes (`ds.repeated_promotion` is `True` and there is a warning in the log). An interrupted publication of
+another user with the same name gives `Conflict`. Hidden folders and system files are not uploaded; two links to
+the same folder are an error. `validate=False` skips validation, `verbose=False` prints nothing.
 
-## Riprendere, controllare, scaricare
+## Resume, check, download
 
 ```python
-run = h.job("6b2b...")                         # riaggancio da un id (anche dopo aver chiuso Python)
-ses.runs(); ses.run_of("recon_all")            # ultimo job di ogni tool sulla sessione
+run = h.job("6b2b...")                         # reattach by id (also after closing Python)
+ses.runs(); ses.run_of("recon_all")            # last job of each tool on the session
 try:
     h.mriqc.run(ses)
 except girder_bids.JobAlreadyActive as e:
     run = h.job(e.job_id)
 
-run.wait(verbose=True)                         # stampa avanzamento e righe nuove del log
-print(run.log(tail=50))                        # log del job (solo chi l'ha lanciato e gli admin)
+run.wait(verbose=True)                         # prints progress and new log lines
+print(run.log(tail=50))                        # job log (only whoever launched it and admins)
 
 try:
     batch.wait()
@@ -231,102 +230,105 @@ except girder_bids.BatchFailed as e:
     for t in e.failed:
         print(t["session"], t["status"], t["message"])   # "sub-01/ses-02" ...
 
-ds.history()                                   # anche ses.history("mriqc"): lista di dizionari
-ds.download_derivatives("freesurfer", "./out") # tutta derivatives/freesurfer/ del dataset
+ds.history()                                   # also ses.history("mriqc"): list of dictionaries
+ds.download_derivatives("freesurfer", "./out") # the whole derivatives/freesurfer/ of the dataset
 ```
 
-`JobFailed.log_tail` ha le ultime 20 righe del log (etichette sub-/ses- oscurate), fuori dal messaggio
-dell'eccezione. Attenzione: `wait(verbose=True)`, `run.log()`, i `repr` degli oggetti e `history` mostrano
-etichette dei soggetti e log **non oscurati**: controllare prima di incollarli in un ticket. `batch.results()` e
-`batch.download()` comprendono anche le sessioni saltate perche' gia' completate, con un avviso: possono
-venire da lanci con parametri diversi (`batch.skipped` dice quali).
+`JobFailed.log_tail` has the last 20 log lines (sub-/ses- labels hidden), outside the exception message.
+Careful: `wait(verbose=True)`, `run.log()`, object `repr`s and `history` show subject labels and logs
+**not hidden**: check them before pasting them into a ticket. `batch.results()` and
+`batch.download()` also include the sessions skipped because already completed, with a warning: they may
+come from launches with different parameters (`batch.skipped` says which).
 
-`history` richiede READ sulla cartella e mostra i job di chiunque li abbia lanciati; `version` c'e' per i job
-che l'hanno registrata. Lo storico di un dataset comprende anche i job sull'intero dataset (validazione,
-mriqc-group), con `session` = percorso del dataset; quello di un soggetto o di una sessione no.
+`history` requires READ on the folder and shows the jobs of whoever launched them; `version` is there for jobs
+that recorded it. The history of a dataset also includes the jobs on the whole dataset (validation,
+mriqc-group), with `session` = dataset path; that of a subject or a session does not.
 
-## Varianti e sostituzione
+## Variants and replacement
 
-Ogni configurazione scrive in un dataset derivato suo: `derivatives/<tool>/` coi parametri di default,
-`derivatives/<tool>-<variante>/` altrimenti (senza `variant` il nome e' l'impronta dei parametri):
+Each configuration writes into its own derivative dataset: `derivatives/<tool>/` with the default parameters,
+`derivatives/<tool>-<variant>/` otherwise (without `variant` the name is the fingerprint of the parameters):
 
 ```python
-run = h.freesurfer.recon_all(ses, variant="t3", three_t=True)   # senza variant: derivatives/<tool> coi default
-h.freesurfer.recon_all(ses, variant="t3", replace=True)          # solo il nome: stessi parametri
-ds.download_derivatives("freesurfer", "./out", variant="t3")     # variant obbligatoria se ce n'e' piu' d'una
+run = h.freesurfer.recon_all(ses, variant="t3", three_t=True)   # without variant: derivatives/<tool> with defaults
+h.freesurfer.recon_all(ses, variant="t3", replace=True)          # name only: same parameters
+ds.download_derivatives("freesurfer", "./out", variant="t3")     # variant required if there is more than one
 ```
 
-Se la variante ha gia' risultati per la sessione il lancio solleva `ResultsExist` (`e.extra["existing"]`: job,
-date, file cambiati a mano); `replace=True` li sovrascrive. Da riga di comando: `--variant`, `--replace`.
-Lo stesso per una sessione con risultati di prima delle varianti (`derivatives/<tool>/`) se `variant` manca:
-`e.extra["existing"]` e' `None` e i dettagli sono in `e.extra["legacy"]` (`jobId`, `finished`, `folder`).
-Vale anche per `h.mriqc_group.run(ds, variant=...)`; `variant="-"` e' `derivatives/mriqc` di prima delle varianti.
+If the variant already has results for the session, the launch raises `ResultsExist` (`e.extra["existing"]`: job,
+date, files changed by hand); `replace=True` overwrites them. From the command line: `--variant`, `--replace`.
+The same for a session with results from before variants (`derivatives/<tool>/`) if `variant` is missing:
+`e.extra["existing"]` is `None` and the details are in `e.extra["legacy"]` (`jobId`, `finished`, `folder`).
+This also applies to `h.mriqc_group.run(ds, variant=...)`; `variant="-"` is the `derivatives/mriqc` from before
+variants.
 
-## Usare un tool come da riga di comando
+## Use a tool as from the command line
 
-Se il manifest dichiara il nome del comando (`cli`), il tool ha un metodo con quel nome (`-` e `.` diventano
-`_`), equivalente a `run`. I parametri dipendono dal manifest approvato sul server:
+If the manifest declares the command name (`cli`), the tool has a method with that name (`-` and `.` become
+`_`), equivalent to `run`. The parameters depend on the manifest approved on the server:
 
 ```python
-h.freesurfer.usage()                           # come --help: nome Python, flag CLI, tipo, default, valori
-help(h.freesurfer.recon_all)                   # lo stesso testo
-h.freesurfer.params()                          # le specifiche come dizionario
+h.freesurfer.usage()                           # like --help: Python name, CLI flag, type, default, values
+help(h.freesurfer.recon_all)                   # the same text
+h.freesurfer.params()                          # the specifications as a dictionary
 
 run = h.freesurfer.recon_all(ses, directive="-all", openmp=8, three_t=True, flags=["-qcache"])
 run.command()
 # 'recon-all -s <subject> -i <T1w> [-T2 <T2w> -T2pial] [-FLAIR <FLAIR> -FLAIRpial] -all -openmp 8 -3T
 #  -no-isrunning -qcache'
-run.wait(); run.download("./out")              # out/sub-01_ses-01/{mri,surf,stats,...} e out/logs/
+run.wait(); run.download("./out")              # out/sub-01_ses-01/{mri,surf,stats,...} and out/logs/
 ```
 
-`out/` si usa come una `SUBJECTS_DIR`: `out/sub-01_ses-01/` e' la cartella del soggetto con i nomi originali di
-FreeSurfer. Se l'output supera il limite del manifest arrivano solo stats e log (il client lo avvisa).
+`out/` is used like a `SUBJECTS_DIR`: `out/sub-01_ses-01/` is the subject folder with FreeSurfer's original
+names. If the output exceeds the manifest limit, only stats and log arrive (the client warns you).
 
-I file di input li sceglie il server per modalita'; per deciderli, id di file o di item (solo su una sessione):
+The server chooses the input files by modality; to choose them yourself, give file or item ids (on a session only):
 
 ```python
 h.freesurfer.recon_all(ses, t1w=file_id, t2w=item_id)
-h.freesurfer.recon_all(ses, t1w=[id1, id2])    # con piu' file si usano solo quelli passati, in ogni ruolo
+h.freesurfer.recon_all(ses, t1w=[id1, id2])    # with several files only the given ones are used, in every role
 ```
 
-I tool di una suite (campo `suite` del manifest) si chiamano anche per suite; `h.<tool>` resta valido:
+The tools of a suite (`suite` field of the manifest) can also be called by suite; `h.<tool>` stays valid:
 
 ```python
-h.ants                                            # elenca i comandi
+h.ants                                            # lists the commands
 h.ants.N4BiasFieldCorrection.run(ses).wait()
-getattr(h.afni, "3dSkullStrip").run(ses)          # nomi che non sono identificatori Python
+getattr(h.afni, "3dSkullStrip").run(ses)          # names that are not Python identifiers
 ```
 
-`girder-bids tools` li raggruppa per suite.
+`girder-bids tools` groups them by suite.
 
-I parametri si passano col nome Python (`openmp`), non col flag (`-openmp`): `usage()` li mostra affiancati e
-un nome sbagliato suggerisce quello giusto. `command()` e' indicativa (segnaposto per soggetto e file, flag nell'ordine
-del manifest, niente percorsi; `[...]` = solo se la sessione ha quel file): il comando vero lo compone il worker. I valori si controllano prima del lancio,
-ma decide il server.
+Parameters are passed with the Python name (`openmp`), not the flag (`-openmp`): `usage()` shows them side by side
+and a wrong name suggests the right one. `command()` is indicative (placeholders for subject and files, flags in
+the manifest order, no paths; `[...]` = only if the session has that file): the worker builds the real command.
+Values are checked before the launch, but the server decides.
 
-I comandi `h.<tool>` sono i manifest approvati dall'admin (`h.tools()`; `-` diventa `_`). `h.mriqc` in un
-notebook mostra i parametri. `force=True` rilancia anche con un job attivo; nel batch le sessioni gia'
-completate che hanno gia' i risultati di quella variante si saltano (`skip_completed=False` e `replace=True` per rifarle). Senza `variant` e con i parametri di default si saltano anche quelle completate prima delle varianti.
+The `h.<tool>` commands are the manifests approved by the admin (`h.tools()`; `-` becomes `_`). `h.mriqc` in a
+notebook shows the parameters. `force=True` launches again even with an active job; in a batch, the sessions
+already completed that already have the results of that variant are skipped (`skip_completed=False` and
+`replace=True` to redo them). Without `variant` and with default parameters, those completed before variants are
+skipped too.
 
-Con un URL `http://` non locale l'API key e il token viaggiano in chiaro: fuori dal proprio PC usare `https`.
+With a non-local `http://` URL the API key and token travel in clear: outside your own computer use `https`.
 
-Limiti:
+Limits:
 
-- i job di vecchie run Celery che non registrano la sessione non si
-  riagganciano con `h.job` (usare `ses.run_of`);
-- i tool di sessione girano sulle cartelle `ses-XX` e sui soggetti `sub-XX` senza sessioni (con `anat/`, `func/`,
-  ...): `ds.units()` e `subject.units()` le elencano (`sessions()` elenca solo le `ses-`). `h.<tool>.run(soggetto)`
-  e' sempre un `Batch`, anche di un elemento. Un soggetto con sia `ses-` sia cartelle di dati lancia solo le `ses-`;
-- i tool di livello dataset accettano solo `timeout`; `h.validate` non accetta parametri (la route di
-  `bids_import` usa il timeout del manifest);
-- `run.cancel()` usa una route che annulla il job *corrente* della sessione, che puo' essere stato rilanciato
-  da altri fra il controllo e la richiesta. `batch.cancel()` annulla solo i job lanciati dal batch;
-- `download` cerca i derivati nel dataset BIDS piu' vicino alla sessione: i job di versioni precedenti del
-  server lanciati con un'altra radice non sono riconoscibili. Serve READ sulle cartelle fino alla radice del dataset.
+- jobs of old Celery runs that do not record the session cannot be reattached
+  with `h.job` (use `ses.run_of`);
+- session tools run on `ses-XX` folders and on `sub-XX` subjects without sessions (with `anat/`, `func/`,
+  ...): `ds.units()` and `subject.units()` list them (`sessions()` lists only the `ses-`). `h.<tool>.run(subject)`
+  is always a `Batch`, even of one element. A subject with both `ses-` and data folders launches only the `ses-`;
+- dataset-level tools accept only `timeout`; `h.validate` accepts no parameters (the `bids_import`
+  route uses the manifest timeout);
+- `run.cancel()` uses a route that cancels the *current* job of the session, which may have been relaunched
+  by someone else between the check and the request. `batch.cancel()` cancels only the jobs launched by the batch;
+- `download` looks for the derivatives in the BIDS dataset closest to the session: jobs of earlier server
+  versions launched with another root are not recognisable. READ is needed on the folders up to the dataset root.
 
-## Test
+## Tests
 
 ```bash
-uv run --extra dev pytest -q                                    # unitari; integrazione saltata
-GIRDER_TEST_TOKEN=... uv run --extra dev pytest -q -rs          # anche contro lo stack dev (:8080), token admin
+uv run --extra dev pytest -q                                    # unit tests; integration skipped
+GIRDER_TEST_TOKEN=... uv run --extra dev pytest -q -rs          # also against the dev stack (:8080), admin token
 ```

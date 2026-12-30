@@ -20,7 +20,7 @@ follow that file.
 
 ## Cluster requirements (summary)
 
-The details are in `docs/requisiti-cluster-k8s.md` (in Italian).
+The details are in `docs/cluster-requirements.md`.
 
 | Item | Requirement |
 |---|---|
@@ -155,7 +155,7 @@ OVERLAY=<name> REGISTRY=<harbor>/neurogirder deploy/k8s/build.sh --push
 You should now see the images in the Harbor project, and the folder `deploy/k8s/overlays/<name>/tag/`.
 
 **Build inside the cluster (optional).** If the upload from your machine is slow, the images can be built by Jobs in the
-cluster. First read `docs/build-nel-cluster.md` (in Italian) for the setup. Then:
+cluster. First read `docs/in-cluster-builds.md` for the setup. Then:
 
 ```bash
 deploy/k8s/components/build/job.sh <name> <image>...   # for example: girder mriqc-worker

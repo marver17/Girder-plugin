@@ -1,7 +1,7 @@
 # Kubernetes deployment (alpha)
 
-Plain manifests for `kubectl apply -k`, mirroring `deploy/full`. Choices and checks for the
-real test cluster are in [`docs/deploy-test.md`](../../docs/deploy-test.md).
+Plain manifests for `kubectl apply -k`, mirroring `deploy/full`. The user guide has the install steps
+([Kubernetes](../../guide/content/install/kubernetes.md)).
 
 ```
 base/                  MongoDB, Redis, RabbitMQ, Girder, bootstrap Job, celery-worker, bids-validator, Ingress, NetworkPolicy
@@ -53,7 +53,8 @@ opens it. On a real cluster the whitelist means something only if all of this ho
    real pod CIDR of the cluster; where the CNI offers separate address pools (e.g. Calico IPPool), give this
    namespace its own pool and allow only that. Never allow the node network or `0.0.0.0/0`. A second, internal-only
    entry point for in-cluster clients would remove the pod CIDR altogether: not implemented.
-4. The firewall in front of the cluster stays the first barrier (`docs/deploy-test.md` §3).
+4. The firewall in front of the cluster stays the first barrier: open only 443 (Ingress) and 53
+   (dnsmasq), only to the allowed addresses.
 
 ## minikube
 
@@ -202,9 +203,9 @@ pod-network address after Cilium SNAT (not measured): complete PROXY protocol be
 CIDR temporarily, only with `allowed_cidrs` already active.
 
 **Building in the cluster** (slow upload from your machine): `build.sh --cluster` runs the build on a BuildKit pod
-and pushes to Harbor from inside the cluster, see [`docs/build-nel-cluster.md`](../../docs/build-nel-cluster.md)
-(in Italian). Long builds go as Kubernetes Jobs (`components/build/job.sh`), which keep running if the connection
-from your machine drops. Tried on an RKE2 cluster on 2026-12-26.
+and pushes to Harbor from inside the cluster, see [`docs/in-cluster-builds.md`](../../docs/in-cluster-builds.md).
+Long builds go as Kubernetes Jobs (`components/build/job.sh`), which keep running if the connection from your
+machine drops. Tried on an RKE2 cluster on 2026-12-26.
 
 `overlays/<name>/harbor-values.yaml`, if present, is added to the chart values (StorageClass, registry size,
 `updateStrategy: {type: Recreate}` for RWO volumes).
@@ -341,7 +342,7 @@ The minikube overlay lowers the MRIQC memory limit to 12Gi (what the manifest as
 OOM-killed at 7Gi and at 8Gi (`synthstrip` alone passed 7 GB) and succeeded at 11Gi with `nprocs=1` (cgroup peak
 9.7 GiB). With an approved manifest and a worker image built before the fix (the image `26.1.1` pushed on 2026-12-25), **every
 launch without an integer `mem_gb` fails**: the automatic value (9.9 at 11Gi) has a decimal and MRIQC rejects it. The
-worker now rounds it down to whole GB: rebuild and push the image (see `docs/lezioni-worker.md`). Without an approved manifest the
+worker now rounds it down to whole GB: rebuild and push the image (see `docs/worker-lessons.md`). Without an approved manifest the
 worker passes no `--nprocs`/`--mem-gb`, and MRIQC sizes itself on the host (all CPUs, all RAM), not on the pod
 limits: **approve the `mriqc` manifest** before real runs. With `--driver=docker` the kubelet also reports the
 host CPUs and memory as allocatable, whatever `--cpus`/`--memory` say (only the memory limit of the node

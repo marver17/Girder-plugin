@@ -1,32 +1,32 @@
-# S6: immagini in uso
+# S6: images in use
 
-Per le immagini di Harbor usate da Deployment, StatefulSet, pod e ScaledJob: (1) interroga Harbor in sola lettura
-(scansione Trivy se già presente, CVE critiche, variabili con nome da segreto in ENV e cronologia di build); (2) con
-un Job per immagine, cerca dentro il contenitore file che somigliano a segreti (`scan.sh`, senza rete né
-credenziali).
+For the Harbor images used by Deployments, StatefulSets, pods and ScaledJobs: (1) queries Harbor read-only
+(Trivy scan if already present, critical CVEs, variables with a secret-like name in ENV and in the build history);
+(2) with one Job per image, looks inside the container for files that look like secrets (`scan.sh`, without network
+or credentials).
 
-**Prerequisiti**: chiavi `harbor-user`/`harbor-token` (robot di sola lettura) nel Secret `neurogirder-sectest`
-([S1-S6](../s-common/README.md)); KEDA installato. I Job di scansione scaricano sui nodi le immagini grandi che non
-hanno già: `SCAN=0` esegue la sola parte Harbor.
+**Prerequisites**: `harbor-user`/`harbor-token` keys (read-only robot) in the `neurogirder-sectest` Secret
+([S1-S6](../s-common/README.md)); KEDA installed. The scan Jobs pull onto the nodes the large images that the nodes
+do not have yet: `SCAN=0` runs the Harbor part only.
 
 ```bash
-deploy/k8s/jobs/s6-images/run.sh <ctx>                  # --dry-run; SCAN=0 per la sola parte Harbor
+deploy/k8s/jobs/s6-images/run.sh <ctx>                  # --dry-run; SCAN=0 for the Harbor part only
 kubectl --context <ctx> -n neurogirder logs job/sectest-s6
-kubectl --context <ctx> -n neurogirder get jobs | grep sectest-s6    # attendere la fine delle scansioni
-kubectl --context <ctx> -n neurogirder logs job/sectest-s6-scan-1    # una per immagine
-# pulizia
+kubectl --context <ctx> -n neurogirder get jobs | grep sectest-s6    # wait for the scans to end
+kubectl --context <ctx> -n neurogirder logs job/sectest-s6-scan-1    # one per image
+# cleanup
 kubectl --context <ctx> -n neurogirder delete configmap/sectest-s6 \
   $(kubectl --context <ctx> -n neurogirder get jobs -o name | grep sectest-s6)
 ```
 
-**Esito**: il Job `sectest-s6` fallisce senza credenziali, senza immagini o se Harbor non risponde per una di
-esse; `review` va guardato a mano. Un Job `sectest-s6-scan-*` fallisce se la scansione non è riuscita (i soli
-errori tollerati sono i "Permission denied": non root, i file leggibili solo da root non si esaminano; un'immagine
-senza `sh` fallisce). I file trovati non cambiano l'esito: vanno letti nel log. In locale:
+**Result**: the `sectest-s6` Job fails without credentials, without images or if Harbor does not answer for one of
+them; `review` must be checked by hand. A `sectest-s6-scan-*` Job fails if the scan did not succeed (the only
+tolerated errors are "Permission denied": non-root, files readable only by root are not examined; an image
+without `sh` fails). The files found do not change the result: read them in the log. Locally:
 `python3 s6.py --selftest`, `sh scan.sh --selftest`.
 
-**Crea**: ConfigMap `sectest-s6`, NetworkPolicy del client, Job `sectest-s6` e `sectest-s6-scan-<n>` (nell'ordine
-stampato da `run.sh`).
+**Creates**: ConfigMap `sectest-s6`, the client NetworkPolicy, Jobs `sectest-s6` and `sectest-s6-scan-<n>` (in the
+order printed by `run.sh`).
 
-Annotare i digest delle immagini esaminate
-(esiti: vedi il paper, Table 1 e materiale supplementare).
+Record the digests of the images examined
+(results: see the paper, Table 1 and supplementary material).

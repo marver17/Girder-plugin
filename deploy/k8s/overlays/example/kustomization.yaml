@@ -67,7 +67,7 @@ patches:
   - target: {kind: PersistentVolume, name: neurogirder-assetstore}
     patch: |
       - {op: replace, path: /spec/capacity/storage, value: 500Gi}
-  # accesso solo dall'IP del ricercatore (docs/deploy-test.md §3). 192.0.2.1 e' un segnaposto: cosi' e' tutto
+  # accesso solo dall'IP del ricercatore. 192.0.2.1 e' un segnaposto: cosi' e' tutto
   # chiuso. La rete dei pod va lasciata: worker e Girder (per Keycloak) passano anche loro dall'Ingress.
   - target: {kind: Ingress}
     patch: |

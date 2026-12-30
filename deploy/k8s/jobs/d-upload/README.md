@@ -1,16 +1,16 @@
-# Upload e validazione (D2-D5)
+# Upload and validation (D2-D5)
 
-| Script | Prova | Passa se | Cosa crea e cancella |
+| Script | Test | Passes if | What it creates and deletes |
 |---|---|---|---|
-| `d3_index.py` | D2, D3: validazione e indice contro `participants.tsv` | validazione `completed` e indice coincidente | rifà l'indice del dataset |
-| `d4_resume.py` | D4: upload di 5 soggetti interrotto e ripreso | interruzione a metà, nessun doppione, file identici | cartella privata `test-d4` e staging, cancellati alla fine |
-| `d5_defects.py` | D5: 4 difetti seminati in 5 soggetti | 4 su 4 trovati | cartella `test-d5` e staging mai pubblicato, cancellati alla fine |
+| `d3_index.py` | D2, D3: validation and index against `participants.tsv` | validation `completed` and index matching | rebuilds the dataset index |
+| `d4_resume.py` | D4: upload of 5 subjects interrupted and resumed | interrupted halfway, no duplicates, identical files | private folder `test-d4` and staging, deleted at the end |
+| `d5_defects.py` | D5: 4 defects seeded into 5 subjects | 4 out of 4 found | folder `test-d5` and a staging that is never published, deleted at the end |
 
-`d4_resume.py` e `d5_defects.py` **rifiutano di partire** se `test-d4` (o lo staging `d4-resume`) o `test-d5`
-esistono già nello spazio del ricercatore: controllarli e cancellarli a mano.
+`d4_resume.py` and `d5_defects.py` **refuse to start** if `test-d4` (or the `d4-resume` staging) or `test-d5`
+already exist in the researcher's space: check them and delete them by hand.
 
-**Prerequisiti**: D1 sulla copia `a2` (`DATASET_NAME=ds004199-a2 deploy/k8s/jobs/openneuro-import/run.sh <ctx>`);
-plugin `bids_import` installato; worker bids-validator registrato e approvato; Secret `openneuro-uploader`.
+**Prerequisites**: D1 on the `a2` copy (`DATASET_NAME=ds004199-a2 deploy/k8s/jobs/openneuro-import/run.sh <ctx>`);
+`bids_import` plugin installed; bids-validator worker registered and approved; `openneuro-uploader` Secret.
 
 ```bash
 J=deploy/k8s/jobs
@@ -18,7 +18,7 @@ $J/client-run/run.sh <ctx> $J/d-upload/d4_resume.py
 kubectl --context <ctx> -n neurogirder logs -f job/client-d4-resume
 ```
 
-**Esito**: una riga JSON per prova; il Job fallisce se il criterio non è rispettato. Le etichette `sub-` sono
-mascherate. In locale: `python3 <script> --selftest`.
+**Result**: one JSON line per test; the Job fails if the criterion is not met. `sub-` labels are
+masked. Locally: `python3 <script> --selftest`.
 
-Annotare i digest delle immagini usate (validatore compreso).
+Record the digests of the images used (validator included).

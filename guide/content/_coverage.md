@@ -21,9 +21,9 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | Worker registration: MRIQC and bids-validator in `deploy/full` | install/deployments.md | Read | 2026-12-25 | URLs, tools and variables from the compose files; not registered on a stack |
 | Assetstore reserve (10 GiB default) | install/deployments.md | Read | 2026-12-25 | Girder `filesystem_assetstore_adapter.py`; change not run |
 | Remote workers, push and pull, variables | install/remote-workers.md | Read | 2026-12-25 | compose files and `hive_worker/__init__.py`; not started |
-| Worker secret in `deploy/remote-worker/.env` (600, created once), `WORKER_MAX_JOBS` and `WORKER_MAX_IDLE` in pull mode | install/remote-workers.md | Read | 2026-12-25 | `compose.pull.yml`, `docs/aggiungere-un-worker.md`; not started |
+| Worker secret in `deploy/remote-worker/.env` (600, created once), `WORKER_MAX_JOBS` and `WORKER_MAX_IDLE` in pull mode | install/remote-workers.md | Read | 2026-12-25 | `compose.pull.yml`, `docs/adding-a-worker.md`; not started |
 | Kubernetes and KEDA | install/remote-workers.md | Read | 2026-12-25 | not run |
-| Kubernetes install (ingress-nginx path, Harbor, Keycloak, smoke test, 403 check) | install/kubernetes.md | Read | 2026-12-25 | from `deploy/k8s/README.md`, scripts and `docs/requisiti-cluster-k8s.md`; the ingress-nginx path is not run on a cluster (the RKE2 path is, see the rows below) |
+| Kubernetes install (ingress-nginx path, Harbor, Keycloak, smoke test, 403 check) | install/kubernetes.md | Read | 2026-12-25 | from `deploy/k8s/README.md`, scripts and `docs/cluster-requirements.md`; the ingress-nginx path is not run on a cluster (the RKE2 path is, see the rows below) |
 | RKE2 install on OpenStack: base, Keycloak, Traefik applied; Harbor and KEDA installed; Girder, Celery and bids-validator running; bootstrap completed | install/kubernetes.md | Run | 2026-12-26 | applied on an RKE2 cluster (synthetic data, no job); Keycloak configured and OAuth login reached Girder; from `deploy/k8s/README.md` RKE2 section |
 | RKE2 not yet run: refusal from a non-allowed address, MRIQC, FreeSurfer and LST-AI jobs, `freesurfer-keda` and `lstai-keda` | install/kubernetes.md | Read | 2026-12-26 | render only for the KEDA components (paused); step 10 not run on RKE2 |
 | Cinder volume quota (Pending, `exceeded quota`) and slow image pulls on the nodes | install/kubernetes.md | Run | 2026-12-26 | observed on the RKE2 deploy (assetstore PVC resized while empty) |
@@ -91,7 +91,7 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | QC review (alpha) | user/qc.md | Read | 2026-12-25 | alpha label; menu label to check on the stack |
 | Tool pages (parameters, derivative folders) | tools/*.md | Read | 2026-12-25 | parameters from approved manifests (`usage`) |
 | Validator (`h.validate`) | tools/validator.md | Read | 2026-12-25 | not run |
-| Add a tool | developer/add-a-tool.md | Read | 2026-12-25 | summary of `docs/aggiungere-un-worker.md` |
+| Add a tool | developer/add-a-tool.md | Read | 2026-12-25 | summary of `docs/adding-a-worker.md` |
 | Versions (suite beta 1.0.0b1, Viewer 1.1.0b1, OAuth2 1.0.0) | index.md, changelog.md | Read | 2026-12-25 | from `pyproject.toml` and `oauth2/setup.py` (`nifti_viewer` 1.1.0b1, the others 1.0.0b1, OAuth2 1.0.0) |
 | Alpha 2: versions, NOTICE | index.md, changelog.md | Read | 2026-12-27 | from `pyproject.toml` (installed on the dev stack: BIDS Hive 1.0.0b2, Viewer 1.1.0b2) and `NOTICE` |
 | Alpha 2: upgrade from 1.0.0b1 (removed routes and alias, MRIQC v7, FreeSurfer v5) | install/upgrade-backup.md | Read | 2026-12-27 | changelog and manifests; upgrade not run |

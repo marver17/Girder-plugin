@@ -1,6 +1,6 @@
 """B3 (parte automatica): 20 file a caso dei derivati di una variante (seme fisso): dal file si risale a job, versione,
 parametri e input; gli input esistono ancora con lo stesso sha512 e lo sha512 del derivato e' quello registrato. Il
-rilancio a mano resta del ricercatore. Argomento: variant=c2all. Stampa CSV con soli ID. Esce 1 se non sono 20 su 20."""
+rilancio a mano resta del ricercatore. Argomenti: variant=c2all n=20 (file da campionare, per varianti piccole). Stampa CSV con soli ID. Esce 1 se non sono n su n."""
 import hashlib
 import json
 import os
@@ -19,15 +19,16 @@ def connect():
     return girder_bids.connect(url, token=token)
 
 
-def verdict(sampled, passed):
-    """Servono 20 file campionati e tutti risalibili."""
-    return sampled == 20 and passed == 20
+def verdict(sampled, passed, n=20):
+    """Servono n file campionati e tutti risalibili."""
+    return sampled == n and passed == n
 
 
 def main():
     h = connect()
     gc = h.gc
-    variant = dict(a.split("=", 1) for a in os.environ.get("SCRIPT_ARGS", "").split()).get("variant", "c2all")
+    args = dict(a.split("=", 1) for a in os.environ.get("SCRIPT_ARGS", "").split())
+    variant, n = args.get("variant", "c2all"), int(args.get("n", 20))
 
     def child(parent, name):
         return next(iter(gc.listFolder(parent, parentFolderType="folder", name=name)))["_id"]
@@ -42,7 +43,7 @@ def main():
             records.append(next(iter(gc.listFile(item["_id"])))["_id"])
     records.sort()
     rng = random.Random(20261227)
-    chosen = rng.sample(records, min(20, len(records)))
+    chosen = rng.sample(records, min(n, len(records)))
     print(f"{len(records)} provenance files, {len(chosen)} sampled", flush=True)
     print("CSV,job,job_success,tool_version,params,sources,sources_ok,output_file,output_ok")
     passed = 0
@@ -65,11 +66,11 @@ def main():
         print(f"CSV,{record['jobId']},{int(success)},{record.get('toolVersion')},{len(params)},{len(sources)},{good},"
               f"{output.get('itemId')},{int(ok)}", flush=True)
     print(json.dumps({"test": "B3", "variant": variant, "sampled": len(chosen), "passed": passed}))
-    sys.exit(0 if verdict(len(chosen), passed) else 1)
+    sys.exit(0 if verdict(len(chosen), passed, n) else 1)
 
 
 def selftest():
-    assert verdict(20, 20) and not verdict(20, 19) and not verdict(5, 5)
+    assert verdict(20, 20) and verdict(10, 10, 10) and not verdict(20, 19) and not verdict(5, 5)
     print("selftest ok")
 
 

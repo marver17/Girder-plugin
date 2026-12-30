@@ -1,27 +1,27 @@
-# S5: segreti e identificativi nei log dei pod
+# S5: secrets and identifiers in pod logs
 
-Conta, nei log di tutti i pod presenti nel namespace (e della corsa precedente dei container riavviati), token,
-segreti noti, etichette `sub-`/`ses-`, percorsi e nomi di tag DICOM. Stampa solo nomi di pod/container e conteggi,
-mai righe o valori.
+Counts, in the logs of all pods present in the namespace (and of the previous run of restarted containers), tokens,
+known secrets, `sub-`/`ses-` labels, paths and DICOM tag names. It prints only pod/container names and counts,
+never lines or values.
 
-**Prerequisiti**: Secret `neurogirder-sectest` ([S1-S6](../s-common/README.md)); permesso di creare ServiceAccount,
-Role e RoleBinding nel namespace. Lanciarlo dopo le prove, con i pod ancora esistenti.
+**Prerequisites**: `neurogirder-sectest` Secret ([S1-S6](../s-common/README.md)); permission to create
+ServiceAccounts, Roles and RoleBindings in the namespace. Run it after the tests, while the pods still exist.
 
 ```bash
-deploy/k8s/jobs/s5-logs/run.sh <ctx>              # --dry-run per il solo controllo lato server
+deploy/k8s/jobs/s5-logs/run.sh <ctx>              # --dry-run for the server-side check only
 kubectl --context <ctx> -n neurogirder logs -f job/sectest-s5
-deploy/k8s/jobs/s5-logs/run.sh <ctx> --cleanup    # sempre, a prova finita
+deploy/k8s/jobs/s5-logs/run.sh <ctx> --cleanup    # always, when the test is over
 ```
 
-**Cosa crea**: ConfigMap, Job e ServiceAccount `sectest-s5`; un Role che legge `pods` (get, list) e `pods/log` (get)
-del namespace, con il suo RoleBinding; una NetworkPolicy che apre l'uscita sulle porte 443, 6443 e 8443 (senza
-destinazione: serve per l'API server). `--cleanup` cancella tutto.
+**What it creates**: ConfigMap, Job and ServiceAccount `sectest-s5`; a Role that reads `pods` (get, list) and
+`pods/log` (get) of the namespace, with its RoleBinding; a NetworkPolicy that opens egress on ports 443, 6443 and
+8443 (without a destination: needed for the API server). `--cleanup` deletes everything.
 
-**Segreti letti**: per cercarli nei log, il pod riceve le API key e `probe-secret` di `neurogirder-sectest` e, dal
-Secret `neurogirder`, `BIDS_VALIDATOR_WORKER_SECRET`, `DIADEMA_WORKER_SECRET`, `FREESURFER_WORKER_SECRET` e
-`LSTAI_WORKER_SECRET`. I secret dei worker registrati a mano non si cercano.
+**Secrets read**: to search for them in the logs, the pod receives the API keys and `probe-secret` of
+`neurogirder-sectest` and, from the `neurogirder` Secret, `BIDS_VALIDATOR_WORKER_SECRET`, `DIADEMA_WORKER_SECRET`,
+`FREESURFER_WORKER_SECRET` and `LSTAI_WORKER_SECRET`. The secrets of workers registered by hand are not searched.
 
-**Esito**: il Job fallisce se trova token o segreti (`FAIL`) o se non legge nessun log. Le righe `review`
-(etichette, percorsi, tag) si attribuiscono a mano. `python3 s5.py --selftest` in locale.
+**Result**: the Job fails if it finds tokens or secrets (`FAIL`) or if it reads no log. The `review` lines
+(labels, paths, tags) must be attributed by hand. `python3 s5.py --selftest` locally.
 
-Annotare i digest delle immagini usate (esiti: vedi il paper, Table 1 e materiale supplementare).
+Record the digests of the images used (results: see the paper, Table 1 and supplementary material).

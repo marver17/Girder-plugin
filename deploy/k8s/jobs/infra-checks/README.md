@@ -1,20 +1,20 @@
-# Infrastruttura: TLS, immagini, NetworkPolicy (I2, I4, I5)
+# Infrastructure: TLS, images, NetworkPolicy (I2, I4, I5)
 
-- I4 (`images.py`): immagini di pod e ScaledJob, registro, digest, `latest`, dimensioni sui nodi (solo CSV).
-- I2 e I5 (`probe.py`): da un pod con la policy di un worker, Girder risponde in HTTPS solo con la CA interna e
-  MongoDB, RabbitMQ, Redis, il DB di Keycloak e la porta 8080 di Girder non sono raggiungibili.
+- I4 (`images.py`): images of pods and ScaledJobs, registry, digest, `latest`, sizes on the nodes (CSV only).
+- I2 and I5 (`probe.py`): from a pod with a worker's policy, Girder answers over HTTPS only with the internal CA,
+  and MongoDB, RabbitMQ, Redis, the Keycloak DB and Girder's port 8080 are not reachable.
 
-**Prerequisiti**: permesso `get nodes` (risorsa di cluster) oltre a quelli sul namespace; KEDA installato.
-Nessuna credenziale.
+**Prerequisites**: `get nodes` permission (a cluster resource) besides those on the namespace; KEDA installed.
+No credentials.
 
 ```bash
-deploy/k8s/jobs/infra-checks/run.sh <ctx>      # --dry-run per il solo controllo lato server
+deploy/k8s/jobs/infra-checks/run.sh <ctx>      # --dry-run for the server-side check only
 ```
 
-**Esito**: lo script esce 1 se una prova di I2/I5 fallisce; per I4 si legge la riga finale di riepilogo (nessuna
-soglia). In locale: `python3 images.py --selftest`.
+**Result**: the script exits 1 if an I2/I5 check fails; for I4 read the final summary line (no
+threshold). Locally: `python3 images.py --selftest`.
 
-**Crea e cancella**: ConfigMap e pod `infra-probe`, tolti alla fine.
+**Creates and deletes**: ConfigMap and pod `infra-probe`, removed at the end.
 
-Annotare le immagini e i digest elencati
-(esiti: vedi il paper, Table 1 e materiale supplementare).
+Record the images and digests listed
+(results: see the paper, Table 1 and supplementary material).

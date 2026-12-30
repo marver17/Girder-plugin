@@ -175,7 +175,7 @@ operations. `girder_bids_hive/worker_entry.py` gives it two things: the broker s
 job state. It never moves to a remote node and never runs compute.
 
 **Tool workers** (`hive-worker/`, one image per tool): no broker, no database, no assetstore. The admin registers
-each one in `diadema.workers`; see `docs/aggiungere-un-worker.md`.
+each one in `diadema.workers`; see `docs/adding-a-worker.md`.
 
 ---
 
@@ -237,7 +237,7 @@ with a token scoped to the single job (§13 lists what it allows).
 | `bids-validator-worker` | HTTP job | bids-validator |
 
 The tool images are heavy (tens of GB) and do not belong in Girder's base image. MRIQC and bids-validator are
-defined in every stack, FreeSurfer and LST-AI in the dev stack only; elsewhere see `docs/aggiungere-un-worker.md`.
+defined in every stack, FreeSurfer and LST-AI in the dev stack only; elsewhere see `docs/adding-a-worker.md`.
 
 ---
 
@@ -380,7 +380,7 @@ inbound port, no VPN. It only makes HTTPS calls to Girder's public URL.
 
 The dispatcher skips pull workers. Replicas share one registration; each process runs one job at a time, so a
 KEDA `ScaledJob` can scale from zero (`WORKER_MAX_JOBS=1`). Lease, reaper and per-job tokens are the same as
-for push. Examples in `deploy/remote-worker/`, guide in `docs/aggiungere-un-worker.md`.
+for push. Examples in `deploy/remote-worker/`, guide in `docs/adding-a-worker.md`.
 
 **What a worker can reach** (push and pull alike). It gets one token per job, scoped to that job, and no token
 of the job owner. With it, while the job is RUNNING, it can read the files the server chose for the job (inputs,

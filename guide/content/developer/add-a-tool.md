@@ -3,7 +3,7 @@
 **You need:** a tool you can run from the command line, a container image that holds it, a development stack
 ([Development stack](../install/dev-stack.md)), and admin access to register the worker.
 
-This page is a summary. The full guide is `docs/aggiungere-un-worker.md` in the repository. Read it before you start. The
+This page is a summary. The full guide is `docs/adding-a-worker.md` in the repository. Read it before you start. The
 commands below are the ones to start with; the repository guide has the details.
 
 ## A new tool is a manifest and an image
@@ -36,7 +36,7 @@ You do not change the code of the server, the worker or the client.
 4. **Try it** on one session, and check the files under `derivatives/`.
 
 Code is still needed for: inputs taken from derivatives, input files passed without a flag, numeric summaries of the
-results, and the cohort table. The full guide is `docs/aggiungere-un-worker.md`.
+results, and the cohort table. The full guide is `docs/adding-a-worker.md`.
 
 !!! warning "Manifest changes need Approve"
     Any change to a manifest, including a new image, needs **Test** and **Approve** again.

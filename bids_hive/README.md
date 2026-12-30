@@ -1,49 +1,49 @@
 # girder-bids-hive
 
-Plugin Girder v5 per l'orchestrazione di tool di analisi neuroimaging:
+Girder v5 plugin to orchestrate neuroimaging analysis tools:
 
-- **MRIQC** – quality control di immagini MRI strutturali/funzionali
-- **FreeSurfer recon-all** – segmentazione corticale e subcorticale
-- **LST-AI** – segmentazione delle lesioni della sostanza bianca
+- **MRIQC** – quality control of structural/functional MRI images
+- **FreeSurfer recon-all** – cortical and subcortical segmentation
+- **LST-AI** – white matter lesion segmentation
 
-Ogni tool gira su un worker `hive_worker` registrato per URL (job via HTTP, senza broker), descritto da un manifest che l'admin approva. Il pannello UI si inietta in Girder nella view di ogni item NIfTI.
+Each tool runs on a `hive_worker` worker registered by URL (jobs over HTTP, no broker), described by a manifest that the admin approves. The UI panel is injected into Girder in the view of each NIfTI item.
 
 ---
 
-## Architettura
+## Architecture
 
 ```
 Girder (HTTP API)
   └── DiademaResource  (REST endpoints)
-        ├── POST /session/:folderId/run|cancel|reset/:toolId  → lancio, cancel e reset a livello sessione
-        ├── GET  /cohort, /cohort/datasets    → ricerca coorte e dataset leggibili
-        ├── GET  /settings                    → legge settings del plugin
-        └── PUT  /settings                    → aggiorna settings del plugin
+        ├── POST /session/:folderId/run|cancel|reset/:toolId  → launch, cancel and reset at session level
+        ├── GET  /cohort, /cohort/datasets    → cohort search and readable datasets
+        ├── GET  /settings                    → reads the plugin settings
+        └── PUT  /settings                    → updates the plugin settings
 
 Job `handler="diadema_pull"` (pull_jobs.py)
-  └── consegnati ai worker di `diadema.workers`, o presi da loro (mode: pull)
+  └── delivered to the workers in `diadema.workers`, or taken by them (mode: pull)
 ```
 
-I worker comunicano solo con l'API REST di Girder, con il token del job. I risultati vengono salvati nel campo `item.diadema` e i file caricati nella struttura BIDS.
+Workers talk only to Girder's REST API, with the job token. Results are saved in the `item.diadema` field and the files are uploaded into the BIDS structure.
 
 ---
 
-## Requisiti
+## Requirements
 
 - Python ≥ 3.10
 - Girder ≥ 5.0.0a1
 - girder-worker ≥ 5.0.0a1
 - girder-plugin-worker ≥ 5.0.0a1
 - girder-client ≥ 5.0.0a1
-- Node.js ≥ 18 (solo per build frontend)
-- RabbitMQ (solo per le code `celery` e `local` di Girder)
-- MongoDB (usato da Girder)
+- Node.js ≥ 18 (frontend build only)
+- RabbitMQ (only for Girder's `celery` and `local` queues)
+- MongoDB (used by Girder)
 
 ---
 
-## Installazione
+## Installation
 
-### 1. Build del frontend
+### 1. Frontend build
 
 ```bash
 cd girder_bids_hive/web_client
@@ -51,40 +51,40 @@ npm install
 npm run build
 ```
 
-I file compilati vengono messi in `web_client/dist/` e inclusi nel package Python grazie alla sezione `[tool.setuptools.package-data]` in `pyproject.toml`.
+The compiled files go into `web_client/dist/` and are included in the Python package through the `[tool.setuptools.package-data]` section of `pyproject.toml`.
 
-### 2. Installazione del plugin Python
+### 2. Python plugin installation
 
 ```bash
 pip install girder-bids-hive
-# oppure in sviluppo:
+# or for development:
 pip install -e /path/to/bids_hive
 ```
 
-### 3. Attivazione in Girder
+### 3. Activation in Girder
 
-Riavviare Girder — il plugin viene caricato automaticamente tramite l'entry point:
+Restart Girder: the plugin is loaded automatically through the entry point:
 
 ```
 [project.entry-points."girder.plugin"]
 bids_hive = "girder_bids_hive:DiademaPlugin"
 ```
 
-Il file JS compilato viene servito da Girder su:
+Girder serves the compiled JS file at:
 `/static/built/plugins/bids_hive/bids-hive.umd.cjs`
 
 ---
 
 ## Docker Compose
 
-I servizi worker sono definiti in `docker-compose.yml` (root), `deploy/full/` e
-`deploy/remote-worker/`; variabili e registrazione in `docs/aggiungere-un-worker.md`.
+The worker services are defined in `docker-compose.yml` (root), `deploy/full/` and
+`deploy/remote-worker/`; variables and registration in `docs/adding-a-worker.md`.
 
 ---
 
-## Struttura dati: `item.diadema`
+## Data structure: `item.diadema`
 
-Ogni item NIfTI elaborato accumula metadati nel campo `diadema`:
+Each processed NIfTI item collects metadata in the `diadema` field:
 
 ```json
 {
@@ -112,7 +112,7 @@ Ogni item NIfTI elaborato accumula metadati nel campo `diadema`:
 }
 ```
 
-Valori possibili di `status`: `inactive`, `queued`, `running`, `success`, `error`, `cancelled`, `cancelling`.
+Possible values of `status`: `inactive`, `queued`, `running`, `success`, `error`, `cancelled`, `cancelling`.
 
 ---
 
@@ -120,115 +120,116 @@ Valori possibili di `status`: `inactive`, `queued`, `running`, `success`, `error
 
 ### `POST /api/v1/bids_hive/session/:folderId/run/:toolId`
 
-Avvia un'elaborazione su una sessione BIDS (accesso WRITE sulla cartella). Cancel e reset: `.../session/:folderId/cancel|reset/:toolId`; con `jobId` il cancel annulla solo se quel job e' ancora il corrente (409 altrimenti).
+Starts a run on a BIDS session (WRITE access on the folder). Cancel and reset: `.../session/:folderId/cancel|reset/:toolId`; with `jobId`, cancel acts only if that job is still the current one (409 otherwise).
 `toolId` ∈ `{mriqc, freesurfer, lstai}`
 
-**Risposta:** `{job_id, session_folder_id, tool, status, variant, folder}`. FreeSurfer e LST-AI richiedono il manifest approvato (400 altrimenti).
+**Response:** `{job_id, session_folder_id, tool, status, variant, folder}`. FreeSurfer and LST-AI require the approved manifest (400 otherwise).
 
-Parametri di F4: `variant` (lettere e cifre; vuoto = `derivatives/<tool>` se i parametri sono quelli di default,
-altrimenti la loro impronta; l'impronta anche per i default se
-`derivatives/<tool>` non e' di BIDS Hive, ha altri parametri, o esiste gia' solo la cartella con l'impronta), `replace` (senza, un lancio su risultati
-esistenti e' un 409 con `extra.code = results_exist`), `dryRun` (solo il piano: cartella, parametri, cosa verrebbe
-sostituito). Nel batch: `params.variant`, `replace` e `dryRun` nel corpo (il dry-run conta `wouldQueue` e
-`wouldSkip`). `mriqc-group`: `variant=-` indica `derivatives/mriqc`.
+F4 parameters: `variant` (letters and digits; empty = `derivatives/<tool>` if the parameters are the default ones,
+otherwise their fingerprint; the fingerprint also for the defaults if
+`derivatives/<tool>` does not belong to BIDS Hive, has other parameters, or only the fingerprint folder already
+exists), `replace` (without it, a launch over existing results is a 409 with `extra.code = results_exist`),
+`dryRun` (the plan only: folder, parameters, what would be replaced). In a batch: `params.variant`, `replace` and
+`dryRun` in the body (the dry run counts `wouldQueue` and `wouldSkip`). `mriqc-group`: `variant=-` means
+`derivatives/mriqc`.
 
 ---
 
-## Parametri per tool
+## Parameters per tool
 
 ### MRIQC
 
-| Parametro | Tipo | Default | Descrizione |
+| Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `participantLabel` | string | auto-detected | Etichetta soggetto BIDS (`sub-XXX` senza prefisso) |
-| `nThreads` | int | `4` | Numero di thread |
-| `memGb` | float | `8.0` | Memoria in GB |
-| `noSub` | bool | `true` | Disabilita invio dati a MRIQC server |
+| `participantLabel` | string | auto-detected | BIDS subject label (`sub-XXX` without the prefix) |
+| `nThreads` | int | `4` | Number of threads |
+| `memGb` | float | `8.0` | Memory in GB |
+| `noSub` | bool | `true` | Disables sending data to the MRIQC server |
 
 ### FreeSurfer
 
-| Parametro | Tipo | Default | Descrizione |
+| Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `participantLabel` | string | auto-detected | Etichetta soggetto BIDS |
-| `extraFlags` | string | `""` | Flag aggiuntivi per `recon-all` |
-| `resumeIfExists` | bool | `false` | Riprende run incompleto |
+| `participantLabel` | string | auto-detected | BIDS subject label |
+| `extraFlags` | string | `""` | Extra flags for `recon-all` |
+| `resumeIfExists` | bool | `false` | Resumes an incomplete run |
 
 ### LST-AI
 
-| Parametro | Tipo | Default | Descrizione |
+| Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `participantLabel` | string | auto-detected | Etichetta soggetto BIDS |
-| `device` | string | `"cpu"` | Device PyTorch (`cpu`, `cuda`) |
+| `participantLabel` | string | auto-detected | BIDS subject label |
+| `device` | string | `"cpu"` | PyTorch device (`cpu`, `cuda`) |
 
 ---
 
-## Struttura BIDS derivatives
+## BIDS derivatives structure
 
-I risultati vengono caricati nella struttura:
+Results are uploaded into this structure:
 
 ```
 <derivatives_root>/
-  <toolId>[-<variante>]/      # un dataset derivato per configurazione; senza suffisso: parametri di default
-    dataset_description.json  # GeneratedBy con versione e parametri della variante
-    logs/..._provenance.json  # provenienza del job (in .bidsignore)
+  <toolId>[-<variant>]/       # one derivative dataset per configuration; no suffix: default parameters
+    dataset_description.json  # GeneratedBy with version and parameters of the variant
+    logs/..._provenance.json  # job provenance (in .bidsignore)
     sub-<participantLabel>/
-      <file output>
+      <output files>
 ```
 
-Identita' della variante: i parametri del manifest senza quelli `variant: false` (fasi, selezioni, esecuzione) e la
-versione del tool, fissata al primo caricamento. Col solo nome di una variante esistente si riusano i suoi
-parametri; per le fasi successive di recon-all (resume) indicare lo stesso nome. Ogni item derivato ha il campo
-protetto `diademaProvenance` (solo id utente, mai nome o email).
+Identity of a variant: the manifest parameters, without those with `variant: false` (stages, selections, execution),
+and the tool version, fixed at the first upload. Giving only the name of an existing variant reuses its
+parameters; for later stages of recon-all (resume) give the same name. Each derivative item has the protected
+field `diademaProvenance` (user id only, never name or email).
 
-La radice derivatives viene determinata risalendo la gerarchia delle cartelle finché non si trova un item `dataset_description.json`, poi cercando la sotto-cartella `derivatives`. Se non trovata, viene creata nella cartella padre dell'item.
+The derivatives root is found by walking up the folder hierarchy until a `dataset_description.json` item is found, then looking for the `derivatives` subfolder. If not found, it is created in the parent folder of the item.
 
-MRIQC (worker push) segue il layout del comando locale: report HTML nella radice della pipeline, figure in
-`sub-<label>/figures/` (solo se i derivati stanno nel dataset della sessione), `config-*.toml` e log in `logs/`,
-tabelle di gruppo `group_*` nella radice (`POST /bids_hive/dataset/:folderId/run/mriqc-group`, worker con il
-tool `mriqc-group` e manifest approvato). Storico dei job: `GET /bids_hive/folder/:folderId/jobs` (serve READ).
+MRIQC (push worker) follows the layout of the local command: HTML reports in the pipeline root, figures in
+`sub-<label>/figures/` (only if the derivatives are inside the session's dataset), `config-*.toml` and logs in
+`logs/`, group tables `group_*` in the root (`POST /bids_hive/dataset/:folderId/run/mriqc-group`, a worker with the
+`mriqc-group` tool and an approved manifest). Job history: `GET /bids_hive/folder/:folderId/jobs` (READ required).
 
 ---
 
 ## Frontend
 
-Il pannello UI viene iniettato automaticamente nella view di ogni item NIfTI (`.nii`, `.nii.gz`).
+The UI panel is injected automatically into the view of each NIfTI item (`.nii`, `.nii.gz`).
 
-### Funzionalità
+### Features
 
-- **Run** – avvia il tool selezionato con i parametri del form
-- **Cancel** – cancella il job in corso (visibile in stati `queued`/`running`)
-- **Force Reset** – ripristina un job bloccato in `cancelling` (pulsante arancione)
-- **Participant label preview** – banner verde che mostra il label rilevato automaticamente con la sorgente, aggiornato in tempo reale
-- **Pre-fill** – il campo `Participant Label` viene pre-compilato con il valore rilevato all'apertura del form
-- **Risultati** – link ai risultati dopo l'elaborazione
+- **Run** – starts the selected tool with the form parameters
+- **Cancel** – cancels the running job (visible in the `queued`/`running` states)
+- **Force Reset** – restores a job stuck in `cancelling` (orange button)
+- **Participant label preview** – green banner that shows the automatically detected label with its source, updated in real time
+- **Pre-fill** – the `Participant Label` field is pre-filled with the detected value when the form opens
+- **Results** – link to the results after the run
 
-### Filtro item NIfTI
+### NIfTI item filter
 
-Il pannello è visibile solo su item NIfTI. Verifica a tre livelli:
-1. Il nome file termina per `.nii` o `.nii.gz`
-2. Il documento item contiene il campo `diadema`
-3. Verifica asincrona tramite `GET /item/:id/files`
-
----
-
-## Note implementative
-
-Lo stato di sessione e item dei job lo scrive il server dagli eventi del job; lease e reaper rimettono in coda i job
-di un worker che non risponde.
+The panel is visible only on NIfTI items. Three levels of check:
+1. The file name ends with `.nii` or `.nii.gz`
+2. The item document contains the `diadema` field
+3. Asynchronous check through `GET /item/:id/files`
 
 ---
 
-## Sviluppo
+## Implementation notes
 
-Stack, reinstallazione dei plugin, build del web client e test: vedi il [README radice](../README.md).
-
-### Aggiungere un nuovo tool
-
-Manifest in `hive-worker/hive_worker/manifests/`, immagine del worker, registrazione e approvazione nella pagina
-admin: vedi `docs/aggiungere-un-worker.md`.
+The server writes the session and item status of jobs from the job events; lease and reaper put the jobs of a
+worker that does not respond back in the queue.
 
 ---
 
-## Licenza
+## Development
 
-Apache-2.0 — vedi [LICENSE](../LICENSE)
+Stack, plugin reinstallation, web client build and tests: see the [root README](../README.md).
+
+### Adding a new tool
+
+Manifest in `hive-worker/hive_worker/manifests/`, worker image, registration and approval in the admin
+page: see `docs/adding-a-worker.md`.
+
+---
+
+## License
+
+Apache-2.0 — see [LICENSE](../LICENSE)

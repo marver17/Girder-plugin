@@ -22,5 +22,5 @@ anche i nomi che il file nasconde al validatore.
 **Prerequisiti**: C2 (e C5-B per `c5b`), Deployment `bids-validator-worker`, Secret `openneuro-uploader`, disco sul
 nodo per il download. **Esito**: nel log di `validate` errori e avvisi per codice; il Job fallisce se non produce un
 rapporto, gli errori trovati si leggono nel log (nessuna soglia automatica). In locale: `python3 download.py
---selftest`, `python3 validate.py --selftest`. Scrivere nel registro delle prove (`docs/registro-test-alfa.md`) i
-digest delle immagini usate.
+--selftest`, `python3 validate.py --selftest`. Annotare i
+digest delle immagini usate (esiti: vedi il paper, Table 1 e materiale supplementare).

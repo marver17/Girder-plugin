@@ -31,4 +31,5 @@ annullato o se sotto `sub-*` della variante ci sono derivati. In C6-C9 guardare 
 **Crea**: job e derivati nella variante, che restano. `fault.sh c7` crea la NetworkPolicy `fault-c7` e la toglie
 all'uscita; `c8` interrompe l'interfaccia per 1-2 minuti.
 
-Scrivere nel registro delle prove (`docs/registro-test-alfa.md`) i digest delle immagini usate.
+Annotare i digest delle immagini usate
+(esiti: vedi il paper, Table 1 e materiale supplementare).

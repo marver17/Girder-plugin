@@ -1,4 +1,4 @@
-"""Parte comune dei test di sicurezza S1-S4 (docs/suite-test-alfa.md, L5), eseguiti nel cluster.
+"""Parte comune dei test di sicurezza S1-S4, eseguiti nel cluster.
 
 Attori dalle API key del Secret `neurogirder-sectest`; dati solo sintetici, in una collection privata creata a ogni
 corsa e cancellata alla fine. Il tool `secprobe` e il worker pull `s-probe` sono temporanei: nessun worker vero offre

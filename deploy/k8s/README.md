@@ -1,6 +1,6 @@
 # Kubernetes deployment (alpha)
 
-Plain manifests for `kubectl apply -k`, mirroring `deploy/testing` and `deploy/full`. Choices and checks for the
+Plain manifests for `kubectl apply -k`, mirroring `deploy/full`. Choices and checks for the
 real test cluster are in [`docs/deploy-test.md`](../../docs/deploy-test.md).
 
 ```
@@ -422,8 +422,7 @@ host (OOM). For this reason the component ships paused.
 
 With a 4 CPU limit the default is `nprocs=4` and `mem_gb=14`: a T1w of ds004199 at 0.8 mm was OOM-killed at 11Gi even with `nprocs=1` (`synthstrip` 10.8 GiB), hence 16Gi, so watch the
 peak in the first run or launch with `nprocs=1`. After an image update that changes the manifest, pause again (remove the patch) and repeat 7 and 8. The trigger uses
-the worker secret, which also allows claiming jobs. Measurements to run:
-[`docs/valutazione-keda.md`](../../docs/valutazione-keda.md).
+the worker secret, which also allows claiming jobs.
 
 ### Memory and peaks
 

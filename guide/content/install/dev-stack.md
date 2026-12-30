@@ -45,9 +45,18 @@ docker compose up -d --build girder girder-worker
 The image also builds the web clients of the plugins, so a change to a `.js` file needs the same rebuild.
 `bash build-frontend.sh` builds the bundles on the host, for a quick check. It does not update the running stack.
 
+For a quicker loop you can reinstall one plugin from the mounted repository, then restart Girder. If the plugin has
+a web client, run `bash build-frontend.sh <plugin>` on the host first: the bundle is not in the repository.
+
+```bash
+docker compose exec girder pip install --no-deps --force-reinstall /workspace/<plugin>
+docker compose restart girder
+```
+
+The restart keeps the reinstalled plugin. Recreating the container goes back to the code in the image.
+
 !!! warning "To verify"
-    `CLAUDE.md` describes a live reinstall with `pip install --force-reinstall /workspace/<plugin>` inside the container.
-    Check that flow before you use it here: the image installs the plugins from `/plugins`, not from `/workspace`.
+    This reinstall was not run for this guide.
 
 ## Containers
 

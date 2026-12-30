@@ -1,6 +1,6 @@
 # Deploy di test sul cluster Kubernetes
 
-Pratiche da seguire quando proveremo l'alfa sul cluster (voce #59 di `docs/piano-alfa.md` §7). I manifest stanno
+Pratiche da seguire quando proveremo l'alfa sul cluster. I manifest stanno
 in `deploy/k8s/` e si provano prima su minikube. Qui ci sono solo le scelte e i controlli: comandi e file sono nel
 README di `deploy/k8s/`. **IP, hostname reali, password e token non vanno scritti in questo file né in nessun file
 versionato**: si usano i segnaposto `<IP_CLUSTER>`, `<IP_RICERCATORE>`.
@@ -94,7 +94,7 @@ sui livelli 1-3 insieme.
 
 ## 6. Suite di test su circa cento soggetti
 
-Proposta completa in [`suite-test-alfa.md`](suite-test-alfa.md) (ricercatore, 2026-12-25). In breve:
+In breve:
 
 - **FOMO non come dataset principale**: licenza CC BY-NC-SA con fonti a licenze proprie (OASIS con DUA che vieta
   la condivisione), accesso con nome ed email (lo accetta solo l'utente), non BIDS (`sub_10/ses_1/t1.nii.gz`, senza

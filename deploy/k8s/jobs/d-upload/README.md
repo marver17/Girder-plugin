@@ -21,4 +21,4 @@ kubectl --context <ctx> -n neurogirder logs -f job/client-d4-resume
 **Esito**: una riga JSON per prova; il Job fallisce se il criterio non è rispettato. Le etichette `sub-` sono
 mascherate. In locale: `python3 <script> --selftest`.
 
-Scrivere nel registro delle prove (`docs/registro-test-alfa.md`) i digest delle immagini usate (validatore compreso).
+Annotare i digest delle immagini usate (validatore compreso).

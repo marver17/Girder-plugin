@@ -16,4 +16,5 @@ soglia). In locale: `python3 images.py --selftest`.
 
 **Crea e cancella**: ConfigMap e pod `infra-probe`, tolti alla fine.
 
-Scrivere nel registro delle prove (`docs/registro-test-alfa.md`) le immagini e i digest elencati.
+Annotare le immagini e i digest elencati
+(esiti: vedi il paper, Table 1 e materiale supplementare).

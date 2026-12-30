@@ -34,9 +34,17 @@ kubectl --context <ctx> -n neurogirder delete job/<nome> configmap/<nome>    # p
 | `batch_status.py` | | conteggi per stato di un batch (`BATCH` in testa) |
 | `batch_wait.py` | | segue un batch già lanciato fino alla fine, ritentando sugli errori di Girder |
 
-**Esito**: log del Job; i criteri delle prove sono in `docs/suite-test-alfa.md`. Ogni prova scrive la sua variante
+**Esito**: log del Job. Criteri (esiti: vedi il paper, Table 1 e materiale supplementare):
+
+- C1: successo, log completo, risultati nel viewer; si misurano tempo, RAM e CPU di picco, GB prodotti.
+- C2: almeno 98% di successo, ogni fallimento con causa leggibile, nessun job che resta RUNNING/QUEUED.
+- C3: recon-all completato e risultati nel viewer; si misurano ore, RAM di picco, disco.
+- C5: throughput con 4 pod almeno 3 volte quello con 1; a coda vuota si torna a 0 pod.
+
+Ogni prova scrive la sua variante
 e lascia su Girder job e derivati. `Batch.wait()` del client si ferma al primo 5xx: riprendere con
 `batch_wait.py`. L'output stampa etichette `sub-`: solo dati pubblici o sintetici.
 
-Scrivere nel registro delle prove (`docs/registro-test-alfa.md`) i digest delle immagini usate e la dimensione dei
-pod (ScaledJob dell'overlay).
+Annotare i digest delle immagini usate e la dimensione dei
+pod (ScaledJob dell'overlay)
+(esiti: vedi il paper, Table 1 e materiale supplementare).

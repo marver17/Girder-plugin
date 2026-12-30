@@ -1,4 +1,4 @@
-# Test di sicurezza S1-S6 (docs/suite-test-alfa.md, L5)
+# Test di sicurezza S1-S6
 
 **Usare un'istanza di prova.** S1-S4 cambiano temporaneamente `diadema.workers` (aggiungono il worker finto
 `s-probe`) e approvano il manifest del tool finto `secprobe`; alla fine li tolgono. Non modificare i Worker dalla
@@ -62,4 +62,4 @@ collection privata di dati sintetici, un insieme QC, job `secprobe` e il worker 
 alla fine collection, QC, worker e manifest (i job annullati restano nello storico). `python3 sec.py --selftest`
 controlla il codice di uscita (serve `girder_client` installato).
 
-I digest delle immagini usate vanno scritti nel registro delle prove (`docs/registro-test-alfa.md`).
+Annotare i digest delle immagini usate (esiti: vedi il paper, Table 1 e materiale supplementare).

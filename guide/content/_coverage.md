@@ -11,21 +11,20 @@ Legend: **Run** = executed on the development stack for this pass (read-only, or
 | First account is admin (no bootstrap on the dev stack) | install/dev-stack.md | Read | 2026-12-25 | Girder source `models/user.py`; not run on a fresh database |
 | Assetstore on dev stack (`/data/assetstore`) | install/dev-stack.md | Read | 2026-12-25 | compose volume; Assetstores page labels pending |
 | Dev stack ports and optional workers (profiles) | install/dev-stack.md | Read | 2026-12-25 | root `docker-compose.yml` |
-| Rebuild after code change | install/dev-stack.md | Read | 2026-12-25 | Dockerfile bakes plugins; `CLAUDE.md` flow to verify |
-| Testing stack bootstrap (admin, assetstore, settings) | install/deployments.md | Read | 2026-12-25 | `deploy/testing/bootstrap_girder.py`; not started |
-| Admin password required (empty or `changeme_admin` refused) | install/deployments.md, install/requirements.md, troubleshooting.md | Read | 2026-12-25 | `bootstrap_girder.py` and `deploy/testing/test_bootstrap.py` (pytest needs the dev container, not run); no stack started |
-| Testing and full compose render (ports, workers, variables) | install/deployments.md | Run | 2026-12-25 | `docker compose config` on both files with a synthetic `.env` in the scratchpad; nothing started or pulled |
-| Testing port 8080 on all interfaces; RabbitMQ on 127.0.0.1 | install/deployments.md | Run | 2026-12-25 | rendered compose: no `host_ip` for 8080, `127.0.0.1` for 15672 |
+| Rebuild after code change | install/dev-stack.md | Read | 2026-12-25 | Dockerfile bakes plugins; live reinstall of one plugin not run (To verify) |
+| Bootstrap (admin, assetstore, settings) | install/deployments.md | Read | 2026-12-25 | `deploy/full/bootstrap_girder.py`; not started |
+| Admin password required (empty or `changeme_admin` refused) | install/deployments.md, install/requirements.md, troubleshooting.md | Read | 2026-12-25 | `bootstrap_girder.py` and `deploy/full/test_bootstrap.py` (pytest needs the dev container, not run); no stack started |
+| Compose render (ports, workers, variables) | install/deployments.md | Run | 2026-12-25 | `docker compose config` on `deploy/full` and the former testing stack with a synthetic `.env` in the scratchpad; nothing started or pulled |
 | Full stack certificates, CA export, ports 8081 and 15672 | install/deployments.md | Read | 2026-12-25 | `deploy/full` compose and `init-certs`; not started. 8081 and 15672 on `127.0.0.1` checked in the rendered compose |
 | CA 10 years, server certificate 825 days, `DIADEMA_PUBLIC_HOST`, `DIADEMA_EXTRA_SAN`, no regeneration | install/deployments.md | Read | 2026-12-25 | `init-certs` in `deploy/full/docker-compose.yml`; not run |
 | Certificate rotation (remove `server.crt`, new CA) | install/deployments.md | Read | 2026-12-25 | from `deploy/full/README.md`; not run (To verify) |
-| Worker registration: MRIQC and bids-validator in testing and full | install/deployments.md | Read | 2026-12-25 | URLs, tools and variables from the compose files; not registered on a stack |
+| Worker registration: MRIQC and bids-validator in `deploy/full` | install/deployments.md | Read | 2026-12-25 | URLs, tools and variables from the compose files; not registered on a stack |
 | Assetstore reserve (10 GiB default) | install/deployments.md | Read | 2026-12-25 | Girder `filesystem_assetstore_adapter.py`; change not run |
 | Remote workers, push and pull, variables | install/remote-workers.md | Read | 2026-12-25 | compose files and `hive_worker/__init__.py`; not started |
 | Worker secret in `deploy/remote-worker/.env` (600, created once), `WORKER_MAX_JOBS` and `WORKER_MAX_IDLE` in pull mode | install/remote-workers.md | Read | 2026-12-25 | `compose.pull.yml`, `docs/aggiungere-un-worker.md`; not started |
 | Kubernetes and KEDA | install/remote-workers.md | Read | 2026-12-25 | not run |
 | Kubernetes install (ingress-nginx path, Harbor, Keycloak, smoke test, 403 check) | install/kubernetes.md | Read | 2026-12-25 | from `deploy/k8s/README.md`, scripts and `docs/requisiti-cluster-k8s.md`; the ingress-nginx path is not run on a cluster (the RKE2 path is, see the rows below) |
-| RKE2 install on OpenStack: base, Keycloak, Traefik applied; Harbor and KEDA installed; Girder, Celery and bids-validator running; bootstrap completed | install/kubernetes.md | Run | 2026-12-26 | applied on an RKE2 cluster (synthetic data, no job); Keycloak configured and OAuth login reached Girder; from `deploy/k8s/README.md` RKE2 section and `docs/registro-deploy-k8s.md` H7 |
+| RKE2 install on OpenStack: base, Keycloak, Traefik applied; Harbor and KEDA installed; Girder, Celery and bids-validator running; bootstrap completed | install/kubernetes.md | Run | 2026-12-26 | applied on an RKE2 cluster (synthetic data, no job); Keycloak configured and OAuth login reached Girder; from `deploy/k8s/README.md` RKE2 section |
 | RKE2 not yet run: refusal from a non-allowed address, MRIQC, FreeSurfer and LST-AI jobs, `freesurfer-keda` and `lstai-keda` | install/kubernetes.md | Read | 2026-12-26 | render only for the KEDA components (paused); step 10 not run on RKE2 |
 | Cinder volume quota (Pending, `exceeded quota`) and slow image pulls on the nodes | install/kubernetes.md | Run | 2026-12-26 | observed on the RKE2 deploy (assetstore PVC resized while empty) |
 | Upgrade (order, `--remove-orphans`) | install/upgrade-backup.md | Read | 2026-12-25 | not run |
@@ -109,3 +108,5 @@ Screenshots (2026-12-25, own Chrome tab, 1568x775 captured): `user/launch-tool.m
 (`img/user-viewer-three-panels.jpg`), reused in `user/results.md`. Sessionless pass (1440x757): `user-subject-panel.jpg`,
 `user-batch-mixed-warning.jpg`, `user-cohort-sessionless.jpg`. Admin and other pages still have no screenshot: the
 browser tool was slow for them, and the admin pages are still to be taken.
+| Compose profiles `mriqc` and `validator` in `deploy/full` | install/deployments.md | Run | 2026-12-30 | `docker compose config` with and without profiles; no stack started |
+| FreeSurfer and LST-AI with `docker run` | install/remote-workers.md | Read | 2026-12-30 | from the Dockerfiles and compose files; not built or run |

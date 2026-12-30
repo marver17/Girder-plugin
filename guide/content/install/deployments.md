@@ -1,17 +1,35 @@
-# Testing and full deployments
+# Docker deployment
 
-**You need:** a host with Docker and Compose, a shell, and a `.env` file for the stack you choose. For the full
-stack you also need a DNS name or the IP of the host, because the server certificate is issued for it.
+This page installs the suite on one host with Docker Compose, from `deploy/full`. nginx serves it over HTTPS on
+ports 80 (redirect) and 443, with a certificate from an internal CA. For a cluster, see [Kubernetes](kubernetes.md).
 
-| Stack | Folder | Access | Use |
-|---|---|---|---|
-| Testing | `deploy/testing` | Girder on `GIRDER_PORT` (default 8080), plain HTTP on all interfaces | Production-like, inside a trusted network |
-| Full | `deploy/full` | nginx on ports 80 (redirect) and 443 (HTTPS), TLS with an internal CA | Served to other machines and remote workers |
+**You need:** a host with Docker and Compose, a shell, a `.env` file, and a DNS name or the IP of the host, because
+the server certificate is issued for it.
 
-Both stacks include two workers: the MRIQC worker (`diadema-pull-worker`) and the BIDS validator
-(`bids-validator-worker`). You register them in the admin page, after the first start (see
-[Register the workers](#register-the-workers)). The FreeSurfer and LST-AI workers are not in either stack: register
-them separately ([Remote workers](remote-workers.md)).
+## Choose the workers
+
+Girder, MongoDB, Redis, RabbitMQ, Girder's own worker and nginx always start. The tool workers are Compose profiles.
+You choose them with `COMPOSE_PROFILES` in `deploy/full/.env`:
+
+| Profile | Worker | Service |
+|---|---|---|
+| `mriqc` | MRIQC | `diadema-pull-worker` |
+| `validator` | BIDS validator | `bids-validator-worker` |
+
+For example, `COMPOSE_PROFILES=mriqc,validator` starts both, and `COMPOSE_PROFILES=validator` only the validator.
+
+!!! warning "No `COMPOSE_PROFILES`, no workers"
+    If `.env` has no `COMPOSE_PROFILES` line, or the line is empty, no tool worker starts. Add the line yourself if it
+    is missing.
+
+To remove a worker that already runs, take its profile out of the list, then delete its container:
+
+```bash
+docker compose --profile mriqc rm -sf diadema-pull-worker
+```
+
+FreeSurfer and LST-AI are not part of this stack. Add them as separate containers, on this host or on another one:
+[FreeSurfer and LST-AI](remote-workers.md#freesurfer-and-lst-ai).
 
 ## Admin password
 
@@ -22,78 +40,30 @@ them separately ([Remote workers](remote-workers.md)).
   `docker compose logs girder`.
 - An existing installation is not blocked. If it still has the old default password, change it in Girder.
 
-## Testing stack
+## Install
 
-1. Create the environment file and set the secrets:
-
-    ```bash
-    cd deploy/testing
-    cp .env.example .env
-    ```
-
-    Edit `.env`. Set `RABBITMQ_PASS` and `GIRDER_ADMIN_PASSWORD` to your own values. Do not keep the `changeme_...`
-    placeholders.
-2. Build the web clients from the repository root:
-
-    ```bash
-    cd ../..
-    bash build-frontend.sh
-    cd deploy/testing
-    ```
-
-3. Start the stack:
-
-    ```bash
-    docker compose up -d --build
-    ```
-
-4. Open `http://<host>:<GIRDER_PORT>` (default `http://localhost:8080`).
-
-The `girder` container runs `bootstrap_girder.py` at every start. It creates:
-
-- the admin account from `GIRDER_ADMIN_LOGIN` and `GIRDER_ADMIN_PASSWORD` (if it does not exist yet),
-- the filesystem assetstore at `GIRDER_ASSETSTORE_PATH` (default `/data/assetstore`),
-- the brand name, the registration policy (`closed`) and the password-login setting.
-
-Sign in with `GIRDER_ADMIN_LOGIN`. You do not need to register the first account.
-
-!!! danger "Port 8080 is open on all interfaces"
-    The testing stack serves Girder over plain HTTP on every network interface. Limit port `GIRDER_PORT` with a
-    firewall, or use the full stack, before the host is reachable from a network.
-
-!!! note "Changing the admin password"
-    The bootstrap sets the password only when the account is created or when `GIRDER_ADMIN_RESET_PASSWORD=true`.
-    To apply a new value, set the new `GIRDER_ADMIN_PASSWORD`, set `GIRDER_ADMIN_RESET_PASSWORD=true`, restart
-    `girder`, then set it back to `false`.
-
-You should now see the Girder sign-in page. Check the bootstrap in the logs:
-
-```bash
-docker compose logs girder | grep -E '\[bootstrap\]'
-```
-
-## Full stack
-
-1. Create the environment file and set the same secrets as above, plus the host names of the certificate. Set them
-   **before the first start**:
-    - `DIADEMA_PUBLIC_HOST`: the name users type in the browser (default `localhost`).
-    - `DIADEMA_EXTRA_SAN`: optional, more DNS names separated by commas. Use names, not IP addresses.
+1. Create the environment file:
 
     ```bash
     cd deploy/full
     cp .env.example .env
     ```
 
-2. Start the stack:
+2. Edit `.env`. Set these **before the first start**:
+    - `RABBITMQ_PASS` and `GIRDER_ADMIN_PASSWORD`: your own values. Do not keep the `changeme_...` placeholders.
+    - `COMPOSE_PROFILES`: the workers you want ([Choose the workers](#choose-the-workers)).
+    - `DIADEMA_PUBLIC_HOST`: the name users type in the browser (default `localhost`).
+    - `DIADEMA_EXTRA_SAN`: optional, more DNS names separated by commas. Use names, not IP addresses.
+3. Start the stack:
 
     ```bash
     docker compose up -d --build
     ```
 
-3. The `init-certs` service creates an internal CA (valid 10 years) and a server certificate (valid 825 days) in the
+4. The `init-certs` service creates an internal CA (valid 10 years) and a server certificate (valid 825 days) in the
    `certs` volume. It runs once. If `server.crt` exists, it is not regenerated, so changing `DIADEMA_PUBLIC_HOST` or
    `DIADEMA_EXTRA_SAN` later has no effect, and there is no automatic renewal.
-4. Export the CA and trust it on every client that connects from outside:
+5. Export the CA and trust it on every client that connects from outside:
 
     ```bash
     docker compose cp nginx:/etc/nginx/certs/ca.crt ./ca.crt
@@ -101,9 +71,29 @@ docker compose logs girder | grep -E '\[bootstrap\]'
 
     Import `ca.crt` in the operating system or browser trust store. For Python, the command line and the remote
     workers, set `REQUESTS_CA_BUNDLE` to the path of `ca.crt`.
-5. Open `https://<DIADEMA_PUBLIC_HOST>` (or the host name you set).
+6. Open `https://<DIADEMA_PUBLIC_HOST>` (or the host name you set).
 
-You should now see the Girder site over HTTPS. The browser shows a certificate warning until you trust `ca.crt`.
+You should now see the Girder sign-in page over HTTPS. The browser shows a certificate warning until you trust
+`ca.crt`.
+
+The `girder` container runs `bootstrap_girder.py` at every start. It creates:
+
+- the admin account from `GIRDER_ADMIN_LOGIN` and `GIRDER_ADMIN_PASSWORD` (if it does not exist yet),
+- the filesystem assetstore at `GIRDER_ASSETSTORE_PATH` (default `/data/assetstore`),
+- the brand name, the registration policy (`closed`) and the password-login setting.
+
+Sign in with `GIRDER_ADMIN_LOGIN`. Check the bootstrap in the logs:
+
+```bash
+docker compose logs girder | grep -E '\[bootstrap\]'
+```
+
+!!! note "Changing the admin password"
+    The bootstrap sets the password only when the account is created or when `GIRDER_ADMIN_RESET_PASSWORD=true`.
+    To apply a new value, set the new `GIRDER_ADMIN_PASSWORD`, set `GIRDER_ADMIN_RESET_PASSWORD=true`, run
+    `docker compose up -d girder`, then set it back to `false`.
+
+### Renew the certificate
 
 !!! warning "To verify"
     The certificate rotation below was not run.
@@ -146,8 +136,8 @@ Girder refuses uploads, and the results that workers send back, when the assetst
 reserve. The default reserve is 10 GiB (`GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES=10240`). A job that hits the
 limit ends in error ([Follow a job and read an error](../user/jobs-errors.md)).
 
-To change the reserve, add the variable to the `environment:` of the `girder` service in the compose file of your stack
-(`deploy/testing/docker-compose.yml` or `deploy/full/docker-compose.yml`), then recreate the service:
+To change the reserve, add the variable to the `environment:` of the `girder` service in
+`deploy/full/docker-compose.yml`, then recreate the service:
 
 ```yaml
 GIRDER_FILESYSTEMASSETSTORE_RESERVED_MBYTES: "2048"
@@ -160,16 +150,15 @@ docker compose up -d girder
 Putting the variable only in `.env` does not reach the container.
 
 !!! warning "To verify"
-    The reserve was read from the Girder source and the deploy READMEs. The restart with a changed reserve was not run.
+    The reserve was read from the Girder source and the deploy README. The restart with a changed reserve was not run.
 
 ## Ports to firewall
 
-| Port | Stack | Reachable from |
-|---|---|---|
-| `GIRDER_PORT` (8080) | testing | every interface, plain HTTP |
-| `NGINX_PORT` (80), `NGINX_HTTPS_PORT` (443) | full | the network (80 only redirects to 443) |
-| 8081 | full: Girder in plain HTTP, for debugging | `127.0.0.1` only |
-| `RABBITMQ_MGMT_PORT` (15672) | testing and full | `127.0.0.1` only |
+| Port | Reachable from |
+|---|---|
+| `NGINX_PORT` (80), `NGINX_HTTPS_PORT` (443) | the network (80 only redirects to 443) |
+| 8081: Girder in plain HTTP, for debugging | `127.0.0.1` only |
+| `RABBITMQ_MGMT_PORT` (15672) | `127.0.0.1` only |
 
 To reach a `127.0.0.1` port from another machine, use an SSH tunnel, for example
 `ssh -L 8081:localhost:8081 <user>@<server>`, or `ssh -L 15672:localhost:15672 <user>@<server>` for RabbitMQ.

@@ -1277,7 +1277,7 @@ def hide_job_labels(event):
     """Job DIADEMA in `GET/PUT job...`: senza piu' READ sulla cartella il titolo non ripete soggetto, sessione o
     nome, e log e messaggio di avanzamento sono nascosti (il creatore continua a vedere i suoi job anche dopo una
     revoca). Cartella cancellata: ridotti per tutti, admin compreso (scelta prudente). Le notifiche live di
-    girder_jobs non passano da qui (docs/bug-noti.md)."""
+    girder_jobs non passano da qui."""
     value = event.info.get("returnVal")
     jobs = {str(j["_id"]): j for j in (value if isinstance(value, list) else [value])
             if isinstance(j, dict) and " – " in str(j.get("title")) and ObjectId.is_valid(str(j.get("_id")))}

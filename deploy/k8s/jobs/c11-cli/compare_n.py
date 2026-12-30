@@ -1,4 +1,5 @@
-"""C11 con almeno 3 corse CLI (criterio proposto, DA APPROVARE: docs/preparazione-test-alfa2.md). Ogni corsa, CLI o
+"""C11 con almeno 3 corse CLI (criterio alternativo a tre corse, non usato per il paper:
+il criterio approvato, a due corse, e' nel README). Ogni corsa, CLI o
 piattaforma, si giudica contro le altre tre: e' "fuori" se dista dalla loro mediana piu' di quanto distano fra loro,
 con un minimo di FLOOR relativo. La piattaforma passa se e' fuori non piu' spesso della peggiore corsa CLI piu'
 MARGIN. Uso: compare_n.py <cartella con i log dei pod c11-cli> [soggetti attesi,
@@ -6,9 +7,9 @@ default 10] [--selftest]. Esce 1 con FAIL o se mancano soggetti o corse."""
 import statistics
 import sys
 
-FLOOR = 0.01    # da approvare: differenza relativa sempre tollerata
-MARGIN = 0.05   # da approvare: quanto la piattaforma puo' superare la peggiore corsa CLI (quota di valori fuori)
-REPEAT = 5      # da approvare: un IQM fuori in REPEAT soggetti su 10 per la piattaforma e per nessuna CLI va spiegato
+FLOOR = 0.01    # differenza relativa sempre tollerata
+MARGIN = 0.05   # quanto la piattaforma puo' superare la peggiore corsa CLI (quota di valori fuori)
+REPEAT = 5      # un IQM fuori in REPEAT soggetti su 10 per la piattaforma e per nessuna CLI va spiegato
 
 
 def outside(value, others):

@@ -63,21 +63,21 @@ ASGI app via `uvicorn girder.asgi:app`, following the
 
 ## Deployment
 
-Two compose stacks are provided under `deploy/`:
+Two ways to install; in both you choose which tool workers to run.
 
-- **`deploy/testing/`** – production-like stack (Girder + infrastructure +
-  MRIQC and bids-validator workers).
-- **`deploy/full/`** – complete stack fronted by an **nginx** reverse proxy that
-  terminates TLS, raises timeouts and disables buffering for large NIfTI
-  transfers, as recommended by the Girder deployment guide.
-
-For each stack:
+- **Docker Compose, `deploy/full/`**: Girder, its infrastructure and an **nginx** reverse proxy that terminates
+  TLS. The MRIQC and BIDS validator workers are Compose profiles (`mriqc`, `validator`), listed in
+  `COMPOSE_PROFILES`.
+- **Kubernetes, `deploy/k8s/`**: a base plus optional kustomize components, chosen in your overlay
+  (see [deploy/k8s/README.md](deploy/k8s/README.md)).
 
 ```bash
-cd deploy/full          # or deploy/testing
-cp .env.example .env     # set GIRDER_ADMIN_PASSWORD (required), RabbitMQ password, etc.
+cd deploy/full
+cp .env.example .env     # set GIRDER_ADMIN_PASSWORD (required), RabbitMQ password, COMPOSE_PROFILES
 docker compose up -d --build
 ```
+
+Workers on another host, and FreeSurfer or LST-AI: `deploy/remote-worker/` and the guide.
 
 Secrets (`.env`, FreeSurfer license) are git-ignored and must be provided per
 environment. An idempotent bootstrap step creates the admin user, the
@@ -96,7 +96,7 @@ filesystem assetstore and core settings on first start.
 ├── freesurfer-worker/       # FreeSurfer worker image
 ├── lst-worker/              # LST-AI worker image
 ├── bids-validator-worker/   # bids-validator worker image
-├── deploy/                  # testing and full deployment stacks
+├── deploy/                  # Docker Compose, Kubernetes and remote-worker deployments
 ├── Dockerfile               # Girder 5 server image (ASGI / uvicorn)
 └── docker-compose.yml       # development stack
 ```

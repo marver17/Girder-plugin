@@ -1,7 +1,7 @@
 # Requisiti del cluster Kubernetes per NeuroGirder (alfa)
 
 Aggiornato al 2026-12-25. Documento da passare al sistemista Kubernetes; i dettagli operativi sono in
-`deploy/k8s/README.md`, la valutazione dello scaling in `docs/valutazione-keda.md`.
+`deploy/k8s/README.md`.
 
 ## Cosa viene installato
 

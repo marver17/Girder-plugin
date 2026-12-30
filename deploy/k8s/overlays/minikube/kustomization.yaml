@@ -5,13 +5,27 @@ namespace: neurogirder
 resources:
   - ../../base
 components:
+  # Scegli cosa installare togliendo o mettendo il commento; l'ordine delle righe va mantenuto.
+  # Sempre installati (../../base): MongoDB, Redis, RabbitMQ, Girder, celery-worker, bids-validator, Ingress.
+  # Non sono componenti, si installano con Helm: Harbor (../../components/harbor/install.sh) e KEDA (README di deploy/k8s).
+  # login OAuth con Keycloak e il suo PostgreSQL
   - ../../components/keycloak
-  # - ../../components/web  # prima di traefik
+  # app web nuova su /app
+  # - ../../components/web
+  # Traefik (es. RKE2) al posto di ingress-nginx, che e' il default; dopo keycloak e web. Togliere anche
+  # le patch di whitelist e dnsmasq piu' sotto (README, "RKE2")
+  # - ../../components/traefik
+  # DNS dei nomi *.neurogirder.internal (richiede un LoadBalancer)
   - ../../components/dnsmasq
+  # worker MRIQC (push)
   - ../../components/mriqc
+  # worker FreeSurfer (push): immagine grande, serve la licenza
   # - ../../components/freesurfer
+  # worker LST-AI (push): immagine grande
   # - ../../components/lstai
-  - ../../components/local-storage  # per ultimo: tocca anche i volumi degli altri componenti
+  # al posto di mriqc, freesurfer, lstai: un pod per job con KEDA (mriqc-keda, freesurfer-keda, lstai-keda)
+  # dati su cartelle del nodo (un solo nodo); per ultimo: tocca i volumi degli altri
+  - ../../components/local-storage
   - tag  # tag delle immagini del progetto (build.sh): dopo i componenti, che devono gia' esserci
 
 # tutti generati da ../../gen-secrets.sh, mai nel repository

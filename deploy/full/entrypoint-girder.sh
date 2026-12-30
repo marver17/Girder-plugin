@@ -75,7 +75,7 @@ restore_built_frontends
 
 run_bootstrap() {
     echo "──── Bootstrap Girder (settings / users / assetstore) ──────────"
-    python3 /workspace/deploy/testing/bootstrap_girder.py
+    python3 /workspace/deploy/full/bootstrap_girder.py
     local rc=$?
     if [ $rc -ne 0 ]; then
         echo "Bootstrap Girder fallito (exit $rc) – abort" >&2

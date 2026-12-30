@@ -15,12 +15,16 @@ its results, and its jobs stay queued.
     bash build-frontend.sh
     ```
 
-3. Rebuild and restart the Girder stack you use:
+3. Rebuild and restart the stack:
 
     ```bash
-    cd deploy/testing      # or deploy/full
+    cd deploy/full
     docker compose up -d --build
     ```
+
+    The tool workers are Compose profiles. An older `.env` has no `COMPOSE_PROFILES` line, and then no worker is
+    rebuilt or started. Add the line first, for example `COMPOSE_PROFILES=mriqc,validator`
+    ([Choose the workers](deployments.md#choose-the-workers)).
 
     If you upgrade from a version that ran the Celery worker for the tools, add `--remove-orphans` to remove the old
     containers: `docker compose up -d --build --remove-orphans`.
@@ -87,13 +91,13 @@ out the previous version of the repository, and rebuild. Test this on a copy fir
 Back up three things: the database, the assetstore and the secrets. The database and the assetstore must match each
 other, so stop the Girder services while you copy them.
 
-| What | Testing stack volume or container | Full stack volume or container |
-|---|---|---|
-| Database | container `diadema-test-mongodb` | container `diadema-full-mongodb` |
-| Assetstore (uploads and results) | volume `diadema-test-girder-assetstore` | volume `diadema-full-girder-assetstore` |
-| Internal CA (full stack) | none | volume `diadema-full-certs` |
-| Secrets | `deploy/testing/.env` | `deploy/full/.env` |
-| Secrets of a remote Docker worker (on the worker host) | `deploy/remote-worker/.env` | `deploy/remote-worker/.env` |
+| What | Volume, container or file |
+|---|---|
+| Database | container `diadema-full-mongodb` |
+| Assetstore (uploads and results) | volume `diadema-full-girder-assetstore` |
+| Internal CA | volume `diadema-full-certs` |
+| Secrets | `deploy/full/.env` |
+| Secrets of a remote Docker worker (on the worker host) | `deploy/remote-worker/.env` |
 
 On Kubernetes, also keep the secret files and the Secrets you created:
 
@@ -103,18 +107,18 @@ On Kubernetes, also keep the secret files and the Secrets you created:
 
 !!! warning "Procedure to try, not run"
     This procedure was written from the compose files and has **not** been run. Run it on a test host first, and check
-    the archive before you rely on it. It uses the testing stack names. The `alpine` image is pulled by the `docker run`
+    the archive before you rely on it. It uses the names of `deploy/full`. The `alpine` image is pulled by the `docker run`
     line.
 
     ```bash
-    cd deploy/testing
+    cd deploy/full
     BK="$HOME/neurogirder-backup-$(date +%Y%m%d-%H%M)"   # outside the repository
     umask 077                                            # the files are readable by you only
     mkdir -p "$BK"
 
     docker compose stop girder celery-worker diadema-pull-worker       # stop the writers
-    docker exec diadema-test-mongodb mongodump --archive --gzip > "$BK/mongo.archive.gz"
-    docker run --rm -v diadema-test-girder-assetstore:/src:ro -v "$BK":/dst alpine \
+    docker exec diadema-full-mongodb mongodump --archive --gzip > "$BK/mongo.archive.gz"
+    docker run --rm -v diadema-full-girder-assetstore:/src:ro -v "$BK":/dst alpine \
         sh -c "umask 077; tar czf /dst/assetstore.tar.gz -C /src . && chown $(id -u):$(id -g) /dst/assetstore.tar.gz"
     cp .env "$BK/env"
     docker compose start girder celery-worker diadema-pull-worker     # start them again
@@ -130,7 +134,7 @@ Things to know before you run it:
 
 - The dump contains user accounts, password hashes and worker secrets. Keep `$BK` private and never commit it.
 - The `.env` copy holds the passwords. Do not copy it to a shared place.
-- For the full stack, also archive the `diadema-full-certs` volume, or the CA changes at the next restart.
+- Also archive the `diadema-full-certs` volume, or the CA changes at the next restart.
 - Restoring is not described here yet. Test a restore on a copy before you need it.
 
 !!! warning "To verify"

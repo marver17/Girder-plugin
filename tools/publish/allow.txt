@@ -1,0 +1,10 @@
+# Righe consentite (regex ERE sulla riga intera, ancorate): l'email del maintainer resta, per scelta.
+^LABEL maintainer="Mario Verdicchio <marioverd95@gmail\.com>"$
+^[[:space:]]*\{name = "Mario Verdicchio", email = "marioverd95@gmail\.com"\},?$
+# Dati finti dei test: chiave PEM del selftest di S6, token di oauth2 (upstream), URL con password di test_cli.
+^[[:space:]]*printf -- '-----BEGIN RSA PRIVATE KEY-----\\n' > "\$d/k\.pem"$
+^[[:space:]]*'id_token': 'globus_(exisiting|new)_id_token',$
+^[[:space:]]*assert cli\.main\(\["datasets", "--api-url", "https://me:S3CRET@host/api/v1"\]\) == 2$
+# Nomi di file di prova in card.test.js, non rimandi.
+^[[:space:]]*assert\.ok\(\['README', 'readme\.md', .*TEXT_FILE\.test\(n\)\)\);$
+^[[:space:]]*assert\.ok\(!\['README\.html', .*'CHANGES\.md\.bak'\]\.some\(\(n\) => TEXT_FILE\.test\(n\)\)\);$

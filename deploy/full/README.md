@@ -3,6 +3,19 @@
 Stack completo dietro nginx (TLS). Avvio: `cp .env.example .env`, compilarlo, `docker compose up -d --build`
 (vedi anche il README principale).
 
+## Worker da installare
+
+Girder, MongoDB, Redis, RabbitMQ, il worker generico e nginx partono sempre. I worker di calcolo sono profili
+Compose, scelti con `COMPOSE_PROFILES` nel `.env`:
+
+| Profilo | Servizio |
+|---|---|
+| `mriqc` | `diadema-pull-worker` |
+| `validator` | `bids-validator-worker` |
+
+Un `.env` senza `COMPOSE_PROFILES` non avvia nessun worker (consigliato: `mriqc,validator`). Togliere un profilo
+non ferma il container gia' avviato: `docker compose --profile <nome> rm -sf <servizio>`.
+
 ## Password dell'admin
 
 `GIRDER_ADMIN_PASSWORD` non ha un valore predefinito: se l'admin va creato (primo avvio, nessun altro admin) o
@@ -45,7 +58,7 @@ docker compose up -d --force-recreate
 Per i worker remoti, `REQUESTS_CA_BUNDLE` e il volume di `ca.crt` sono righe commentate in
 `deploy/remote-worker/compose.pull.yml`; in questo compose sono gia' attive.
 
-## Worker inclusi
+## Registrazione dei worker
 
 Finche' un worker non e' registrato i suoi job restano in coda. Da admin, pagina BIDS Hive, sezione Workers:
 
@@ -56,7 +69,8 @@ Finche' un worker non e' registrato i suoi job restano in coda. Da admin, pagina
 
 Per ciascuno: URL e tool come sopra, **Save**, copiare il secret mostrato nel `.env`,
 `docker compose up -d <servizio>`, poi **Test** e **Approve** dei manifest (da ripetere quando un aggiornamento
-cambia il manifest). FreeSurfer e LST-AI: `docs/aggiungere-un-worker.md`.
+cambia il manifest). FreeSurfer, LST-AI e worker su un altro host: `deploy/remote-worker/` e
+`docs/aggiungere-un-worker.md`.
 
 ## Spazio libero riservato dall'assetstore
 

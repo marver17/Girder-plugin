@@ -7,7 +7,7 @@ Nessun passthrough: esce solo cio' che e' in COLUMNS, e ogni valore di testo pas
 Le metriche LST-AI sono risultati di ricerca, non diagnosi.
 
 shortcut: scansione e filtro in memoria a ogni richiesta, oltre MAX_IMAGES si rifiuta; con migliaia di
-sessioni passare al catalogo materializzato (DiademaCatalog, docs/piano-alfa.md F3.a).
+sessioni passare al catalogo materializzato (DiademaCatalog).
 """
 
 import csv

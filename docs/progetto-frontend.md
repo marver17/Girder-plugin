@@ -197,7 +197,6 @@ Modifiche al deploy:
 | sviluppo | server Vite in un container, con proxy di `/api` verso `girder:8080` |
 | `deploy/full` | `location /app/` in `nginx/default.conf` (la riga 91 cambia allo scambio finale); `dist` in un volume o nell'immagine |
 | `deploy/k8s` | immagine `web` con Deployment e Service, path in `base/ingress.yaml`, regole in `base/networkpolicy.yaml` e in `components/traefik`, `build.sh` |
-| `deploy/testing` | oggi non ha nginx: va aggiunto, altrimenti l'app si prova solo in sviluppo e in full |
 | `guide/` | pagine e schermate aggiornate a ogni tappa |
 
 ### Login

@@ -401,7 +401,6 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 freesurfer-worker/license.txt
-deploy/testing/license.txt
 deploy/full/license.txt
 
 # secret dei worker remoti (copia di secret.example.yaml)
@@ -410,3 +409,6 @@ deploy/remote-worker/k8s/secret.yaml
 # Note private (IP, accessi, info dei cluster): mai in git
 docs/privato/
 docs/paper-privato/
+
+# Parole riservate per lo scan di pubblicazione
+tools/publish/patterns.local

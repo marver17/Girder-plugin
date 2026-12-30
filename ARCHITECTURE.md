@@ -21,7 +21,7 @@ This document describes how the components of the BIDS Hive stack interact with 
 ║                            │                                         ║
 ║  ┌─────────────────────────▼──────────────────────────────────────┐  ║
 ║  │                    Girder Server                               │  ║
-║  │            (diadema-test-girder :8080)                         │  ║
+║  │            (diadema-full-girder :8080)                         │  ║
 ║  └────────────────────────────────────────────────────────────────┘  ║
 ║         │ Celery (AMQP)                      │ HTTP(S) jobs              ║
 ║  ┌──────▼────────────┐              ┌────────▼─────────────────────┐ ║
@@ -168,7 +168,7 @@ The plugins are **Python packages** installed in the same process as Girder. At 
 
 ## 6. The workers
 
-**Generic Girder worker** (`girder-worker` in dev, `celery-worker` in testing/full): same image and volumes as
+**Generic Girder worker** (`girder-worker` in dev, `celery-worker` in `deploy/full`): same image and volumes as
 Girder, consumes `celery,local` with `--pool=solo --heartbeat-interval=0`. It runs only Girder's own file
 operations. `girder_bids_hive/worker_entry.py` gives it two things: the broker settings needed with the solo pool
 (no AMQP heartbeats, one message at a time, late ack) and the binding that keeps copied folders from inheriting
@@ -271,14 +271,6 @@ The externally visible ports depend on the stack.
   HOST
   ├── :8080  →  Girder HTTP (UI + REST API)
   └── 127.0.0.1 only: MongoDB :27017, Redis :6379, RabbitMQ :5672 and :15672
-```
-
-**Testing stack (`deploy/testing`)** – HTTP:
-
-```
-  HOST
-  ├── :8080            →  Girder HTTP (GIRDER_PORT)
-  └── 127.0.0.1:15672  →  RabbitMQ Management UI
 ```
 
 **Full stack (`deploy/full`)** – the only public entry point is nginx, over HTTPS:

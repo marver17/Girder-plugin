@@ -109,6 +109,55 @@ Notes:
   The lines are commented in `deploy/remote-worker/compose.pull.yml`. The host name in `GIRDER_API_URL` must be in
   the server certificate.
 
+## FreeSurfer and LST-AI
+
+The compose files in `deploy/remote-worker/` start the MRIQC worker only. Start FreeSurfer or LST-AI as a separate
+container, on the Girder host or on another machine. Both images are very large. FreeSurfer also needs your own
+license file.
+
+1. Build the image from the repository root:
+
+    ```bash
+    docker build -f freesurfer-worker/Dockerfile.push -t hive-freesurfer-worker:8.1.0 .
+    docker build -f lst-worker/Dockerfile.push -t hive-lstai-worker:1.2.0 .
+    ```
+
+2. In the admin page, add the worker in *Girder delivers* mode (same Docker network as Girder) with the URL
+   `http://hive-freesurfer:8000` or `http://hive-lstai:8000`, and the tool `freesurfer` or `lstai`; tick **Enabled** and
+   click **Save configuration**. Copy the secret that appears.
+3. For each worker, write a file outside the repository, readable by you only (`~/hive-freesurfer` or `~/hive-lstai`):
+
+    ```
+    GIRDER_API_URL=http://girder:8080/api/v1
+    WORKER_SECRET=<secret from the admin page>
+    ```
+
+4. Start the container. `<girder-network>` is the Docker network of Girder (`docker network ls`).
+
+    ```bash
+    docker run -d --name hive-freesurfer --network <girder-network> --env-file ~/hive-freesurfer \
+        --restart on-failure:5 --stop-timeout 60 --security-opt no-new-privileges \
+        --log-opt max-size=10m --log-opt max-file=3 \
+        -v /path/to/license.txt:/license/license.txt:ro -v hive-freesurfer-subjects:/data/subjects \
+        hive-freesurfer-worker:8.1.0
+    ```
+
+    ```bash
+    docker run -d --name hive-lstai --network <girder-network> --env-file ~/hive-lstai \
+        --restart on-failure:5 --stop-timeout 60 --shm-size 2g --security-opt no-new-privileges \
+        --log-opt max-size=10m --log-opt max-file=3 \
+        hive-lstai-worker:1.2.0
+    ```
+
+5. In the admin page, click **Test**, then **Approve** the manifest.
+
+On another machine, use *Worker asks* mode: leave out `--network`, set `GIRDER_API_URL` to the `https` URL of Girder,
+and add `WORKER_MODE=pull` to the file. For the internal CA, also mount `ca.crt` and set `REQUESTS_CA_BUNDLE`.
+
+!!! warning "To verify"
+    The licence file must be readable by the container's non-root user (not mode 600).
+    These `docker run` commands were written from the Dockerfiles and the compose files, and were not run.
+
 ## Stopping a worker
 
 - When you stop a worker (`docker compose stop`, a pod deleted), it stops the running tool, gives the job back to the

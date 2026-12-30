@@ -24,4 +24,4 @@ Secret `neurogirder`, `BIDS_VALIDATOR_WORKER_SECRET`, `DIADEMA_WORKER_SECRET`, `
 **Esito**: il Job fallisce se trova token o segreti (`FAIL`) o se non legge nessun log. Le righe `review`
 (etichette, percorsi, tag) si attribuiscono a mano. `python3 s5.py --selftest` in locale.
 
-I digest delle immagini usate vanno scritti nel registro delle prove (`docs/registro-test-alfa.md`).
+Annotare i digest delle immagini usate (esiti: vedi il paper, Table 1 e materiale supplementare).

@@ -1,5 +1,5 @@
 """C1 (MRIQC): una T1w di ds004199, lanciata col client girder_bids e seguita fino alla fine.
-Parametri come la prova C1 su minikube (registro-test-alfa.md): mem_gb=6, nprocs=1, timeout=5400."""
+Parametri come la prova C1 su minikube (esiti: vedi il paper, Table 1 e materiale supplementare): mem_gb=6, nprocs=1, timeout=5400."""
 import os
 import time
 

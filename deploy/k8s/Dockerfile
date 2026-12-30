@@ -2,4 +2,4 @@
 # bootstrap, che negli stack Compose arriva dal mount di /workspace.
 ARG BASE=neurogirder/girder-base
 FROM ${BASE}
-COPY deploy/testing/bootstrap_girder.py /opt/bootstrap_girder.py
+COPY deploy/full/bootstrap_girder.py /opt/bootstrap_girder.py

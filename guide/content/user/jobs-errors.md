@@ -78,7 +78,7 @@ of each tool, with the values below.
 
 | Message | Likely cause |
 |---|---|
-| `Assetstore is unavailable or has insufficient free space` | The assetstore disk is below the reserve (10 GiB by default). See [Testing and full deployments](../install/deployments.md) |
+| `Assetstore is unavailable or has insufficient free space` | The assetstore disk is below the reserve (10 GiB by default). See [Docker deployment](../install/deployments.md) |
 | Worker unreachable, `Unreachable (ConnectionError)` in the admin page | The worker is not running, or its URL is wrong. See [Workers](../admin/workers.md) |
 | Job stays *queued* | See [My job stays queued](../troubleshooting.md#my-job-stays-queued) |
 | `Out of memory: limit X GiB, peak Y GiB` | The tool needed more memory than the worker container has. The job is not run again. Ask the admin to raise the limit, or lower `nprocs` (MRIQC), then launch again |

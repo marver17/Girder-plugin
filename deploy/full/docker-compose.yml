@@ -4,6 +4,7 @@
 # Avvio: docker compose up -d
 # Prerequisiti:
 #   1. cp .env.example .env  (e personalizza i valori)
+# I worker di calcolo sono profili Compose (mriqc, validator), scelti con COMPOSE_PROFILES.
 # ═══════════════════════════════════════════════════════════════════
 
 # Log dei container ruotati: senza limite il json-file cresce senza fine (mongod in dev arrivava a ~10 GB)
@@ -221,7 +222,7 @@ services:
       # HTTP in chiaro, senza TLS: solo dall'host (debug); da fuori si passa da nginx
       - "127.0.0.1:8081:8080"
     entrypoint: ["/sbin/tini", "--"]
-    command: ["bash", "/workspace/deploy/testing/entrypoint-girder.sh", "serve"]
+    command: ["bash", "/workspace/deploy/full/entrypoint-girder.sh", "serve"]
     user: girder
     restart: unless-stopped
     healthcheck:
@@ -268,7 +269,7 @@ services:
       - girder_assetstore:${GIRDER_ASSETSTORE_PATH:-/data/assetstore}
       - certs:/etc/nginx/certs:ro
     entrypoint: ["/sbin/tini", "--"]
-    command: ["bash", "/workspace/deploy/testing/entrypoint-girder.sh", "worker"]
+    command: ["bash", "/workspace/deploy/full/entrypoint-girder.sh", "worker"]
     user: girder
     restart: unless-stopped
 
@@ -278,6 +279,7 @@ services:
   # DIADEMA_WORKER_SECRET (.env), `docker compose up -d diadema-pull-worker`, poi Test e Approve dei manifest.
 
   diadema-pull-worker:
+    profiles: [mriqc]
     stop_grace_period: 60s  # SIGTERM: il worker ferma il tool, restituisce il job e pulisce /tmp
     logging: *logging
     build:
@@ -310,6 +312,7 @@ services:
   # poi Test e Approve del manifest.
 
   bids-validator-worker:
+    profiles: [validator]
     stop_grace_period: 60s  # SIGTERM: il worker ferma il tool, restituisce il job e pulisce /tmp
     logging: *logging
     build:

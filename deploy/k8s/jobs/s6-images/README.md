@@ -28,4 +28,5 @@ senza `sh` fallisce). I file trovati non cambiano l'esito: vanno letti nel log. 
 **Crea**: ConfigMap `sectest-s6`, NetworkPolicy del client, Job `sectest-s6` e `sectest-s6-scan-<n>` (nell'ordine
 stampato da `run.sh`).
 
-Scrivere nel registro delle prove (`docs/registro-test-alfa.md`) i digest delle immagini esaminate.
+Annotare i digest delle immagini esaminate
+(esiti: vedi il paper, Table 1 e materiale supplementare).

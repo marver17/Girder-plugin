@@ -1,6 +1,6 @@
 # NeuroGirder web
 
-App statica sulle API di Girder (`docs/progetto-frontend.md`).
+App statica sulle API di Girder.
 
 ```bash
 npm ci

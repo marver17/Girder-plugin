@@ -77,7 +77,7 @@ Il file JS compilato viene servito da Girder su:
 
 ## Docker Compose
 
-I servizi worker sono definiti in `docker-compose.yml` (root), `deploy/testing/`, `deploy/full/` e
+I servizi worker sono definiti in `docker-compose.yml` (root), `deploy/full/` e
 `deploy/remote-worker/`; variabili e registrazione in `docs/aggiungere-un-worker.md`.
 
 ---

@@ -61,6 +61,25 @@ certificate checks.
 4. In the Ingress patch, replace `10.244.0.0/16` with the pod CIDR of your cluster. Girder and the workers also come
    in through the ingress.
 5. Set the assetstore size in both patches (PersistentVolume and PersistentVolumeClaim).
+6. [Choose what to install](#choose-what-to-install).
+
+#### Choose what to install
+
+The base is always installed: MongoDB, Redis, RabbitMQ, Girder, Girder's own worker, the BIDS validator and the
+Ingress. Everything else is a component. The `components:` list of your overlay names each one with a short comment:
+remove the `#` to install it, add it to leave it out. Keep the order of the lines.
+
+| Component | What it adds | In the example overlay |
+|---|---|---|
+| `keycloak` | OAuth login with Keycloak and its database | on |
+| `web` | the new web app on `/app` | off |
+| `traefik` | Traefik instead of ingress-nginx ([RKE2](#rke2-for-example-on-openstack)) | off |
+| `dnsmasq` | DNS for the `neurogirder.internal` names (needs a LoadBalancer) | on |
+| `mriqc`, `freesurfer`, `lstai` | a tool worker that is always running (large images) | off |
+| `mriqc-keda`, `freesurfer-keda`, `lstai-keda` | instead of the three above: one pod per job, needs KEDA | not listed |
+| `local-storage` | data in folders of the node, single node only; keep it last | off |
+
+Harbor and KEDA are not components: you install them with Helm (step 3 for Harbor, `deploy/k8s/README.md` for KEDA).
 
 On RKE2, do [these overlay changes](#overlay-changes) instead of steps 3 and 4.
 
@@ -225,7 +244,7 @@ If you enable `components/mriqc-keda`, install KEDA **before** this step, becaus
     You should now see the pods `Running` and the job `girder-bootstrap` `Completed`.
 
 4. On researcher machines, make the three names resolve to `<INGRESS_IP>` and import `ca.crt`. See
-   [Testing and full deployments](deployments.md) for what the Python client needs (`REQUESTS_CA_BUNDLE`).
+   [Docker deployment](deployments.md) for what the Python client needs (`REQUESTS_CA_BUNDLE`).
 
 !!! note "Applying again"
     After you change `.env` or the image, delete the bootstrap job first, or apply fails with `field is immutable`:
@@ -357,7 +376,7 @@ with the changes below.
 
 Edit `deploy/k8s/overlays/<name>/kustomization.yaml`:
 
-1. In `components`, add `- ../../components/traefik` after `keycloak`.
+1. In `components`, remove the `#` in front of `- ../../components/traefik`.
 2. Remove `dnsmasq` from `components`. Keep `local-storage` off.
 3. **Remove the two patches copied from the example**: the Ingress patch (nginx `whitelist-source-range`) and the
    dnsmasq patch. Traefik ignores the nginx annotation, so an address written there opens nothing.

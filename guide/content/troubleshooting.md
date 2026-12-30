@@ -2,14 +2,14 @@
 
 | Symptom | Check | Fix |
 |---|---|---|
-| Girder does not answer on port 8080 | `docker compose ps`: the `girder` container is healthy. Port 8080 is free | Start or restart the stack. On the testing and full stacks, check `GIRDER_PORT` in `.env` |
+| Girder does not answer on port 8080 | `docker compose ps`: the `girder` container is healthy. Port 8080 is free | Start or restart the stack. This row is for the development stack: the Docker deployment is served over HTTPS on `NGINX_HTTPS_PORT` |
 | A worker shows *Unreachable (ConnectionError)* | The container is running. The URL and the Docker network are right | Start the container, fix the URL, attach it to the Girder network. See [Workers](admin/workers.md) |
-| Girder exits at start, the log has `GIRDER_ADMIN_PASSWORD` | The admin account is created or reset, and the password in `.env` is empty or `changeme_admin` | Set your own `GIRDER_ADMIN_PASSWORD` in `.env`, then `docker compose up -d`. See [Testing and full deployments](install/deployments.md) |
-| Port 8081 or 15672 does not answer from another machine | On the full stack these ports listen on `127.0.0.1` only (by design) | Use an SSH tunnel, see [Ports to firewall](install/deployments.md#ports-to-firewall) |
-| The browser shows a certificate warning for the host name | The CA is not trusted, or the name is not in the certificate (`DIADEMA_PUBLIC_HOST`, `DIADEMA_EXTRA_SAN`) | Trust `ca.crt` (see [Testing and full deployments](install/deployments.md)). A name set after the first start needs a new certificate |
+| Girder exits at start, the log has `GIRDER_ADMIN_PASSWORD` | The admin account is created or reset, and the password in `.env` is empty or `changeme_admin` | Set your own `GIRDER_ADMIN_PASSWORD` in `.env`, then `docker compose up -d`. See [Docker deployment](install/deployments.md) |
+| Port 8081 or 15672 does not answer from another machine | In the Docker deployment these ports listen on `127.0.0.1` only (by design) | Use an SSH tunnel, see [Ports to firewall](install/deployments.md#ports-to-firewall) |
+| The browser shows a certificate warning for the host name | The CA is not trusted, or the name is not in the certificate (`DIADEMA_PUBLIC_HOST`, `DIADEMA_EXTRA_SAN`) | Trust `ca.crt` (see [Docker deployment](install/deployments.md)). A name set after the first start needs a new certificate |
 | A worker container exits at once | `docker compose logs <service>`: a missing `WORKER_SECRET` makes it exit | Register the worker, copy its secret into `.env` or the environment, start it again |
 | A job stays *queued* | Read the reason of the job | See [My job stays queued](#my-job-stays-queued) |
-| A job ends in error with *insufficient free space* | The assetstore disk is below the reserve (10 GiB by default) | Free disk space, or lower the reserve. See [Testing and full deployments](install/deployments.md) |
+| A job ends in error with *insufficient free space* | The assetstore disk is below the reserve (10 GiB by default) | Free disk space, or lower the reserve. See [Docker deployment](install/deployments.md) |
 | `ResultsExist` on launch | The variant already has results for that session | Use a new variant name, or `replace=True` / `--replace`. See [Variants](user/variants.md) |
 | `ResultsNotAvailable` on `run.results()` | The session was relaunched after this job, or the job is not completed | Use the latest job: `ses.run_of("<tool>").results()`. The older job has no results left |
 | `NotFound: Expected a Girder path or folder id` | `h.dataset(...)` got a name | Use a path such as `/collection/<name>/<dataset>`, or an id. `h.datasets()` lists the names |

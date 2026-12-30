@@ -51,6 +51,7 @@ spec:
             - {name: REQUESTS_CA_BUNDLE, value: /bundle/bundle.crt}
             - {name: PYTHONPATH, value: /opt/lib}
             - {name: HOME, value: /tmp}
+            - {name: VARIANT, value: "__VARIANT__"}
             - name: GIRDER_API_KEY
               valueFrom: {secretKeyRef: {name: openneuro-uploader, key: api-key}}
           resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 512Mi}}

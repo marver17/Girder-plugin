@@ -456,3 +456,19 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
   annotazioni, non compare; li' l'access log e' gia' spento.
 - Dal pod di Girder via Traefik: `/app/` e `/app/jobs` 200, `/api/v1/system/version` 200 dalla stessa origine,
   CSP Report-Only con `'wasm-unsafe-eval'`. Subito dopo il rollout un 502 transitorio; passato dopo circa un minuto.
+
+## 2026-12-30: immagine FreeSurfer dal commit 2c2e6e9 (build in corso)
+
+- `job.sh`: per i worker dei tool il contesto contiene solo le loro cartelle (tutto il repository superava il limite
+  della ConfigMap); `BUILD_CACHE=<pvc>` usa il volume della cache di buildkitd (`buildkitd` a 0 repliche durante la
+  build); `fsGroupChangePolicy: OnRootMismatch` (senza, il cambio di proprietario della cache dura minuti).
+- Primo tentativo fallito per disco (cache da 60 GiB con 19 liberi): svuotata la cache di BuildKit (42 GB,
+  rigenerabile; le prossime build di girder ripartono senza cache). Secondo tentativo lanciato; a build finita
+  riportare `buildkitd` a 1 replica.
+- Build riuscita (circa 1 h 15 min con la base da riscaricare): `freesurfer-worker@sha256:1ced9a48…` (commit
+  a72a018). `buildkitd` riportato a 1. Overlay: tolto il `WORKER_TOOLS` di ripiego, applicato senza toccare i due
+  recon-all in corso. Il worker offre `freesurfer` (v5, impronta nuova) e dieci `fs-*` (v1): servono Test, Assign e
+  Approve. Fino ad allora i pod nuovi non prendono i recon-all in coda.
+- LST-AI su CPU: `lstai-pull` creato in pausa, con pin su worker-5 e toleration nel solo overlay (label e taint dei
+  nodi invariati), immagine `lstai-worker@sha256:ae26e8dc…` (dda3fd0, pull in circa 12 min). Manifest `lstai` v3
+  presentato: servono Test e Approve, poi si toglie la pausa.

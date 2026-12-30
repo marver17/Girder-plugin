@@ -1,6 +1,6 @@
 """C11, parte Girder (immagine di Girder + girder_bids). Con SUBJECT=<indice 1..N> scarica in /data/input l'input
 di MRIQC di quel soggetto come fa il worker (stessi nomi, sidecar e metadati ereditati); senza SUBJECT stampa su
-stdout (tar.gz in base64) gli IQM, la configurazione, il log e la provenienza di `derivatives/mriqc-c2all` dei primi
+stdout (tar.gz in base64) gli IQM, la configurazione, il log e la provenienza di `derivatives/$VARIANT` (default mriqc-c2all) dei primi
 N soggetti. In nomi e contenuti le etichette sono sostituite da sNN."""
 import base64
 import io
@@ -12,7 +12,7 @@ import tarfile
 from pathlib import Path
 
 DATASET = "/collection/OpenNeuro/ds004199-a2"
-VARIANT = "mriqc-c2all"
+VARIANT = os.environ.get("VARIANT") or "mriqc-c2all"
 N = 10
 
 

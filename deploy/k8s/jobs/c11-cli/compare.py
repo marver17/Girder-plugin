@@ -59,6 +59,19 @@ def compare(runs, names):
     return table
 
 
+def verdict(table, names):
+    """Criterio del paper (soglie approvate il 2026-12-30): sugli IQM non costanti, mediana delle differenze relative
+    P-CLI <= 2 x mediana CLI-CLI e quota oltre l'1% <= quota CLI-CLI + 5 punti, per entrambe le corse CLI."""
+    constant = [n for n in names if all(v[1] == 0 for k in table[n] for v in table[n][k])]
+    used = [n for n in names if n not in constant]
+    stats = {}
+    for key in ("cli", "p1", "p2"):
+        values = [v[1] for n in used for v in table[n][key]]
+        stats[key] = (statistics.median(values) if values else 0.0, sum(v > 0.01 for v in values) / max(len(values), 1))
+    ok = all(stats[k][0] <= 2 * max(stats["cli"][0], TOL) and stats[k][1] <= stats["cli"][1] + 0.05 for k in ("p1", "p2"))
+    return ok, stats, constant
+
+
 def summary(values):
     return max(v[0] for v in values), statistics.median(v[0] for v in values), max(v[1] for v in values), \
         statistics.median(v[1] for v in values), sum(1 for v in values if v[1] > 0)
@@ -131,6 +144,12 @@ def main(folder):
     for s in subjects:
         print(f"s{s:02d}: CLI-1 {runs[s, 1]['timing']['seconds']} s, CLI-2 {runs[s, 2]['timing']['seconds']} s")
     print("CLI median seconds:", statistics.median(r["timing"]["seconds"] for r in runs.values()))
+    ok, stats, constant = verdict(table, names)
+    print(f"\npaper criterion on {len(names) - len(constant)} non-constant IQMs ({len(constant)} constant in all runs):")
+    for key, label in (("cli", "CLI-1 vs CLI-2"), ("p1", "platform vs CLI-1"), ("p2", "platform vs CLI-2")):
+        print(f"  {label}: median relative {stats[key][0]:.3g}, share above 1% {stats[key][1]:.3f}")
+    print("VERDICT:", "EQUIVALENT" if ok else "NOT EQUIVALENT")
+    return 0 if ok else 1
 
 
 def selftest():
@@ -140,8 +159,15 @@ def selftest():
     assert summary(t["a"]["cli"])[4] == 0 and summary(t["a"]["p1"]) == (1.0, 1.0, 0.5, 0.5, 1)
     assert exchangeability(t, ["a"]) == ({"cli": 0.0, "p1": 0.5, "p2": 0.5}, 1)
     assert rel(0, 0) == 0 and rel(None, None) == 0 and rel(None, 1.0) == float("inf")
+    # criterio del paper: CLI che variano dello 0,1%, piattaforma uguale a una CLI -> equivalente; al 10% -> no
+    ok = {(s, r): {"cli": {"a": 1.0 + 0.001 * (r - 1), "k": 5.0}, "platform": {"a": 1.0, "k": 5.0}}
+          for s in (1, 2) for r in (1, 2)}
+    assert verdict(compare(ok, ["a", "k"]), ["a", "k"])[0] and verdict(compare(ok, ["a", "k"]), ["a", "k"])[2] == ["k"]
+    bad = {(s, r): {"cli": {"a": 1.0 + 0.001 * (r - 1)}, "platform": {"a": 1.1}} for s in (1, 2) for r in (1, 2)}
+    assert not verdict(compare(bad, ["a"]), ["a"])[0]
     print("selftest ok")
+    return 0
 
 
 if __name__ == "__main__":
-    selftest() if "--selftest" in sys.argv else main(sys.argv[1])
+    sys.exit(selftest() if "--selftest" in sys.argv else main(sys.argv[1]))

@@ -1,8 +1,13 @@
-# BIDS Hive – Girder Plugins for Neuroimaging Data Management
+# NeuroGirder
 
-This repository contains a collection of plugins and processing workers for
-[Girder 5](https://girder.readthedocs.io/), an open-source platform for the
-management and analysis of scientific data. DIADEMA is one configuration of this suite.
+Open-source Girder 5 extensions for BIDS neuroimaging data: validated upload, containerised processing on scalable
+workers (MRIQC, FreeSurfer, LST-AI; new tools by manifest), BIDS derivatives with provenance, a NIfTI viewer, a web app
+and a Python client.
+
+NeuroGirder is a set of plugins and processing workers for [Girder 5](https://girder.readthedocs.io/), an open-source
+platform for the management and analysis of scientific data. The pipeline plugin is called BIDS Hive. It is developed
+within DIADEMA, an Italian project on artificial intelligence for the diagnosis of dementia, which is one configuration
+of this suite.
 
 ## Plugins
 

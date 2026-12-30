@@ -28,4 +28,5 @@ kubectl --context <ctx> -n neurogirder logs -f job/client-v1-cohort
 3. `scores.tsv`: il file `derivatives/scores.tsv` del dataset, scaricato da Girder.
 4. `python3 deploy/k8s/jobs/checks/q2_auc.py cohort.csv scores.tsv`
 
-Scrivere nel registro delle prove (`docs/registro-test-alfa.md`) i digest delle immagini usate.
+Annotare i digest delle immagini usate
+(esiti: vedi il paper, Table 1 e materiale supplementare).

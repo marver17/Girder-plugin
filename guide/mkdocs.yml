@@ -1,4 +1,7 @@
 site_name: NeuroGirder guide
+site_url: https://marver17.github.io/NeuroGirder/
+repo_url: https://github.com/marver17/NeuroGirder
+repo_name: marver17/NeuroGirder
 site_description: Install, admin and user guide for the NeuroGirder suite (BIDS Hive, BIDS Import, NIfTI viewer, OAuth2, workers, Python client)
 docs_dir: content
 exclude_docs: |

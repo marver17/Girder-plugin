@@ -9,6 +9,8 @@ platform for the management and analysis of scientific data. The pipeline plugin
 within DIADEMA, an Italian project on artificial intelligence for the diagnosis of dementia, which is one configuration
 of this suite.
 
+**Guide** (installation, administration, web and Python use): https://marver17.github.io/NeuroGirder/
+
 ## Plugins
 
 | Plugin | Directory | Version | Description |

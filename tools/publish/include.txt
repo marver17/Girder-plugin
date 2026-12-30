@@ -28,3 +28,4 @@ docs/adding-a-worker.md
 docs/cluster-requirements.md
 docs/in-cluster-builds.md
 docs/worker-lessons.md
+.github

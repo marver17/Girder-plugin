@@ -49,6 +49,7 @@ nav:
   - Developer:
       - Add a tool: developer/add-a-tool.md
   - Troubleshooting: troubleshooting.md
+  - Known issues: known-issues.md
   - Changelog: changelog.md
 markdown_extensions:
   - admonition

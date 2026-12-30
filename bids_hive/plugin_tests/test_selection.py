@@ -293,3 +293,14 @@ def test_mriqc_leaves_out_files_of_unreadable_folders(server, owner):
     assert resp.status == "200 OK", resp.json
     kwargs = json.dumps(_only_job()["kwargs"])
     assert files["T1w"] in kwargs and secret not in kwargs and "secret" not in kwargs
+
+
+def test_detect_modality_uses_only_bids_suffix():
+    # #100: la maschera `_FLAIR_roi` non è una FLAIR, altrimenti la sessione risulta ambigua per ogni tool
+    from girder_bids_hive.bids import bids_detect_modality
+
+    assert bids_detect_modality("sub-01_T1w.nii.gz") == ("T1w", "anat")
+    assert bids_detect_modality("sub-01_acq-mprage_FLAIR.nii.gz") == ("FLAIR", "anat")
+    assert bids_detect_modality("sub-01_ses-1_FLAIR_roi.nii.gz") == (None, None)
+    assert bids_detect_modality("sub-01_T1w_brain.nii.gz") == (None, None)
+    assert bids_detect_modality("sub-01_task-rest_bold") == ("bold", "func")

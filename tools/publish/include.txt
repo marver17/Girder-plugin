@@ -1,6 +1,7 @@
 # Percorsi pubblicati (uno per riga, relativi alla radice del repository). Tutto il resto resta privato.
 ARCHITECTURE.md
 README.md
+CONTRIBUTING.md
 LICENSE
 NOTICE
 Dockerfile

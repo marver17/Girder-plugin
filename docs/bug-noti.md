@@ -14,10 +14,11 @@ Ultimo aggiornamento: 2026-12-30.
   Causa probabile, non verificata: uvicorn chiude le connessioni ferme dopo 5 s (default) mentre Traefik le riusa
   fino a 90 s. Correzioni proposte: `--timeout-keep-alive` di uvicorn sopra l'attesa di Traefik; ritentare gli
   upload su 502/503/504 dopo aver verificato che non nascano file doppi.
-- [ ] **#100 Maschera `*_FLAIR_roi.nii.gz` riconosciuta come FLAIR** (LST-AI in batch su ds004199, 2026-12-30): il
+- [ ] **#100 (corretto nel ramo, da installare sul cluster: solo il suffisso BIDS) Maschera `*_FLAIR_roi.nii.gz` riconosciuta come FLAIR** (LST-AI in batch su ds004199, 2026-12-30): il
   riconoscimento della modalità non guarda l'ultimo suffisso, quindi 3 soggetti su 5 risultano ambigui e il batch li
   salta. Aggirato lanciando le sessioni con `flairFileId`. Vale per ogni tool, non solo LST-AI: anche `fs-synthseg`
-  sulla T1w risultava ambiguo (aggirato con `imageFileId`).
+  sulla T1w risultava ambiguo (aggirato con `imageFileId`). Miglioramento rimandato (2026-12-30): eccezioni per
+  dataset (metadato sulla cartella, es. `map` di nomi non BIDS e `ignore`), da fare quando un dataset vero ne ha bisogno.
 
 - [ ] **#62 Worker morto per OOM: stato del job e rilanci.** Con `memory.oom.group=1` il kernel uccide tutto il
   container, compreso il worker: il job resta RUNNING fino alla scadenza della lease (300 s), il motivo è
@@ -62,7 +63,7 @@ Ultimo aggiornamento: 2026-12-30.
 - [ ] **#85b L'avviso "MRI QC completed!" non dice quale sessione**: il testo è in `DiademaPanel.js` (web client di
   bids_hive), non nel worker.
 
-- [ ] **#67 residuo: `dataset_description.json` dei derivati senza `Authors`** (facoltativo in BIDS, lato server).
+- [x] **#67 residuo (scelta, non bug: niente `Authors` per non esportare chi lancia, 2026-12-26): `dataset_description.json` dei derivati senza `Authors`** (facoltativo in BIDS, lato server).
 
 - [ ] **Job token leggibile dal tool**: il marker `job.json` (0600) ha lo stesso uid del tool. Un tool compromesso può
   usare il token fino a fine job (stessi dati che ha già). Chiuderlo: uid separato per i tool.

@@ -210,12 +210,10 @@ def bids_detect_modality(item_name):
         if stem.lower().endswith(ext):
             stem = stem[: -len(ext)]
             break
-    # Prende l'ultimo componente dopo '_'
-    parts = re.split(r"[_\-]", stem)
-    for part in reversed(parts):
-        lower = part.lower()
-        if lower in _BIDS_MODALITY_DATATYPE:
-            return part, _BIDS_MODALITY_DATATYPE[lower]
+    # la modalità è il suffisso BIDS, cioè solo l'ultimo componente dopo '_': `_FLAIR_roi` è una maschera, non una FLAIR (#100)
+    suffix = stem.rsplit("_", 1)[-1]
+    if suffix.lower() in _BIDS_MODALITY_DATATYPE:
+        return suffix, _BIDS_MODALITY_DATATYPE[suffix.lower()]
     return None, None
 
 

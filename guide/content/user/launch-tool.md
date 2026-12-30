@@ -91,6 +91,11 @@ launch is refused (HTTP 400) with the list of file names, and a batch skips that
 shown with its reason in the confirmation window and in the batch monitor. Sessions with one candidate run as usual.
 Images with contrast (`ce-` in the name) are never counted: choose them by hand.
 
+The image type is the BIDS suffix, the last part of the name before the extension: `sub-01_FLAIR.nii.gz` is a
+FLAIR, while a mask such as `sub-01_FLAIR_roi.nii.gz` or a non-BIDS name such as `sub-01_T1w_brain.nii.gz` is not
+an input. FreeSurfer and LST-AI accept such a file if you choose it by hand; MRI QC never uses it, even when it is
+selected.
+
 Some inputs accept several image types (for example SynthStrip takes T1w, T2w or FLAIR): a session with one T1w and
 one FLAIR is then ambiguous too.
 

@@ -472,3 +472,13 @@ Fase A (2026-12-25): KEDA e Harbor. `<FIP>` indirizzo pubblico del load balancer
 - LST-AI su CPU: `lstai-pull` creato in pausa, con pin su worker-5 e toleration nel solo overlay (label e taint dei
   nodi invariati), immagine `lstai-worker@sha256:ae26e8dc…` (dda3fd0, pull in circa 12 min). Manifest `lstai` v3
   presentato: servono Test e Approve, poi si toglie la pausa.
+- Dopo Test e Approve dell'utente (freesurfer v5, lstai v3; i `fs-*` ancora da assegnare e approvare): i due recon-all
+  in coda sono partiti sui pod nuovi; `lstai-pull` tolto dalla pausa a mano (annotazione; l'overlay resta in pausa) per
+  le prove, variante `a3lst`, un pod alla volta su worker-5 (8 CPU per pod).
+
+## 2026-12-30: keep-alive di uvicorn a 120 s (#99, ed3ead4)
+
+- Applicato alle 13:26 UTC solo il Deployment `girder` (`kubectl diff`: la sola env `UVICORN_TIMEOUT_KEEP_ALIVE`),
+  senza upload negli ultimi 5 min. Girder fermo circa 2 min (`Recreate`); i due recon-all e LST-AI in corso hanno
+  continuato e rinnovato la lease; il client del batch ha ritentato.
+- Prove LST-AI finite: `lstai-pull` rimesso in pausa (come nell'overlay).

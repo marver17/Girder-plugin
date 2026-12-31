@@ -6,12 +6,15 @@
 # COMMIT=<commit> (predefinito HEAD): il contesto e' "git archive", le modifiche non committate non entrano.
 # BUILD_NODE=<nodo>: costruisce su quel nodo (tollerandone i taint) con emptyDir sul suo disco invece del volume
 #     effimero Cinder, per la quota piena. Un Job alla volta, e controllare prima il disco libero del nodo.
+# BUILD_CACHE=<pvc>: usa come stato il volume della cache di buildkitd (es. cache-buildkitd-0), per riusare le basi
+# gia' scaricate con poco disco; prima `kubectl -n neurogirder-build scale sts buildkitd --replicas=0`, poi =1.
+#     Un Job alla volta; la cache e' piu' piccola del disco chiesto da freesurfer: controllare prima lo spazio libero.
 # NOPUSH=1: costruisce senza caricare (prova senza segreto).
 # BUILD_CPU (predefinito 14, nodi da 16 vCPU) e BUILD_CPU_REQUEST (4): CPU del pod di build, limite e garantita.
 set -euo pipefail
 : "${KUBECONFIG:?indicare il kubeconfig del cluster}"
-[ $# -ge 2 ] || { sed -n '3,10p' "$0" >&2; exit 2; }
-[ -z "${BUILD_NODE:-}" ] || [ $# -eq 2 ] || { echo "con BUILD_NODE un nome alla volta (disco del nodo)" >&2; exit 2; }
+[ $# -ge 2 ] || { sed -n '3,13p' "$0" >&2; exit 2; }
+[ -z "${BUILD_NODE:-}${BUILD_CACHE:-}" ] || [ $# -eq 2 ] || { echo "con BUILD_NODE o BUILD_CACHE un nome alla volta (disco del nodo, volume RWO)" >&2; exit 2; }
 cd "$(dirname "$0")/../../../.."
 overlay=$1; shift
 NS=neurogirder-build
@@ -41,6 +44,8 @@ for n in "$@"; do
     # l'app importa moduli dei web client dei plugin: contesto a parte, con solo quelli
     [ "$n" != web ] || { ctx=build-ctx-web-$TAG; paths=(web deploy/k8s/components/web
         {nifti_viewer/girder_nifti_viewer,bids_hive/girder_bids_hive,bids_import/girder_bids_import}/web_client); }
+    # i worker dei tool copiano solo le loro cartelle: tutto il repository supera il limite della ConfigMap
+    case $n in freesurfer-worker|lstai-worker) ctx=build-ctx-$n-$TAG; paths=(hive-worker freesurfer-worker lst-worker);; esac
     case $n in
         girder) cmd="b girder-base:$TAG . Dockerfile
 b girder:$TAG . deploy/k8s/Dockerfile --opt build-arg:BASE=harbor-core:80/neurogirder/girder-base:$TAG"
@@ -66,7 +71,10 @@ b ${t##*/} /tmp/from /tmp/from/Dockerfile" ;;
             { echo "$job e' in corso: kubectl -n $NS logs -f job/$job" >&2; continue; }
         k delete job "$job"
     fi
-    if [ -n "$disco" ] && [ -z "${BUILD_NODE:-}" ]; then
+    if [ -n "${BUILD_CACHE:-}" ]; then
+        stato="persistentVolumeClaim: {claimName: $BUILD_CACHE}"
+        disco_req=1Gi
+    elif [ -n "$disco" ] && [ -z "${BUILD_NODE:-}" ]; then
         stato="ephemeral: {volumeClaimTemplate: {spec: {accessModes: [ReadWriteOnce], storageClassName: csi-cinder-sc-delete, resources: {requests: {storage: $disco}}}}}"
         disco_req=1Gi
     else
@@ -93,7 +101,7 @@ spec:
       enableServiceLinks: false
       hostAliases:
         - {ip: $ip, hostnames: [harbor-core]}  # con questo nome il token di Harbor resta in http nel cluster
-      securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, fsGroupChangePolicy: OnRootMismatch}
       containers:
         - name: build
           image: $(grep -o 'moby/buildkit:rootless@sha256:[0-9a-f]*' deploy/k8s/components/build/buildkit.yaml)

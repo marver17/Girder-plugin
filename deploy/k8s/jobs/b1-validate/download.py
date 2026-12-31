@@ -1,5 +1,5 @@
-"""B1/B2: controlla i dataset_description.json e scarica in /data/<variante> le derivatives/mriqc-<variante>
-di ds004199 col client girder_bids. Stampa solo id, numeri e nomi di primo livello (mai sub-/ses-)."""
+"""B1/B2: controlla i dataset_description.json e scarica in /data le derivatives di ds004199
+(VARIANTS: `<variante>` di MRIQC, cartella derivatives/mriqc-<variante>, oppure `<tool>:<variante>`) col client girder_bids. Stampa solo id, numeri e nomi di primo livello (mai sub-/ses-)."""
 import collections
 import json
 import os
@@ -14,6 +14,11 @@ MAX_BYTES = 14_000_000_000  # sotto il sizeLimit dell'emptyDir (16Gi)
 
 def mask(text):
     return re.sub(r"(sub|ses)-[A-Za-z0-9]+", r"\1-XXX", str(text))
+
+
+def split(entry):
+    tool, _, variant = entry.rpartition(":")
+    return tool or "mriqc", variant
 
 
 def connect():
@@ -59,33 +64,35 @@ def main():
         {k: v for k, v in description(gc, root.id).items() if k in ("Name", "BIDSVersion", "DatasetType")}))
     print("derivatives:", [f["name"] for f in gc.listFolder(derivatives["_id"], parentFolderType="folder")])
     todo, expected = [], 0
-    for variant in os.environ["VARIANTS"].split():
-        folder = child(gc, derivatives["_id"], f"mriqc-{variant}")
+    for entry in os.environ["VARIANTS"].split():
+        tool, variant = split(entry)
+        folder = child(gc, derivatives["_id"], f"{tool}-{variant}")
         if not folder:
-            print(f"mriqc-{variant}: not found, skipped")
+            print(f"{tool}-{variant}: not found, skipped")
             continue
         b, n = size(gc, folder["_id"])
         expected += b
-        print(f"mriqc-{variant}: folder {folder['_id']}, parentId {folder['parentId']}, {n} items, {b} bytes")
-        print(f"mriqc-{variant} dataset_description.json:", mask(json.dumps(description(gc, folder["_id"]))))
-        todo.append(variant)
+        print(f"{tool}-{variant}: folder {folder['_id']}, parentId {folder['parentId']}, {n} items, {b} bytes")
+        print(f"{tool}-{variant} dataset_description.json:", mask(json.dumps(description(gc, folder["_id"]))))
+        todo.append((tool, variant))
     if expected > MAX_BYTES:
         raise SystemExit(f"{expected} bytes: more than {MAX_BYTES}, not downloaded")
-    for variant in todo:
+    for tool, variant in todo:
         t0 = time.time()
-        done = root.download_derivatives("mriqc", f"/data/{variant}", variant=variant)
+        done = root.download_derivatives(tool, f"/data/{tool}-{variant}", variant=variant)
         seconds = time.time() - t0
         total = sum(p.stat().st_size for p in done)
         # B2: la versione nella descrizione contro quella registrata job per job
         versions = collections.Counter(str(json.loads(p.read_text()).get("toolVersion"))
-                                       for p in Path(f"/data/{variant}/logs").glob("*_provenance.json"))
-        print(f"mriqc-{variant} provenance toolVersion:", dict(versions))
-        print(f"mriqc-{variant}: downloaded {len(done)} files, {total} bytes in {seconds:.0f} s "
+                                       for p in Path(f"/data/{tool}-{variant}/logs").glob("*_provenance.json"))
+        print(f"{tool}-{variant} provenance toolVersion:", dict(versions))
+        print(f"{tool}-{variant}: downloaded {len(done)} files, {total} bytes in {seconds:.0f} s "
               f"({total / seconds / 1e6:.1f} MB/s)", flush=True)
 
 
 def selftest():
     assert mask("/sub-00001/ses-a1/x_sub-02") == "/sub-XXX/ses-XXX/x_sub-XXX"
+    assert split("c2all") == ("mriqc", "c2all") and split("fs-synthseg:a3syn") == ("fs-synthseg", "a3syn")
     print("selftest ok")
 
 

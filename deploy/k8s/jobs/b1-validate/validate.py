@@ -1,4 +1,4 @@
-"""B1: bids-validator (v2) su ogni /data/<variante> e riepilogo per gravita' e codice, etichette mascherate."""
+"""B1: bids-validator (v2) su ogni /data/<tool>-<variante> e riepilogo per gravita' e codice, etichette mascherate."""
 import collections
 import json
 import pathlib

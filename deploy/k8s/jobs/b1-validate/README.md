@@ -18,7 +18,8 @@ kubectl --context <ctx> -n neurogirder logs -f job/b1-validate -c validate
 kubectl --context <ctx> -n neurogirder delete job/b1-validate configmap/b1-validate
 ```
 
-For other variants: `VARIANTS="c5b" run.sh <ctx>`. `validate` runs each folder again without `.bidsignore`, to also
+For other variants: `VARIANTS="c5b" run.sh <ctx>`; other tools: `VARIANTS="lstai:a3lst fs-synthseg:a3syn"`. `JOB=<name>` gives the Job another name (a finished Job cannot be changed): use that name in the `logs`
+and `delete` commands above. The `b1-validate` ConfigMap is shared: run one test at a time. `validate` runs each folder again without `.bidsignore`, to also
 see the names that the file hides from the validator.
 
 **Prerequisites**: C2 (and C5-B for `c5b`), `bids-validator-worker` Deployment, `openneuro-uploader` Secret, disk on
